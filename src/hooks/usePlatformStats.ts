@@ -13,6 +13,7 @@ import {
   platformStatsPollIntervalMs,
   readCachedPlatformStatsEntry,
   subscribeToPlatformCalls,
+  type PlatformCallRecordedDetail,
 } from '../services/platformStatsClient'
 
 export function usePlatformStats() {
@@ -43,13 +44,35 @@ export function usePlatformStats() {
   })
 
   useEffect(() => {
-    const unsubscribe = subscribeToPlatformCalls(() => {
+    const unsubscribe = subscribeToPlatformCalls((detail?: PlatformCallRecordedDetail) => {
+      const outcome = detail?.outcome === 'failed' ? 'failed' : 'accepted'
+      const serviceId = detail?.serviceId
       queryClient.setQueryData<PlatformStatsSnapshot | null>(
         X402_PLATFORM_STATS_QUERY_KEY,
-        (current) =>
-          current && current.source !== 'unavailable'
-            ? { ...current, acceptedCalls: current.acceptedCalls + 1 }
-            : current ?? null
+        (current) => {
+          if (!current || current.source === 'unavailable') return current ?? null
+
+          const nextByService = [...current.byService]
+          if (serviceId) {
+            const idx = nextByService.findIndex((row) => row.serviceId === serviceId)
+            const existing = idx >= 0
+              ? nextByService[idx]
+              : { serviceId, acceptedCalls: 0, settledCalls: 0, failedCalls: 0 }
+            const updatedRow = {
+              ...existing,
+              acceptedCalls: outcome === 'accepted' ? existing.acceptedCalls + 1 : existing.acceptedCalls,
+              failedCalls: outcome === 'failed' ? existing.failedCalls + 1 : existing.failedCalls,
+            }
+            if (idx >= 0) nextByService[idx] = updatedRow
+            else nextByService.push(updatedRow)
+          }
+
+          return {
+            ...current,
+            acceptedCalls: outcome === 'accepted' ? current.acceptedCalls + 1 : current.acceptedCalls,
+            byService: nextByService,
+          }
+        }
       )
       // The server writes its own increment inside the same request; a short delayed read replaces
       // the optimistic value with the ledger value instead of stacking on top of it.

@@ -1969,7 +1969,7 @@ Use the Yield Calculator in the Pools tab to simulate compounding before you dep
       q.includes('highest arbitrage spread') ||
       q.includes('arbitrage')
     ) {
-      // Single-step All-Pools Spread & Mispricing Scanner (no wasted pre-call)
+      // Single-step Arc Pool Spread Scanner (no wasted pre-call)
       const scannerService = ARC_SERVICES_REGISTRY.find((s) => s.id === 'arc-cross-dex-arbitrage-sentinel')
       if (!scannerService) {
         addMessage({
@@ -2040,20 +2040,39 @@ Use the Yield Calculator in the Pools tab to simulate compounding before you dep
       steps[0].resultSummary = r2.payment?.status === 'settlement_pending' ? `Gateway accepted payment; provider settlement pending. Result: ${r2Data?.status || 'analysis returned'}.` : `Verified paid response: ${r2Data?.status || 'analysis returned'}.`
       setCurrentSteps([...steps])
 
+      const best = r2Data?.bestRoute
+      const unitSuffix = typeof best?.quoteUnit === 'string' && best.quoteUnit ? ` ${best.quoteUnit}` : ''
+      const buyVal = best?.buyPrice ?? best?.buyPriceUsdc ?? 'Unavailable'
+      const sellVal = best?.sellPrice ?? best?.sellPriceUsdc ?? 'Unavailable'
+      const hasQuotedEdge =
+        typeof best?.quotedNetEdgeUsdc === 'number' && Number.isFinite(best.quotedNetEdgeUsdc)
+      const netEdgeLine = hasQuotedEdge
+        ? `• <strong>Live quoted net edge (after AMM slippage & gas):</strong> ${best.quotedNetEdgeUsdc > 0 ? '+' : ''}${best.quotedNetEdgeUsdc} USDC (${best.quotedNetEdgePct > 0 ? '+' : ''}${best.quotedNetEdgePct ?? 0}%)`
+        : `• <strong>Estimated spot net difference (pre-slippage):</strong> ${best?.netProfitUsdc ?? 'Unavailable'} USDC (${best?.netProfitPct ?? 'Unavailable'}%)`
+      const ratingSuffix =
+        typeof r2Data?.opportunityVerdict?.rating === 'number'
+          ? `\n• <strong>Suitability rating:</strong> ${r2Data.opportunityVerdict.rating.toFixed(1)}/5`
+          : ''
+      const slippageBlocked =
+        Array.isArray(r2Data?.riskRegister) &&
+        r2Data.riskRegister.some((entry: any) => entry?.id === 'SLIPPAGE_ABSORBS_SPREAD')
+
       const assistantMsg: CopilotMessage = {
         id: 'assistant-' + Date.now(),
         role: 'assistant',
         content: r2Data?.status === 'OPPORTUNITY_DETECTED'
           ? `Pool spread analysis completed (estimates only; no trade was executed):
 
-• <strong>Buy venue / quoted price:</strong> ${r2Data?.bestRoute?.buyDex ?? 'Unavailable'} @ ${r2Data?.bestRoute?.buyPriceUsdc ?? 'Unavailable'}
-• <strong>Sell venue / quoted price:</strong> ${r2Data?.bestRoute?.sellDex ?? 'Unavailable'} @ ${r2Data?.bestRoute?.sellPriceUsdc ?? 'Unavailable'}
-• <strong>Estimated gross spread:</strong> ${r2Data?.bestRoute?.grossSpreadPct ?? 'Unavailable'}%
-• <strong>Estimated gas:</strong> ${r2Data?.bestRoute?.estimatedGasCostUsdc ?? 'Unavailable'} USDC
-• <strong>Estimated net result:</strong> ${r2Data?.bestRoute?.netProfitUsdc ?? 'Unavailable'} USDC (${r2Data?.bestRoute?.netProfitPct ?? 'Unavailable'}%)
+• <strong>Buy side / rate:</strong> ${best?.buyDex ?? 'Unavailable'} @ ${buyVal}${unitSuffix}
+• <strong>Sell side / rate:</strong> ${best?.sellDex ?? 'Unavailable'} @ ${sellVal}${unitSuffix}
+• <strong>Estimated gross spot spread:</strong> ${best?.grossSpreadPct ?? 'Unavailable'}%
+• <strong>Estimated gas:</strong> ${best?.estimatedGasCostUsdc ?? 'Unavailable'} USDC
+${netEdgeLine}${ratingSuffix}
 
 This is advisory analysis only; no trade or relayer protection was executed.`
-          : `No pool spread above the requested threshold was reported. The services returned analysis only; no trade was executed.`,
+          : slippageBlocked && best
+            ? `Spot spread was detected on ${best.pair ?? 'Arc pools'} (${best.grossSpreadPct ?? 'Unavailable'}%), but live AMM slippage, LP fees, and Arc gas absorbed the spread (${best.quotedNetEdgeUsdc ?? 'Unavailable'} USDC / ${best.quotedNetEdgePct ?? 'Unavailable'}%). No trade was executed.`
+            : `No pool spread above the requested threshold was reported. The services returned analysis only; no trade was executed.`,
         timestamp: Date.now(),
         steps: [...steps],
         totalCostUsdc: totalCost,
@@ -2071,7 +2090,7 @@ This is advisory analysis only; no trade or relayer protection was executed.`
 <strong>Listed Official Services (7 Active):</strong>
 
 1. <strong>Smart Trade & Execution Advisor:</strong> $0.003 USDC/call — direct vs 2-hop routing, pool reserve exposure, and batch sizing before a swap.
-2. <strong>All-Pools Spread & Mispricing Scanner:</strong> $0.005 USDC/call — scans all 6 Arc pools against live market oracles after USDC gas.
+2. <strong>Arc Pool Spread Scanner:</strong> $0.005 USDC/call — scans all 6 Arc pools against live market oracles after USDC gas.
 3. <strong>Bridge & Gateway Cost Optimizer:</strong> $0.003 USDC/call — live Circle Gateway, CCTP v2 and CCTP-X fee comparison for USDC, EURC, wETH and cirBTC.
 4. <strong>Arc Yield & Pool Opportunity Finder:</strong> $0.002 USDC/call — live TVL, 24h volume, fee tiers and wallet matching across all 6 Arc pools + ERC-4626 vault.
 5. <strong>Full Portfolio & DeFi Health Auditor:</strong> $0.004 USDC/call — audits wallet tokens, ERC-4626 vault shares, all 6 Arc LP pools, multi-chain gas, and Gateway USDC.
@@ -2106,7 +2125,7 @@ A provider can register a service manifest signed by an external EOA or Circle W
           content: `Choosing an x402 AI service (7 active official services on Arc Testnet):
 
 • <strong>Before a swap (routes, impact & sizing):</strong> Smart Trade & Execution Advisor ($0.003/call).
-• <strong>All 6 pools vs oracle price spread:</strong> All-Pools Spread & Mispricing Scanner ($0.005/call).
+• <strong>All 6 pools vs oracle price spread:</strong> Arc Pool Spread Scanner ($0.005/call).
 • <strong>Before bridging (USDC, EURC, wETH, cirBTC fees):</strong> Bridge & Gateway Cost Optimizer ($0.003/call).
 • <strong>Compare all 6 pools & vault yield opportunities:</strong> Arc Yield & Pool Opportunity Finder ($0.002/call).
 • <strong>Full wallet, LP & Vault risk audit:</strong> Full Portfolio & DeFi Health Auditor ($0.004/call).
