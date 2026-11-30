@@ -39,7 +39,11 @@ const state = vi.hoisted(() => ({
   nativeBalances: {} as Record<string, bigint>,
   totalLp: 0n as bigint,
   pendingFees: {} as Record<string, [bigint, bigint]>,
+  failingPendingFeePools: new Set<string>(),
   balanceFails: false,
+  arcBalanceFails: false,
+  failingNativeChains: new Set<string>(),
+  gatewayRawOverride: undefined as any,
   cctpQuote: null as {
     finalityThreshold: number
     minimumFeeBps: number
@@ -56,6 +60,10 @@ const state = vi.hoisted(() => ({
 beforeEach(() => {
   state.nativeBalances = {}
   state.balanceFails = false
+  state.arcBalanceFails = false
+  state.failingNativeChains = new Set<string>()
+  state.failingPendingFeePools = new Set<string>()
+  state.gatewayRawOverride = undefined
   state.totalLp = 0n
   state.pendingFees = {}
 })
@@ -66,6 +74,7 @@ vi.mock('../rpc', () => ({
   resilientGetBalance: vi.fn(async (client: any) => {
     if (state.balanceFails) throw new Error('arc rpc unavailable')
     const key = client?.chainKey || ''
+    if (state.failingNativeChains.has(key)) throw new Error(`${key} rpc unavailable`)
     return state.nativeBalances[key] ?? state.nativeBalances['default'] ?? 0n
   }),
   resilientReadContract: vi.fn(async (_client: unknown, params: any) => {
@@ -77,10 +86,12 @@ vi.mock('../rpc', () => ({
     if (params.functionName === 'totalSupply') return state.vaultSupply
     if (params.functionName === 'totalLp') return state.totalLp
     if (params.functionName === 'pendingFees') {
-      return state.pendingFees[String(params.address).toLowerCase()] ?? [0n, 0n]
+      const addrLower = String(params.address).toLowerCase()
+      if (state.failingPendingFeePools.has(addrLower)) throw new Error('pendingFees rpc unavailable')
+      return state.pendingFees[addrLower] ?? [0n, 0n]
     }
     if (params.functionName === 'balanceOf') {
-      if (state.balanceFails) throw new Error('arc rpc unavailable')
+      if (state.balanceFails || state.arcBalanceFails) throw new Error('arc rpc unavailable')
       if (params.address === POOL_CONTRACTS.YIELD_VAULT) return state.vaultShares
       return state.balances[String(params.address).toLowerCase()] ?? 0n
     }
@@ -104,6 +115,7 @@ vi.mock('../x402/cctpxQuoteClient', () => ({
 
 vi.mock('../gatewayService', () => ({
   getGatewayBalances: vi.fn(async () => {
+    if (state.gatewayRawOverride !== undefined) return state.gatewayRawOverride
     if (!state.gatewayBalances) throw new Error('gateway api unavailable')
     return state.gatewayBalances
   }),
@@ -1579,6 +1591,275 @@ describe('generateLiveServiceData — portfolio risk & exposure', () => {
     state.vaultShares = 0n
     state.vaultRedeem = 0n
     state.vaultPending = 0n
+  })
+
+  it('returns UNAVAILABLE (voidable) when all core Arc token and DeFi reads fail even if external native gas returns 0n (#4)', async () => {
+    state.prices = { USDC: 1, ETH: 2500, S: 0.65 }
+    state.arcBalanceFails = true
+    state.nativeBalances = { Sonic_Testnet: 0n }
+    state.gatewayBalances = null
+
+    const { data } = await generateLiveServiceData(portfolioRiskManifest, {
+      address: '0x0000000000000000000000000000000000000001',
+      includeGatewayBalance: false,
+    })
+
+    expect(data.status).toBe('UNAVAILABLE')
+    expect(isX402ServiceResultAvailable(data)).toBe(false)
+    expect(data.totalUsd).toBeNull()
+    expect(data.reason).toContain('all Arc Testnet token and DeFi reads failed')
+  })
+
+  it('does not emit NO_BALANCES alongside UNCLAIMED_DEFI_REWARDS when LP shares are 0 but swap fees remain harvestable (#4)', async () => {
+    const wethPool = POOL_CONTRACTS.WETH_POOL.toLowerCase()
+    state.prices = { USDC: 1, WETH: 3000 }
+    state.balances = {}
+    state.vaultShares = 0n
+    state.pendingFees = { [wethPool]: [50_000_000n, 0n] } // $50 USDC unharvested fees, 0 LP shares
+    state.gatewayBalances = null
+
+    const { data } = await generateLiveServiceData(portfolioRiskManifest, {
+      address: '0x0000000000000000000000000000000000000001',
+      includeGatewayBalance: false,
+    })
+
+    expect(data.status).toBe('PORTFOLIO_ANALYZED')
+    expect(data.totalUsd).toBe(0)
+    expect(data.riskFlags).toContain('UNCLAIMED_DEFI_REWARDS')
+    expect(data.riskFlags).not.toContain('NO_BALANCES')
+  })
+
+  it('filters zero-balance Gateway domains and isolates Arc_Testnet chain exposure from external native RPC failures (#9)', async () => {
+    state.prices = { USDC: 1, ETH: 2500, POL: 0.5 }
+    state.balances = { [USDC]: 500_000_000n } // $500 on Arc
+    state.failingNativeChains = new Set(['Polygon_Amoy_Testnet'])
+    state.gatewayBalances = {
+      token: 'USDC',
+      balances: [
+        { domain: 6, depositor: '0x0000000000000000000000000000000000000001', balance: '250' }, // Base_Sepolia
+        { domain: 0, depositor: '0x0000000000000000000000000000000000000001', balance: '0' },   // Ethereum_Sepolia (0 -> excluded)
+        { domain: 3, depositor: '0x0000000000000000000000000000000000000001', balance: '0' },   // Arbitrum_Sepolia (0 -> excluded)
+      ],
+    }
+
+    const { data } = await generateLiveServiceData(portfolioRiskManifest, {
+      address: '0x0000000000000000000000000000000000000001',
+      includeGatewayBalance: true,
+    })
+
+    expect(data.status).toBe('PARTIAL')
+    // Zero-balance Gateway domains are filtered out of chainExposure
+    const chains = data.chainExposure.map((c: any) => c.chain)
+    expect(chains).toEqual(['Arc_Testnet', 'Base_Sepolia'])
+    // Arc_Testnet remains measured ($500) despite Polygon_Amoy_Testnet RPC outage
+    const arcRow = data.chainExposure.find((c: any) => c.chain === 'Arc_Testnet')
+    expect(arcRow?.valueUsd).toBe(500)
+  })
+
+  it('exports unified holdings, allocation breakdown, vault position, and chain exposure cleanly in CSV (#6, #7)', async () => {
+    const wethPool = POOL_CONTRACTS.WETH_POOL.toLowerCase()
+    state.prices = { USDC: 1, WETH: 3000 }
+    state.balances = { [USDC]: 100_000_000n, [wethPool]: 50n * 10n ** 18n }
+    state.totalLp = 100n * 10n ** 18n
+    state.reserves = { reserveA: 4_000n, reserveB: 0n } // $0.002 USDC LP -> tests < $0.01 finding formatting (#7)
+    state.vaultShares = 200_000_000_000n
+    state.vaultRedeem = 200_000_000n
+    state.vaultPending = 1_500_000n
+    state.gatewayBalances = null
+
+    const { data } = await generateLiveServiceData(portfolioRiskManifest, {
+      address: '0x0000000000000000000000000000000000000001',
+      includeGatewayBalance: false,
+    })
+
+    const ilFinding = data.report.riskRegister.find((r: any) => r.id === 'LP_IMPERMANENT_LOSS_EXPOSURE')
+    expect(ilFinding?.finding).toContain('$0.0020')
+
+    const csv = buildReportCsv(portfolioRiskManifest.id, data)
+    expect(csv).toContain('Allocation Breakdown,Wallet Tokens,walletTokensUsd,$100')
+    expect(csv).toContain('Allocation Breakdown,Yield Vault (ERC-4626),vaultUsd,$200')
+    expect(csv).toContain('Unified Asset Holding,USDC')
+    expect(csv).not.toContain('Wallet Holding,USDC')
+    expect(csv).toContain('Vault Position,USDC Yield Vault (ERC-4626)')
+    expect(csv).toContain('Chain Exposure,Arc_Testnet')
+
+    state.vaultShares = 0n
+    state.vaultRedeem = 0n
+    state.vaultPending = 0n
+  })
+
+  it('prices Gateway USDC at live USDC price so concentration and stablecoin share stay exact at 100% for USDC != $1.00 (#10)', async () => {
+    // Case A: live USDC tick > $1.00 ($1.0005) — previously produced 100.05% concentration!
+    state.prices = { USDC: 1.0005 }
+    state.balances = {}
+    state.gatewayBalances = {
+      token: 'USDC',
+      balances: [{ domain: 6, depositor: '0x0000000000000000000000000000000000000001', balance: '1000' }],
+    }
+
+    const highTick = await generateLiveServiceData(portfolioRiskManifest, {
+      address: '0x0000000000000000000000000000000000000001',
+      includeGatewayBalance: true,
+    })
+    expect(highTick.data.status).toBe('PORTFOLIO_ANALYZED')
+    expect(highTick.data.totalUsd).toBe(1000.5)
+    expect(highTick.data.concentrationPct).toBe(100)
+    expect(highTick.data.stablecoinSharePct).toBe(100)
+    expect(highTick.data.chainExposure.find((c: any) => c.chain === 'Base_Sepolia')?.valueUsd).toBe(1000.5)
+
+    // Case B: USDC depeg ($0.95) — previously produced 95% stablecoin share for a 100% USDC wallet!
+    state.prices = { USDC: 0.95 }
+    const depeg = await generateLiveServiceData(portfolioRiskManifest, {
+      address: '0x0000000000000000000000000000000000000001',
+      includeGatewayBalance: true,
+    })
+    expect(depeg.data.status).toBe('PORTFOLIO_ANALYZED')
+    expect(depeg.data.totalUsd).toBe(950)
+    expect(depeg.data.concentrationPct).toBe(100)
+    expect(depeg.data.stablecoinSharePct).toBe(100)
+  })
+
+  it('fails closed on oracle outage for Vault USDC and native gas instead of fabricating static prices or 0% stablecoin share (#10, #11)', async () => {
+    // Case A: prices = {} with 100 USDC in Vault — previously returned totalUsd=100, stablecoinSharePct=0, LOW_STABLECOIN_SHARE!
+    state.prices = {}
+    state.balances = {}
+    state.vaultShares = 100_000_000_000n
+    state.vaultRedeem = 100_000_000n
+    state.vaultPending = 0n
+    state.gatewayBalances = null
+
+    const vaultOutage = await generateLiveServiceData(portfolioRiskManifest, {
+      address: '0x0000000000000000000000000000000000000001',
+      includeGatewayBalance: false,
+    })
+    expect(vaultOutage.data.status).toBe('PARTIAL')
+    expect(vaultOutage.data.totalUsd).toBeNull()
+    expect(vaultOutage.data.defiPositions.totalVaultUsd).toBeNull()
+    expect(vaultOutage.data.concentrationPct).toBeNull()
+    expect(vaultOutage.data.stablecoinSharePct).toBeNull()
+    expect(vaultOutage.data.riskFlags).toContain('PRICE_UNAVAILABLE')
+    expect(vaultOutage.data.riskFlags).not.toContain('LOW_STABLECOIN_SHARE')
+    expect(vaultOutage.data.unavailable).toContain('USDC USD price')
+
+    // Case B: prices = {} with 1 WETH (Arc) + 1 ETH (Sepolia) — neither may fall back to static $2500
+    state.vaultShares = 0n
+    state.vaultRedeem = 0n
+    state.balances = { [ARC_TESTNET_TOKENS.WETH.toLowerCase()]: 10n ** 18n }
+    state.nativeBalances = { Ethereum_Sepolia: 10n ** 18n }
+
+    const ethOutage = await generateLiveServiceData(portfolioRiskManifest, {
+      address: '0x0000000000000000000000000000000000000001',
+      includeGatewayBalance: false,
+    })
+    expect(ethOutage.data.status).toBe('PARTIAL')
+    expect(ethOutage.data.totalUsd).toBeNull()
+    expect(ethOutage.data.holdings.find((h: any) => h.symbol === 'WETH')?.valueUsd).toBeNull()
+    expect(ethOutage.data.holdings.find((h: any) => h.symbol === 'ETH')?.valueUsd).toBeNull()
+    expect(ethOutage.data.riskFlags).toContain('PRICE_UNAVAILABLE')
+    expect(ethOutage.data.unavailable).toEqual(expect.arrayContaining(['WETH USD price', 'ETH USD price']))
+  })
+
+  it('withholds ETH and lowers coverage grade when 1 of 6 ETH native chains fails instead of silently zeroing it (#12)', async () => {
+    state.prices = { USDC: 1, ETH: 2500 }
+    state.balances = { [USDC]: 100_000_000n }
+    state.failingNativeChains = new Set(['Ethereum_Sepolia'])
+    state.nativeBalances = { Base_Sepolia: 0n }
+    state.gatewayBalances = null
+
+    const { data } = await generateLiveServiceData(portfolioRiskManifest, {
+      address: '0x0000000000000000000000000000000000000001',
+      includeGatewayBalance: false,
+    })
+
+    expect(data.status).toBe('PARTIAL')
+    expect(data.totalUsd).toBeNull()
+    expect(data.holdings.find((h: any) => h.symbol === 'ETH')?.balance).toBeNull()
+    expect(data.unavailable).toContain('ETH wallet balance (Ethereum_Sepolia)')
+    expect(data.riskFlags).toContain('BALANCE_READ_FAILED')
+    expect(data.report.dataQuality.grade).not.toBe('A')
+    expect(data.report.coverage.measuredReads).toBeLessThan(data.report.coverage.expectedReads)
+  })
+
+  it('flags secondary LP reserve / pendingFees RPC failures as BALANCE_READ_FAILED (never 0-position PRICE_UNAVAILABLE) and rejects malformed Gateway payloads (#13)', async () => {
+    const wethPool = POOL_CONTRACTS.WETH_POOL.toLowerCase()
+    state.prices = { USDC: 1, WETH: 3000 }
+    state.balances = { [USDC]: 100_000_000n, [wethPool]: 50n * 10n ** 18n }
+    state.reserves = null // LP reserveA/reserveB RPC fails
+    state.gatewayRawOverride = { message: 'rate limited' } // missing balances array
+
+    const { data } = await generateLiveServiceData(portfolioRiskManifest, {
+      address: '0x0000000000000000000000000000000000000001',
+      includeGatewayBalance: true,
+    })
+
+    expect(data.status).toBe('PARTIAL')
+    expect(data.totalUsd).toBeNull()
+    expect(data.gatewayBalanceUsdc).toBeNull()
+    expect(data.riskFlags).toContain('BALANCE_READ_FAILED')
+    expect(data.riskFlags).toContain('GATEWAY_BALANCE_UNAVAILABLE')
+    expect(data.riskFlags).not.toContain('PRICE_UNAVAILABLE')
+    expect(data.unavailable).toContain('USDC / WETH LP reserves')
+    expect(data.reason).not.toContain('withheld:  could not')
+    expect(data.report.dataQuality.grade).not.toBe('A')
+
+    // Empty-string Gateway balance must not coerce to 0 via Number("") === 0
+    state.reserves = { reserveA: usdc(600), reserveB: 2n * 10n ** 17n }
+    state.totalLp = 100n * 10n ** 18n
+    state.gatewayRawOverride = {
+      token: 'USDC',
+      balances: [{ domain: 6, depositor: '0x0000000000000000000000000000000000000001', balance: '' }],
+    }
+    const emptyStrGw = await generateLiveServiceData(portfolioRiskManifest, {
+      address: '0x0000000000000000000000000000000000000001',
+      includeGatewayBalance: true,
+    })
+    expect(emptyStrGw.data.gatewayBalanceUsdc).toBeNull()
+    expect(emptyStrGw.data.riskFlags).toContain('GATEWAY_BALANCE_UNAVAILABLE')
+
+    // pendingFees RPC error must not silently become 0n
+    state.gatewayRawOverride = undefined
+    state.gatewayBalances = null
+    state.failingPendingFeePools = new Set([wethPool])
+    const pendingFail = await generateLiveServiceData(portfolioRiskManifest, {
+      address: '0x0000000000000000000000000000000000000001',
+      includeGatewayBalance: false,
+    })
+    expect(pendingFail.data.status).toBe('PARTIAL')
+    expect(pendingFail.data.unavailable).toContain('USDC / WETH pending fees')
+    expect(pendingFail.data.riskFlags).toContain('BALANCE_READ_FAILED')
+  })
+
+  it('picks the true highest-USD dominantHolding on sub-millidollar holdings and avoids premature round6 divergence (#14)', async () => {
+    // 0.0005 USDC ($0.0005) + 0.0000003 WETH ($0.00075 @ $2500) -> WETH is 60%, not USDC
+    state.prices = { USDC: 1, WETH: 2500, ETH: 2500 }
+    state.balances = {
+      [USDC]: 500n, // 0.0005 USDC
+      [ARC_TESTNET_TOKENS.WETH.toLowerCase()]: 300_000_000_000n, // 0.0000003 WETH
+    }
+    state.gatewayBalances = null
+
+    const dominantCheck = await generateLiveServiceData(portfolioRiskManifest, {
+      address: '0x0000000000000000000000000000000000000001',
+      includeGatewayBalance: false,
+    })
+    expect(dominantCheck.data.totalUsd).toBe(0.00125)
+    expect(dominantCheck.data.concentrationPct).toBe(60)
+    const conc = dominantCheck.data.report.riskRegister.find((r: any) => r.id === 'HIGH_CONCENTRATION')
+    expect(conc?.evidence.dominantAsset).toBe('WETH')
+    expect(conc?.finding).toContain('WETH accounts for 60%')
+
+    // 0.0000004 ETH ($0.001 @ $2500) on Sepolia — must reconcile chainExposure === totalUsd === $0.001 (never 0)
+    state.balances = {}
+    state.nativeBalances = { Ethereum_Sepolia: 400_000_000_000n } // 0.0000004 ETH
+    const dustEth = await generateLiveServiceData(portfolioRiskManifest, {
+      address: '0x0000000000000000000000000000000000000001',
+      includeGatewayBalance: false,
+    })
+    expect(dustEth.data.totalUsd).toBe(0.001)
+    expect(dustEth.data.holdings.find((h: any) => h.symbol === 'ETH')?.balance).toBe(0.0000004)
+    expect(dustEth.data.holdings.find((h: any) => h.symbol === 'ETH')?.valueUsd).toBe(0.001)
+    expect(dustEth.data.chainExposure.find((c: any) => c.chain === 'Ethereum_Sepolia')?.valueUsd).toBe(0.001)
+    expect(dustEth.data.riskFlags).not.toContain('NO_BALANCES')
   })
 })
 

@@ -974,7 +974,7 @@ export function useArcCopilot(
       status: 'executing',
       costUsdc: 0,
       durationMs: 0,
-      detail: 'Reading Arc token balances and, if requested, the Circle Gateway unified balance...',
+      detail: 'Reading Arc wallet tokens, Yield Vault, 6 LP pools, multi-chain gas, and optional Circle Gateway balance...',
     })
     setCurrentSteps([...steps])
 
@@ -1045,12 +1045,26 @@ export function useArcCopilot(
     const riskReportHeader = formatInstitutionalReportHeader(riskData?.report)
     if (riskReportHeader) lines.push(riskReportHeader)
 
+    const defi = measured?.defiPositions
+    const defiSummaryLine =
+      defi &&
+      ((typeof defi.totalDefiUsd === 'number' && defi.totalDefiUsd > 0) ||
+        (typeof defi.totalPendingFeesUsd === 'number' && defi.totalPendingFeesUsd > 0) ||
+        (typeof defi.vault?.pendingYieldUsdc === 'number' && defi.vault.pendingYieldUsdc > 0))
+        ? `• <strong>DeFi positions:</strong> Vault ${formatUsdReportValue(defi.totalVaultUsd)} · LP Pools ${formatUsdReportValue(defi.totalLpUsd)} (${Array.isArray(defi.lpPools) ? defi.lpPools.length : 0} active)${
+            typeof defi.totalPendingFeesUsd === 'number' && defi.totalPendingFeesUsd > 0
+              ? ` · Pending LP fees ${formatUsdReportValue(defi.totalPendingFeesUsd)}`
+              : ''
+          }`
+        : null
+
     lines.push(
       [
         `• <strong>Measured total:</strong> ${formatUsdReportValue(measured?.totalUsd)}`,
         `• <strong>Concentration:</strong> ${formatPctReportValue(measured?.concentrationPct)}`,
         `• <strong>Stablecoin share:</strong> ${formatPctReportValue(measured?.stablecoinSharePct)}`,
         `• <strong>Gateway balance:</strong> ${formatUsdReportValue(measured?.gatewayBalanceUsdc)}`,
+        ...(defiSummaryLine ? [defiSummaryLine] : []),
         `• <strong>Risk flags:</strong> ${riskFlags.length > 0 ? riskFlags.map((flag) => flag.replace(/_/g, ' ')).join(', ') : 'none reported'}`,
       ].join('\n')
     )
@@ -1610,7 +1624,7 @@ Type natural commands like <em>"Swap 50 USDC for EURC"</em>, <em>"Deposit 100 US
 Quickly trigger protocol actions with <code>/swap</code>, <code>/send</code>, <code>/vault</code>, <code>/add-lp</code>, <code>/remove-lp</code>, <code>/claim</code>, <code>/bridge</code>, <code>/strategy</code>, <code>/arbitrage</code>, <code>/session</code>, <code>/clear</code>, or <code>/help</code>.
 
 • <strong>DeFi Intelligence &amp; Strategy:</strong>
-Ask <em>"Analyze my portfolio"</em> or <em>"Scan Arc DEX for arbitrage opportunities"</em> to get real-time risk scores and pool analytics.
+Ask <em>"Analyze my portfolio"</em> or <em>"Scan Arc DEX for arbitrage opportunities"</em> to get real-time exposure reports and pool analytics.
 
 • <strong>x402 Autonomous Micro-Services:</strong>
 Run verified on-chain analytics reports (like Circle Gateway flow or portfolio exposure) settling instantly via HTTP 402 micropayments.

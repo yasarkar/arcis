@@ -38,20 +38,64 @@ export function buildReportCsv(serviceId: string, data: Record<string, any>): st
     }
   }
 
-  // 2. Holdings
+  // 2. Capital Allocation Breakdown (Portfolio Auditor)
+  if (data.allocationBreakdown && typeof data.allocationBreakdown === 'object' && !Array.isArray(data.allocationBreakdown)) {
+    const ab = data.allocationBreakdown as Record<string, unknown>
+    const fmtBreakdown = (val: unknown, suffix = '') =>
+      typeof val === 'number' && Number.isFinite(val)
+        ? suffix
+          ? `${val}${suffix}`
+          : `$${val}`
+        : 'unavailable'
+    rows.push(['Allocation Breakdown', 'Wallet Tokens', 'walletTokensUsd', fmtBreakdown(ab.walletTokensUsd), 'Liquid Arc + multi-chain native wallet tokens'])
+    rows.push(['Allocation Breakdown', 'Yield Vault (ERC-4626)', 'vaultUsd', fmtBreakdown(ab.vaultUsd), 'Redeemable vault position value'])
+    rows.push(['Allocation Breakdown', 'AMM LP Pools', 'lpPoolsUsd', fmtBreakdown(ab.lpPoolsUsd), 'Active Arc V4 LP position value'])
+    rows.push(['Allocation Breakdown', 'Circle Gateway', 'gatewayUsdc', fmtBreakdown(ab.gatewayUsdc, ' USDC'), 'Unified cross-chain USDC balance'])
+  }
+
+  // 3. Holdings (unified look-through across wallet + DeFi + Gateway when present)
   if (Array.isArray(data.holdings)) {
+    const isUnified = Boolean(data.defiPositions || data.allocationBreakdown || data.gatewayBalanceUsdc !== undefined)
+    const sectionName = isUnified ? 'Unified Asset Holding' : 'Wallet Holding'
     for (const h of data.holdings) {
       rows.push([
-        'Wallet Holding',
+        sectionName,
         h.symbol ?? '',
         'Balance / USD',
         `${h.balance ?? 'unavailable'} (${h.valueUsd !== null && h.valueUsd !== undefined ? `$${h.valueUsd}` : 'unpriced'})`,
-        h.stablecoin ? 'Stablecoin' : 'Non-Stablecoin',
+        `${h.stablecoin ? 'Stablecoin' : 'Non-Stablecoin'}${isUnified ? ' · Look-through total (Wallet + DeFi + Gateway)' : ''}`,
       ])
     }
   }
 
-  // 3. LP Positions (Portfolio Auditor or Yield Statement)
+  // 4. Chain Exposure
+  if (Array.isArray(data.chainExposure)) {
+    for (const c of data.chainExposure) {
+      rows.push([
+        'Chain Exposure',
+        c.chain ?? '',
+        'Value USD',
+        c.valueUsd !== null && c.valueUsd !== undefined ? `$${c.valueUsd}` : 'unavailable',
+        '',
+      ])
+    }
+  }
+
+  // 5. Vault Position (Portfolio Auditor)
+  if (data.defiPositions?.vault && typeof data.defiPositions.vault === 'object') {
+    const v = data.defiPositions.vault as Record<string, unknown>
+    if (v.hasPosition || (typeof v.currentValueUsdc === 'number' && v.currentValueUsdc > 0)) {
+      rows.push([
+        'Vault Position',
+        'USDC Yield Vault (ERC-4626)',
+        'Redeemable USDC / Pending Yield USDC',
+        `${v.currentValueUsdc !== null && v.currentValueUsdc !== undefined ? `${v.currentValueUsdc} USDC` : 'unavailable'} / Yield: ${v.pendingYieldUsdc !== null && v.pendingYieldUsdc !== undefined ? `${v.pendingYieldUsdc} USDC` : 'unavailable'}`,
+        `Shares: ${v.shares ?? 'unavailable'}`,
+      ])
+    }
+  }
+
+  // 6. LP Positions (Portfolio Auditor or Yield Statement)
   const lpList = Array.isArray(data.lpPositions)
     ? data.lpPositions
     : Array.isArray(data.defiPositions?.lpPools)

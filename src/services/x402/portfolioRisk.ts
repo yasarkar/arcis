@@ -13,11 +13,10 @@
 import { formatUnits, getAddress, type Address } from 'viem'
 import { ARC_TOKENS, IS_TESTNET } from '../../config/arcChain.js'
 import { DOMAIN_TO_CHAIN } from '../../config/gatewayConfig.js'
-import { ERC20_ABI } from '../../config/poolsConfig.js'
+import { ARCIS_POOLS, ERC20_ABI } from '../../config/poolsConfig.js'
 import { getGatewayBalances } from '../gatewayService.js'
 import { getArcPublicClient, getResilientPublicClient, resilientGetBalance, resilientReadContract } from '../rpc/index.js'
-import { getLiveTokenPrices, normalizeTokenSymbol } from '../tokenPriceService.js'
-import { getNativeGasPrice } from '../portfolio/portfolioMetricsService.js'
+import { getVerifiedLiveTokenPrices, normalizeTokenSymbol } from '../tokenPriceService.js'
 import {
   buildInstitutionalReport,
   institutionalRisk,
@@ -143,6 +142,11 @@ export interface PortfolioRiskResult {
 }
 
 const round6 = (value: number): number => Number(value.toFixed(6))
+const roundTokenAmount = (value: number, decimals: number): number => {
+  if (value === 0) return 0
+  if (decimals >= 8 && Math.abs(value) < 0.001) return Number(value.toFixed(8))
+  return round6(value)
+}
 
 export function isValidPortfolioAddress(address: string): boolean {
   return /^0x[a-fA-F0-9]{40}$/.test(address)
@@ -163,15 +167,13 @@ function normalizeAddress(address: string): string | null {
 }
 
 function priceFor(prices: Record<string, number>, symbol: string): number | null {
-  const direct = prices[symbol]
-  if (typeof direct === 'number' && Number.isFinite(direct) && direct > 0) return direct
   const normalized = normalizeTokenSymbol(symbol)
-  const aliased = prices[normalized] ?? prices[symbol.toUpperCase()]
-  if (typeof aliased === 'number' && Number.isFinite(aliased) && aliased > 0) return aliased
-
-  const nativePrice = getNativeGasPrice(symbol, prices)
-  if (typeof nativePrice === 'number' && Number.isFinite(nativePrice) && nativePrice > 0) return nativePrice
-
+  const candidates = [prices[symbol], prices[symbol.toUpperCase()], prices[normalized]]
+  for (const candidate of candidates) {
+    if (typeof candidate === 'number' && Number.isFinite(candidate) && candidate > 0) {
+      return candidate
+    }
+  }
   return null
 }
 
@@ -191,9 +193,10 @@ export async function readPortfolioRisk(input: {
     ? 'Balances are read from Arc Testnet token contracts, multi-chain native gas balances, and Circle Gateway at call time; USD values use the app price service. Concentration and stablecoin share reflect unified asset exposure across Arc wallet, connected testnets, and Gateway balances.'
     : 'Balances are read from Arc Testnet token contracts and multi-chain native gas balances at call time; USD values use the app price service. Concentration and stablecoin share are arithmetic on the measured total, not a risk score.'
 
-  const DEFI_READS_COUNT = 7 // 1 ERC-4626 Vault + 6 Arc V4 AMM pools
-  const expectedReads =
-    PORTFOLIO_TOKENS.length + PORTFOLIO_NATIVE_SPECS.length + DEFI_READS_COUNT + (includeGatewayBalance ? 1 : 0)
+  const totalNativeChainReads = PORTFOLIO_NATIVE_SPECS.reduce((sum, spec) => sum + spec.chains.length, 0)
+  const defaultDefiReadsCount = 1 + ARCIS_POOLS.filter((p) => p.isLpPool && p.isLiveOnChain).length
+  let expectedReads =
+    PORTFOLIO_TOKENS.length + totalNativeChainReads + defaultDefiReadsCount + (includeGatewayBalance ? 1 : 0)
 
   const reportFor = (args: {
     subject: string
@@ -253,8 +256,13 @@ export async function readPortfolioRisk(input: {
       }),
       readAt,
       unavailable: [
-        ...PORTFOLIO_TOKENS.map((token) => `${token.symbol} balance`),
-        ...PORTFOLIO_NATIVE_SPECS.map((spec) => `${spec.symbol} balance`),
+        ...PORTFOLIO_TOKENS.map((token) => `${token.symbol} wallet balance`),
+        'Arc USDC Yield Vault',
+        ...ARCIS_POOLS.filter((p) => p.isLpPool && p.isLiveOnChain).map((p) => `${p.name} LP`),
+        ...PORTFOLIO_NATIVE_SPECS.flatMap((spec) =>
+          spec.chains.map((chain) => `${spec.symbol} (${chain}) balance`)
+        ),
+        ...(includeGatewayBalance ? ['Circle Gateway unified balance'] : []),
       ],
       limitations: REPORT_LIMITATIONS,
       reason: 'A 20-byte hex address is required to read a portfolio.',
@@ -264,7 +272,7 @@ export async function readPortfolioRisk(input: {
 
   let prices: Record<string, number> = {}
   try {
-    prices = await getLiveTokenPrices()
+    prices = await getVerifiedLiveTokenPrices()
   } catch {
     prices = {}
   }
@@ -285,7 +293,7 @@ export async function readPortfolioRisk(input: {
   )
 
   // 2. Read Multi-Chain Native Gas Balances (ETH, POL, AVAX, SEI, S)
-  const nativeChainExposure: Array<{ chain: string; valueUsd: number }> = []
+  const nativeChainExposure: Array<{ chain: string; valueUsd: number | null }> = []
   const nativeResults = await Promise.all(
     PORTFOLIO_NATIVE_SPECS.map(async (spec) => {
       const chainReads = await Promise.all(
@@ -303,92 +311,135 @@ export async function readPortfolioRisk(input: {
         })
       )
 
-      const allFailed = chainReads.every((r) => r.raw === null)
+      const failedChains = chainReads.filter((r) => r.raw === null).map((r) => r.chainKey)
+      const succeededCount = chainReads.length - failedChains.length
+      const price = priceFor(prices, spec.symbol)
 
-      if (allFailed) {
-        return {
-          symbol: spec.symbol,
-          totalBalance: null,
-          stablecoin: spec.stablecoin,
-        }
-      }
-
-      let totalBal = 0
+      let rawTotalBal = 0
       for (const r of chainReads) {
         if (r.raw !== null && r.raw > 0n) {
           const bal = Number(formatUnits(r.raw, spec.decimals))
           if (Number.isFinite(bal) && bal > 0) {
-            totalBal += bal
-            const p = priceFor(prices, spec.symbol) ?? 0
-            const usd = round6(bal * p)
-            if (usd > 0) {
-              nativeChainExposure.push({ chain: r.chainKey, valueUsd: usd })
-            }
+            rawTotalBal += bal
+            nativeChainExposure.push({
+              chain: r.chainKey,
+              valueUsd: price !== null ? round6(bal * price) : null,
+            })
           }
+        }
+      }
+
+      if (failedChains.length > 0) {
+        return {
+          symbol: spec.symbol,
+          decimals: spec.decimals,
+          rawBalance: null as number | null,
+          stablecoin: spec.stablecoin,
+          succeededCount,
+          failedChains,
+          totalChains: spec.chains.length,
         }
       }
 
       return {
         symbol: spec.symbol,
-        totalBalance: round6(totalBal),
+        decimals: spec.decimals,
+        rawBalance: rawTotalBal,
         stablecoin: spec.stablecoin,
+        succeededCount,
+        failedChains,
+        totalChains: spec.chains.length,
       }
     })
   )
 
   const unavailable: string[] = []
-  const holdings: TokenHolding[] = PORTFOLIO_TOKENS.map((token) => {
+  const addUnavailable = (label: string) => {
+    if (!unavailable.includes(label)) unavailable.push(label)
+  }
+
+  interface HoldingEntry {
+    symbol: string
+    decimals: number
+    rawBalance: number | null
+    valueUsd: number | null
+    stablecoin: boolean
+  }
+
+  const holdingEntries: HoldingEntry[] = PORTFOLIO_TOKENS.map((token) => {
     const read = reads.find((item) => item.symbol === token.symbol)
     if (!read || read.raw === null) {
-      unavailable.push(`${token.symbol} wallet balance`)
-      return { symbol: token.symbol, balance: null, valueUsd: null, stablecoin: token.stablecoin }
+      addUnavailable(`${token.symbol} wallet balance`)
+      return { symbol: token.symbol, decimals: token.decimals, rawBalance: null, valueUsd: null, stablecoin: token.stablecoin }
     }
-    const balance = Number(formatUnits(read.raw, token.decimals))
+    const rawBalance = Number(formatUnits(read.raw, token.decimals))
     const price = priceFor(prices, token.symbol)
-    if (price === null && balance > 0) unavailable.push(`${token.symbol} USD price`)
+    if (price === null && rawBalance > 0) addUnavailable(`${token.symbol} USD price`)
     return {
       symbol: token.symbol,
-      balance: round6(balance),
-      valueUsd: price === null ? null : round6(balance * price),
+      decimals: token.decimals,
+      rawBalance,
+      valueUsd: rawBalance === 0 ? 0 : price === null ? null : round6(rawBalance * price),
       stablecoin: token.stablecoin,
     }
   })
 
   // Append native multi-chain holdings (ETH, POL, AVAX, SEI, S)
   for (const n of nativeResults) {
-    if (n.totalBalance === null) {
-      unavailable.push(`${n.symbol} wallet balance`)
-      holdings.push({ symbol: n.symbol, balance: null, valueUsd: null, stablecoin: n.stablecoin })
+    if (n.rawBalance === null) {
+      const label =
+        n.totalChains > 1 && n.failedChains.length < n.totalChains
+          ? `${n.symbol} wallet balance (${n.failedChains.join(', ')})`
+          : `${n.symbol} wallet balance`
+      addUnavailable(label)
+      holdingEntries.push({ symbol: n.symbol, decimals: n.decimals, rawBalance: null, valueUsd: null, stablecoin: n.stablecoin })
     } else {
       const price = priceFor(prices, n.symbol)
-      if (price === null && n.totalBalance > 0) unavailable.push(`${n.symbol} USD price`)
-      holdings.push({
+      if (price === null && n.rawBalance > 0) addUnavailable(`${n.symbol} USD price`)
+      holdingEntries.push({
         symbol: n.symbol,
-        balance: n.totalBalance,
-        valueUsd: price === null ? null : round6(n.totalBalance * price),
+        decimals: n.decimals,
+        rawBalance: n.rawBalance,
+        valueUsd: n.rawBalance === 0 ? 0 : price === null ? null : round6(n.rawBalance * price),
         stablecoin: n.stablecoin,
       })
     }
   }
 
+  const usdcPrice = priceFor(prices, 'USDC')
   let gatewayBalanceUsdc: number | null = null
   let gatewayExposure: ChainExposure[] = []
   const [gatewayOutcome, defiPositions] = await Promise.all([
     includeGatewayBalance
       ? getGatewayBalances(address, IS_TESTNET ? 'testnet' : 'mainnet')
           .then((response) => {
-            const balances = Array.isArray(response?.balances) ? response.balances : []
-            const parsed = balances.map((item) => ({
-              chain: DOMAIN_TO_CHAIN[Number(item.domain)] || `domain:${item.domain}`,
-              balance: Number(item.balance),
-            }))
-            if (parsed.some((item) => !Number.isFinite(item.balance))) {
+            if (!Array.isArray(response?.balances)) {
+              throw new Error('Gateway returned a malformed balances payload')
+            }
+            const parsed = response.balances.map((item) => {
+              const rawVal = item?.balance
+              const validRaw =
+                typeof rawVal === 'number'
+                  ? Number.isFinite(rawVal)
+                  : typeof rawVal === 'string' && rawVal.trim() !== ''
+              const balance = validRaw ? Number(rawVal) : Number.NaN
+              return {
+                chain: DOMAIN_TO_CHAIN[Number(item.domain)] || `domain:${item.domain}`,
+                balance,
+              }
+            })
+            if (parsed.some((item) => !Number.isFinite(item.balance) || item.balance < 0)) {
               throw new Error('Gateway returned an unparseable balance')
             }
             return {
               ok: true as const,
               total: round6(parsed.reduce((sum, item) => sum + item.balance, 0)),
-              exposure: parsed.map((item) => ({ chain: item.chain, valueUsd: round6(item.balance) })),
+              exposure: parsed
+                .filter((item) => item.balance > 0)
+                .map((item) => ({
+                  chain: item.chain,
+                  valueUsd: usdcPrice !== null ? round6(item.balance * usdcPrice) : null,
+                })),
             }
           })
           .catch(() => ({ ok: false as const, total: null, exposure: [] as ChainExposure[] }))
@@ -396,78 +447,127 @@ export async function readPortfolioRisk(input: {
     readArcDefiPositions(address as Address, prices),
   ])
 
+  // Sync expectedReads with the live DeFi reader count (1 Vault + live LP pools).
+  expectedReads =
+    PORTFOLIO_TOKENS.length + totalNativeChainReads + defiPositions.expectedReads + (includeGatewayBalance ? 1 : 0)
+
   if (includeGatewayBalance) {
     if (gatewayOutcome.ok) {
       gatewayBalanceUsdc = gatewayOutcome.total
       gatewayExposure = gatewayOutcome.exposure
+      if (gatewayBalanceUsdc !== null && gatewayBalanceUsdc > 0 && usdcPrice === null) {
+        addUnavailable('USDC USD price')
+      }
     } else {
-      unavailable.push('Circle Gateway unified balance')
+      addUnavailable('Circle Gateway unified balance')
     }
   }
   for (const item of defiPositions.unavailable) {
-    unavailable.push(item)
+    addUnavailable(item)
   }
 
-  const balancesComplete = holdings.every((holding) => holding.balance !== null) && defiPositions.allReadsOk
+  // Snapshot liquid wallet totals BEFORE folding Vault, LP, and Gateway legs into unified holdings.
+  const arcWalletEntries = holdingEntries.filter((h) => PORTFOLIO_TOKENS.some((t) => t.symbol === h.symbol))
+  const arcWalletTokensComplete = arcWalletEntries.every(
+    (entry) => entry.rawBalance !== null && (entry.valueUsd !== null || entry.rawBalance === 0)
+  )
+  const arcWalletTotal = arcWalletEntries.reduce((sum, entry) => sum + (entry.valueUsd ?? 0), 0)
+
+  const nativeWalletEntries = holdingEntries.filter((h) => NATIVE_SYMBOLS.includes(h.symbol as any))
+  const nativeWalletTokensComplete = nativeWalletEntries.every(
+    (entry) => entry.rawBalance !== null && (entry.valueUsd !== null || entry.rawBalance === 0)
+  )
+  const nativeWalletTotal = nativeWalletEntries.reduce((sum, entry) => sum + (entry.valueUsd ?? 0), 0)
+
+  const walletTokensComplete = arcWalletTokensComplete && nativeWalletTokensComplete
   const defiValued = defiPositions.totalDefiUsd !== null
-  const pricesComplete =
-    holdings.every((holding) => holding.valueUsd !== null || (holding.balance ?? 0) === 0) && defiValued
-  const gatewayComplete = !includeGatewayBalance || gatewayBalanceUsdc !== null
+  const arcChainComplete = arcWalletTokensComplete && defiPositions.allReadsOk && defiValued
 
-  // Arc wallet tokens total (excluding Vault & LP)
-  const arcWalletTokens = holdings.filter((h) => PORTFOLIO_TOKENS.some((t) => t.symbol === h.symbol))
-  const arcWalletTotal = arcWalletTokens.reduce((sum, holding) => sum + (holding.valueUsd ?? 0), 0)
-
-  // Native multi-chain tokens total
-  const nativeWalletTokens = holdings.filter((h) => NATIVE_SYMBOLS.includes(h.symbol as any))
-  const nativeWalletTotal = nativeWalletTokens.reduce((sum, holding) => sum + (holding.valueUsd ?? 0), 0)
-
-  // Total wallet value across Arc and connected native testnets (excluding DeFi)
   const walletTotal = round6(arcWalletTotal + nativeWalletTotal)
   const defiTotalUsd = defiPositions.totalDefiUsd ?? 0
 
   // Fold underlying Vault + LP tokens into asset-level holdings so concentration & stablecoin share
   // reflect the wallet's complete on-chain DeFi exposure.
   for (const underlying of defiPositions.underlyingAssets) {
-    const idx = holdings.findIndex((h) => h.symbol.toUpperCase() === underlying.symbol.toUpperCase())
-    if (idx !== -1 && holdings[idx].balance !== null) {
-      const existing = holdings[idx]
-      const mergedBal = round6((existing.balance ?? 0) + underlying.amount)
-      const mergedUsd =
-        existing.valueUsd !== null && underlying.valueUsd !== null
-          ? round6(existing.valueUsd + underlying.valueUsd)
-          : null
-      holdings[idx] = {
-        ...existing,
-        balance: mergedBal,
-        valueUsd: mergedUsd,
+    const idx = holdingEntries.findIndex((h) => h.symbol.toUpperCase() === underlying.symbol.toUpperCase())
+    if (idx !== -1) {
+      if (holdingEntries[idx].rawBalance !== null) {
+        const existing = holdingEntries[idx]
+        const mergedRawBal = (existing.rawBalance ?? 0) + underlying.amount
+        const price = priceFor(prices, existing.symbol)
+        if (mergedRawBal > 0 && price === null) addUnavailable(`${existing.symbol} USD price`)
+        holdingEntries[idx] = {
+          ...existing,
+          rawBalance: mergedRawBal,
+          valueUsd: mergedRawBal === 0 ? 0 : price !== null ? round6(mergedRawBal * price) : null,
+        }
       }
+    } else {
+      const price = priceFor(prices, underlying.symbol)
+      if (underlying.amount > 0 && price === null) addUnavailable(`${underlying.symbol} USD price`)
+      holdingEntries.push({
+        symbol: underlying.symbol,
+        decimals: 6,
+        rawBalance: underlying.amount,
+        valueUsd: underlying.amount === 0 ? 0 : price !== null ? round6(underlying.amount * price) : null,
+        stablecoin: underlying.stablecoin,
+      })
     }
   }
 
-  // When Gateway is included and available, unify Gateway USDC into the USDC holding
-  // so that asset-level concentration, stablecoin share, and holdings breakdown are consistent.
-  const usdcHoldingIndex = holdings.findIndex((h) => h.symbol === 'USDC')
+  // When Gateway is included and available, unify Gateway USDC into the USDC holding using the
+  // exact same live USDC price so asset totals, chain exposure, and percentages stay algebraically identical.
+  const gatewayComplete = !includeGatewayBalance || gatewayBalanceUsdc !== null
+  const gatewayUsd =
+    gatewayBalanceUsdc === null
+      ? null
+      : gatewayBalanceUsdc === 0
+        ? 0
+        : usdcPrice !== null
+          ? round6(gatewayBalanceUsdc * usdcPrice)
+          : null
+
+  const usdcHoldingIndex = holdingEntries.findIndex((h) => h.symbol === 'USDC')
   if (
     includeGatewayBalance &&
     gatewayComplete &&
     gatewayBalanceUsdc !== null &&
     usdcHoldingIndex !== -1 &&
-    holdings[usdcHoldingIndex].balance !== null
+    holdingEntries[usdcHoldingIndex].rawBalance !== null
   ) {
-    const usdcHolding = holdings[usdcHoldingIndex]
-    const currentBalance = usdcHolding.balance ?? 0
-    const unifiedBalance = round6(currentBalance + gatewayBalanceUsdc)
-    const price = priceFor(prices, 'USDC') ?? 1
-    holdings[usdcHoldingIndex] = {
-      ...usdcHolding,
-      balance: unifiedBalance,
-      valueUsd: round6(unifiedBalance * price),
+    const usdcEntry = holdingEntries[usdcHoldingIndex]
+    const unifiedRawBal = (usdcEntry.rawBalance ?? 0) + gatewayBalanceUsdc
+    if (unifiedRawBal > 0 && usdcPrice === null) addUnavailable('USDC USD price')
+    holdingEntries[usdcHoldingIndex] = {
+      ...usdcEntry,
+      rawBalance: unifiedRawBal,
+      valueUsd: unifiedRawBal === 0 ? 0 : usdcPrice !== null ? round6(unifiedRawBal * usdcPrice) : null,
     }
   }
 
+  const holdings: TokenHolding[] = holdingEntries.map((entry) => ({
+    symbol: entry.symbol,
+    balance: entry.rawBalance === null ? null : roundTokenAmount(entry.rawBalance, entry.decimals),
+    valueUsd: entry.valueUsd,
+    stablecoin: entry.stablecoin,
+  }))
+
+  // Evaluate completeness AFTER DeFi & Gateway folding so unpriced underlying/Gateway assets
+  // always fail closed and never produce 0% stablecoin share or >100% concentration.
+  const balancesComplete = holdingEntries.every((entry) => entry.rawBalance !== null) && defiPositions.allReadsOk
+  const unpricedPositions = holdingEntries.filter(
+    (entry) => entry.valueUsd === null && (entry.rawBalance ?? 0) > 0
+  ).length
+  const gatewayValued = !includeGatewayBalance || !gatewayComplete || gatewayUsd !== null
+  const pricesComplete =
+    unpricedPositions === 0 && (defiPositions.allReadsOk ? defiValued : true) && gatewayValued
+
   const complete = balancesComplete && pricesComplete && gatewayComplete
-  const totalUsd = complete ? round6(walletTotal + defiTotalUsd + (gatewayBalanceUsdc ?? 0)) : null
+  // Derive totalUsd directly from the unified holdings sum so sum(holdings.valueUsd) === totalUsd
+  // and concentrationPct / stablecoinSharePct stay strictly bounded in [0, 100].
+  const totalUsd = complete
+    ? round6(holdings.reduce((sum, holding) => sum + (holding.valueUsd ?? 0), 0))
+    : null
 
   // True asset-level concentration across all holdings (wallet + DeFi + Gateway)
   const measuredValues = holdings
@@ -489,7 +589,7 @@ export async function readPortfolioRisk(input: {
   const exposureByChain = new Map<string, number | null>()
   exposureByChain.set(
     IS_TESTNET ? 'Arc_Testnet' : 'Arc',
-    balancesComplete && pricesComplete ? round6(arcWalletTotal + defiTotalUsd) : null
+    arcChainComplete ? round6(arcWalletTotal + defiTotalUsd) : null
   )
   for (const entry of gatewayExposure) {
     const current = exposureByChain.get(entry.chain)
@@ -542,21 +642,23 @@ export async function readPortfolioRisk(input: {
   })
 
   const tokenReadsReturned = reads.filter((read) => read.raw !== null).length
-  const nativeReadsReturned = nativeResults.filter((entry) => entry.totalBalance !== null).length
+  const nativeReadsReturned = nativeResults.reduce((sum, entry) => sum + entry.succeededCount, 0)
   const measuredReads =
     tokenReadsReturned +
     nativeReadsReturned +
     defiPositions.measuredReads +
     (includeGatewayBalance && gatewayBalanceUsdc !== null ? 1 : 0)
 
-  const unpricedPositions = holdings.filter(
-    (holding) => holding.valueUsd === null && (holding.balance ?? 0) > 0
-  ).length
-
-  const dominantHolding =
-    concentrationPct === null
-      ? null
-      : (sortedHoldings.find((holding) => holding.valueUsd !== null) ?? null)
+  // Always pick the true highest-USD holding (never the display tie-broken sortedHoldings[0]).
+  let dominantHolding: TokenHolding | null = null
+  if (concentrationPct !== null) {
+    for (const holding of holdings) {
+      if (holding.valueUsd === null) continue
+      if (dominantHolding === null || holding.valueUsd > (dominantHolding.valueUsd ?? -1)) {
+        dominantHolding = holding
+      }
+    }
+  }
 
   const risks: InstitutionalRisk[] = []
 
@@ -613,7 +715,14 @@ export async function readPortfolioRisk(input: {
     )
   }
 
-  if (totalUsd !== null && totalUsd === 0) {
+  const totalPendingRewardsUsd = round6(
+    (defiPositions.vault.pendingYieldUsdc ?? 0) + (defiPositions.totalPendingLpFeesUsd ?? 0)
+  )
+  const hasAnyPendingRewards =
+    totalPendingRewardsUsd > 0 ||
+    defiPositions.lpPositions.some((p) => p.pendingFeeA > 0 || p.pendingFeeB > 0)
+
+  if (totalUsd !== null && totalUsd === 0 && !hasAnyPendingRewards) {
     risks.push(
       institutionalRisk({
         id: 'NO_BALANCES',
@@ -670,13 +779,14 @@ export async function readPortfolioRisk(input: {
     .reduce((sum, p) => sum + (p.valueUsd ?? 0), 0)
   if (volatileLpUsd > 0 && totalUsd !== null && totalUsd > 0) {
     const volatileLpSharePct = round6((volatileLpUsd / totalUsd) * 100)
+    const volatileLpDisplay = volatileLpUsd < 0.01 ? volatileLpUsd.toFixed(4) : volatileLpUsd.toFixed(2)
     risks.push(
       institutionalRisk({
         id: 'LP_IMPERMANENT_LOSS_EXPOSURE',
         category: 'MARKET_STRUCTURE',
         severity: volatileLpSharePct >= 30 ? 'MEDIUM' : 'LOW',
         title: 'Capital exposed to volatile AMM LP impermanent loss',
-        finding: `$${volatileLpUsd.toFixed(2)} (${volatileLpSharePct}% of total portfolio) sits in volatile constant-product LP pools subject to impermanent loss.`,
+        finding: `$${volatileLpDisplay} (${volatileLpSharePct}% of total portfolio) sits in volatile constant-product LP pools subject to impermanent loss.`,
         evidence: { volatileLpUsd, volatileLpSharePct, totalUsd },
         threshold: 'Volatile LP allocation > 0% (>= 30% graded MEDIUM).',
         remediation:
@@ -685,9 +795,6 @@ export async function readPortfolioRisk(input: {
     )
   }
 
-  const totalPendingRewardsUsd = round6(
-    (defiPositions.vault.pendingYieldUsdc ?? 0) + (defiPositions.totalPendingLpFeesUsd ?? 0)
-  )
   if (totalPendingRewardsUsd > 0) {
     risks.push(
       institutionalRisk({
@@ -709,8 +816,11 @@ export async function readPortfolioRisk(input: {
 
   const riskFlags = risks.map((entry) => entry.id)
 
+  const allHoldingsFailed = holdings.every((holding) => holding.balance === null)
+  const coreArcReadsFailed =
+    reads.every((read) => read.raw === null) && defiPositions.measuredReads === 0
   const everyBalanceFailed =
-    holdings.every((holding) => holding.balance === null) && gatewayBalanceUsdc === null
+    (allHoldingsFailed || coreArcReadsFailed) && gatewayBalanceUsdc === null
   const status: PortfolioRiskResult['status'] = everyBalanceFailed
     ? 'UNAVAILABLE'
     : complete
@@ -735,7 +845,7 @@ export async function readPortfolioRisk(input: {
       totalDefiUsd: defiPositions.totalDefiUsd,
     },
     allocationBreakdown: {
-      walletTokensUsd: balancesComplete && pricesComplete ? walletTotal : null,
+      walletTokensUsd: walletTokensComplete ? walletTotal : null,
       gatewayUsdc: gatewayBalanceUsdc,
       vaultUsd: defiPositions.totalVaultUsd,
       lpPoolsUsd: defiPositions.totalLpUsd,
@@ -746,7 +856,11 @@ export async function readPortfolioRisk(input: {
     unavailable,
     limitations: REPORT_LIMITATIONS,
     ...(status === 'UNAVAILABLE'
-      ? { reason: 'Portfolio not computed: no holding could be read.' }
+      ? {
+          reason: allHoldingsFailed
+            ? 'Portfolio not computed: no holding could be read.'
+            : 'Portfolio not computed: all Arc Testnet token and DeFi reads failed.',
+        }
       : status === 'PARTIAL'
         ? { reason: `Portfolio total withheld: ${unavailable.join(', ')} could not be read.` }
         : {}),

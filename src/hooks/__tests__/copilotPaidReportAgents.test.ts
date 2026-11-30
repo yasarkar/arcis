@@ -239,6 +239,33 @@ describe('paid portfolio analysis intent', () => {
     expect(final.actionPayload?.type).toBe('ai-services')
   })
 
+  it('includes DeFi Vault & LP summary in Copilot portfolio report when DeFi positions exist (#6)', async () => {
+    vi.mocked(executeX402Call).mockResolvedValueOnce(
+      paidResult(
+        {
+          ...RISK_DATA,
+          defiPositions: {
+            vault: { hasPosition: true, currentValueUsdc: 200, pendingYieldUsdc: 1.5 },
+            lpPools: [{ poolId: 'usdc-weth-pool', poolName: 'USDC / WETH', valueUsd: 600 }],
+            totalVaultUsd: 200,
+            totalLpUsd: 600,
+            totalPendingFeesUsd: 2.5,
+            totalDefiUsd: 800,
+          },
+        },
+        0.004
+      ) as any
+    )
+
+    await query('Run a portfolio risk analysis on my wallet.')
+
+    const final = messages().filter((message) => message.role === 'assistant').at(-1)!
+    expect(final.content).toContain('DeFi positions:')
+    expect(final.content).toContain('Vault $200.00')
+    expect(final.content).toContain('LP Pools $600.00 (1 active)')
+    expect(final.content).toContain('Pending LP fees $2.50')
+  })
+
   it('attaches the next step derived from the report it just bought', async () => {
     const now = Date.now()
     const report = buildInstitutionalReport({

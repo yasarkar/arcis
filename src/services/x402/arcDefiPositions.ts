@@ -66,17 +66,35 @@ export interface ArcDefiPositionsResult {
 }
 
 const round6 = (value: number): number => Number(value.toFixed(6))
-
-function priceOf(prices: Record<string, number>, symbol: string): number | null {
-  const direct = prices[symbol] ?? prices[symbol.toUpperCase()] ?? prices[normalizeTokenSymbol(symbol)]
-  return typeof direct === 'number' && Number.isFinite(direct) && direct > 0 ? direct : null
+const roundTokenAmount = (value: number, decimals: number): number => {
+  if (value === 0) return 0
+  if (decimals >= 8 && Math.abs(value) < 0.001) return Number(value.toFixed(8))
+  return round6(value)
 }
 
-function parsePendingFeesTuple(raw: unknown): [bigint, bigint] {
+function priceOf(prices: Record<string, number>, symbol: string): number | null {
+  const candidates = [prices[symbol], prices[symbol.toUpperCase()], prices[normalizeTokenSymbol(symbol)]]
+  for (const candidate of candidates) {
+    if (typeof candidate === 'number' && Number.isFinite(candidate) && candidate > 0) {
+      return candidate
+    }
+  }
+  return null
+}
+
+function parsePendingFeesTuple(raw: unknown): [bigint, bigint] | null {
   if (Array.isArray(raw) && raw.length >= 2 && typeof raw[0] === 'bigint' && typeof raw[1] === 'bigint') {
     return [raw[0], raw[1]]
   }
-  return [0n, 0n]
+  return null
+}
+
+interface LpReadOutcome {
+  ok: boolean
+  position: ArcLpPosition | null
+  rawAmountA: number | null
+  rawAmountB: number | null
+  unavailableLabels: string[]
 }
 
 async function readSingleLpPosition(
@@ -84,7 +102,7 @@ async function readSingleLpPosition(
   pool: PoolConfig,
   address: Address,
   prices: Record<string, number>
-): Promise<{ ok: boolean; position: ArcLpPosition | null; unavailableLabel?: string }> {
+): Promise<LpReadOutcome> {
   const addr = pool.contractAddress as Address
   const tokenA = pool.tokens[0]
   const tokenB = pool.tokens[1]
@@ -101,34 +119,52 @@ async function readSingleLpPosition(
       abi: STABLE_SWAP_ABI,
       functionName: 'pendingFees',
       args: [address],
-    }).catch(() => [0n, 0n] as const),
+    }).catch(() => null),
   ])
 
   if (lpRaw === null) {
-    return { ok: false, position: null, unavailableLabel: `${pool.name} LP balance` }
+    return { ok: false, position: null, rawAmountA: null, rawAmountB: null, unavailableLabels: [`${pool.name} LP balance`] }
   }
 
   const lpUnits = lpRaw as bigint
-  const [feeARaw, feeBRaw] = parsePendingFeesTuple(pendingRaw)
-  const pendingFeeA = round6(Number(formatUnits(feeARaw, tokenA.decimals)))
-  const pendingFeeB = round6(Number(formatUnits(feeBRaw, tokenB.decimals)))
+  const parsedFees = parsePendingFeesTuple(pendingRaw)
+  const pendingFeesReadOk = parsedFees !== null
+  const unavailableLabels: string[] = []
+  if (!pendingFeesReadOk) {
+    unavailableLabels.push(`${pool.name} pending fees`)
+  }
+
+  const [feeARaw, feeBRaw] = parsedFees ?? [0n, 0n]
+  const rawPendingFeeA = Number(formatUnits(feeARaw, tokenA.decimals))
+  const rawPendingFeeB = Number(formatUnits(feeBRaw, tokenB.decimals))
+  const pendingFeeA = roundTokenAmount(rawPendingFeeA, tokenA.decimals)
+  const pendingFeeB = roundTokenAmount(rawPendingFeeB, tokenB.decimals)
   const hasPendingFees = feeARaw > 0n || feeBRaw > 0n
 
   if (lpUnits === 0n && !hasPendingFees) {
-    return { ok: true, position: null }
+    return {
+      ok: pendingFeesReadOk,
+      position: null,
+      rawAmountA: 0,
+      rawAmountB: 0,
+      unavailableLabels,
+    }
   }
 
   const priceA = priceOf(prices, tokenA.symbol)
   const priceB = priceOf(prices, tokenB.symbol)
 
-  const feeAUsd = pendingFeeA === 0 ? 0 : priceA !== null ? pendingFeeA * priceA : null
-  const feeBUsd = pendingFeeB === 0 ? 0 : priceB !== null ? pendingFeeB * priceB : null
+  const feeAUsd = !pendingFeesReadOk ? null : rawPendingFeeA === 0 ? 0 : priceA !== null ? rawPendingFeeA * priceA : null
+  const feeBUsd = !pendingFeesReadOk ? null : rawPendingFeeB === 0 ? 0 : priceB !== null ? rawPendingFeeB * priceB : null
   const pendingFeesUsd = feeAUsd !== null && feeBUsd !== null ? round6(feeAUsd + feeBUsd) : null
 
+  let rawAmountA: number | null = 0
+  let rawAmountB: number | null = 0
   let amountA: number | null = 0
   let amountB: number | null = 0
   let poolSharePct: number | null = 0
   let valueUsd: number | null = 0
+  let reservesReadOk = true
 
   if (lpUnits > 0n) {
     const [totalLpRaw, rARaw, rBRaw] = await Promise.all([
@@ -138,28 +174,39 @@ async function readSingleLpPosition(
     ])
 
     if (totalLpRaw === null || rARaw === null || rBRaw === null || (totalLpRaw as bigint) === 0n) {
+      reservesReadOk = false
+      rawAmountA = null
+      rawAmountB = null
       amountA = null
       amountB = null
       poolSharePct = null
       valueUsd = null
+      unavailableLabels.push(`${pool.name} LP reserves`)
     } else {
       const totalLp = totalLpRaw as bigint
       const rA = rARaw as bigint
       const rB = rBRaw as bigint
       const userUnitsA = (rA * lpUnits) / totalLp
       const userUnitsB = (rB * lpUnits) / totalLp
-      amountA = round6(Number(formatUnits(userUnitsA, tokenA.decimals)))
-      amountB = round6(Number(formatUnits(userUnitsB, tokenB.decimals)))
-      poolSharePct = round6((Number(lpUnits) / Number(totalLp)) * 100)
+      rawAmountA = Number(formatUnits(userUnitsA, tokenA.decimals))
+      rawAmountB = Number(formatUnits(userUnitsB, tokenB.decimals))
+      amountA = roundTokenAmount(rawAmountA, tokenA.decimals)
+      amountB = roundTokenAmount(rawAmountB, tokenB.decimals)
+      poolSharePct = Number((lpUnits * 100_000_000n + totalLp / 2n) / totalLp) / 1_000_000
 
-      const valA = amountA === 0 ? 0 : priceA !== null ? amountA * priceA : null
-      const valB = amountB === 0 ? 0 : priceB !== null ? amountB * priceB : null
+      const valA = rawAmountA === 0 ? 0 : priceA !== null ? rawAmountA * priceA : null
+      const valB = rawAmountB === 0 ? 0 : priceB !== null ? rawAmountB * priceB : null
+      if (rawAmountA > 0 && priceA === null) unavailableLabels.push(`${tokenA.symbol} USD price`)
+      if (rawAmountB > 0 && priceB === null) unavailableLabels.push(`${tokenB.symbol} USD price`)
       valueUsd = valA !== null && valB !== null ? round6(valA + valB) : null
     }
   }
 
   return {
-    ok: true,
+    ok: pendingFeesReadOk && reservesReadOk,
+    rawAmountA,
+    rawAmountB,
+    unavailableLabels,
     position: {
       poolId: pool.id,
       poolName: pool.name,
@@ -266,6 +313,15 @@ export async function readArcDefiPositions(
       const pendingYieldUsdc =
         pendingRaw !== null ? round6(Number(formatUnits(pendingRaw as bigint, 6))) : null
 
+      if (currentValueUsdc === null) {
+        vaultReadOk = false
+        unavailable.push('USDC Yield Vault redemption value')
+      }
+      if (pendingRaw === null) {
+        vaultReadOk = false
+        unavailable.push('USDC Yield Vault pending yield')
+      }
+
       vault = {
         vaultAddress,
         shares: formatUnits(sharesUnits, VAULT_SHARE_DECIMALS),
@@ -273,19 +329,24 @@ export async function readArcDefiPositions(
         currentValueUsdc,
         pendingYieldUsdc,
         hasPosition: true,
-        readOk: true,
+        readOk: vaultReadOk,
       }
     }
   }
 
   const lpPositions: ArcLpPosition[] = []
+  const lpRawAmounts = new Map<string, { rawA: number | null; rawB: number | null }>()
   let lpReadsOk = 0
   for (const res of poolResults) {
     if (res.ok) {
       lpReadsOk += 1
-      if (res.position) lpPositions.push(res.position)
-    } else if (res.unavailableLabel) {
-      unavailable.push(res.unavailableLabel)
+    }
+    if (res.position) {
+      lpPositions.push(res.position)
+      lpRawAmounts.set(res.position.poolId, { rawA: res.rawAmountA, rawB: res.rawAmountB })
+    }
+    for (const label of res.unavailableLabels) {
+      if (!unavailable.includes(label)) unavailable.push(label)
     }
   }
 
@@ -295,9 +356,18 @@ export async function readArcDefiPositions(
   const measuredReads = (vaultReadOk ? 1 : 0) + lpReadsOk
   const allReadsOk = vaultReadOk && lpReadsOk === livePools.length
 
-  const usdcPrice = priceOf(prices, 'USDC') ?? 1
+  const usdcPrice = priceOf(prices, 'USDC')
   const totalVaultUsd =
-    vault.currentValueUsdc !== null ? round6(vault.currentValueUsdc * usdcPrice) : null
+    vault.currentValueUsdc === null
+      ? null
+      : vault.currentValueUsdc === 0
+        ? 0
+        : usdcPrice !== null
+          ? round6(vault.currentValueUsdc * usdcPrice)
+          : null
+  if (vault.currentValueUsdc !== null && vault.currentValueUsdc > 0 && usdcPrice === null) {
+    if (!unavailable.includes('USDC USD price')) unavailable.push('USDC USD price')
+  }
 
   const allLpValued = lpPositions.every((p) => p.valueUsd !== null)
   const totalLpUsd = allLpValued
@@ -312,17 +382,20 @@ export async function readArcDefiPositions(
   const totalDefiUsd =
     totalVaultUsd !== null && totalLpUsd !== null ? round6(totalVaultUsd + totalLpUsd) : null
 
-  // Aggregate underlying tokens held inside Vault + LP pools so portfolio composition stays honest
+  // Aggregate unrounded underlying token amounts across Vault + LP pools so portfolio composition stays exact
   const underlyingMap = new Map<string, number>()
   if (vault.currentValueUsdc !== null && vault.currentValueUsdc > 0) {
     underlyingMap.set('USDC', (underlyingMap.get('USDC') ?? 0) + vault.currentValueUsdc)
   }
   for (const lp of lpPositions) {
-    if (lp.amountA !== null && lp.amountA > 0) {
-      underlyingMap.set(lp.tokenA, (underlyingMap.get(lp.tokenA) ?? 0) + lp.amountA)
+    const raw = lpRawAmounts.get(lp.poolId)
+    const amtA = raw?.rawA ?? lp.amountA
+    const amtB = raw?.rawB ?? lp.amountB
+    if (amtA !== null && amtA > 0) {
+      underlyingMap.set(lp.tokenA, (underlyingMap.get(lp.tokenA) ?? 0) + amtA)
     }
-    if (lp.amountB !== null && lp.amountB > 0) {
-      underlyingMap.set(lp.tokenB, (underlyingMap.get(lp.tokenB) ?? 0) + lp.amountB)
+    if (amtB !== null && amtB > 0) {
+      underlyingMap.set(lp.tokenB, (underlyingMap.get(lp.tokenB) ?? 0) + amtB)
     }
   }
 
@@ -330,7 +403,7 @@ export async function readArcDefiPositions(
     const p = priceOf(prices, symbol)
     return {
       symbol,
-      amount: round6(amount),
+      amount,
       valueUsd: p !== null ? round6(amount * p) : null,
       stablecoin: STABLE_SYMBOLS.has(symbol.toUpperCase()),
     }
