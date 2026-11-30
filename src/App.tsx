@@ -20,6 +20,7 @@ import { SectionErrorBoundary } from './components/common/GlobalErrorBoundary'
 import { requestFullWalletConnect } from './config/walletConfigStore'
 import { logger } from './utils/logger'
 import type { CopilotUcwHandlers } from './services/copilotExecutionService'
+import type { SwapPrefillIntent, TabNavigationOptions } from './types/marketplace'
 
 // ARC-027: the tabs, the four modals and both drawers are the heavy half of the app (the swap/bridge
 // tabs alone pull in the CCTP and Gateway SDK surfaces). Each is loaded on demand — a tab when it is
@@ -100,6 +101,7 @@ export default function App() {
   const queryClient = useQueryClient()
   const [activeTab, setActiveTab] = useState<'home' | 'unified' | 'pools' | 'send' | 'swap' | 'bridge' | 'ai-services' | 'history'>('home')
   const [chainPrefill, setChainPrefill] = useState<{ chainKey: string; timestamp: number } | null>(null)
+  const [swapPrefill, setSwapPrefill] = useState<(SwapPrefillIntent & { nonce: number }) | null>(null)
 
   // P08: stable identities for memoized Header/Footer/drawers.
   const handleNavigateToTab = useCallback((tab: string, chainKey?: string) => {
@@ -119,7 +121,18 @@ export default function App() {
   const handleOpenCircleAuth = useCallback(() => setIsCircleAuthOpen(true), [])
   const handleOpenFaucet = useCallback(() => setIsFaucetOpen(true), [])
   const handleOpenPortfolio = useCallback(() => setIsPortfolioOpen(true), [])
-  const handleTabNavigate = useCallback((tab: string) => setActiveTab(tab as any), [])
+  const handleTabNavigate = useCallback((tab: string, options?: TabNavigationOptions) => {
+    if (options?.chainKey) {
+      setChainPrefill({ chainKey: options.chainKey, timestamp: Date.now() })
+    }
+    if (options?.swapPrefill) {
+      setSwapPrefill({ ...options.swapPrefill, nonce: Date.now() })
+      if (options.swapPrefill.chainKey) {
+        setChainPrefill({ chainKey: options.swapPrefill.chainKey, timestamp: Date.now() })
+      }
+    }
+    setActiveTab(tab as any)
+  }, [])
   
   // Controlled dev test hook for GlobalErrorBoundary verification (?testCrash=true)
   if (import.meta.env.DEV && typeof window !== 'undefined' && window.location.search.includes('testCrash=true')) {
@@ -511,6 +524,7 @@ export default function App() {
                   authSource={activeAuthSource}
                   initialChainKey={chainPrefill?.chainKey}
                   initialChainNonce={chainPrefill?.timestamp}
+                  initialSwapPrefill={swapPrefill}
                   executeUcwContract={executeUcwContract}
                   onSuccess={refreshBalances}
                 />

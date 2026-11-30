@@ -1044,11 +1044,21 @@ export async function POST(req: Request): Promise<Response> {
     }
   } catch (error: any) {
     await kvDelIfValue(scopedReservationKey, `${manifest.id}:${providerChecksum.toLowerCase()}`)
+    await recordPlatformCall('failed', {
+      providerAddress: providerChecksum,
+      nonce: resolvedNonce,
+      serviceId: manifest.id,
+    })
     return new Response(JSON.stringify({ statusCode: 500, success: false, error: `Service compute failed: ${error.message}. Payment authorization voided with 0 charge.`, costUsdc: 0, status: 'voided' }), { status: 500, headers: { 'Content-Type': 'application/json' } })
   }
 
   if (!isX402ServiceResultAvailable(serviceData)) {
     await kvDelIfValue(scopedReservationKey, `${manifest.id}:${providerChecksum.toLowerCase()}`)
+    await recordPlatformCall('failed', {
+      providerAddress: providerChecksum,
+      nonce: resolvedNonce,
+      serviceId: manifest.id,
+    })
     return new Response(JSON.stringify({
       statusCode: 503,
       success: false,
@@ -1124,6 +1134,11 @@ export async function POST(req: Request): Promise<Response> {
     // Keep the durable nonce intent reserved: Circle may have accepted the transfer despite a
     // network/response failure. Reconciliation can recover it by nonce without a second settle.
     await kvSet(scopedReservationKey, 'settlement_unknown', CIRCLE_BATCHING_METADATA.FULL_VALIDITY_SECONDS)
+    await recordPlatformCall('failed', {
+      providerAddress: providerChecksum,
+      nonce: resolvedNonce,
+      serviceId: manifest.id,
+    })
     const unknownReceipt: PaymentReceipt = { id: `rcpt_${Date.now()}`, idempotencyKey: `${manifest.id}:${payerAddress.toLowerCase()}:${resolvedNonce}`, payer: payerAddress, payTo: settlementRecipient, payerAddress, providerAddress: providerChecksum, serviceId: manifest.id, serviceVersion: manifest.version, amountUsdc: 0, authorizedMaxUsdc: manifest.pricing.priceUsdc, scheme: 'exact', network: X402_NETWORKS.CAIP2_ARC_TESTNET, authorizationSignature: signature, protocolFeeUsdc: 0, providerEarnedUsdc: 0, latencyMs: Math.round(performance.now() - startTime), status: 'settlement_pending', engineMode: 'gateway_batched', gasSponsored: false, createdAt: Date.now() }
     return new Response(JSON.stringify({ statusCode: 503, success: false, error: 'Gateway settlement outcome is unknown. Do not retry this authorization; reconcile it by nonce before any further action.', costUsdc: 0, payment: unknownReceipt, requirements }), { status: 503, headers: { 'Content-Type': 'application/json' } })
   }
@@ -1131,6 +1146,11 @@ export async function POST(req: Request): Promise<Response> {
   const pendingSaved = await kvMarkProviderSettlementAccepted(providerLedgerKey(providerChecksum), pendingKey, settlementRef)
   if (pendingSaved === 'unavailable') {
     await kvSet(scopedReservationKey, `settlement_unknown:${settlementRef}`, CIRCLE_BATCHING_METADATA.FULL_VALIDITY_SECONDS)
+    await recordPlatformCall('failed', {
+      providerAddress: providerChecksum,
+      nonce: resolvedNonce,
+      serviceId: manifest.id,
+    })
     console.error('[x402-tollgate] Gateway accepted payment but pending ledger transition failed; reconcile by nonce', { provider: providerChecksum, nonce: resolvedNonce, settlementRef })
     return new Response(JSON.stringify({ statusCode: 503, success: false, error: 'Gateway accepted the payment but durable provider accounting is unavailable. Do not retry; reconcile by nonce before taking action.', settlementRef, costUsdc: 0, requirements }), { status: 503, headers: { 'Content-Type': 'application/json' } })
   }

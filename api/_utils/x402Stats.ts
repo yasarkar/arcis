@@ -29,10 +29,12 @@ const CLAIM_TTL_SECONDS = 30 * 24 * 60 * 60
 
 const ACCEPTED_FIELD = 'accepted'
 const SETTLED_FIELD = 'settled'
+const FAILED_FIELD = 'failed'
 const VOLUME_FIELD = 'volumeMicros'
 const UPDATED_AT_FIELD = 'updatedAt'
 const SERVICE_ACCEPTED_PREFIX = 'svc:'
 const SERVICE_SETTLED_PREFIX = 'svcSettled:'
+const SERVICE_FAILED_PREFIX = 'svcFailed:'
 
 const ADDRESS_SHAPE = /^0x[0-9a-f]{40}$/
 const NONCE_SHAPE = /^0x[0-9a-f]{64}$/
@@ -53,7 +55,7 @@ redis.call('HSET', KEYS[1], ARGV[6], ARGV[7])
 return 'recorded'
 `
 
-export type PlatformCallKind = 'accepted' | 'settled'
+export type PlatformCallKind = 'accepted' | 'settled' | 'failed'
 
 export type PlatformCallInput = {
   providerAddress: string
@@ -89,6 +91,12 @@ function isProduction(): boolean {
 const memoryHash = new Map<string, number>()
 const memoryClaims = new Set<string>()
 
+const SERVICE_COUNTER_FIELDS: Record<PlatformCallKind, { globalField: string; servicePrefix: string }> = {
+  accepted: { globalField: ACCEPTED_FIELD, servicePrefix: SERVICE_ACCEPTED_PREFIX },
+  settled: { globalField: SETTLED_FIELD, servicePrefix: SERVICE_SETTLED_PREFIX },
+  failed: { globalField: FAILED_FIELD, servicePrefix: SERVICE_FAILED_PREFIX },
+}
+
 function memoryRecord(kind: PlatformCallKind, input: PlatformCallInput): PlatformRecordResult {
   if (isProduction()) return 'unavailable'
   const claim = claimKey(kind, input.providerAddress, input.nonce)
@@ -98,14 +106,13 @@ function memoryRecord(kind: PlatformCallKind, input: PlatformCallInput): Platfor
   const bump = (field: string, by: number) => {
     memoryHash.set(field, (memoryHash.get(field) || 0) + by)
   }
-  bump(kind === 'accepted' ? ACCEPTED_FIELD : SETTLED_FIELD, 1)
+  const { globalField, servicePrefix } = SERVICE_COUNTER_FIELDS[kind]
+  bump(globalField, 1)
   if (kind === 'accepted') {
     const micros = Math.max(0, Math.trunc(input.amountMicros || 0))
     if (micros > 0) bump(VOLUME_FIELD, micros)
-    bump(`${SERVICE_ACCEPTED_PREFIX}${input.serviceId}`, 1)
-  } else {
-    bump(`${SERVICE_SETTLED_PREFIX}${input.serviceId}`, 1)
   }
+  bump(`${servicePrefix}${input.serviceId}`, 1)
   memoryHash.set(UPDATED_AT_FIELD, Date.now())
   return 'recorded'
 }
@@ -130,20 +137,18 @@ export async function recordPlatformCall(
     if (!isValidCallInput(input)) return 'unavailable'
     const key = platformStatsKey()
     const claim = claimKey(kind, input.providerAddress, input.nonce)
+    const { globalField, servicePrefix } = SERVICE_COUNTER_FIELDS[kind]
     const volumeMicros = kind === 'accepted' ? Math.max(0, Math.trunc(input.amountMicros || 0)) : 0
-    const serviceField =
-      kind === 'accepted'
-        ? `${SERVICE_ACCEPTED_PREFIX}${input.serviceId}`
-        : `${SERVICE_SETTLED_PREFIX}${input.serviceId}`
+    const serviceField = `${servicePrefix}${input.serviceId}`
 
     const result = await kvEval(
       RECORD_SCRIPT,
       [key, claim],
       [
-        kind === 'accepted' ? ACCEPTED_FIELD : SETTLED_FIELD,
+        globalField,
         volumeMicros,
         VOLUME_FIELD,
-        kind === 'accepted' ? input.serviceId : '',
+        input.serviceId,
         serviceField,
         UPDATED_AT_FIELD,
         Date.now(),
@@ -178,6 +183,15 @@ function emptySnapshot(source: PlatformStatsSnapshot['source']): PlatformStatsSn
   }
 }
 
+const SERVICE_FIELD_PARSERS: Array<{
+  prefix: string
+  field: keyof Omit<PlatformStatsServiceRow, 'serviceId'>
+}> = [
+  { prefix: SERVICE_ACCEPTED_PREFIX, field: 'acceptedCalls' },
+  { prefix: SERVICE_SETTLED_PREFIX, field: 'settledCalls' },
+  { prefix: SERVICE_FAILED_PREFIX, field: 'failedCalls' },
+]
+
 /** Builds the public snapshot from a flat hash of counter fields. */
 export function parsePlatformStats(
   hash: Record<string, string>,
@@ -185,19 +199,18 @@ export function parsePlatformStats(
 ): PlatformStatsSnapshot {
   const services = new Map<string, PlatformStatsServiceRow>()
   for (const [field, value] of Object.entries(hash)) {
-    if (field.startsWith(SERVICE_ACCEPTED_PREFIX)) {
-      const serviceId = field.slice(SERVICE_ACCEPTED_PREFIX.length)
-      if (!serviceId) continue
-      const row = services.get(serviceId) || { serviceId, acceptedCalls: 0, settledCalls: 0 }
-      row.acceptedCalls = toCount(value)
-      services.set(serviceId, row)
-    } else if (field.startsWith(SERVICE_SETTLED_PREFIX)) {
-      const serviceId = field.slice(SERVICE_SETTLED_PREFIX.length)
-      if (!serviceId) continue
-      const row = services.get(serviceId) || { serviceId, acceptedCalls: 0, settledCalls: 0 }
-      row.settledCalls = toCount(value)
-      services.set(serviceId, row)
+    const parser = SERVICE_FIELD_PARSERS.find((entry) => field.startsWith(entry.prefix))
+    if (!parser) continue
+    const serviceId = field.slice(parser.prefix.length)
+    if (!serviceId) continue
+    const row = services.get(serviceId) || {
+      serviceId,
+      acceptedCalls: 0,
+      settledCalls: 0,
+      failedCalls: 0,
     }
+    row[parser.field] = toCount(value)
+    services.set(serviceId, row)
   }
 
   const updatedAt = toCount(hash[UPDATED_AT_FIELD])
@@ -207,7 +220,10 @@ export function parsePlatformStats(
     settledCalls: toCount(hash[SETTLED_FIELD]),
     volumeUsdc: round6(toCount(hash[VOLUME_FIELD]) / 1_000_000),
     byService: [...services.values()].sort(
-      (a, b) => b.acceptedCalls - a.acceptedCalls || a.serviceId.localeCompare(b.serviceId)
+      (a, b) =>
+        b.acceptedCalls - a.acceptedCalls ||
+        b.failedCalls - a.failedCalls ||
+        a.serviceId.localeCompare(b.serviceId)
     ),
     updatedAt: updatedAt > 0 ? updatedAt : null,
   }

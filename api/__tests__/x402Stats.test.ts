@@ -54,7 +54,7 @@ describe('x402 platform stats counters', () => {
     expect(snapshot.settledCalls).toBe(0)
     expect(snapshot.volumeUsdc).toBe(0.005)
     expect(snapshot.byService).toEqual([
-      { serviceId: 'arc-cross-dex-arbitrage-sentinel', acceptedCalls: 1, settledCalls: 0 },
+      { serviceId: 'arc-cross-dex-arbitrage-sentinel', acceptedCalls: 1, settledCalls: 0, failedCalls: 0 },
     ])
     expect(snapshot.updatedAt).toBeGreaterThan(0)
   })
@@ -153,6 +153,7 @@ describe('x402 platform stats counters', () => {
         updatedAt: '1700000000000',
         'svc:svc-a': '4',
         'svcSettled:svc-a': '3',
+        'svcFailed:svc-a': '1',
         'svc:svc-b': '3',
       },
       'ledger'
@@ -165,8 +166,27 @@ describe('x402 platform stats counters', () => {
       updatedAt: 1700000000000,
     })
     expect(snapshot.byService).toEqual([
-      { serviceId: 'svc-a', acceptedCalls: 4, settledCalls: 3 },
-      { serviceId: 'svc-b', acceptedCalls: 3, settledCalls: 0 },
+      { serviceId: 'svc-a', acceptedCalls: 4, settledCalls: 3, failedCalls: 1 },
+      { serviceId: 'svc-b', acceptedCalls: 3, settledCalls: 0, failedCalls: 0 },
+    ])
+  })
+
+  it('tracks failed service executions separately without inflating accepted calls or volume', async () => {
+    const failedCall = {
+      providerAddress: PROVIDER,
+      nonce: NONCE,
+      serviceId: 'arc-portfolio-risk-exposure',
+    }
+    expect(await recordPlatformCall('failed', failedCall)).toBe('recorded')
+    expect(await recordPlatformCall('failed', failedCall)).toBe('duplicate')
+    // A subsequent successful retry with the same nonce can still record 'accepted'.
+    expect(await recordPlatformCall('accepted', { ...failedCall, amountMicros: 5000 })).toBe('recorded')
+
+    const snapshot = await readPlatformStats()
+    expect(snapshot.acceptedCalls).toBe(1)
+    expect(snapshot.volumeUsdc).toBe(0.005)
+    expect(snapshot.byService).toEqual([
+      { serviceId: 'arc-portfolio-risk-exposure', acceptedCalls: 1, settledCalls: 0, failedCalls: 1 },
     ])
   })
 })
