@@ -36,6 +36,11 @@ export interface SwapExecuteParams {
     percentageBps: number
     recipientAddress: string
   }
+  /** Optional pre-fetched on-chain reserves for single-snapshot quoting (avoids duplicate RPC reads & block drift). */
+  prefetchedReserves?: {
+    reserveA: bigint
+    reserveB: bigint
+  }
   allowanceStrategy?: 'approve' | 'permit'
   authSource?: 'passkey' | 'ucw' | 'evm' | null
   executeUcwContract?: (params: {

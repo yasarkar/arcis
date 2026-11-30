@@ -50,6 +50,18 @@ export interface x402PaymentChallenge {
   validUntil: number
 }
 
+export interface SwapPrefillIntent {
+  fromToken?: string
+  toToken?: string
+  amount?: string
+  chainKey?: string
+}
+
+export interface TabNavigationOptions {
+  chainKey?: string
+  swapPrefill?: SwapPrefillIntent
+}
+
 export interface ActionableSignalPayload {
   type: 'swap' | 'arbitrage' | 'deposit' | 'navigate'
   title: string

@@ -206,6 +206,7 @@ export interface PlatformStatsServiceRow {
   serviceId: string
   acceptedCalls: number
   settledCalls: number
+  failedCalls: number
 }
 
 /**

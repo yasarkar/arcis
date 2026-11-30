@@ -70,12 +70,24 @@ export function buildReportCsv(serviceId: string, data: Record<string, any>): st
   // 4. Scanned Pools or Yield Opportunities
   if (Array.isArray(data.scannedPools)) {
     for (const pool of data.scannedPools) {
+      const hasQuote = Boolean(
+        pool.executableSwap?.quoteAvailable &&
+          typeof pool.executableSwap?.quotedNetEdgeUsdc === 'number' &&
+          Number.isFinite(pool.executableSwap.quotedNetEdgeUsdc)
+      )
+      const quotedSummary = hasQuote
+        ? `${pool.executableSwap.quotedNetEdgeUsdc} USDC (${pool.executableSwap.quotedNetEdgePct ?? 0}%)`
+        : `Unquoted (spot est. ${pool.netProfitUsdc ?? ''} USDC)`
+      const ratingNote =
+        typeof pool.opportunityVerdict?.rating === 'number'
+          ? ` · Rating: ${pool.opportunityVerdict.rating}/5`
+          : ''
       rows.push([
         'Pool Spread',
         pool.pair ?? '',
-        'Gross Spread / Net Profit USD',
-        `${pool.grossSpreadPct ?? ''}% / $${pool.netProfitUsdc ?? ''}`,
-        `Pool: ${pool.poolRate ?? ''} vs Oracle: ${pool.oracleRate ?? ''}`,
+        'Gross Spread / Quoted Net Edge',
+        `${pool.grossSpreadPct ?? ''}% / ${quotedSummary}`,
+        `Pool: ${pool.poolRate ?? ''} vs Oracle: ${pool.oracleRate ?? ''}${pool.quoteUnit ? ` (${pool.quoteUnit})` : ''}${ratingNote}`,
       ])
     }
   }
