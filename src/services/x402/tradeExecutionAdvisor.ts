@@ -29,16 +29,34 @@ import { estimateArcGasCostUsdc } from '../arcGasService.js'
 import { getArcPublicClient, resilientReadContract } from '../rpc/index.js'
 import { getSwapEstimate, resolveArcNativeRoute } from '../swapService.js'
 import { getLiveTokenPrices, normalizeTokenSymbol } from '../tokenPriceService.js'
+import {
+  classifyPriceImpact,
+  classifyReserveExposure,
+  HIGH_GAS_RATIO_THRESHOLD_PCT,
+  HIGH_RESERVE_EXPOSURE_THRESHOLD_PCT,
+  HIGH_SLIPPAGE_THRESHOLD_PCT,
+  MAX_RECOMMENDED_BATCHES,
+  MODERATE_RESERVE_EXPOSURE_THRESHOLD_PCT,
+  SEVERE_SLIPPAGE_THRESHOLD_PCT,
+  TARGET_PER_BATCH_RESERVE_PCT,
+} from './tradeExecutionThresholds.js'
+
+export {
+  classifyPriceImpact,
+  classifyReserveExposure,
+  HIGH_GAS_RATIO_THRESHOLD_PCT,
+  HIGH_RESERVE_EXPOSURE_THRESHOLD_PCT,
+  HIGH_SLIPPAGE_THRESHOLD_PCT,
+  MAX_RECOMMENDED_BATCHES,
+  MODERATE_RESERVE_EXPOSURE_THRESHOLD_PCT,
+  SEVERE_SLIPPAGE_THRESHOLD_PCT,
+  TARGET_PER_BATCH_RESERVE_PCT,
+} from './tradeExecutionThresholds.js'
+export type { PriceImpactBand, ReserveExposureBand } from './tradeExecutionThresholds.js'
 
 export const TRADE_EXECUTION_ADVISOR_SERVICE_ID = 'arc-deep-liquidity-slippage-optimizer'
 
 const ARC_SWAP_TOKENS = ['USDC', 'EURC', 'WETH', 'cirBTC'] as const
-const HIGH_SLIPPAGE_THRESHOLD_PCT = 1.0
-const SEVERE_SLIPPAGE_THRESHOLD_PCT = 5.0
-const HIGH_RESERVE_EXPOSURE_THRESHOLD_PCT = 5.0
-const MODERATE_RESERVE_EXPOSURE_THRESHOLD_PCT = 2.0
-const TARGET_PER_BATCH_RESERVE_PCT = 2.5
-const MAX_RECOMMENDED_BATCHES = 10
 const SWAP_GAS_LIMIT = 120_000n
 
 export const ADVISOR_MIN_SLIPPAGE_PCT = POOL_MIN_SLIPPAGE_BPS / 100
@@ -63,6 +81,8 @@ export interface TradeExecutionRatingBreakdown {
   reserveDepthPenalty: number
   /** Deduction when external oracle verification is unavailable (caps rating below 5.0). */
   oracleVerificationPenalty: number
+  /** Deduction when estimated network gas is disproportionate to trade value. */
+  gasCostPenalty: number
 }
 
 export interface TradeExecutionVerdict {
@@ -90,8 +110,17 @@ function computeTradeExecutionRating(params: {
   reserveExposurePct: number | null
   batches: number
   exceedsCap: boolean
+  gasCostPct: number | null
 }): { rating: number; ratingBreakdown: TradeExecutionRatingBreakdown } {
-  const { effectiveAmmPct, baselineOracleGapPct, oracleAvailable, reserveExposurePct, batches, exceedsCap } = params
+  const {
+    effectiveAmmPct,
+    baselineOracleGapPct,
+    oracleAvailable,
+    reserveExposurePct,
+    batches,
+    exceedsCap,
+    gasCostPct,
+  } = params
 
   // 1. Effective AMM curve impact (Batch 1 when split-batched, full order otherwise)
   let ammCurvePenalty = 0
@@ -128,8 +157,21 @@ function computeTradeExecutionRating(params: {
   // 4. External oracle verification confidence
   const oracleVerificationPenalty = oracleAvailable ? 0 : 0.5
 
+  // 5. Gas cost relative to trade value (micro-orders where gas erodes net output)
+  let gasCostPenalty = 0
+  if (gasCostPct !== null) {
+    if (gasCostPct >= 25) gasCostPenalty = 2.0
+    else if (gasCostPct >= 10) gasCostPenalty = 1.5
+    else if (gasCostPct >= HIGH_GAS_RATIO_THRESHOLD_PCT) gasCostPenalty = 1.0
+  }
+
   const raw =
-    5.0 - (ammCurvePenalty + oracleSpreadPenalty + reserveDepthPenalty + oracleVerificationPenalty)
+    5.0 -
+    (ammCurvePenalty +
+      oracleSpreadPenalty +
+      reserveDepthPenalty +
+      oracleVerificationPenalty +
+      gasCostPenalty)
   const capped = exceedsCap ? Math.min(raw, 1.5) : raw
   const clamped = Math.min(5, Math.max(1, capped))
   const rating = Math.round(clamped * 2) / 2
@@ -141,23 +183,94 @@ function computeTradeExecutionRating(params: {
       oracleSpreadPenalty,
       reserveDepthPenalty,
       oracleVerificationPenalty,
+      gasCostPenalty,
     },
   }
 }
 
+/** Formats non-zero rating deductions into concise plain-English tags for tooltips and captions. */
+export function formatRatingDeductions(
+  breakdown: Partial<TradeExecutionRatingBreakdown> | null | undefined
+): string[] {
+  if (!breakdown) return []
+  const items: Array<[keyof TradeExecutionRatingBreakdown, string]> = [
+    ['ammCurvePenalty', 'Pool impact'],
+    ['oracleSpreadPenalty', 'Rate spread'],
+    ['reserveDepthPenalty', 'Pool depth'],
+    ['gasCostPenalty', 'High gas ratio'],
+    ['oracleVerificationPenalty', 'Unverified spot'],
+  ]
+  const notes: string[] = []
+  for (const [key, label] of items) {
+    const val = breakdown[key]
+    if (typeof val === 'number' && Number.isFinite(val) && val > 0) {
+      notes.push(`${label} (-${val.toFixed(1)})`)
+    }
+  }
+  return notes
+}
+
+function formatAdvisorAmount(val: number): string {
+  if (!Number.isFinite(val) || val <= 0) return ''
+  if (val >= 100) return val.toLocaleString('en-US', { maximumFractionDigits: 2 })
+  if (val >= 0.1) return val.toLocaleString('en-US', { maximumFractionDigits: 4 })
+  return val.toLocaleString('en-US', { maximumFractionDigits: 6 })
+}
+
+/**
+ * Extracts baseline pool spot mispricing vs. external oracle (%) from total adverse oracle deviation
+ * by inverting the exact multiplicative composition: (1 - d) = (1 - g) * (1 - c) * (1 - f).
+ */
+export function computeBaselineOracleGapPct(
+  adverseOraclePct: number | null,
+  ammImpactPct: number | null,
+  poolFeePct: number | null
+): number | null {
+  if (adverseOraclePct === null || !Number.isFinite(adverseOraclePct)) return null
+  const d = Math.min(1, Math.max(0, adverseOraclePct / 100))
+  const c =
+    ammImpactPct !== null && Number.isFinite(ammImpactPct) && ammImpactPct > 0
+      ? Math.min(0.9999, ammImpactPct / 100)
+      : 0
+  const f =
+    poolFeePct !== null && Number.isFinite(poolFeePct) && poolFeePct > 0
+      ? Math.min(0.9999, poolFeePct / 100)
+      : 0
+  const denom = (1 - c) * (1 - f)
+  if (denom <= 0.0001) {
+    return Number(Math.max(0, adverseOraclePct - c * 100 - f * 100).toFixed(3))
+  }
+  const gap = Math.max(0, (1 - (1 - d) / denom) * 100)
+  return Number(gap.toFixed(3))
+}
+
 /**
  * Single deterministic Strategist decision rule for Smart Trade & Execution Advisor.
- * Evaluates AMM curve impact, external oracle spread, pool reserve depth, and batch viability
- * to produce both a 1.0–5.0 star execution quality score and concise guidance without prohibitive language.
+ * Evaluates AMM curve impact, external oracle spread, pool reserve depth, gas ratio, and 2-hop routing
+ * to produce a 1.0–5.0 star execution quality score and 1–2 sentence direct action guidance.
  */
 export function resolveTradeExecutionVerdict(params: {
   ammPriceImpactPct?: number | null
+  poolFeePct?: number | null
   signedPriceImpactPct?: number | null
   overallPriceImpactPct?: number | null
   tradeReserveExposurePct?: number | null
   recommendedBatchCount?: number | null
   perBatchAmmPriceImpactPct?: number | null
   exceedsCappedBatchDepth?: boolean
+  recommendedHops?: 1 | 2 | null
+  twoHopOutputGainPct?: number | null
+  intermediateToken?: string | null
+  estimatedTotalGasUsdc?: number | null
+  tradeValueUsdc?: number | null
+  fromToken?: string | null
+  toToken?: string | null
+  amount?: number | null
+  expectedOutputText?: string | null
+  minGuaranteedOutput?: string | null
+  slippageTolerancePct?: number | null
+  perBatchInputAmount?: number | null
+  step1EstimatedOut?: number | null
 }): TradeExecutionVerdict {
   const amm = typeof params.ammPriceImpactPct === 'number' && Number.isFinite(params.ammPriceImpactPct)
     ? params.ammPriceImpactPct
@@ -184,20 +297,95 @@ export function resolveTradeExecutionVerdict(params: {
     typeof params.perBatchAmmPriceImpactPct === 'number' && Number.isFinite(params.perBatchAmmPriceImpactPct)
       ? params.perBatchAmmPriceImpactPct
       : null
+  const hops: 1 | 2 = params.recommendedHops === 2 ? 2 : 1
+  const twoHopGain =
+    typeof params.twoHopOutputGainPct === 'number' && Number.isFinite(params.twoHopOutputGainPct)
+      ? params.twoHopOutputGainPct
+      : null
+  const midToken =
+    typeof params.intermediateToken === 'string' && params.intermediateToken.trim().length > 0
+      ? params.intermediateToken.trim()
+      : null
+  const estGas =
+    typeof params.estimatedTotalGasUsdc === 'number' &&
+    Number.isFinite(params.estimatedTotalGasUsdc) &&
+    params.estimatedTotalGasUsdc > 0
+      ? params.estimatedTotalGasUsdc
+      : null
+  const tradeUsd =
+    typeof params.tradeValueUsdc === 'number' &&
+    Number.isFinite(params.tradeValueUsdc) &&
+    params.tradeValueUsdc > 0
+      ? params.tradeValueUsdc
+      : null
+  const gasCostPct = estGas !== null && tradeUsd !== null ? (estGas / tradeUsd) * 100 : null
+
+  const fromTok =
+    typeof params.fromToken === 'string' && params.fromToken.trim().length > 0
+      ? params.fromToken.trim()
+      : null
+  const toTok =
+    typeof params.toToken === 'string' && params.toToken.trim().length > 0
+      ? params.toToken.trim()
+      : null
+  const amt =
+    typeof params.amount === 'number' && Number.isFinite(params.amount) && params.amount > 0
+      ? params.amount
+      : null
+  const expectedLabel =
+    typeof params.expectedOutputText === 'string' && params.expectedOutputText.trim().length > 0
+      ? params.expectedOutputText.trim()
+      : null
+  const minLabel =
+    typeof params.minGuaranteedOutput === 'string' && params.minGuaranteedOutput.trim().length > 0
+      ? params.minGuaranteedOutput.trim()
+      : null
+  const slipPct =
+    typeof params.slippageTolerancePct === 'number' &&
+    Number.isFinite(params.slippageTolerancePct) &&
+    params.slippageTolerancePct > 0
+      ? params.slippageTolerancePct
+      : null
+  const perBatchAmt =
+    typeof params.perBatchInputAmount === 'number' &&
+    Number.isFinite(params.perBatchInputAmount) &&
+    params.perBatchInputAmount > 0
+      ? params.perBatchInputAmount
+      : null
+  const step1Out =
+    typeof params.step1EstimatedOut === 'number' &&
+    Number.isFinite(params.step1EstimatedOut) &&
+    params.step1EstimatedOut > 0
+      ? params.step1EstimatedOut
+      : null
+
+  const inputLabel =
+    amt !== null && fromTok
+      ? `${formatAdvisorAmount(amt)} ${fromTok}`
+      : fromTok
+        ? `this ${fromTok} order`
+        : 'this order'
+  const perBatchLabel =
+    perBatchAmt !== null && fromTok ? `${formatAdvisorAmount(perBatchAmt)} ${fromTok}` : null
+  const safePerSwap =
+    amt !== null && reserve !== null && reserve > HIGH_RESERVE_EXPOSURE_THRESHOLD_PCT
+      ? amt * (HIGH_RESERVE_EXPOSURE_THRESHOLD_PCT / reserve)
+      : null
+  const safeTenBatchMax = safePerSwap !== null ? safePerSwap * MAX_RECOMMENDED_BATCHES : null
 
   const exceedsCap =
     Boolean(params.exceedsCappedBatchDepth) ||
     (batches >= MAX_RECOMMENDED_BATCHES &&
       reserve !== null &&
-      reserve / batches > HIGH_RESERVE_EXPOSURE_THRESHOLD_PCT)
+      Number((reserve / batches).toFixed(2)) > HIGH_RESERVE_EXPOSURE_THRESHOLD_PCT)
 
-  // Baseline pool spot mispricing vs oracle (excludes curve impact of this order)
-  const baselineOracleGapPct =
-    adverseOracle !== null
-      ? amm !== null
-        ? Math.max(0, adverseOracle - amm)
-        : adverseOracle
-      : null
+  const poolFee =
+    typeof params.poolFeePct === 'number' && Number.isFinite(params.poolFeePct) && params.poolFeePct > 0
+      ? params.poolFeePct
+      : 0
+
+  // Baseline pool spot mispricing vs oracle (exact multiplicative inversion excluding AMM impact & LP fee)
+  const baselineOracleGapPct = computeBaselineOracleGapPct(adverseOracle, amm, poolFee)
 
   const effectiveAmmPct = batches > 1 && perBatchAmm !== null ? perBatchAmm : amm
   const oracleAvailable = signedOracle !== null || adverseOracle !== null
@@ -209,26 +397,32 @@ export function resolveTradeExecutionVerdict(params: {
     reserveExposurePct: reserve,
     batches,
     exceedsCap,
+    gasCostPct,
   })
 
-  // 1. SIZE / RATE ADVISORY: elevated curve pressure or oracle spread — guide toward smaller tranche or waiting
+  // 1. SIZE / RATE ADVISORY: elevated curve pressure or oracle spread, direct next step
   if (exceedsCap) {
+    const safeGuidance =
+      safePerSwap !== null && safeTenBatchMax !== null && fromTok
+        ? `Lower your order to around ${formatAdvisorAmount(safePerSwap)} ${fromTok} per swap (or up to ${formatAdvisorAmount(safeTenBatchMax)} ${fromTok} split across ${MAX_RECOMMENDED_BATCHES} batches) to stay within healthy pool liquidity.`
+        : `Lower your order size so each swap uses 5% or less of pool liquidity.`
     return {
       code: 'DO_NOT_EXECUTE',
-      label: 'Reduce Size Recommended',
+      label: 'Reduce Order Size',
       tone: 'error',
-      reason: `Order uses ${reserve !== null ? `${reserve.toFixed(1)}%` : 'an elevated share'} of pool depth — scaling down trade size or splitting across sessions unlocks a significantly better rate.`,
+      reason: `${safeGuidance} Sending the full amount at once gives you a noticeably worse rate.`,
       rating,
       maxRating: 5,
       ratingBreakdown,
     }
   }
   if (baselineOracleGapPct !== null && baselineOracleGapPct >= SEVERE_SLIPPAGE_THRESHOLD_PCT) {
+    const pairText = fromTok && toTok ? ` ${fromTok} to ${toTok}` : ''
     return {
       code: 'DO_NOT_EXECUTE',
-      label: 'Rate Spread Advisory',
+      label: 'Wait for Better Pool Rate',
       tone: 'error',
-      reason: `Pool spot price trails external oracle by ~${baselineOracleGapPct.toFixed(1)}% — waiting for rebalance or using a smaller tranche avoids extra spread.`,
+      reason: `Hold off on swapping${pairText} right now because this pool trades ${baselineOracleGapPct.toFixed(1)}% worse than the market rate. Wait for rebalancing or test a much smaller amount.`,
       rating,
       maxRating: 5,
       ratingBreakdown,
@@ -237,12 +431,32 @@ export function resolveTradeExecutionVerdict(params: {
   if (batches > 1 && perBatchAmm !== null && perBatchAmm >= SEVERE_SLIPPAGE_THRESHOLD_PCT) {
     return {
       code: 'DO_NOT_EXECUTE',
-      label: 'Reduce Size Recommended',
+      label: 'Use Smaller Tranches',
       tone: 'error',
-      reason: `Batch 1 still incurs ${perBatchAmm.toFixed(1)}% AMM curve impact — lowering the tranche size is the best way to preserve net output.`,
+      reason: `Lower your total amount or use smaller tranches${perBatchLabel ? ` below ${perBatchLabel}` : ''}, because Batch 1 still moves the pool price by ${perBatchAmm.toFixed(1)}%.`,
       rating,
       maxRating: 5,
       ratingBreakdown,
+    }
+  }
+  if (
+    batches > 1 &&
+    perBatchAmm !== null &&
+    baselineOracleGapPct !== null
+  ) {
+    const batchOracleLoss =
+      combinePercentageCosts(baselineOracleGapPct, perBatchAmm) ??
+      perBatchAmm + baselineOracleGapPct
+    if (batchOracleLoss >= SEVERE_SLIPPAGE_THRESHOLD_PCT) {
+      return {
+        code: 'DO_NOT_EXECUTE',
+        label: 'Wait for Better Pool Rate',
+        tone: 'error',
+        reason: `Hold off or reduce size: even split into ${batches} batches, each swap still loses ~${batchOracleLoss.toFixed(1)}% vs. market rate (${baselineOracleGapPct.toFixed(1)}% pool spot gap + ${perBatchAmm.toFixed(1)}% AMM impact).`,
+        rating,
+        maxRating: 5,
+        ratingBreakdown,
+      }
     }
   }
   if (
@@ -251,24 +465,48 @@ export function resolveTradeExecutionVerdict(params: {
       (adverseOracle !== null && adverseOracle >= SEVERE_SLIPPAGE_THRESHOLD_PCT))
   ) {
     const worst = Math.max(amm ?? 0, adverseOracle ?? 0)
+    const isCombinedSpotAndImpact =
+      (amm === null || amm < SEVERE_SLIPPAGE_THRESHOLD_PCT) &&
+      baselineOracleGapPct !== null &&
+      baselineOracleGapPct > 0
+    const sizeAction = isCombinedSpotAndImpact
+      ? `Hold off or reduce your swap size: this order loses ${worst.toFixed(1)}% vs. market rate (${baselineOracleGapPct.toFixed(1)}% pool spot gap${amm !== null ? ` + ${amm.toFixed(1)}% AMM impact` : ''}).`
+      : safePerSwap !== null && fromTok
+        ? `Lower your swap to around ${formatAdvisorAmount(safePerSwap)} ${fromTok} or split the order to avoid losing ${worst.toFixed(1)}% on price impact.`
+        : `Reduce your swap size or split the order into smaller trades to avoid losing ${worst.toFixed(1)}% on price impact.`
     return {
       code: 'DO_NOT_EXECUTE',
-      label: 'Reduce Size Recommended',
+      label: isCombinedSpotAndImpact ? 'Wait or Reduce Order Size' : 'Reduce Order Size',
       tone: 'error',
-      reason: `Measured ${worst.toFixed(1)}% price impact at this size — splitting into smaller tranches or reducing order size improves net execution.`,
+      reason: isCombinedSpotAndImpact
+        ? `${sizeAction} Shrinking the trade only reduces curve impact, not the pool spot spread.`
+        : `${sizeAction} Submitting the full amount at once gives you a noticeably worse rate.`,
       rating,
       maxRating: 5,
       ratingBreakdown,
     }
   }
 
-  // 2. SPLIT PATH / TRADE-OFF ADVISORY: viable with batching or moderate 1%–5% slippage/reserve pressure
+  // 2. SPLIT PATH / TRADE-OFF ADVISORY: viable with batching, moderate slippage, or high gas ratio
   if (batches > 1) {
+    const batchDesc = perBatchLabel
+      ? `${batches} separate swaps of ${perBatchLabel} each`
+      : `${batches} separate swaps`
+    const actionSentence =
+      hops === 2 && midToken
+        ? `Send ${batchDesc}, routing each batch in two steps through ${midToken} and spacing trades out.`
+        : `Send ${batchDesc}, waiting briefly between trades so the pool can rebalance.`
+    const impactSentence =
+      amm !== null && perBatchAmm !== null && perBatchAmm < amm
+        ? ` This cuts Batch 1 price impact from ${amm.toFixed(2)}% down to ${perBatchAmm.toFixed(2)}%.`
+        : perBatchAmm !== null
+          ? ` Batch 1 price impact drops to ${perBatchAmm.toFixed(2)}%.`
+          : ''
     return {
       code: 'CAUTION_SPLIT',
-      label: 'Split Path Recommended',
+      label: hops === 2 ? `Split into ${batches} Batches (2-Step)` : `Split into ${batches} Batches`,
       tone: 'cancelled',
-      reason: `Exceeds ${HIGH_RESERVE_EXPOSURE_THRESHOLD_PCT}% pool depth — splitting into ${batches} spaced batches minimizes AMM curve impact.`,
+      reason: `${actionSentence}${impactSentence}`,
       rating,
       maxRating: 5,
       ratingBreakdown,
@@ -280,23 +518,73 @@ export function resolveTradeExecutionVerdict(params: {
     (reserve !== null && reserve > HIGH_RESERVE_EXPOSURE_THRESHOLD_PCT)
   ) {
     const worst = Math.max(amm ?? 0, adverseOracle ?? 0)
+    const targetText = minLabel ? `the ${minLabel} minimum guaranteed output` : 'your minimum guaranteed output'
     return {
       code: 'CAUTION_SPLIT',
-      label: 'Trade-off Advisory',
+      label: 'Check Minimum Output',
       tone: 'cancelled',
-      reason: `Measured ${worst.toFixed(2)}% price impact — verify Min. Guaranteed Output before proceeding.`,
+      reason: `You can submit ${inputLabel} now, but check ${targetText} before confirming because price impact is ${worst.toFixed(2)}%.`,
+      rating,
+      maxRating: 5,
+      ratingBreakdown,
+    }
+  }
+  if (gasCostPct !== null && gasCostPct >= HIGH_GAS_RATIO_THRESHOLD_PCT && estGas !== null) {
+    const gasDisplay = estGas < 0.01 ? estGas.toFixed(4) : estGas.toFixed(2)
+    return {
+      code: 'CAUTION_SPLIT',
+      label: 'Small Order vs. Gas Cost',
+      tone: 'cancelled',
+      reason: `Increase your swap size before sending, because estimated network gas (${gasDisplay} USDC) takes ${gasCostPct.toFixed(1)}% of ${inputLabel}.`,
       rating,
       maxRating: 5,
       ratingBreakdown,
     }
   }
 
-  // 3. OPTIMAL PATH READY: low impact, healthy pool depth, fair/favorable pricing
+  // 3. OPTIMAL 2-STEP ROUTE: low impact, healthy depth, 2-hop beats direct
+  if (hops === 2) {
+    const gainPositive = twoHopGain !== null && twoHopGain > 0
+    const step1In = amt !== null && fromTok ? `${formatAdvisorAmount(amt)} ${fromTok}` : fromTok || 'your tokens'
+    const step1Target =
+      step1Out !== null && midToken
+        ? `~${formatAdvisorAmount(step1Out)} ${midToken}`
+        : midToken || 'the intermediate token'
+    const step2Target = expectedLabel ? `~${expectedLabel}` : toTok || 'your target token'
+    const stepSentence = midToken
+      ? `First swap ${step1In} into ${step1Target}, then swap that ${midToken} into ${step2Target}.`
+      : `Follow the 2-step route below to swap ${step1In} into ${step2Target}.`
+    const gainSentence = gainPositive
+      ? ` This two-step path returns ${twoHopGain.toFixed(2)}% more after gas than the direct pool.`
+      : ' This two-step path gives you the best net rate after gas.'
+    return {
+      code: 'EXECUTE',
+      label: gainPositive ? `Use 2-Step Route (+${twoHopGain.toFixed(2)}%)` : 'Execute in 2-Step Route',
+      tone: 'success',
+      reason: `${stepSentence}${gainSentence}`,
+      rating,
+      maxRating: 5,
+      ratingBreakdown,
+    }
+  }
+
+  // 4. OPTIMAL SINGLE SWAP: low impact, healthy pool depth, direct pool
+  const swapVerb =
+    amt !== null && fromTok
+      ? `Swap ${formatAdvisorAmount(amt)} ${fromTok}`
+      : fromTok
+        ? `Swap your ${fromTok}`
+        : 'Submit this swap'
+  const outPart = expectedLabel ? ` for ~${expectedLabel}` : toTok ? ` for ${toTok}` : ''
+  const slipPart = slipPct !== null ? ` with ${slipPct}% max slippage` : ''
+  const oracleSentence = oracleAvailable
+    ? ''
+    : ' External market price is temporarily unverified, so confirm your minimum guaranteed output first.'
   return {
     code: 'EXECUTE',
-    label: 'Optimal Path Ready',
+    label: 'Execute in 1 Swap',
     tone: 'success',
-    reason: 'Low AMM impact and healthy pool depth — single-swap execution is the optimal path.',
+    reason: `${swapVerb}${outPart} in one transaction${slipPart}.${oracleSentence}`,
     rating,
     maxRating: 5,
     ratingBreakdown,
@@ -347,6 +635,7 @@ export interface TradeExecutionSizing {
   estimatedTotalGasUsdc: number | null
   suggestedMaxSlippagePct: number
   slippageClampedFromPct?: number
+  exceedsCappedBatchDepth?: boolean
   advisoryOnly: true
   note: string
 }
@@ -478,6 +767,36 @@ function getCurveY(x: bigint, d: bigint, A: bigint = STABLE_SWAP_AMP): bigint {
 }
 
 /**
+ * Exact marginal spot rate (tokenA per tokenB) of a 2-coin Curve StableSwap pool (A = 100, Ann = 400).
+ * From F(x, y) = Ann*(x + y) + D - Ann*D - D^3 / (4*x*y) = 0:
+ *   -dx/dy = (x * (4*Ann*x*y^2 + D^3)) / (y * (4*Ann*x^2*y + D^3))
+ */
+export function computeStableSwapMarginalRate(
+  reserveA: bigint,
+  reserveB: bigint,
+  decA = 6,
+  decB = 6,
+  A: bigint = STABLE_SWAP_AMP
+): number | null {
+  if (reserveA <= 0n || reserveB <= 0n) return null
+  const d = getCurveD(reserveA, reserveB, A)
+  if (d <= 0n) return null
+  const Ann = A * STABLE_SWAP_ANN_MULTIPLIER
+  const d3 = d * d * d
+  const fourAnnAB = 4n * Ann * reserveA * reserveB
+  let num = reserveA * (fourAnnAB * reserveB + d3)
+  let den = reserveB * (fourAnnAB * reserveA + d3)
+  if (decB > decA) {
+    num *= 10n ** BigInt(decB - decA)
+  } else if (decA > decB) {
+    den *= 10n ** BigInt(decA - decB)
+  }
+  if (den <= 0n) return null
+  const rate = Number((num * 1_000_000_000_000n) / den) / 1e12
+  return Number.isFinite(rate) && rate > 0 ? rate : null
+}
+
+/**
  * Pure AMM curve price impact (%) for a single leg, measured directly from live pool reserves
  * (excludes LP fee so curve slippage and LP fee are disclosed separately).
  */
@@ -545,20 +864,32 @@ function combinePercentageCosts(leg1Pct: number | null, leg2Pct: number | null):
 function formatMinGuaranteedOutput(
   expectedOutput: number,
   tokenSymbol: string,
-  slippagePct: number
+  slippagePct: number,
+  hops: 1 | 2 = 1
 ): string | null {
   if (!Number.isFinite(expectedOutput) || expectedOutput <= 0) return null
   const decimals = TOKEN_DECIMALS[tokenSymbol] ?? 6
   try {
     const outUnits = parseUnits(expectedOutput.toFixed(decimals), decimals)
     if (outUnits <= 0n) return null
-    const minUnits = swapMinimumUnits(outUnits, swapPercentToBps(slippagePct))
+    const bps = swapPercentToBps(slippagePct)
+    let minUnits = swapMinimumUnits(outUnits, bps)
+    if (hops === 2 && minUnits > 0n) {
+      minUnits = swapMinimumUnits(minUnits, bps)
+    }
     if (minUnits <= 0n) return null
     const raw = formatUnits(minUnits, decimals)
     const num = Number(raw)
     if (!Number.isFinite(num)) return raw
     const displayDecimals = num >= 100 ? 2 : num >= 1 ? 4 : 6
-    return `${num.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: displayDecimals })} ${tokenSymbol}`
+    const [intPart = '0', fracPart = ''] = raw.split('.')
+    const truncatedFrac = fracPart.slice(0, displayDecimals).replace(/0+$/, '')
+    if (intPart === '0' && truncatedFrac === '' && fracPart.length > 0) {
+      return `${raw} ${tokenSymbol}`
+    }
+    const paddedFrac = truncatedFrac.padEnd(Math.min(2, displayDecimals), '0')
+    const formattedInt = Number(intPart).toLocaleString('en-US')
+    return `${formattedInt}.${paddedFrac} ${tokenSymbol}`
   } catch {
     return null
   }
@@ -603,7 +934,7 @@ export async function analyzeTradeExecution(input: {
   amount?: number
   slippageTolerancePct?: number
 }): Promise<{ data: Record<string, any>; actionablePayload?: ActionableSignalPayload }> {
-  const amount = Number(input.amount) || 10
+  const amount = input.amount === undefined || input.amount === null ? 10 : Number(input.amount)
   const fromCanonical = canonicalTokenSymbol(String(input.fromToken || 'USDC'))
   const defaultTo = fromCanonical === 'WETH' ? 'USDC' : 'WETH'
   const toCanonical = canonicalTokenSymbol(String(input.toToken || defaultTo))
@@ -629,7 +960,7 @@ export async function analyzeTradeExecution(input: {
         unavailable: ['distinct source and destination tokens with positive amount'],
         reason:
           fromQuery === toQuery
-            ? `Please choose two different tokens — you cannot swap ${fromCanonical} for ${toCanonical}.`
+            ? `Please choose two different tokens. You cannot swap ${fromCanonical} for ${toCanonical}.`
             : 'Please enter a swap amount greater than zero.',
         riskRegister: [
           {
@@ -853,7 +1184,7 @@ export async function analyzeTradeExecution(input: {
             hops: 2 as const,
             intermediateToken: mid,
             expectedOutput: round6(leg2Out),
-            minGuaranteedOutput: formatMinGuaranteedOutput(leg2Out, toCanonical, slippageTolerancePct),
+            minGuaranteedOutput: formatMinGuaranteedOutput(leg2Out, toCanonical, slippageTolerancePct, 2),
             effectiveExecutionPrice: round6(effectiveRate),
             ammPriceImpactPct: combinedAmmImpact,
             poolFeePct: combinedFeePct,
@@ -915,8 +1246,24 @@ export async function analyzeTradeExecution(input: {
 
   const directEntry = candidateRoutes.find((r) => r.hops === 1) ?? bestRoute
   const twoHopOutputGainPct =
-    bestRoute.hops === 2 && directEntry.expectedOutput > 0
-      ? Number((((bestRoute.expectedOutput - directEntry.expectedOutput) / directEntry.expectedOutput) * 100).toFixed(3))
+    bestRoute.hops === 2
+      ? bestRoute.netOutputUsdc !== null &&
+        directEntry.netOutputUsdc !== null &&
+        directEntry.netOutputUsdc > 0
+        ? Number(
+            Math.max(
+              0,
+              ((bestRoute.netOutputUsdc - directEntry.netOutputUsdc) / directEntry.netOutputUsdc) * 100
+            ).toFixed(3)
+          )
+        : directEntry.expectedOutput > 0
+          ? Number(
+              Math.max(
+                0,
+                ((bestRoute.expectedOutput - directEntry.expectedOutput) / directEntry.expectedOutput) * 100
+              ).toFixed(3)
+            )
+          : 0
       : 0
 
   // 3. Reserve depth & execution pressure exposure.
@@ -968,6 +1315,7 @@ export async function analyzeTradeExecution(input: {
   let bottleneckPool: Address | null = depthPool
   let bottleneckPoolName: string | null = directMeta?.dexName ?? null
   let bottleneckPoolReserveUsdc: number | null = soldSideReserveUsdc
+  let bottleneckSoldReserveTokens: number | null = soldSideReserveTokens
 
   if (bestRoute.hops === 2 && bestRoute.intermediateToken && typeof bestRoute.leg1Output === 'number') {
     const [leg1Exp, leg2Exp] = await Promise.all([
@@ -983,20 +1331,13 @@ export async function analyzeTradeExecution(input: {
       bottleneckToken = worstLeg.token
       bottleneckPool = worstLeg.poolAddress
       bottleneckPoolName = worstLeg.poolName
-      if (worstLeg.soldReserveUsdc !== null) {
-        bottleneckPoolReserveUsdc = worstLeg.soldReserveUsdc
-      }
+      bottleneckSoldReserveTokens = worstLeg.soldReserveTokens
+      bottleneckPoolReserveUsdc = worstLeg.soldReserveUsdc
     }
   }
 
   const sandwichRiskLevel: 'HIGH' | 'MODERATE' | 'LOW' | null =
-    tradeReserveExposurePct === null
-      ? null
-      : tradeReserveExposurePct > HIGH_RESERVE_EXPOSURE_THRESHOLD_PCT
-        ? 'HIGH'
-        : tradeReserveExposurePct > MODERATE_RESERVE_EXPOSURE_THRESHOLD_PCT
-          ? 'MODERATE'
-          : 'LOW'
+    tradeReserveExposurePct === null ? null : classifyReserveExposure(tradeReserveExposurePct)
 
   // 4. Deterministic batch-split sizing + real AMM curve quote for Batch 1
   const recommendedBatchCount =
@@ -1128,6 +1469,19 @@ export async function analyzeTradeExecution(input: {
         ? ' Spacing batches over time (TWAP) lets arbitrage rebalance pool depth; back-to-back swaps in the same block yield the same cumulative AMM output.'
         : ''
 
+  const extraTwoHopBatchGasUsdc =
+    bestRoute.hops === 2 && recommendedBatchCount > 1 && arcGasUsdc !== null
+      ? arcGasUsdc * (recommendedBatchCount - 1)
+      : 0
+  const twoHopBatchGasNote =
+    extraTwoHopBatchGasUsdc > 0 &&
+    directEntry.hops === 1 &&
+    bestRoute.netOutputUsdc !== null &&
+    directEntry.netOutputUsdc !== null &&
+    bestRoute.netOutputUsdc - directEntry.netOutputUsdc < extraTwoHopBatchGasUsdc
+      ? ' Note: across multiple batches, extra 2-hop gas may offset the 1× route advantage over the direct pool.'
+      : ''
+
   const executionSizing: TradeExecutionSizing = {
     recommendedBatchCount,
     perBatchInputAmount,
@@ -1137,13 +1491,14 @@ export async function analyzeTradeExecution(input: {
     estimatedTotalGasUsdc,
     suggestedMaxSlippagePct: slippageTolerancePct,
     ...(slippageClampedFromPct !== undefined ? { slippageClampedFromPct } : {}),
+    ...(exceedsCappedBatchDepth ? { exceedsCappedBatchDepth: true } : {}),
     advisoryOnly: true,
     note:
       recommendedBatchCount > 1
         ? exceedsCappedBatchDepth
-          ? `Order is ${tradeReserveExposurePct}% of the ${bottleneckToken} pool reserve — exceeding current pool capacity. Even at the ${MAX_RECOMMENDED_BATCHES}-batch cap (${perBatchInputAmount.toLocaleString('en-US')} ${fromCanonical} each), every swap still uses ~${perBatchReserveExposurePct}% of pool depth; consider reducing total trade size.${batchImpactNote} Advisory only — no bundle or private relay is submitted.`
-          : `Order is ${tradeReserveExposurePct}% of the ${bottleneckToken} pool reserve. Splitting into ${recommendedBatchCount} batches of ${perBatchInputAmount.toLocaleString('en-US')} ${fromCanonical} brings each swap to ~${perBatchReserveExposurePct}% of pool depth.${batchImpactNote} Advisory only — no bundle or private relay is submitted.`
-        : 'Single-transaction execution fits within standard pool reserve depth on Arc L1 FIFO ordering. Advisory only — no bundle or private relay is submitted.',
+          ? `Order is ${tradeReserveExposurePct}% of the ${bottleneckToken} pool reserve, exceeding current pool capacity. Even at the ${MAX_RECOMMENDED_BATCHES}-batch cap (${perBatchInputAmount.toLocaleString('en-US')} ${fromCanonical} each), every swap still uses ~${perBatchReserveExposurePct}% of pool depth; consider reducing total trade size.${batchImpactNote}${twoHopBatchGasNote} Advisory only: no bundle or private relay is submitted.`
+          : `Order is ${tradeReserveExposurePct}% of the ${bottleneckToken} pool reserve. Splitting into ${recommendedBatchCount} batches of ${perBatchInputAmount.toLocaleString('en-US')} ${fromCanonical} brings each swap to ~${perBatchReserveExposurePct}% of pool depth.${batchImpactNote}${twoHopBatchGasNote} Advisory only: no bundle or private relay is submitted.`
+        : 'Single-transaction execution fits within standard pool reserve depth on Arc L1 FIFO ordering. Advisory only: no bundle or private relay is submitted.',
   }
 
   // 5. Risk Register findings
@@ -1154,17 +1509,71 @@ export async function analyzeTradeExecution(input: {
     effectiveAmmImpactPct !== null && effectiveImpactPct !== null
       ? Math.max(effectiveImpactPct, effectiveAmmImpactPct)
       : effectiveAmmImpactPct ?? effectiveImpactPct ?? 0
+  const impactBand = classifyPriceImpact(worstSlippageMetricPct)
   const isFavorablePricing =
     effectiveSignedImpactPct !== null &&
     effectiveSignedImpactPct < 0 &&
-    (effectiveAmmImpactPct === null || effectiveAmmImpactPct < HIGH_SLIPPAGE_THRESHOLD_PCT)
-  const isHighImpact = worstSlippageMetricPct >= HIGH_SLIPPAGE_THRESHOLD_PCT
-  const isSevereImpact = worstSlippageMetricPct >= SEVERE_SLIPPAGE_THRESHOLD_PCT
+    (effectiveAmmImpactPct === null || classifyPriceImpact(effectiveAmmImpactPct) === 'LOW')
+  const isHighImpact = impactBand !== 'LOW'
+  const isSevereImpact = impactBand === 'SEVERE'
   const ammExceededWhileOracleFavorable =
     effectiveSignedImpactPct !== null &&
     effectiveSignedImpactPct < 0 &&
     effectiveAmmImpactPct !== null &&
-    effectiveAmmImpactPct >= HIGH_SLIPPAGE_THRESHOLD_PCT
+    classifyPriceImpact(effectiveAmmImpactPct) !== 'LOW'
+
+  const tradeValueUsdc =
+    fromCanonical === 'USDC'
+      ? round6(amount)
+      : spotFrom !== null && spotFrom > 0
+        ? round6(amount * spotFrom)
+        : spotTo !== null && spotTo > 0 && bestRoute.expectedOutput > 0
+          ? round6(bestRoute.expectedOutput * spotTo)
+          : null
+
+  const gasCostPct =
+    estimatedTotalGasUsdc !== null && tradeValueUsdc !== null && tradeValueUsdc > 0
+      ? Number(((estimatedTotalGasUsdc / tradeValueUsdc) * 100).toFixed(2))
+      : null
+
+  const effectivePoolFeePct =
+    typeof bestRoute.poolFeePct === 'number' && Number.isFinite(bestRoute.poolFeePct) && bestRoute.poolFeePct > 0
+      ? bestRoute.poolFeePct
+      : 0
+
+  const baselineOracleGapPct = computeBaselineOracleGapPct(
+    effectiveImpactPct,
+    effectiveAmmImpactPct,
+    effectivePoolFeePct
+  )
+
+  const effectivePoolReserveUsdc =
+    bestRoute.hops === 2 ? bottleneckPoolReserveUsdc : soldSideReserveUsdc
+  const effectiveFlashReserveDepthUsdc =
+    bestRoute.hops === 2
+      ? bottleneckPoolReserveUsdc !== null
+        ? Math.round(bottleneckPoolReserveUsdc)
+        : null
+      : flashReserveDepthUsdc
+  const isSpotDominated =
+    baselineOracleGapPct !== null &&
+    baselineOracleGapPct >= HIGH_SLIPPAGE_THRESHOLD_PCT &&
+    (effectiveAmmImpactPct === null || baselineOracleGapPct > effectiveAmmImpactPct)
+  const canTightenSlippage = slippageTolerancePct > ADVISOR_DEFAULT_SLIPPAGE_PCT
+
+  const slippageRemediation = !isHighImpact
+    ? 'Submit this swap directly at the quoted rate above.'
+    : exceedsCappedBatchDepth
+      ? `Reduce trade size so ${MAX_RECOMMENDED_BATCHES} or fewer swaps fit within ${HIGH_RESERVE_EXPOSURE_THRESHOLD_PCT}% of pool depth${canTightenSlippage ? `, and tighten slippage toward ${ADVISOR_DEFAULT_SLIPPAGE_PCT}%` : ''}.`
+      : isSpotDominated && recommendedBatchCount === 1
+        ? baselineOracleGapPct >= SEVERE_SLIPPAGE_THRESHOLD_PCT
+          ? 'Wait for pool arbitrage rebalancing or test a much smaller amount; splitting alone will not close a pool-vs-oracle spot gap.'
+          : `Confirm your minimum guaranteed output before submitting, or wait for pool arbitrage to narrow the spot gap${canTightenSlippage ? ` (or tighten slippage toward ${ADVISOR_DEFAULT_SLIPPAGE_PCT}%)` : ''}.`
+        : recommendedBatchCount > 1
+          ? `Split into ${recommendedBatchCount} spaced swaps over time${canTightenSlippage ? ` and tighten slippage tolerance toward ${ADVISOR_DEFAULT_SLIPPAGE_PCT}%` : ` with max slippage <= ${slippageTolerancePct}%`}.`
+          : isSevereImpact
+            ? `Reduce your swap size or split into smaller spaced swaps${canTightenSlippage ? ` and tighten slippage tolerance toward ${ADVISOR_DEFAULT_SLIPPAGE_PCT}%` : ''}.`
+            : `Confirm your minimum guaranteed output before submitting${canTightenSlippage ? `, or tighten slippage tolerance toward ${ADVISOR_DEFAULT_SLIPPAGE_PCT}%` : ''}.`
 
   const riskRegister: Array<Record<string, any>> = [
     {
@@ -1199,15 +1608,10 @@ export async function analyzeTradeExecution(input: {
         poolFeePct: bestRoute.poolFeePct,
         priceImpactPct: effectiveImpactPct,
         signedPriceImpactPct: effectiveSignedImpactPct,
-        flashReserveDepthUsdc:
-          bottleneckPoolReserveUsdc !== null ? Math.round(bottleneckPoolReserveUsdc) : flashReserveDepthUsdc,
+        flashReserveDepthUsdc: effectiveFlashReserveDepthUsdc,
       },
       threshold: `AMM curve impact or adverse oracle deviation >= ${HIGH_SLIPPAGE_THRESHOLD_PCT.toFixed(1)}% (MEDIUM) / >= ${SEVERE_SLIPPAGE_THRESHOLD_PCT.toFixed(1)}% (HIGH).`,
-      remediation: isHighImpact
-        ? exceedsCappedBatchDepth
-          ? `Reduce trade size to fit current pool depth, or split into smaller tranches over time with slippage <= ${slippageTolerancePct}%.`
-          : `Split into ${recommendedBatchCount > 1 ? recommendedBatchCount : 2} smaller swaps over time or tighten slippage tolerance to ${slippageTolerancePct}%.`
-        : 'Execute swap through Arcis DEX Router at the verified rate.',
+      remediation: slippageRemediation,
     },
   ]
 
@@ -1217,39 +1621,73 @@ export async function analyzeTradeExecution(input: {
       category: 'DATA_QUALITY',
       severity: 'INFO',
       title: 'External Oracle Spot Unavailable',
-      finding: 'Route ranking and AMM curve price impact were computed directly from live Arc on-chain pool reserves; external oracle spot deviation is temporarily unavailable.',
+      finding: 'Route ranking and pool price impact were computed directly from live Arc on-chain pool reserves; external oracle spot deviation is temporarily unavailable.',
       evidence: { fromToken: fromCanonical, toToken: toCanonical, ammPriceImpactPct: effectiveAmmImpactPct },
       threshold: 'External oracle price feed optional for on-chain AMM routing.',
-      remediation: 'Rely on AMM Curve Impact and Min. Guaranteed Output when confirming the swap.',
+      remediation: 'Check Pool Price Impact and Min. Guaranteed Output before confirming the swap.',
     })
   }
 
   if (tradeReserveExposurePct !== null) {
-    const isHighReserveExposure = tradeReserveExposurePct > HIGH_RESERVE_EXPOSURE_THRESHOLD_PCT
+    const isHighReserveExposure = sandwichRiskLevel === 'HIGH'
+    const isModerateReserveExposure = sandwichRiskLevel === 'MODERATE'
     riskRegister.push({
-      id: isHighReserveExposure ? 'HIGH_RESERVE_SANDWICH_EXPOSURE' : 'LOW_RESERVE_EXPOSURE',
+      id: isHighReserveExposure
+        ? 'HIGH_RESERVE_SANDWICH_EXPOSURE'
+        : isModerateReserveExposure
+          ? 'MODERATE_RESERVE_EXPOSURE'
+          : 'LOW_RESERVE_EXPOSURE',
       category: 'EXECUTION_RISK',
-      severity: isHighReserveExposure ? 'HIGH' : sandwichRiskLevel === 'MODERATE' ? 'MEDIUM' : 'LOW',
+      severity: isHighReserveExposure ? 'HIGH' : isModerateReserveExposure ? 'MEDIUM' : 'LOW',
       title: isHighReserveExposure
         ? `High Pool Reserve Pressure (${tradeReserveExposurePct}% of ${bottleneckToken} reserve)`
-        : `Low Pool Reserve Pressure (${tradeReserveExposurePct}% of ${bottleneckToken} reserve)`,
+        : isModerateReserveExposure
+          ? `Moderate Pool Reserve Pressure (${tradeReserveExposurePct}% of ${bottleneckToken} reserve)`
+          : `Low Pool Reserve Pressure (${tradeReserveExposurePct}% of ${bottleneckToken} reserve)`,
       finding: isHighReserveExposure
         ? `Trade size drains ${tradeReserveExposurePct}% of the ${bestRoute.hops === 2 ? 'bottleneck' : 'direct'} pool's ${bottleneckToken} reserve, exceeding the ${HIGH_RESERVE_EXPOSURE_THRESHOLD_PCT}% pool-depth caution line.`
-        : `Trade size represents ${tradeReserveExposurePct}% of the ${bestRoute.hops === 2 ? 'bottleneck' : 'direct'} pool's ${bottleneckToken} reserve; low price-movement exposure.`,
+        : isModerateReserveExposure
+          ? `Trade size uses ${tradeReserveExposurePct}% of the ${bestRoute.hops === 2 ? 'bottleneck' : 'direct'} pool's ${bottleneckToken} reserve, approaching the ${HIGH_RESERVE_EXPOSURE_THRESHOLD_PCT}% caution limit.`
+          : `Trade size represents ${tradeReserveExposurePct}% of the ${bestRoute.hops === 2 ? 'bottleneck' : 'direct'} pool's ${bottleneckToken} reserve; low price-movement exposure.`,
       evidence: {
         fromToken: fromCanonical,
         bottleneckToken,
         bottleneckPool,
-        soldSideReserveTokens: soldSideReserveTokens !== null ? round6(soldSideReserveTokens) : null,
-        poolReserveUsdc: soldSideReserveUsdc,
+        soldSideReserveTokens:
+          bottleneckSoldReserveTokens !== null ? round6(bottleneckSoldReserveTokens) : null,
+        poolReserveUsdc: effectivePoolReserveUsdc,
         tradeReserveExposurePct,
         recommendedBatchCount,
         suggestedMaxSlippagePct: slippageTolerancePct,
       },
-      threshold: `Trade size > ${HIGH_RESERVE_EXPOSURE_THRESHOLD_PCT.toFixed(1)}% of sold-side pool reserve triggers split-sizing caution.`,
+      threshold: `Trade size > ${MODERATE_RESERVE_EXPOSURE_THRESHOLD_PCT.toFixed(1)}% of sold-side pool reserve triggers moderate caution (MEDIUM); > ${HIGH_RESERVE_EXPOSURE_THRESHOLD_PCT.toFixed(1)}% triggers split-sizing caution (HIGH).`,
       remediation: isHighReserveExposure
-        ? `Split into ${recommendedBatchCount} batches of ${perBatchInputAmount.toLocaleString('en-US')} ${fromCanonical} and keep slippage <= ${slippageTolerancePct}%.`
-        : 'Single-order execution is within healthy pool depth limits.',
+        ? exceedsCappedBatchDepth
+          ? `Reduce total trade size so ${MAX_RECOMMENDED_BATCHES} or fewer swaps each stay within ${HIGH_RESERVE_EXPOSURE_THRESHOLD_PCT}% of pool depth.`
+          : `Split into ${recommendedBatchCount} swaps of ${perBatchInputAmount.toLocaleString('en-US')} ${fromCanonical} each and keep slippage <= ${slippageTolerancePct}%.`
+        : isModerateReserveExposure
+          ? `Single swap fits within the ${HIGH_RESERVE_EXPOSURE_THRESHOLD_PCT}% pool-depth cap, but confirm your minimum guaranteed output before submitting.`
+          : 'Single-order execution is within healthy pool depth limits.',
+    })
+  }
+
+  if (gasCostPct !== null && gasCostPct >= HIGH_GAS_RATIO_THRESHOLD_PCT && estimatedTotalGasUsdc !== null) {
+    const gasDisplay = estimatedTotalGasUsdc < 0.01 ? estimatedTotalGasUsdc.toFixed(4) : estimatedTotalGasUsdc.toFixed(2)
+    riskRegister.push({
+      id: 'HIGH_GAS_RATIO',
+      category: 'EXECUTION_RISK',
+      severity: 'MEDIUM',
+      title: `High Gas-to-Trade Ratio (${gasCostPct.toFixed(1)}% of order)`,
+      finding: `Estimated Arc network gas (${gasDisplay} USDC) consumes ${gasCostPct.toFixed(1)}% of this ${amount.toLocaleString('en-US')} ${fromCanonical} order.`,
+      evidence: {
+        fromToken: fromCanonical,
+        amount,
+        tradeValueUsdc,
+        estimatedGasCostUsdc: estimatedTotalGasUsdc,
+        gasCostPct,
+      },
+      threshold: `Estimated network gas >= ${HIGH_GAS_RATIO_THRESHOLD_PCT.toFixed(1)}% of trade value triggers small-order caution.`,
+      remediation: 'Increase your swap size before sending so network gas does not erode net output.',
     })
   }
 
@@ -1258,8 +1696,8 @@ export async function analyzeTradeExecution(input: {
       id: 'TWO_HOP_ROUTE_ADVANTAGE',
       category: 'OPPORTUNITY',
       severity: 'INFO',
-      title: `2-Hop Route Beats Direct Pool by +${twoHopOutputGainPct}%`,
-      finding: `Routing via ${bestRoute.path} yields ${bestRoute.expectedOutput.toLocaleString('en-US', { maximumFractionDigits: 4 })} ${toCanonical} vs ${directEntry.expectedOutput.toLocaleString('en-US', { maximumFractionDigits: 4 })} ${toCanonical} on the direct pool (net of extra gas).`,
+      title: `2-Step Route Beats Direct Pool by +${twoHopOutputGainPct}%`,
+      finding: `Routing via ${bestRoute.path} yields ${bestRoute.expectedOutput.toLocaleString('en-US', { maximumFractionDigits: 4 })} ${toCanonical} vs ${directEntry.expectedOutput.toLocaleString('en-US', { maximumFractionDigits: 4 })} ${toCanonical} on the direct pool after gas.`,
       evidence: {
         recommendedPath: bestRoute.path,
         intermediateToken: bestRoute.intermediateToken,
@@ -1269,18 +1707,9 @@ export async function analyzeTradeExecution(input: {
         toToken: toCanonical,
       },
       threshold: '2-hop net output strictly exceeds direct pool net output after gas.',
-      remediation: `Execute two sequential swaps via ${bestRoute.intermediateToken} using the guided 2-step execution card below.`,
+      remediation: `Execute two sequential swaps via ${bestRoute.intermediateToken} using the action button above.`,
     })
   }
-
-  const effectivePoolReserveUsdc =
-    bestRoute.hops === 2 && bottleneckPoolReserveUsdc !== null
-      ? bottleneckPoolReserveUsdc
-      : soldSideReserveUsdc
-  const effectiveFlashReserveDepthUsdc =
-    bestRoute.hops === 2 && bottleneckPoolReserveUsdc !== null
-      ? Math.round(bottleneckPoolReserveUsdc)
-      : flashReserveDepthUsdc
 
   const twoHopSteps =
     bestRoute.hops === 2 && bestRoute.intermediateToken && typeof bestRoute.leg1Output === 'number'
@@ -1305,14 +1734,29 @@ export async function analyzeTradeExecution(input: {
         }
       : undefined
 
+  const expectedOutputDisplay = formatTokenAmountDisplay(bestRoute.expectedOutput, toCanonical)
   const executionVerdict = resolveTradeExecutionVerdict({
     ammPriceImpactPct: effectiveAmmImpactPct,
+    poolFeePct: bestRoute.poolFeePct,
     signedPriceImpactPct: effectiveSignedImpactPct,
     overallPriceImpactPct: effectiveImpactPct,
     tradeReserveExposurePct,
     recommendedBatchCount,
     perBatchAmmPriceImpactPct,
     exceedsCappedBatchDepth,
+    recommendedHops: bestRoute.hops,
+    twoHopOutputGainPct,
+    intermediateToken: bestRoute.intermediateToken,
+    estimatedTotalGasUsdc,
+    tradeValueUsdc,
+    fromToken: fromCanonical,
+    toToken: toCanonical,
+    amount,
+    expectedOutputText: expectedOutputDisplay,
+    minGuaranteedOutput: bestRoute.minGuaranteedOutput,
+    slippageTolerancePct,
+    perBatchInputAmount,
+    step1EstimatedOut: twoHopSteps?.step1EstimatedOut ?? null,
   })
 
   const data = {
@@ -1322,7 +1766,7 @@ export async function analyzeTradeExecution(input: {
     fromToken: fromCanonical,
     toToken: toCanonical,
     inputAmount: `${amount.toLocaleString('en-US')} ${fromCanonical}`,
-    expectedOutput: formatTokenAmountDisplay(bestRoute.expectedOutput, toCanonical),
+    expectedOutput: expectedOutputDisplay,
     minGuaranteedOutput: bestRoute.minGuaranteedOutput,
     recommendedPath: bestRoute.path,
     recommendedHops: bestRoute.hops,
@@ -1342,12 +1786,19 @@ export async function analyzeTradeExecution(input: {
     bottleneckPool,
     bottleneckPoolName,
     estimatedGasCostUsdc: estimatedTotalGasUsdc,
+    tradeValueUsdc,
     routeComparison: candidateRoutes.map(({ leg1Output: _leg1, ...rest }) => rest),
     executionSizing,
     riskRegister,
   }
 
   const executionAmountIn = recommendedBatchCount > 1 ? perBatchInputAmount : amount
+  const executionAmountText = formatAdvisorAmount(executionAmountIn) || String(executionAmountIn)
+  const executionImpactPct =
+    recommendedBatchCount > 1 && perBatchAmmPriceImpactPct !== null
+      ? perBatchAmmPriceImpactPct
+      : (effectiveAmmImpactPct ?? effectiveImpactPct ?? undefined)
+  const isHighRiskVerdict = executionVerdict.code === 'DO_NOT_EXECUTE'
   let actionablePayload: ActionableSignalPayload | undefined
 
   if (bestRoute.hops === 2 && bestRoute.intermediateToken) {
@@ -1366,9 +1817,13 @@ export async function analyzeTradeExecution(input: {
         batch1ExpectedOutput !== null
           ? batch1ExpectedOutput
           : round6(bestRoute.expectedOutput / recommendedBatchCount)
+      const stepLabel =
+        recommendedBatchCount > 1
+          ? `Batch 1/${recommendedBatchCount} · Step 1/2: Swap ${executionAmountText} ${fromCanonical} → ${bestRoute.intermediateToken}`
+          : `Step 1/2: Swap ${executionAmountText} ${fromCanonical} → ${bestRoute.intermediateToken}`
       actionablePayload = {
         type: 'swap',
-        title: `Step 1 of 2: Swap ${executionAmountIn.toLocaleString('en-US')} ${fromCanonical} → ${bestRoute.intermediateToken}`,
+        title: `Step 1 of 2: Swap ${executionAmountText} ${fromCanonical} → ${bestRoute.intermediateToken}`,
         badgeText: `2-Hop Step 1 · ${bestRoute.path}`,
         details: {
           amountIn: executionAmountIn,
@@ -1377,13 +1832,14 @@ export async function analyzeTradeExecution(input: {
           fromToken: fromCanonical,
           toToken: bestRoute.intermediateToken,
           estimatedOut: leg1EstimatedOut,
-          priceImpactPct: effectiveAmmImpactPct ?? effectiveImpactPct ?? undefined,
+          priceImpactPct: executionImpactPct,
           slippageTolerancePct,
           poolAddress: leg1Route.poolAddress,
           optimalPool: leg1Meta?.dexName || 'Arcis DEX Router',
           fullPath: bestRoute.path,
           step: 1,
           totalSteps: 2,
+          buttonTone: executionVerdict.tone,
           ...(leg2Route
             ? {
                 nextStep: {
@@ -1400,10 +1856,9 @@ export async function analyzeTradeExecution(input: {
                 },
               }
             : {}),
-          buttonLabel:
-            recommendedBatchCount > 1
-              ? `Execute Batch 1 · Step 1/2 (${fromCanonical} → ${bestRoute.intermediateToken})`
-              : `Execute Step 1/2 (${fromCanonical} → ${bestRoute.intermediateToken})`,
+          buttonLabel: isHighRiskVerdict
+            ? `Proceed Anyway: Step 1/2 (${executionAmountText} ${fromCanonical} → ${bestRoute.intermediateToken})`
+            : stepLabel,
         },
       }
     }
@@ -1414,13 +1869,17 @@ export async function analyzeTradeExecution(input: {
       batch1ExpectedOutput !== null
         ? batch1ExpectedOutput
         : round6(bestRoute.expectedOutput / recommendedBatchCount)
+    const directLabel =
+      recommendedBatchCount > 1
+        ? `Swap 1/${recommendedBatchCount}: ${executionAmountText} ${fromCanonical} → ${toCanonical}`
+        : `Swap ${executionAmountText} ${fromCanonical} → ${toCanonical}`
     actionablePayload = {
       type: 'swap',
       title:
         recommendedBatchCount > 1
-          ? `Batch 1/${recommendedBatchCount}: Swap ${executionAmountIn.toLocaleString('en-US')} ${fromCanonical} → ${toCanonical}`
-          : `Swap ${amount.toLocaleString('en-US')} ${fromCanonical} → ${toCanonical}`,
-      badgeText: `${effectiveAmmImpactPct ?? effectiveImpactPct ?? 0}% Impact · ${bestRoute.path}`,
+          ? `Batch 1/${recommendedBatchCount}: Swap ${executionAmountText} ${fromCanonical} → ${toCanonical}`
+          : `Swap ${executionAmountText} ${fromCanonical} → ${toCanonical}`,
+      badgeText: `${executionImpactPct ?? 0}% Impact · ${bestRoute.path}`,
       details: {
         amountIn: executionAmountIn,
         totalAmountIn: amount,
@@ -1428,14 +1887,16 @@ export async function analyzeTradeExecution(input: {
         fromToken: fromCanonical,
         toToken: toCanonical,
         estimatedOut: directBatchEstimatedOut,
-        priceImpactPct: effectiveAmmImpactPct ?? effectiveImpactPct ?? undefined,
+        priceImpactPct: executionImpactPct,
         slippageTolerancePct,
         poolAddress: directRoute.poolAddress,
         optimalPool: directMeta?.dexName || 'Arcis DEX Router',
-        buttonLabel:
-          recommendedBatchCount > 1
-            ? `Swap Batch 1/${recommendedBatchCount} on Arc`
-            : 'Execute Swap on Arc',
+        buttonTone: executionVerdict.tone,
+        buttonLabel: isHighRiskVerdict
+          ? recommendedBatchCount > 1
+            ? `Proceed Anyway: Swap 1/${recommendedBatchCount} (${executionAmountText} ${fromCanonical} → ${toCanonical})`
+            : `Proceed Anyway: Swap ${executionAmountText} ${fromCanonical} → ${toCanonical}`
+          : directLabel,
       },
     }
   }

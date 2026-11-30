@@ -29,11 +29,17 @@ export const DEFAULT_TOKEN_PRICES: TokenPriceMap = {
 }
 
 const CACHE_KEY = 'arcis:token_prices:v1'
+const VERIFIED_CACHE_KEY = 'arcis:token_prices:verified:v1'
 const CACHE_TTL_SECONDS = 30
 const CACHE_TTL_MS = CACHE_TTL_SECONDS * 1000
 
 let memoryCache: { prices: TokenPriceMap; timestamp: number } = {
   prices: { ...DEFAULT_TOKEN_PRICES },
+  timestamp: 0,
+}
+
+let verifiedMemoryCache: { prices: TokenPriceMap; timestamp: number } = {
+  prices: {},
   timestamp: 0,
 }
 
@@ -44,6 +50,197 @@ let hasVerifiedLivePrices = false
  */
 export function isLivePriceAvailable(): boolean {
   return hasVerifiedLivePrices
+}
+
+/** Test-only helper to clear module-level price caches between deterministic outage tests. */
+export function resetTokenPriceCacheForTests(): void {
+  memoryCache = { prices: { ...DEFAULT_TOKEN_PRICES }, timestamp: 0 }
+  verifiedMemoryCache = { prices: {}, timestamp: 0 }
+  hasVerifiedLivePrices = false
+}
+
+function parsePositivePrice(raw: unknown): number | null {
+  const n = Number(raw)
+  return Number.isFinite(n) && n > 0 ? n : null
+}
+
+function sanitizeVerifiedPriceMap(raw: unknown): TokenPriceMap {
+  if (!raw || typeof raw !== 'object') return {}
+  const clean: TokenPriceMap = {}
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    const parsed = parsePositivePrice(v)
+    if (parsed !== null) clean[k] = parsed
+  }
+  return clean
+}
+
+/**
+ * Fetches ONLY symbol prices explicitly returned by live upstreams (CoinGecko, then Binance fallback).
+ * Never merges `DEFAULT_TOKEN_PRICES` into the verified map, so partial/outage responses fail closed.
+ */
+async function fetchVerifiedLivePricesFromUpstreams(now: number): Promise<TokenPriceMap> {
+  const verified: TokenPriceMap = {}
+  const controller = new AbortController()
+  const timeoutId = setTimeout(() => controller.abort(), 2500)
+
+  const coingeckoUrl =
+    'https://api.coingecko.com/api/v3/simple/price?ids=ethereum,bitcoin,euro-coin,usd-coin,polygon-ecosystem-token,avalanche-2,solana,sei-network,sonic-3&vs_currencies=usd'
+
+  try {
+    try {
+      console.log('[LivePriceOracle] 🌐 Outgoing Live Price Request (CoinGecko):', {
+        url: coingeckoUrl,
+        method: 'GET',
+        timestamp: new Date().toISOString(),
+      })
+
+      const res = await fetch(coingeckoUrl, {
+        signal: controller.signal,
+        headers: { Accept: 'application/json' },
+      })
+
+      if (res.ok) {
+        const data = await res.json()
+        console.log('[LivePriceOracle] 📥 Incoming Live Price Response (CoinGecko):', {
+          status: res.status,
+          data,
+        })
+        const eth = parsePositivePrice(data?.ethereum?.usd)
+        const btc = parsePositivePrice(data?.bitcoin?.usd)
+        const eurc = parsePositivePrice(data?.['euro-coin']?.usd)
+        const usdc = parsePositivePrice(data?.['usd-coin']?.usd)
+        const pol = parsePositivePrice(data?.['polygon-ecosystem-token']?.usd)
+        const avax = parsePositivePrice(data?.['avalanche-2']?.usd)
+        const sol = parsePositivePrice(data?.solana?.usd)
+        const sei = parsePositivePrice(data?.['sei-network']?.usd)
+        const sonic = parsePositivePrice(data?.['sonic-3']?.usd)
+
+        if (usdc !== null) verified.USDC = usdc
+        if (eurc !== null) verified.EURC = eurc
+        if (eth !== null) {
+          verified.WETH = eth
+          verified.ETH = eth
+        }
+        if (btc !== null) {
+          verified.WBTC = btc
+          verified.BTC = btc
+          verified.CIRBTC = btc
+        }
+        if (pol !== null) {
+          verified.POL = pol
+          verified.MATIC = pol
+        }
+        if (avax !== null) verified.AVAX = avax
+        if (sol !== null) verified.SOL = sol
+        if (sei !== null) verified.SEI = sei
+        if (sonic !== null) verified.S = sonic
+      } else {
+        console.warn('[LivePriceOracle] ⚠️ CoinGecko returned non-OK status:', res.status)
+      }
+    } catch (cgErr) {
+      console.warn('[LivePriceOracle] ⚠️ CoinGecko request failed or timed out:', cgErr)
+    }
+
+    // Secondary fallback: Binance Public Ticker if CoinGecko returned no live prices.
+    // Only symbols actually returned by Binance are marked verified (EURC/USDC stay unverified).
+    if (Object.keys(verified).length === 0) {
+      try {
+        console.log('[LivePriceOracle] 🌐 Outgoing Fallback Request (Binance Ticker):', {
+          symbols: ['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'AVAXUSDT'],
+          timestamp: new Date().toISOString(),
+        })
+        const [binanceBtc, binanceEth, binanceSol, binanceAvax] = await Promise.all([
+          fetch('https://api.binance.com/api/v3/ticker/price?symbol=BTCUSDT', { signal: controller.signal }).then((r) => r.json()).catch(() => null),
+          fetch('https://api.binance.com/api/v3/ticker/price?symbol=ETHUSDT', { signal: controller.signal }).then((r) => r.json()).catch(() => null),
+          fetch('https://api.binance.com/api/v3/ticker/price?symbol=SOLUSDT', { signal: controller.signal }).then((r) => r.json()).catch(() => null),
+          fetch('https://api.binance.com/api/v3/ticker/price?symbol=AVAXUSDT', { signal: controller.signal }).then((r) => r.json()).catch(() => null),
+        ])
+        console.log('[LivePriceOracle] 📥 Incoming Fallback Response (Binance):', {
+          BTCUSDT: binanceBtc,
+          ETHUSDT: binanceEth,
+          SOLUSDT: binanceSol,
+          AVAXUSDT: binanceAvax,
+        })
+        const btc = parsePositivePrice(binanceBtc?.price)
+        const eth = parsePositivePrice(binanceEth?.price)
+        const sol = parsePositivePrice(binanceSol?.price)
+        const avax = parsePositivePrice(binanceAvax?.price)
+        if (btc !== null) {
+          verified.WBTC = btc
+          verified.BTC = btc
+          verified.CIRBTC = btc
+        }
+        if (eth !== null) {
+          verified.WETH = eth
+          verified.ETH = eth
+        }
+        if (sol !== null) verified.SOL = sol
+        if (avax !== null) verified.AVAX = avax
+      } catch (binanceErr) {
+        console.warn('[LivePriceOracle] ⚠️ Binance fallback request failed:', binanceErr)
+      }
+    }
+  } finally {
+    clearTimeout(timeoutId)
+  }
+
+  if (Object.keys(verified).length > 0) {
+    hasVerifiedLivePrices = true
+    const livePrices: TokenPriceMap = {
+      ...DEFAULT_TOKEN_PRICES,
+      ...verified,
+    }
+    verifiedMemoryCache = { prices: verified, timestamp: now }
+    memoryCache = { prices: livePrices, timestamp: now }
+
+    console.log('[LivePriceOracle] ✅ Successfully resolved live token prices:', livePrices)
+
+    // Persist both verified-only and merged views to Redis asynchronously.
+    redisCache
+      .set(VERIFIED_CACHE_KEY, verified, CACHE_TTL_SECONDS)
+      .catch((err) => log.debug('Verified live token prices could not be cached in Redis; they remain in-memory.', err))
+    redisCache
+      .set(CACHE_KEY, livePrices, CACHE_TTL_SECONDS)
+      .catch((err) => log.debug('Live token prices could not be cached in Redis; they remain in the in-memory cache.', err))
+  }
+
+  return verified
+}
+
+/**
+ * Fail-closed live oracle lookup for paid financial analytics (e.g. x402 Pool Spread Scanner).
+ * Returns ONLY symbols actually verified from live upstreams or the verified Redis cache.
+ * Never returns `DEFAULT_TOKEN_PRICES` or expired stale entries when live feeds fail.
+ */
+export async function getVerifiedLiveTokenPrices(): Promise<TokenPriceMap> {
+  const now = Date.now()
+
+  // 1. Fresh verified in-memory cache
+  if (now - verifiedMemoryCache.timestamp < CACHE_TTL_MS && Object.keys(verifiedMemoryCache.prices).length > 0) {
+    return { ...verifiedMemoryCache.prices }
+  }
+
+  // 2. Verified Redis cache (never reads the merged fallback cache key)
+  try {
+    const cached = await redisCache.get<TokenPriceMap>(VERIFIED_CACHE_KEY)
+    const clean = sanitizeVerifiedPriceMap(cached)
+    if (Object.keys(clean).length > 0) {
+      hasVerifiedLivePrices = true
+      verifiedMemoryCache = { prices: clean, timestamp: now }
+      memoryCache = { prices: { ...DEFAULT_TOKEN_PRICES, ...clean }, timestamp: now }
+      return { ...clean }
+    }
+  } catch (err) {
+    console.warn('[tokenPriceService] Verified Redis cache lookup error:', err)
+  }
+
+  // 3. Live upstream fetch (returns {} on outage; never falls back to static defaults)
+  try {
+    return await fetchVerifiedLivePricesFromUpstreams(now)
+  } catch (err) {
+    console.warn('[tokenPriceService] Verified live price fetch failed (fail-closed):', err)
+    return {}
+  }
 }
 
 /**
@@ -90,132 +287,9 @@ export async function getLiveTokenPrices(): Promise<TokenPriceMap> {
 
   // 3. Live Price Fetch (CoinGecko Simple Price with Binance fallback)
   try {
-    const controller = new AbortController()
-    const timeoutId = setTimeout(() => controller.abort(), 2500)
-
-    let ethPrice = DEFAULT_TOKEN_PRICES.WETH
-    let btcPrice = DEFAULT_TOKEN_PRICES.WBTC
-    let eurcPrice = DEFAULT_TOKEN_PRICES.EURC
-    let usdcPrice = 1.0
-    let polPrice = DEFAULT_TOKEN_PRICES.POL || 0.15
-    let avaxPrice = DEFAULT_TOKEN_PRICES.AVAX || 11.5
-    let solPrice = DEFAULT_TOKEN_PRICES.SOL || 125.0
-    let seiPrice = DEFAULT_TOKEN_PRICES.SEI || 0.08
-    let sonicPrice = DEFAULT_TOKEN_PRICES.S || 0.05
-    let fetchSuccess = false
-
-    const coingeckoUrl =
-      'https://api.coingecko.com/api/v3/simple/price?ids=ethereum,bitcoin,euro-coin,usd-coin,polygon-ecosystem-token,avalanche-2,solana,sei-network,sonic-3&vs_currencies=usd'
-
-    try {
-      console.log('[LivePriceOracle] 🌐 Outgoing Live Price Request (CoinGecko):', {
-        url: coingeckoUrl,
-        method: 'GET',
-        timestamp: new Date().toISOString(),
-      })
-
-      const res = await fetch(coingeckoUrl, {
-        signal: controller.signal,
-        headers: { Accept: 'application/json' },
-      })
-
-      if (res.ok) {
-        const data = await res.json()
-        console.log('[LivePriceOracle] 📥 Incoming Live Price Response (CoinGecko):', {
-          status: res.status,
-          data,
-        })
-        ethPrice = Number(data?.ethereum?.usd) || ethPrice
-        btcPrice = Number(data?.bitcoin?.usd) || btcPrice
-        eurcPrice = Number(data?.['euro-coin']?.usd) || eurcPrice
-        usdcPrice = Number(data?.['usd-coin']?.usd) || 1.0
-        polPrice = Number(data?.['polygon-ecosystem-token']?.usd) || polPrice
-        avaxPrice = Number(data?.['avalanche-2']?.usd) || avaxPrice
-        solPrice = Number(data?.solana?.usd) || solPrice
-        seiPrice = Number(data?.['sei-network']?.usd) || seiPrice
-        sonicPrice = Number(data?.['sonic-3']?.usd) || sonicPrice
-        fetchSuccess = true
-      } else {
-        console.warn('[LivePriceOracle] ⚠️ CoinGecko returned non-OK status:', res.status)
-      }
-    } catch (cgErr) {
-      console.warn('[LivePriceOracle] ⚠️ CoinGecko request failed or timed out:', cgErr)
-    }
-
-    // Secondary fallback: Binance Public Ticker if CoinGecko was throttled or unreachable
-    if (!fetchSuccess) {
-      try {
-        console.log('[LivePriceOracle] 🌐 Outgoing Fallback Request (Binance Ticker):', {
-          symbols: ['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'AVAXUSDT'],
-          timestamp: new Date().toISOString(),
-        })
-        const [binanceBtc, binanceEth, binanceSol, binanceAvax] = await Promise.all([
-          fetch('https://api.binance.com/api/v3/ticker/price?symbol=BTCUSDT', { signal: controller.signal }).then((r) => r.json()).catch(() => null),
-          fetch('https://api.binance.com/api/v3/ticker/price?symbol=ETHUSDT', { signal: controller.signal }).then((r) => r.json()).catch(() => null),
-          fetch('https://api.binance.com/api/v3/ticker/price?symbol=SOLUSDT', { signal: controller.signal }).then((r) => r.json()).catch(() => null),
-          fetch('https://api.binance.com/api/v3/ticker/price?symbol=AVAXUSDT', { signal: controller.signal }).then((r) => r.json()).catch(() => null),
-        ])
-        console.log('[LivePriceOracle] 📥 Incoming Fallback Response (Binance):', {
-          BTCUSDT: binanceBtc,
-          ETHUSDT: binanceEth,
-          SOLUSDT: binanceSol,
-          AVAXUSDT: binanceAvax,
-        })
-        if (binanceBtc?.price) {
-          btcPrice = Number(binanceBtc.price) || btcPrice
-          fetchSuccess = true
-        }
-        if (binanceEth?.price) {
-          ethPrice = Number(binanceEth.price) || ethPrice
-          fetchSuccess = true
-        }
-        if (binanceSol?.price) {
-          solPrice = Number(binanceSol.price) || solPrice
-          fetchSuccess = true
-        }
-        if (binanceAvax?.price) {
-          avaxPrice = Number(binanceAvax.price) || avaxPrice
-          fetchSuccess = true
-        }
-      } catch (binanceErr) {
-        console.warn('[LivePriceOracle] ⚠️ Binance fallback request failed:', binanceErr)
-      }
-    }
-
-    clearTimeout(timeoutId)
-
-    if (fetchSuccess) {
-      hasVerifiedLivePrices = true
-      const livePrices: TokenPriceMap = {
-        ...DEFAULT_TOKEN_PRICES,
-        USDC: usdcPrice,
-        EURC: eurcPrice,
-        WETH: ethPrice,
-        ETH: ethPrice,
-        WBTC: btcPrice,
-        BTC: btcPrice,
-        CIRBTC: btcPrice,
-        POL: polPrice,
-        MATIC: polPrice,
-        AVAX: avaxPrice,
-        SOL: solPrice,
-        SEI: seiPrice,
-        S: sonicPrice,
-      }
-
-      console.log('[LivePriceOracle] ✅ Successfully resolved live token prices:', livePrices)
-
-      memoryCache = {
-        prices: livePrices,
-        timestamp: now,
-      }
-
-      // Persist to Redis asynchronously
-      // Fire-and-forget cache warm-up: the live prices above are already in the in-memory cache and
-      // are returned to the caller, so a failed write only costs one extra upstream fetch.
-      redisCache.set(CACHE_KEY, livePrices, CACHE_TTL_SECONDS).catch((err) => log.debug('Live token prices could not be cached in Redis; they remain in the in-memory cache.', err))
-
-      return livePrices
+    const verified = await fetchVerifiedLivePricesFromUpstreams(now)
+    if (Object.keys(verified).length > 0) {
+      return memoryCache.prices
     }
   } catch (err) {
     console.warn('[tokenPriceService] Live price fetch failed, falling back to safe cache:', err)

@@ -3,6 +3,7 @@ import type { X402ExecutionReceipt } from '../types/x402'
 import type { X402PayerKind, X402TypedDataSigner } from './x402/paymentOrchestrator'
 import { arcTestnet } from '../config/arcChain'
 import { serviceTelemetryService } from './serviceTelemetryService'
+import { notifyPlatformCallRecorded } from './platformStatsClient'
 import { summarizeX402Failure } from '../utils/x402FailureDiagnosis'
 
 // Session Key & Budget state stored in memory / localStorage
@@ -156,6 +157,12 @@ export async function executeX402Call(
     res.success,
     res.success ? null : summarizeX402Failure(res)
   )
+
+  if (res.success) {
+    notifyPlatformCallRecorded({ serviceId: service.id, outcome: 'accepted' })
+  } else if ((res as any).status === 'voided' || Boolean(res.diagnostics)) {
+    notifyPlatformCallRecorded({ serviceId: service.id, outcome: 'failed' })
+  }
 
   const challenge: x402PaymentChallenge | undefined = res.requirements ? {
     statusCode: 402,

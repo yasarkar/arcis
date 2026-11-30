@@ -11,7 +11,7 @@ const SNAPSHOT = {
   acceptedCalls: 1284,
   settledCalls: 1201,
   volumeUsdc: 3.421,
-  byService: [{ serviceId: 'arc-mev-shield', acceptedCalls: 40, settledCalls: 38 }],
+  byService: [{ serviceId: 'arc-mev-shield', acceptedCalls: 40, settledCalls: 38, failedCalls: 2 }],
   updatedAt: 1760900000000,
 }
 
@@ -57,7 +57,7 @@ describe('platform stats client', () => {
       settledCalls: 0,
       volumeUsdc: 0,
       updatedAt: null,
-      byService: [{ serviceId: 'svc-a', acceptedCalls: 0, settledCalls: 2 }],
+      byService: [{ serviceId: 'svc-a', acceptedCalls: 0, settledCalls: 2, failedCalls: 0 }],
     })
   })
 

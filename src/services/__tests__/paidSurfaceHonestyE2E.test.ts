@@ -51,6 +51,7 @@ vi.mock('../gatewayService', () => ({
 
 vi.mock('../tokenPriceService', () => ({
   getLiveTokenPrices: vi.fn(async () => (state.rpcFails ? {} : { USDC: 1, EURC: 1.1 })),
+  getVerifiedLiveTokenPrices: vi.fn(async () => (state.rpcFails ? {} : { USDC: 1, EURC: 1.1 })),
   normalizeTokenSymbol: (symbol: string) => symbol.toUpperCase(),
 }))
 

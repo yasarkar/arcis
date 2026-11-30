@@ -31,4 +31,18 @@ describe('A03 strict swap slippage (no silent clamp)', () => {
   it('rejects contradictory canonical and legacy fields', async () => {
     await expect(getSwapEstimate({ ...params, slippageBps: 10, slippageTolerance: 0.01 })).rejects.toThrow('Conflicting')
   })
+  it('reuses prefetchedReserves without duplicate RPC reads and matches Curve A=100 StableSwap output (#9, #13)', async () => {
+    const reserves = { reserveA: 1_000_000_000_000n, reserveB: 900_000_000_000n }
+    const buyEurc = await getSwapEstimate({ ...params, amountIn: '100', prefetchedReserves: reserves })
+    const sellEurc = await getSwapEstimate({
+      fromChain: 'Arc_Testnet',
+      tokenIn: 'EURC',
+      tokenOut: 'USDC',
+      amountIn: '90.91',
+      prefetchedReserves: reserves,
+    })
+    expect(resilientReadContract).not.toHaveBeenCalled()
+    expect(Number(buyEurc.estimatedOutput)).toBeCloseTo(99.827365, 5)
+    expect(Number(sellEurc.estimatedOutput)).toBeCloseTo(90.848691, 5)
+  })
 })

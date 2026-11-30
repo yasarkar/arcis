@@ -36,6 +36,7 @@ function normalizeServiceRows(value: unknown): PlatformStatsServiceRow[] {
       serviceId: String(row.serviceId || ''),
       acceptedCalls: toCount(row.acceptedCalls),
       settledCalls: toCount(row.settledCalls),
+      failedCalls: toCount(row.failedCalls),
     }))
     .filter((row) => row.serviceId.length > 0)
 }
@@ -136,14 +137,25 @@ export function platformStatsPollIntervalMs(): number {
   return PLATFORM_STATS_POLL_MS
 }
 
-/** Announces a locally completed paid call; the hook turns that into an optimistic increment. */
-export function notifyPlatformCallRecorded(): void {
-  if (typeof window === 'undefined') return
-  window.dispatchEvent(new CustomEvent(PLATFORM_CALL_RECORDED_EVENT))
+export interface PlatformCallRecordedDetail {
+  serviceId?: string
+  outcome?: 'accepted' | 'failed'
 }
 
-export function subscribeToPlatformCalls(listener: () => void): () => void {
+/** Announces a locally completed or server-voided paid call for immediate optimistic UI updates. */
+export function notifyPlatformCallRecorded(detail?: PlatformCallRecordedDetail): void {
+  if (typeof window === 'undefined') return
+  window.dispatchEvent(new CustomEvent<PlatformCallRecordedDetail>(PLATFORM_CALL_RECORDED_EVENT, { detail }))
+}
+
+export function subscribeToPlatformCalls(
+  listener: (detail?: PlatformCallRecordedDetail) => void
+): () => void {
   if (typeof window === 'undefined') return () => {}
-  window.addEventListener(PLATFORM_CALL_RECORDED_EVENT, listener)
-  return () => window.removeEventListener(PLATFORM_CALL_RECORDED_EVENT, listener)
+  const handler = (event: Event) => {
+    const customEvent = event as CustomEvent<PlatformCallRecordedDetail | undefined>
+    listener(customEvent.detail)
+  }
+  window.addEventListener(PLATFORM_CALL_RECORDED_EVENT, handler)
+  return () => window.removeEventListener(PLATFORM_CALL_RECORDED_EVENT, handler)
 }

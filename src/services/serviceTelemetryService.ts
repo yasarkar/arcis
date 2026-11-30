@@ -26,6 +26,7 @@ export interface ServiceLastFailure {
 export interface ServiceTelemetryData {
   serviceId: string
   latencyMs: number
+  hasMeasuredLatency?: boolean
   successRate: number
   sampleCount: number
   lastProbeTime: number
@@ -36,7 +37,7 @@ export interface ServiceTelemetryData {
   lastFailure?: ServiceLastFailure | null
 }
 
-const STORAGE_KEY = 'arcis_live_service_telemetry_v1'
+const STORAGE_KEY = 'arcis_live_service_telemetry_v2'
 const MAX_HISTORY_WINDOW = 30
 const PROBE_TIMEOUT_MS = 4500
 
@@ -93,7 +94,7 @@ class ServiceTelemetryService {
   }
 
   /**
-   * Ensures a service entry exists with default benchmark values if never probed
+   * Ensures a service entry exists without fabricating fake probe samples in history
    */
   public getOrCreateServiceTelemetry(
     serviceId: string,
@@ -101,30 +102,24 @@ class ServiceTelemetryService {
     defaultSuccessRate = 99.8
   ): ServiceTelemetryData {
     if (!this.telemetryMap[serviceId]) {
-      const initialHistory: ServiceTelemetryRecord[] = [
-        {
-          latencyMs: defaultLatencyMs,
-          success: true,
-          timestamp: Date.now() - 60000,
-        },
-      ]
-
       this.telemetryMap[serviceId] = {
         serviceId,
         latencyMs: defaultLatencyMs,
+        hasMeasuredLatency: false,
         successRate: defaultSuccessRate,
-        sampleCount: 1,
+        sampleCount: 0,
         lastProbeTime: Date.now(),
         status: 'online',
         isProbing: false,
-        history: initialHistory,
+        history: [],
       }
     }
     return this.telemetryMap[serviceId]
   }
 
   /**
-   * Records a genuine execution made through x402Client
+   * Records a genuine execution made through x402Client (updates lastFailure & local status only;
+   * global success rate is computed server-side and Ping stays isolated to network probes).
    */
   public recordExecution(
     serviceId: string,
@@ -136,23 +131,15 @@ class ServiceTelemetryService {
 
     // A successful call clears the previous reason; a probe must not overwrite it, so this is only
     // written by real executions (which is what `recordExecution` records).
-    if (success) entry.lastFailure = null
-    else if (failure) entry.lastFailure = { ...failure, at: Date.now() }
-
-    // Add new execution record
-    const newRecord: ServiceTelemetryRecord = {
-      latencyMs: Math.max(1, Math.round(measuredLatencyMs)),
-      success,
-      timestamp: Date.now(),
+    if (success) {
+      entry.lastFailure = null
+      if (entry.history.length === 0) entry.status = 'online'
+      else this.recomputeMetrics(entry)
+    } else {
+      if (failure) entry.lastFailure = { ...failure, at: Date.now() }
+      entry.status = 'degraded'
     }
 
-    entry.history.push(newRecord)
-    if (entry.history.length > MAX_HISTORY_WINDOW) {
-      entry.history = entry.history.slice(-MAX_HISTORY_WINDOW)
-    }
-
-    // Recompute rolling metrics
-    this.recomputeMetrics(entry)
     this.notify()
   }
 
@@ -185,35 +172,30 @@ class ServiceTelemetryService {
 
       // Case 1: Internal Tollgate route (e.g. /api/x402/:id)
       if (endpoint.startsWith('/')) {
+        const controller = new AbortController()
+        const timer = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS)
+        const probeStart = performance.now()
         try {
-          const controller = new AbortController()
-          const timer = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS)
-          const probeStart = performance.now()
           const res = await fetch(endpoint, {
             method: 'GET',
             headers: { 'Content-Type': 'application/json' },
             signal: controller.signal,
           })
           clearTimeout(timer)
-          if (res.status === 402 || res.ok) {
-            measuredLatency = Math.round(performance.now() - probeStart)
-            probeSuccess = true
-            probeTarget = 'endpoint'
-          } else {
-            throw new Error(`Endpoint returned HTTP ${res.status}`)
-          }
+          measuredLatency = Math.round(performance.now() - probeStart)
+          probeTarget = 'endpoint'
+          probeSuccess = res.status === 402 || res.ok
         } catch {
-          const rpcStart = performance.now()
-          await this.pingArcRpc(primaryRpc)
-          measuredLatency = Math.round(performance.now() - rpcStart)
-          probeTarget = 'rpc'
+          clearTimeout(timer)
+          measuredLatency = Math.round(performance.now() - probeStart)
+          probeTarget = 'endpoint'
+          probeSuccess = false
         }
       } else if (isCommunity && endpoint.startsWith('http')) {
         // Case 2: Custom community service with external HTTP URL
+        const controller = new AbortController()
+        const timer = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS)
         try {
-          const controller = new AbortController()
-          const timer = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS)
-
           await fetch(endpoint, {
             method: 'HEAD',
             mode: 'no-cors',
@@ -222,11 +204,12 @@ class ServiceTelemetryService {
           clearTimeout(timer)
           measuredLatency = Math.round(performance.now() - startTime)
           probeTarget = 'endpoint'
+          probeSuccess = true
         } catch {
-          const rpcStart = performance.now()
-          await this.pingArcRpc(primaryRpc)
-          measuredLatency = Math.round(performance.now() - rpcStart)
-          probeTarget = 'rpc'
+          clearTimeout(timer)
+          measuredLatency = Math.round(performance.now() - startTime)
+          probeTarget = 'endpoint'
+          probeSuccess = false
         }
       } else {
         // Case 3: Arc-native on-chain AI Agent — measure true physical RPC RTT to Arc Testnet
@@ -346,11 +329,12 @@ class ServiceTelemetryService {
   private recomputeMetrics(entry: ServiceTelemetryData) {
     if (entry.history.length === 0) return
 
-    // Calculate rolling average latency
+    // Calculate rolling average latency across real network probes
     const sumLatency = entry.history.reduce((acc, h) => acc + h.latencyMs, 0)
     entry.latencyMs = Math.round(sumLatency / entry.history.length)
+    entry.hasMeasuredLatency = true
 
-    // Calculate rolling success rate
+    // Calculate rolling probe uptime rate (used for endpoint status classification only)
     const successCount = entry.history.filter((h) => h.success).length
     entry.successRate = Number(((successCount / entry.history.length) * 100).toFixed(1))
     entry.sampleCount = entry.history.length

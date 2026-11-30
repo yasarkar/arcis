@@ -1,5 +1,6 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { serviceTelemetryService } from '../serviceTelemetryService'
+import { OFFICIAL_MANIFESTS } from '../../config/x402/manifests'
 
 const SERVICE_ID = 'arc-portfolio-risk-exposure-test'
 
@@ -41,5 +42,24 @@ describe('serviceTelemetryService.lastFailure', () => {
   it('does not invent a reason when a failure has none', () => {
     serviceTelemetryService.recordExecution(SERVICE_ID, 500, false)
     expect(serviceTelemetryService.getOrCreateServiceTelemetry(SERVICE_ID).lastFailure).toBeFalsy()
+  })
+})
+
+describe('serviceTelemetryService.probeService', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('marks an internal endpoint probe as degraded/failed instead of masking it via RPC fallback', async () => {
+    const manifest = OFFICIAL_MANIFESTS[0]
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ error: 'down' }), { status: 503 }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const result = await serviceTelemetryService.probeService(manifest as any)
+
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(result.probeTarget).toBe('endpoint')
+    expect(result.hasMeasuredLatency).toBe(true)
+    expect(result.status).not.toBe('online')
   })
 })

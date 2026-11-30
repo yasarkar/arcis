@@ -5,7 +5,6 @@
 import { MARKETPLACE_STATS } from '../config/servicesRegistry'
 import { WEB2_CALL_BASELINE_USD } from './marketplaceHeroStats'
 import { getAccumulatedYieldVaultFees } from './x402PaymentEngine'
-import { notifyPlatformCallRecorded } from './platformStatsClient'
 import type { MarketplaceStats } from '../types/marketplace'
 
 const ECOSYSTEM_STATS_STORAGE_KEY = 'arcis_live_ecosystem_stats_v3'
@@ -118,9 +117,6 @@ class EcosystemStatsService {
     )
 
     this.notify()
-    // The protocol-wide total itself lives in the shared ledger; this only lets the card show the
-    // user's own call immediately instead of waiting for the next server poll.
-    notifyPlatformCallRecorded()
   }
 
   /**

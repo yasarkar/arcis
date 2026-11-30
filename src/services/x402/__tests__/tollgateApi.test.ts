@@ -27,6 +27,7 @@ import {
   kvMarkProviderSettlementAccepted,
   kvGetPendingProviderSettlement,
 } from '../../../../api/_utils/redisStorage'
+import { __resetPlatformStatsForTests, readPlatformStats } from '../../../../api/_utils/x402Stats'
 import { generateLiveServiceData } from '../../aiServicesDataProvider'
 
 const circleMock = vi.hoisted(() => ({ settle: vi.fn() }))
@@ -318,6 +319,7 @@ describe('F2 Tollgate API & Dispatcher (/api/x402)', () => {
   })
 
   it('explains a voided paid call with the reason the service reported, and charges nothing', async () => {
+    __resetPlatformStatsForTests()
     vi.stubEnv('ENABLE_GATEWAY_SETTLE', 'true')
     vi.mocked(generateLiveServiceData).mockResolvedValue({
       data: {
@@ -333,6 +335,7 @@ describe('F2 Tollgate API & Dispatcher (/api/x402)', () => {
     const validBefore = BigInt(Math.floor(Date.now() / 1000) + CIRCLE_BATCHING_METADATA.MAX_TIMEOUT_SECONDS + 10)
     const challengeRes = await GET(new Request(`http://localhost:3000/api/x402/${manifest.id}`))
     const challenge = await challengeRes.json()
+    expect((await readPlatformStats()).byService).toEqual([])
     const authorization = { from: payerAccount.address, to: treasuryAddress, value: BigInt(amount), validAfter: 0n, validBefore, nonce }
     const signature = await payerAccount.signTypedData({
       domain: { ...GATEWAY_BATCHED_DOMAIN, verifyingContract: getAddress(GATEWAY_BATCHED_DOMAIN.verifyingContract) },
@@ -366,6 +369,14 @@ describe('F2 Tollgate API & Dispatcher (/api/x402)', () => {
       charged: false,
     })
     expect(circleMock.settle).not.toHaveBeenCalled()
+    const statsAfterVoid = await readPlatformStats()
+    expect(statsAfterVoid.acceptedCalls).toBe(0)
+    expect(statsAfterVoid.byService.find((row) => row.serviceId === manifest.id)).toEqual({
+      serviceId: manifest.id,
+      acceptedCalls: 0,
+      settledCalls: 0,
+      failedCalls: 1,
+    })
   })
 
   it('keeps accepted payments pending until Circle confirms the nonce-matched transfer, then credits once', async () => {

@@ -364,21 +364,30 @@ export async function getSwapEstimate(params: SwapExecuteParams): Promise<SwapQu
 
       let reserveA: bigint
       let reserveB: bigint
-      try {
-        ;[reserveA, reserveB] = await Promise.all([
-          resilientReadContract(arcPublicClient, {
-            address: arcRoute.poolAddress,
-            abi: STABLE_SWAP_ABI,
-            functionName: 'reserveA',
-          }),
-          resilientReadContract(arcPublicClient, {
-            address: arcRoute.poolAddress,
-            abi: STABLE_SWAP_ABI,
-            functionName: 'reserveB',
-          }),
-        ])
-      } catch (error) {
-        throw new Error(`Unable to read live ${params.tokenIn}/${params.tokenOut} pool reserves on Arc Testnet: ${String(error)}`)
+      if (
+        params.prefetchedReserves &&
+        params.prefetchedReserves.reserveA > 0n &&
+        params.prefetchedReserves.reserveB > 0n
+      ) {
+        reserveA = params.prefetchedReserves.reserveA
+        reserveB = params.prefetchedReserves.reserveB
+      } else {
+        try {
+          ;[reserveA, reserveB] = await Promise.all([
+            resilientReadContract(arcPublicClient, {
+              address: arcRoute.poolAddress,
+              abi: STABLE_SWAP_ABI,
+              functionName: 'reserveA',
+            }),
+            resilientReadContract(arcPublicClient, {
+              address: arcRoute.poolAddress,
+              abi: STABLE_SWAP_ABI,
+              functionName: 'reserveB',
+            }),
+          ])
+        } catch (error) {
+          throw new Error(`Unable to read live ${params.tokenIn}/${params.tokenOut} pool reserves on Arc Testnet: ${String(error)}`)
+        }
       }
 
       if (reserveA <= 0n || reserveB <= 0n) {

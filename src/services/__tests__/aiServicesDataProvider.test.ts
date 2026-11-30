@@ -9,6 +9,7 @@ import path from 'node:path'
 import { ACTIVE_GATEWAY_CONTRACTS } from '../../config/gatewayConfig'
 import { gatewayIndexerManifest } from '../../config/x402/manifests/gatewayIndexer'
 import { arbitrageSentinelManifest } from '../../config/x402/manifests/arbitrageSentinel'
+import { resolveSpreadOpportunityVerdict, type ScannedPoolSpread } from '../x402/poolSpreadScanner'
 import { slippageOptimizerManifest } from '../../config/x402/manifests/slippageOptimizer'
 import { gatewayRouteScoutManifest } from '../../config/x402/manifests/gatewayRouteScout'
 import { vaultAnalyticsManifest } from '../../config/x402/manifests/vaultAnalytics'
@@ -110,6 +111,7 @@ vi.mock('../gatewayService', () => ({
 
 vi.mock('../tokenPriceService', () => ({
   getLiveTokenPrices: vi.fn(async () => state.prices),
+  getVerifiedLiveTokenPrices: vi.fn(async () => state.prices),
   normalizeTokenSymbol: (symbol: string) => symbol.toUpperCase(),
 }))
 
@@ -369,7 +371,7 @@ describe('generateLiveServiceData — Cross-Chain Gateway Flow Indexer', () => {
 })
 
 describe('generateLiveServiceData — arbitrage sentinel', () => {
-  it('derives the spread from the real pool reserves and oracle prices only', async () => {
+  it('derives the spread from the real Curve A=100 StableSwap reserves and oracle prices only (#9)', async () => {
     state.prices = { USDC: 1, EURC: 1.1 }
     state.reserves = { reserveA: usdc(1_000_000), reserveB: usdc(900_000) }
 
@@ -378,11 +380,15 @@ describe('generateLiveServiceData — arbitrage sentinel', () => {
       tradeSizeUsdc: 25_000,
     })
 
-    // |1.1 - 1.1111| / 1.1111 = 1%
+    // True Curve StableSwap (A=100) marginal rate at 1M USDC / 900k EURC is 1.000527 USDC/EURC (< 1.10 oracle)
+    // Buying EURC in pool yields (1.10 - 1.000527) / 1.000527 = 9.942% spot spread
     expect(data.status).toBe('OPPORTUNITY_DETECTED')
-    expect(data.bestRoute.grossSpreadPct).toBeCloseTo(1, 3)
-    expect(data.bestRoute.buyPriceUsdc).toBe(1.1)
-    expect(data.bestRoute.sellPriceUsdc).toBe(1.1111)
+    expect(data.scannedPools[0].poolRate).toBeCloseTo(1.000527, 6)
+    expect(data.bestRoute.grossSpreadPct).toBeCloseTo(9.942, 2)
+    expect(data.bestRoute.buyDex).toBe('Arcis StableSwap V4 Pool')
+    expect(data.bestRoute.sellDex).toBe('External Market Oracle (Reference)')
+    expect(data.bestRoute.buyPriceUsdc).toBe(1.0005)
+    expect(data.bestRoute.sellPriceUsdc).toBe(1.1)
     expect(data.onChainReserves).toEqual({ pool: expect.any(String), reserveUSDC: 1_000_000, reserveEURC: 900_000 })
     expect(actionablePayload).toBeUndefined()
     expect(data.riskRegister.map((e: any) => e.id)).toContain('ARBITRAGE_OPPORTUNITY')
@@ -394,10 +400,252 @@ describe('generateLiveServiceData — arbitrage sentinel', () => {
     expect(JSON.stringify(withoutTimestamp(data))).not.toMatch(/0\.994|LOW_MEV_THREAT|0x522faf9a/)
   })
 
-  it('prices non-USDC cross-pairs (EURC/WETH) accurately using oraclePriceB / oraclePriceA', async () => {
+  it('builds a live-quoted 1-click swap actionablePayload in the favorable direction and reports true post-slippage edge (#9, #13)', async () => {
+    // True Curve A=100 marginal rate at 1M USDC / 900k EURC is 1.000527 USDC/EURC (< 1.10 oracle)
+    // EURC trades at a discount on Arc StableSwap -> favorable leg is Buy EURC (USDC -> EURC).
+    state.prices = { USDC: 1, EURC: 1.1 }
+    state.reserves = { reserveA: usdc(1_000_000), reserveB: usdc(900_000) }
+    vi.mocked(getSwapEstimate).mockResolvedValueOnce({
+      estimatedOutput: '99.827365',
+      stopLimit: '99.328228',
+      rate: '0.998274',
+      fees: [],
+    } as any)
+
+    const { data, actionablePayload } = await generateLiveServiceData(arbitrageSentinelManifest, {
+      pair: 'USDC/EURC',
+      tradeSizeUsdc: 100,
+      minNetProfitPct: 0.35,
+    })
+
+    expect(data.status).toBe('OPPORTUNITY_DETECTED')
+    const topPool = data.scannedPools[0]
+    expect(topPool.executableSwap).toMatchObject({
+      fromToken: 'USDC',
+      toToken: 'EURC',
+      amountIn: 100,
+      expectedOutput: 99.827365,
+      minReceived: '99.328228',
+      quoteAvailable: true,
+    })
+    // 99.827365 EURC * $1.10 - $100 - $0.0024 gas = +9.81 USDC
+    expect(topPool.executableSwap.quotedNetEdgeUsdc).toBeCloseTo(9.81, 2)
+    expect(topPool.opportunityVerdict?.rating).toBe(5)
+    expect(topPool.opportunityVerdict?.maxRating).toBe(5)
+    expect(data.opportunityVerdict?.rating).toBe(topPool.opportunityVerdict?.rating)
+    expect(actionablePayload?.type).toBe('swap')
+    expect(actionablePayload?.details.fromToken).toBe('USDC')
+    expect(actionablePayload?.details.toToken).toBe('EURC')
+    expect(actionablePayload?.details.estimatedOut).toBe(99.827365)
+    expect(actionablePayload?.details.minReceived).toBe('99.328228')
+    // Single-snapshot quoting passes prefetched reserves into getSwapEstimate (#13)
+    expect(vi.mocked(getSwapEstimate)).toHaveBeenCalledWith(
+      expect.objectContaining({
+        prefetchedReserves: { reserveA: usdc(1_000_000), reserveB: usdc(900_000) },
+      })
+    )
+  })
+
+  it('truthfully reports negative quoted edge when AMM slippage absorbs the spot spread', async () => {
+    // WETH cheaper in pool (2,850 USDC/WETH vs 3,000 oracle) -> Buy WETH (USDC -> WETH),
+    // but live AMM quote returns only 0.032 WETH ($96 at oracle) for 100 USDC -> negative edge.
+    state.prices = { USDC: 1, WETH: 3000 }
+    state.reserves = { reserveA: usdc(285_000), reserveB: 100n * 10n ** 18n }
+    vi.mocked(getSwapEstimate).mockResolvedValueOnce({
+      estimatedOutput: '0.032',
+      stopLimit: '0.03184',
+      rate: '0.00032',
+      fees: [],
+    } as any)
+
+    const { data, actionablePayload } = await generateLiveServiceData(arbitrageSentinelManifest, {
+      pair: 'USDC/WETH',
+      tradeSizeUsdc: 100,
+      minNetProfitPct: 0.35,
+    })
+
+    const topPool = data.scannedPools[0]
+    expect(topPool.executableSwap.fromToken).toBe('USDC')
+    expect(topPool.executableSwap.toToken).toBe('WETH')
+    expect(topPool.executableSwap.amountIn).toBe(100)
+    expect(topPool.executableSwap.quotedNetEdgeUsdc).toBeLessThan(0)
+    expect(topPool.meetsThreshold).toBe(false)
+    expect(data.status).toBe('SPREAD_BELOW_THRESHOLD')
+    expect(data.opportunitiesCount).toBe(0)
+    expect(data.riskRegister[0].id).toBe('SLIPPAGE_ABSORBS_SPREAD')
+    expect(data.riskRegister[0].severity).toBe('MEDIUM')
+    expect(topPool.opportunityVerdict?.rating).toBeLessThanOrEqual(2)
+    expect(topPool.opportunityVerdict?.maxRating).toBe(5)
+    expect(actionablePayload?.type).toBe('swap')
+    expect(actionablePayload?.details.fromToken).toBe('USDC')
+    expect(actionablePayload?.details.toToken).toBe('WETH')
+  })
+
+  it('ranks live-quoted pools by realized quotedNetEdgePct ahead of slippage-negative spot spreads (#1)', async () => {
+    state.prices = { USDC: 1, EURC: 1.1, WETH: 3000, cirBTC: 90000 }
+    // Give every pool the same reserves; USDC/WETH & others have huge spot divergence,
+    // while USDC/EURC has 1% spot divergence. Mock live quotes so USDC/EURC yields +1.5%
+    // realized edge and every other pool suffers negative AMM slippage.
+    state.reserves = { reserveA: usdc(1_000_000), reserveB: usdc(900_000) }
+    vi.mocked(getSwapEstimate).mockImplementation(async (params: any) => {
+      if (
+        (params.tokenIn === 'EURC' && params.tokenOut === 'USDC') ||
+        (params.tokenIn === 'USDC' && params.tokenOut === 'EURC')
+      ) {
+        return { estimatedOutput: '101.5', stopLimit: '100.9925', rate: '1.1165', fees: [] } as any
+      }
+      return { estimatedOutput: '0.00001', stopLimit: '0.000009', rate: '0.0000001', fees: [] } as any
+    })
+
+    const { data } = await generateLiveServiceData(arbitrageSentinelManifest, {
+      pair: 'ALL_POOLS',
+      tradeSizeUsdc: 100,
+      minNetProfitPct: 0.35,
+    })
+
+    expect(data.status).toBe('OPPORTUNITY_DETECTED')
+    expect(data.opportunitiesCount).toBe(1)
+    expect(data.bestPair).toBe('USDC/EURC')
+    expect(data.scannedPools[0].pair).toBe('USDC/EURC')
+    expect(data.scannedPools[0].meetsThreshold).toBe(true)
+    expect(data.scannedPools[0].executableSwap.quotedNetEdgePct).toBeGreaterThan(0)
+    expect(data.scannedPools[1].meetsThreshold).toBe(false)
+  })
+
+  it('keeps resolveSpreadOpportunityVerdict monotonic across negative, zero, below-hurdle, and unquoted edges (#2, #4)', () => {
+    const basePool: ScannedPoolSpread = {
+      pair: 'USDC/WETH',
+      dexName: 'Arcis WETH Pool',
+      poolAddress: '0x00000000000000000000000000000000000000d3',
+      quoteUnit: 'USDC per WETH',
+      poolRate: 2950,
+      oracleRate: 3000,
+      grossSpreadPct: 1.695,
+      grossProfitUsdc: 1.7,
+      estimatedGasCostUsdc: 0.0024,
+      netProfitUsdc: 1.7,
+      netProfitPct: 1.7,
+      meetsThreshold: false,
+      directionHint: 'WETH trades below external oracle on Arcis WETH Pool',
+      reserves: { USDC: 29500, WETH: 10 },
+      executableSwap: {
+        fromToken: 'USDC',
+        toToken: 'WETH',
+        amountIn: 100,
+        expectedOutput: 0.03,
+        minReceived: '0.02985',
+        slippageTolerancePct: 0.5,
+        effectiveRate: 0.0003,
+        quotedNetEdgeUsdc: -15,
+        quotedNetEdgePct: -15,
+        actionSummary: 'Buy WETH at 1.695% discount vs oracle',
+        quoteAvailable: true,
+      },
+    }
+
+    // Severe loss must report error tone & slippage reason even when spot meetsThreshold is false
+    const severeUnmet = resolveSpreadOpportunityVerdict(basePool, 0.35)
+    expect(severeUnmet.rating).toBe(1)
+    expect(severeUnmet.tone).toBe('error')
+    expect(severeUnmet.reason).toContain('AMM curve impact and LP fees exceed the spread')
+
+    // Identical -0.1% loss gets identical rating & tone regardless of meetsThreshold
+    const tinyLossA = resolveSpreadOpportunityVerdict(
+      { ...basePool, meetsThreshold: true, executableSwap: { ...basePool.executableSwap!, quotedNetEdgeUsdc: -0.1, quotedNetEdgePct: -0.1 } },
+      0.35
+    )
+    const tinyLossB = resolveSpreadOpportunityVerdict(
+      { ...basePool, meetsThreshold: false, executableSwap: { ...basePool.executableSwap!, quotedNetEdgeUsdc: -0.1, quotedNetEdgePct: -0.1 } },
+      0.35
+    )
+    expect(tinyLossA.rating).toBe(2)
+    expect(tinyLossB.rating).toBe(2)
+    expect(tinyLossA.tone).toBe('cancelled')
+    expect(tinyLossB.tone).toBe('cancelled')
+
+    // Break-even (0.00 USDC / 0%) is info 2.5★, not a slippage loss
+    const breakEven = resolveSpreadOpportunityVerdict(
+      { ...basePool, meetsThreshold: false, executableSwap: { ...basePool.executableSwap!, quotedNetEdgeUsdc: 0, quotedNetEdgePct: 0 } },
+      0.35
+    )
+    expect(breakEven.rating).toBe(2.5)
+    expect(breakEven.tone).toBe('info')
+    expect(breakEven.reason).toContain('break-even')
+
+    // Positive edge below high hurdle (2.0% < 3.0%) cannot receive 5.0★ or success tone
+    const belowHighHurdle = resolveSpreadOpportunityVerdict(
+      { ...basePool, grossSpreadPct: 2.1, meetsThreshold: false, executableSwap: { ...basePool.executableSwap!, quotedNetEdgeUsdc: 2.0, quotedNetEdgePct: 2.0 } },
+      3.0
+    )
+    expect(belowHighHurdle.rating).toBeLessThanOrEqual(3.5)
+    expect(belowHighHurdle.tone).toBe('info')
+
+    // Unquoted spot spread caps at 3.5★ so it never outranks verified hurdle-passing quotes
+    const unquoted = resolveSpreadOpportunityVerdict(
+      { ...basePool, grossSpreadPct: 2.5, netProfitPct: 2.5, meetsThreshold: true, executableSwap: { ...basePool.executableSwap!, quoteAvailable: false, expectedOutput: null } },
+      0.35
+    )
+    expect(unquoted.rating).toBe(3.5)
+    expect(unquoted.tone).toBe('success')
+  })
+
+  it('aligns bestRoute venues, sub-1 precision, parity copy, and CSV quoted edge export (#5, #7, #8)', async () => {
+    // StableSwap marginal rate (1.000527) > oracle (0.95) -> sell EURC in Arc pool, so buyDex = External Oracle, sellDex = Arcis pool
+    state.prices = { USDC: 1, EURC: 0.95 }
+    state.reserves = { reserveA: usdc(1_000_000), reserveB: usdc(900_000) }
+    vi.mocked(getSwapEstimate).mockResolvedValueOnce({
+      estimatedOutput: '105.18',
+      stopLimit: '104.6541',
+      rate: '0.99924',
+      fees: [],
+    } as any)
+
+    const { data: sellRes, actionablePayload } = await generateLiveServiceData(arbitrageSentinelManifest, {
+      pair: 'USDC/EURC',
+      tradeSizeUsdc: 100,
+      minNetProfitPct: 0.35,
+    })
+    expect(sellRes.bestRoute.buyDex).toBe('External Market Oracle (Reference)')
+    expect(sellRes.bestRoute.sellDex).toBe('Arcis StableSwap V4 Pool')
+    expect(sellRes.bestRoute.buyPrice).toBe(0.95)
+    expect(sellRes.bestRoute.sellPrice).toBe(1.000527)
+    expect(sellRes.scannedPools[0].executableSwap.fromToken).toBe('EURC')
+    expect(sellRes.scannedPools[0].executableSwap.toToken).toBe('USDC')
+    expect(actionablePayload?.details.quotedNetEdgeUsdc).toBeGreaterThan(0)
+
+    const csv = buildReportCsv(arbitrageSentinelManifest.id, sellRes)
+    expect(csv).toContain('Gross Spread / Quoted Net Edge')
+    expect(csv).toContain('Rating:')
+    expect(csv).not.toMatch(/\$[\d.,]+\s*USDC/i)
+
+    // Sub-1 cross-pair (cirBTC/WETH): buyPrice and sellPrice preserve 6 decimals instead of collapsing at 4
+    state.prices = { cirBTC: 78500, WETH: 2500 } // oracle = 0.031847 cirBTC/WETH
+    state.reserves = { reserveA: 3182000n, reserveB: 1n * 10n ** 18n } // pool = 0.031820 cirBTC/WETH
+    const { data: btcWeth } = await generateLiveServiceData(arbitrageSentinelManifest, {
+      pair: 'cirBTC/WETH',
+      tradeSizeUsdc: 100,
+    })
+    expect(btcWeth.bestRoute.buyPrice).toBe(0.03182)
+    expect(btcWeth.bestRoute.sellPrice).toBe(0.031847)
+    expect(btcWeth.bestRoute.buyPriceUsdc).toBe(0.03182)
+    expect(btcWeth.bestRoute.sellPriceUsdc).toBe(0.031847)
+    expect(btcWeth.bestRoute.buyDex).toBe('Arcis cirBTC/WETH Pool')
+
+    // Parity (poolRate === oracleRate): never claims "Sell X at 0% premium"
+    state.prices = { USDC: 1, EURC: 1.0 }
+    state.reserves = { reserveA: usdc(1_000_000), reserveB: usdc(1_000_000) }
+    const { data: parity } = await generateLiveServiceData(arbitrageSentinelManifest, {
+      pair: 'USDC/EURC',
+      tradeSizeUsdc: 100,
+    })
+    expect(parity.scannedPools[0].directionHint).toContain('at parity')
+    expect(parity.scannedPools[0].executableSwap.actionSummary).toBe('At parity with external oracle (0% spread)')
+  })
+
+  it('prices non-USDC cross-pairs (EURC/WETH) using directional oracle denominator on sells (#11)', async () => {
     // EURC = $1.10, WETH = $3,300 -> oracleRate = 3300 / 1.10 = 3000 EURC per WETH
-    // Pool has 330,000 EURC and 100 WETH -> poolRate = 3300 EURC per WETH
-    // Spread = |3000 - 3300| / 3300 = 9.091%
+    // Pool has 330,000 EURC and 100 WETH -> poolRate = 3300 EURC per WETH (> oracle -> sell WETH in pool)
+    // Sell $25,000 WETH (7.575758 WETH) -> 25,000 EURC = $27,500 -> exact +10.000% (+$2,500 gross)
     state.prices = { EURC: 1.1, WETH: 3300 }
     state.reserves = { reserveA: usdc(330_000), reserveB: 100n * 10n ** 18n }
 
@@ -408,10 +656,113 @@ describe('generateLiveServiceData — arbitrage sentinel', () => {
 
     expect(data.status).toBe('OPPORTUNITY_DETECTED')
     expect(data.pair).toBe('EURC/WETH')
-    expect(data.bestRoute.grossSpreadPct).toBeCloseTo(9.091, 2)
+    expect(data.bestRoute.grossSpreadPct).toBeCloseTo(10, 3)
+    expect(data.scannedPools[0].grossProfitUsdc).toBe(2500)
     expect(data.scannedPools).toHaveLength(1)
     expect(data.scannedPools[0].quoteUnit).toBe('EURC per WETH')
     expect(data.riskRegister.map((e: any) => e.id)).toContain('ARBITRAGE_OPPORTUNITY')
+  })
+
+  it('avoids double-rounding inflation, profit erasure, and zero-clamping on small trade sizes (#12)', async () => {
+    // Case 1: tradeSize = $1, 0.600% spread (pool 3018 vs oracle 3000), gas = $0.0049, hurdle = 0.35%
+    // Exact: gross = $0.006, net = $0.0011 (+0.110% < 0.35%) -> must NOT inflate to 1.000%
+    state.prices = { USDC: 1, WETH: 3000 }
+    state.reserves = { reserveA: usdc(301_800), reserveB: 100n * 10n ** 18n }
+    state.client.getGasPrice = vi.fn(async () => 40_833_333_334n) // 0.0049 USDC @ 120k gas
+    const case1 = (
+      await generateLiveServiceData(arbitrageSentinelManifest, {
+        pair: 'USDC/WETH',
+        tradeSizeUsdc: 1,
+        minNetProfitPct: 0.35,
+      })
+    ).data
+    expect(case1.scannedPools[0].grossSpreadPct).toBeCloseTo(0.6, 3)
+    expect(case1.scannedPools[0].netProfitPct).toBeCloseTo(0.11, 2)
+    expect(case1.scannedPools[0].netProfitPct).toBeLessThan(case1.scannedPools[0].grossSpreadPct)
+    expect(case1.scannedPools[0].meetsThreshold).toBe(false)
+    expect(case1.status).toBe('SPREAD_BELOW_THRESHOLD')
+
+    // Case 2: tradeSize = $1, 0.400% spread (pool 3012 vs oracle 3000), gas = $0.0024, hurdle = 0.15%
+    // Exact: gross = $0.004, net = $0.0016 (+0.160% >= 0.15%) -> must NOT be erased to 0
+    state.reserves = { reserveA: usdc(301_200), reserveB: 100n * 10n ** 18n }
+    state.client.getGasPrice = vi.fn(async () => 20_000_000_000n) // 0.0024 USDC @ 120k gas
+    const case2 = (
+      await generateLiveServiceData(arbitrageSentinelManifest, {
+        pair: 'USDC/WETH',
+        tradeSizeUsdc: 1,
+        minNetProfitPct: 0.15,
+      })
+    ).data
+    expect(case2.scannedPools[0].grossProfitUsdc).toBeCloseTo(0.004, 4)
+    expect(case2.scannedPools[0].netProfitUsdc).toBeCloseTo(0.0016, 4)
+    expect(case2.scannedPools[0].netProfitPct).toBeCloseTo(0.16, 2)
+    expect(case2.scannedPools[0].meetsThreshold).toBe(true)
+    expect(case2.status).toBe('OPPORTUNITY_DETECTED')
+
+    // Case 3: gas > gross ($0.005 > $0.001) with minNetProfitPct = 0 -> net is negative, never clamped to 0
+    state.reserves = { reserveA: usdc(300_300), reserveB: 100n * 10n ** 18n } // 0.100% spread -> $0.001 gross
+    state.client.getGasPrice = vi.fn(async () => 41_666_666_667n) // 0.005 USDC @ 120k gas
+    const case3 = (
+      await generateLiveServiceData(arbitrageSentinelManifest, {
+        pair: 'USDC/WETH',
+        tradeSizeUsdc: 1,
+        minNetProfitPct: 0,
+      })
+    ).data
+    expect(case3.scannedPools[0].netProfitUsdc).toBeLessThan(0)
+    expect(case3.scannedPools[0].netProfitPct).toBeLessThan(0)
+    expect(case3.scannedPools[0].meetsThreshold).toBe(false)
+    expect(case3.status).toBe('SPREAD_BELOW_THRESHOLD')
+  })
+
+  it('rejects reserveA = 0, rejects non-positive tradeSizeUsdc, and preserves tiny expectedOutput (#13, #14)', async () => {
+    state.prices = { USDC: 1, WETH: 3000, cirBTC: 90000 }
+
+    // reserveA = 0n, reserveB > 0n must fail closed (never Infinity)
+    state.reserves = { reserveA: 0n, reserveB: 100n * 10n ** 18n }
+    const emptyA = (
+      await generateLiveServiceData(arbitrageSentinelManifest, {
+        pair: 'USDC/WETH',
+        tradeSizeUsdc: 100,
+      })
+    ).data
+    expect(emptyA.status).toBe('UNAVAILABLE')
+    expect(emptyA.scannedPools).toHaveLength(0)
+
+    // tradeSizeUsdc = 0 and -500 must fail closed instead of defaulting to 25,000 or accepting negatives
+    state.reserves = { reserveA: usdc(300_000), reserveB: 100n * 10n ** 18n }
+    const zeroSize = (
+      await generateLiveServiceData(arbitrageSentinelManifest, {
+        pair: 'USDC/WETH',
+        tradeSizeUsdc: 0,
+      })
+    ).data
+    expect(zeroSize.status).toBe('UNAVAILABLE')
+
+    const negSize = (
+      await generateLiveServiceData(arbitrageSentinelManifest, {
+        pair: 'USDC/WETH',
+        tradeSizeUsdc: -500,
+      })
+    ).data
+    expect(negSize.status).toBe('UNAVAILABLE')
+
+    // Tiny valid quote output (< 5e-7) must retain precision instead of rounding to 0 (#14)
+    state.reserves = { reserveA: usdc(89_000), reserveB: 100_000_000n } // 89k USDC / 1 cirBTC
+    vi.mocked(getSwapEstimate).mockResolvedValueOnce({
+      estimatedOutput: '0.00000035',
+      stopLimit: '0.00000034',
+      rate: '0.0000112',
+      fees: [],
+    } as any)
+    const tinyOut = (
+      await generateLiveServiceData(arbitrageSentinelManifest, {
+        pair: 'USDC/cirBTC',
+        tradeSizeUsdc: 0.03,
+      })
+    ).data
+    expect(tinyOut.scannedPools[0].executableSwap.quoteAvailable).toBe(true)
+    expect(tinyOut.scannedPools[0].executableSwap.expectedOutput).toBe(3.5e-7)
   })
 
   it('scans all 6 Arc pools in parallel when pair is ALL_POOLS and ranks by net spread', async () => {
