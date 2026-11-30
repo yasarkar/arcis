@@ -7,6 +7,7 @@ import {
   inferMetricTokenSymbol,
   isUserCanceledMessage,
   parseRouteTokenSequence,
+  pickHighestSeverityEntry,
   resolveFailurePresentation,
   resolveRiskSeverityTone,
   resolveServiceStatusMeta,
@@ -102,9 +103,22 @@ describe('marketplaceDesign semantic status & token helpers', () => {
     expect(inferMetricTokenSymbol('netProfitUsdc')).toBe('USDC')
     expect(inferMetricTokenSymbol('concentrationPct')).toBeNull()
     expect(inferMetricAccentTone('netProfitUsdc', 12.5)).toBe('success')
-    expect(inferMetricAccentTone('overallPriceImpactPct', 2.4)).toBe('error')
+    expect(inferMetricAccentTone('overallPriceImpactPct', 5.2)).toBe('error')
+    expect(inferMetricAccentTone('overallPriceImpactPct', 2.4)).toBe('cancelled')
     expect(inferMetricAccentTone('overallPriceImpactPct', 1.2)).toBe('cancelled')
     expect(inferMetricAccentTone('overallPriceImpactPct', 0.3)).toBe('success')
+    expect(inferMetricAccentTone('tradeReserveExposurePct', 2.0)).toBe('success')
+    expect(inferMetricAccentTone('tradeReserveExposurePct', 2.01)).toBe('cancelled')
+    expect(inferMetricAccentTone('tradeReserveExposurePct', 5.0)).toBe('cancelled')
+    expect(inferMetricAccentTone('tradeReserveExposurePct', 5.01)).toBe('error')
+    expect(
+      pickHighestSeverityEntry([
+        { id: 'a', severity: 'MEDIUM' },
+        { id: 'b', severity: 'HIGH' },
+        { id: 'c', severity: 'LOW' },
+      ])?.id
+    ).toBe('b')
+    expect(pickHighestSeverityEntry([])).toBeNull()
   })
 
   it('resolves non-empty coin symbols for every official AI service manifest', () => {

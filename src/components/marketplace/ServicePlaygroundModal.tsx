@@ -55,7 +55,7 @@ import {
 } from '../../services/sessionKeyService'
 import { soundService } from '../../services/soundService'
 import type { SessionBudgetState } from '../../services/x402Client'
-import type { x402ExecutionResult, x402Service } from '../../types/marketplace'
+import type { TabNavigationOptions, x402ExecutionResult, x402Service } from '../../types/marketplace'
 import type { SessionKeyConfig } from '../../types/sessionKey'
 import { buildReportCsv, triggerFileDownload } from '../../utils/reportExport'
 import { diagnoseX402Failure } from '../../utils/x402FailureDiagnosis'
@@ -69,6 +69,7 @@ import {
   inferMetricAccentTone,
   inferMetricTokenSymbol,
   isUserCanceledMessage,
+  pickHighestSeverityEntry,
   resolveFailurePresentation,
   resolveRiskSeverityTone,
   resolveServiceStatusMeta,
@@ -85,7 +86,9 @@ import {
   TokenPairIcons,
 } from './MarketplaceVisualPrimitives'
 import ServiceActionCard from './ServiceActionCard'
+import SpreadScannerTicketReport from './SpreadScannerTicketReport'
 import TradeExecutionTicketReport from './TradeExecutionTicketReport'
+import { classifyPriceImpact } from '../../services/x402/tradeExecutionThresholds'
 
 interface ServicePlaygroundModalProps {
   isOpen: boolean
@@ -103,7 +106,7 @@ interface ServicePlaygroundModalProps {
   ucwSignerAvailable?: boolean
   /** UCW executors for the action card, so post-call execution matches the payer's wallet. */
   ucwHandlers?: CopilotUcwHandlers
-  onNavigateTab?: (tab: string) => void
+  onNavigateTab?: (tab: string, options?: TabNavigationOptions) => void
 }
 
 const DEFAULT_GATEWAY_NETWORKS = [
@@ -355,33 +358,63 @@ function getHumanDiagnosis(entry: any): HumanDiagnosis {
   }
 
   if (id === 'ARBITRAGE_OPPORTUNITY') {
-    const profit = typeof evidence.netProfitUsdc === 'number' ? `+${evidence.netProfitUsdc.toFixed(2)} USDC` : 'Net Profit'
+    const edge =
+      typeof evidence.quotedNetEdgeUsdc === 'number'
+        ? evidence.quotedNetEdgeUsdc
+        : typeof evidence.netProfitUsdc === 'number'
+          ? evidence.netProfitUsdc
+          : null
+    const profit = edge !== null ? `${edge > 0 ? '+' : ''}${edge.toFixed(2)} USDC` : 'Net Spread'
     const spread = typeof evidence.spreadPct === 'number' ? `${evidence.spreadPct.toFixed(2)}%` : 'spread'
     return {
-      humanTitle: `Arbitrage Opportunity Detected (${profit})`,
-      problemText: `Verified ${spread} price divergence between Arc pool rate and oracle external benchmark.`,
-      solutionText: `You can capture approx. ${profit} net profit after deducting estimated gas execution costs.`,
-      actionLabel: 'Execute Arbitrage Swap',
+      humanTitle: `Pool Spread Detected (${profit})`,
+      problemText: `Verified ${spread} price divergence between the Arc V4 pool and the external oracle reference.`,
+      solutionText: `Review the live single-leg Arc swap quote to capture favorable pricing after AMM impact, LP fees, and gas.`,
+      actionLabel: 'Open Pair in Swap',
+      actionTab: 'swap',
+    }
+  }
+
+  if (id === 'SLIPPAGE_ABSORBS_SPREAD') {
+    const edgePct = typeof evidence.quotedNetEdgePct === 'number' ? `${evidence.quotedNetEdgePct.toFixed(2)}%` : 'negative'
+    return {
+      humanTitle: `AMM Slippage Absorbs Spread (${edgePct} net)`,
+      problemText: `Live AMM curve impact, LP fees, and Arc gas exceed the spot spread at the requested trade size.`,
+      solutionText: 'Lower the trade size or inspect a deeper Arc pool before executing.',
+      actionLabel: 'Inspect Pair in Swap',
       actionTab: 'swap',
     }
   }
 
   if (id === 'SPREAD_BELOW_THRESHOLD') {
     const spread = typeof evidence.spreadPct === 'number' ? `${evidence.spreadPct.toFixed(2)}%` : 'measured spread'
+    const hurdle =
+      typeof evidence.minNetProfitPct === 'number' ? `${evidence.minNetProfitPct}%` : 'configured'
     return {
-      humanTitle: 'Tight DEX Spread (Below Hurdle)',
-      problemText: `The pool spread of ${spread} does not exceed transaction gas and fee hurdles.`,
-      solutionText: 'Monitor the pair or widen price tolerance thresholds before submitting orders.',
+      humanTitle: 'Tight DEX Spread (Below Target)',
+      problemText: `The net spread (from a ${spread} spot divergence) is below the ${hurdle} minNetProfitPct threshold.`,
+      solutionText: 'Monitor the pair until divergence widens or adjust your target spread threshold.',
       actionLabel: 'Inspect Pair Pool',
+      actionTab: 'swap',
+    }
+  }
+
+  if (id === 'PARTIAL_POOL_COVERAGE') {
+    const skipped = typeof evidence.skippedPools === 'number' ? evidence.skippedPools : 'some'
+    return {
+      humanTitle: `Partial Pool Coverage (${skipped} skipped)`,
+      problemText: 'One or more Arc pools could not be measured because on-chain reserves or verified live oracle feeds did not return.',
+      solutionText: 'Measured pools remain usable; re-run once Arc RPC and oracle feeds recover for full 6-pool coverage.',
+      actionLabel: 'Open DEX Swaps',
       actionTab: 'swap',
     }
   }
 
   if (id === 'ARBITRAGE_READ_UNAVAILABLE') {
     return {
-      humanTitle: 'Arbitrage Scanner Interrupted',
-      problemText: 'On-chain pool reserves or external oracle feeds could not be retrieved for this pair.',
-      solutionText: 'Verify that the pair has deployed liquidity on Arc Testnet and retry.',
+      humanTitle: 'Pool Spread Scanner Unavailable',
+      problemText: 'On-chain pool reserves, verified live oracle prices, Arc L1 gas, or valid pair/size inputs could not be resolved.',
+      solutionText: 'Verify the requested pair and trade size on Arc Testnet, then retry once RPC and oracle feeds respond.',
       actionLabel: 'Open DEX Swaps',
       actionTab: 'swap',
     }
@@ -394,14 +427,21 @@ function getHumanDiagnosis(entry: any): HumanDiagnosis {
       ? Math.max(ammImpact, oracleImpact)
       : (ammImpact ?? oracleImpact)
     const impact = primaryImpact !== null ? `${primaryImpact.toFixed(2)}%` : 'elevated'
+    const isSevere = String(entry?.severity ?? '').toUpperCase() === 'HIGH'
     return {
-      humanTitle: `High Slippage Warning (${impact} impact)`,
+      humanTitle: isSevere
+        ? `Severe Slippage Warning (${impact} impact)`
+        : `Elevated Price Impact (${impact} impact)`,
       problemText:
         ammImpact !== null && typeof evidence.signedPriceImpactPct === 'number' && evidence.signedPriceImpactPct < 0
           ? `Order moves the AMM pool curve by ${ammImpact.toFixed(2)}% even though the pool quotes ${Math.abs(evidence.signedPriceImpactPct).toFixed(2)}% better than the external oracle.`
           : `Trade size causes ${impact} price impact against live pool depth.`,
-      riskText: 'Large single-block orders in shallow pools incur severe AMM curve slippage and unfavorable execution.',
-      solutionText: 'Space the order across smaller batches over time (TWAP) or reduce total trade size.',
+      riskText: isSevere
+        ? 'Large single-block orders in shallow pools incur severe AMM curve slippage and unfavorable execution.'
+        : 'This order incurs moderate AMM curve movement or pool-vs-oracle spread above the 1.0% caution threshold.',
+      solutionText: isSevere
+        ? 'Space the order across smaller batches over time (TWAP) or reduce total trade size.'
+        : 'Confirm your minimum guaranteed output before submitting, or split into smaller swaps if needed.',
       actionLabel: 'Inspect Swap Route',
       actionTab: 'swap',
     }
@@ -435,9 +475,9 @@ function getHumanDiagnosis(entry: any): HumanDiagnosis {
 
   if (id === 'SLIPPAGE_QUOTE_UNAVAILABLE') {
     return {
-      humanTitle: 'Slippage Route Query Interrupted',
-      problemText: 'Could not obtain a live swap quote or price benchmark for this token pair.',
-      solutionText: 'Ensure the pool is active on Arc Testnet and retry with an adjusted trade size.',
+      humanTitle: 'Swap Quote Unavailable',
+      problemText: 'Could not obtain a live on-chain swap quote from any Arc DEX pool for this token pair.',
+      solutionText: 'Verify network connectivity, ensure pool liquidity is active on Arc Testnet, and retry.',
       actionLabel: 'Open DEX Swaps',
       actionTab: 'swap',
     }
@@ -455,12 +495,36 @@ function getHumanDiagnosis(entry: any): HumanDiagnosis {
     }
   }
 
+  if (id === 'MODERATE_RESERVE_EXPOSURE') {
+    const exp = typeof evidence.tradeReserveExposurePct === 'number' ? `${evidence.tradeReserveExposurePct.toFixed(2)}%` : 'moderate'
+    return {
+      humanTitle: `Moderate Pool Depth Pressure (${exp} of pool)`,
+      problemText: `Trade size uses ${exp} of the pool's available liquidity reserve (between 2% and 5%).`,
+      riskText: 'Approaching the 5% single-swap reserve caution line increases curve sensitivity.',
+      solutionText: 'Single-order execution fits within the 5% cap, but confirm your minimum guaranteed output before submitting.',
+      actionLabel: 'Open Swap Terminal',
+      actionTab: 'swap',
+    }
+  }
+
   if (id === 'LOW_MEV_RISK' || id === 'LOW_RESERVE_EXPOSURE') {
     const exp = typeof evidence.tradeReserveExposurePct === 'number' ? `${evidence.tradeReserveExposurePct.toFixed(2)}%` : 'minimal'
     return {
       humanTitle: `Healthy Pool Depth Profile (${exp} of pool)`,
-      problemText: `Trade size is modest (${exp} of pool depth) and well within safe AMM reserve thresholds.`,
+      problemText: `Trade size is modest (${exp} of pool depth) and well within safe AMM reserve thresholds (<= 2%).`,
       solutionText: 'Single-order execution fits comfortably on Arc L1 deterministic FIFO ordering.',
+      actionLabel: 'Open Swap Terminal',
+      actionTab: 'swap',
+    }
+  }
+
+  if (id === 'HIGH_GAS_RATIO') {
+    const ratio = typeof evidence.gasCostPct === 'number' ? `${evidence.gasCostPct.toFixed(1)}%` : 'elevated'
+    return {
+      humanTitle: `High Gas-to-Trade Ratio (${ratio} of order)`,
+      problemText: `Estimated Arc network gas consumes ${ratio} of this swap's value.`,
+      riskText: 'Very small orders lose a disproportionate share of net output to fixed network gas.',
+      solutionText: 'Increase your swap size before submitting so gas cost stays a small fraction of the trade.',
       actionLabel: 'Open Swap Terminal',
       actionTab: 'swap',
     }
@@ -563,13 +627,19 @@ function getTechnicalExplanation(entry: any): string {
       return `When one rail query times out or is unsupported on the destination, single-rail pricing is preserved without computing synthetic comparative savings.`
 
     case 'ARBITRAGE_OPPORTUNITY':
-      return `This scanner compares constant-product pool reserves against external aggregated oracle benchmarks. When price divergence exceeds pool trading fees and gas costs, an actionable cross-venue opportunity is flagged.`
+      return `This scanner compares live Arc V4 Curve StableSwap and constant-product pool rates against verified external oracle benchmarks, then quotes single-leg Arc DEX execution after AMM impact, LP fees, and Arc L1 gas. External oracles serve as price references, not an automated second execution venue.`
+
+    case 'SLIPPAGE_ABSORBS_SPREAD':
+      return `Even when spot pool rates diverge from the external oracle, executing the requested trade size moves the AMM curve and incurs LP fees plus Arc L1 gas that result in a negative live-quoted net edge.`
 
     case 'SPREAD_BELOW_THRESHOLD':
-      return `When net profit margin after deducting Arc gas fees falls below the user's minNetProfitPct parameter, trades are not recommended to prevent negative net return.`
+      return `When the net spread after Arc L1 gas (and live AMM quote impact when available) falls below the user's minNetProfitPct threshold, no opportunity is flagged.`
+
+    case 'PARTIAL_POOL_COVERAGE':
+      return `Each requested Arc V4 pool requires live non-zero reserves, verified live oracle prices for both tokens, and an Arc L1 gas estimate. Pools missing any input are excluded rather than filled with static fallbacks.`
 
     case 'ARBITRAGE_READ_UNAVAILABLE':
-      return `Requires active on-chain contract reserves and validated external oracle feeds. Synthesized or mocked quotes are rejected.`
+      return `Requires a deployed Arc Testnet pool, positive trade size, live non-zero reserves, verified live oracle feeds, and Arc L1 gas pricing. Synthesized or static fallback quotes are rejected.`
 
     case 'HIGH_SLIPPAGE_RISK':
       return `This liquidity rule audits marginal price impact against constant-product or StableSwap invariants. Price impacts exceeding 1.0% indicate order sizes disproportionate to local pool reserves.`
@@ -578,15 +648,21 @@ function getTechnicalExplanation(entry: any): string {
       return `This optimizer models pool invariant curve slope against current reserves. The trade volume executes within the linear, low-slippage region of the pool.`
 
     case 'SLIPPAGE_QUOTE_UNAVAILABLE':
-      return `Queries require both an active pool swap quote from the router and valid oracle spot pricing to measure relative price impact.`
+      return `Routing requires at least one live on-chain swap quote from the Arc DEX pools. External oracle pricing is optional and does not block on-chain route optimization.`
 
     case 'MEV_SANDWICH_EXPOSURE':
     case 'HIGH_RESERVE_SANDWICH_EXPOSURE':
       return `This surveillance monitor compares trade size against live sold-side pool reserve depth across direct and 2-hop bottleneck pools. Orders exceeding 5% of pool reserves move the AMM curve steeply and create significant execution pressure.`
 
+    case 'MODERATE_RESERVE_EXPOSURE':
+      return `Trade-to-reserve exposure sits in the moderate 2%–5% caution band. Single-transaction execution remains within the 5% pool-depth cap, though curve sensitivity is noticeable.`
+
     case 'LOW_MEV_RISK':
     case 'LOW_RESERVE_EXPOSURE':
-      return `When trade-to-reserve exposure stays within healthy bounds (< 5% of pool depth), single-transaction execution on Arc L1 deterministic FIFO ordering incurs low curve pressure.`
+      return `When trade-to-reserve exposure stays within healthy bounds (<= 2% of pool depth), single-transaction execution on Arc L1 deterministic FIFO ordering incurs low curve pressure.`
+
+    case 'HIGH_GAS_RATIO':
+      return `This cost-efficiency check compares measured Arc network gas against trade value. Orders where gas consumes 5% or more of trade value experience material net-output erosion.`
 
     case 'TWO_HOP_ROUTE_ADVANTAGE':
       return `The router simulates every direct and 2-hop pool combination across Arc V4 pools, deducts measured Arc gas per hop, and recommends a 2-hop path only when gas-adjusted net output strictly beats the direct pool.`
@@ -612,7 +688,7 @@ function RiskRegisterCard({
 }: {
   entry: any
   index: number
-  onNavigateTab?: (tab: string) => void
+  onNavigateTab?: (tab: string, options?: TabNavigationOptions) => void
 }) {
   const [isTechOpen, setIsTechOpen] = useState(false)
   const diagnosis = getHumanDiagnosis(entry)
@@ -708,7 +784,37 @@ function RiskRegisterCard({
           {diagnosis.actionLabel && diagnosis.actionTab && onNavigateTab && (
             <button
               type="button"
-              onClick={() => onNavigateTab(diagnosis.actionTab!)}
+              onClick={() => {
+                if (diagnosis.actionTab === 'swap') {
+                  if (
+                    typeof entry?.evidence?.fromToken === 'string' &&
+                    typeof entry?.evidence?.toToken === 'string' &&
+                    entry.evidence.fromToken &&
+                    entry.evidence.toToken
+                  ) {
+                    onNavigateTab('swap', {
+                      chainKey: 'Arc_Testnet',
+                      swapPrefill: {
+                        fromToken: entry.evidence.fromToken,
+                        toToken: entry.evidence.toToken,
+                        chainKey: 'Arc_Testnet',
+                      },
+                    })
+                    return
+                  }
+                  if (typeof entry?.evidence?.pair === 'string') {
+                    const [tokA, tokB] = String(entry.evidence.pair).split('/')
+                    if (tokA && tokB) {
+                      onNavigateTab('swap', {
+                        chainKey: 'Arc_Testnet',
+                        swapPrefill: { fromToken: tokA, toToken: tokB, chainKey: 'Arc_Testnet' },
+                      })
+                      return
+                    }
+                  }
+                }
+                onNavigateTab(diagnosis.actionTab!)
+              }}
               className="ai-focus-ring inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border text-white text-xs font-semibold transition-all duration-200 cursor-pointer group shrink-0 hover:brightness-110"
               style={{
                 background: 'linear-gradient(135deg, rgba(99, 102, 241, 0.28) 0%, rgba(152, 150, 255, 0.18) 100%)',
@@ -785,7 +891,7 @@ export function VisualDataDashboard({
   onToggleViewMode?: () => void
   onCopy?: () => void
   isCopied?: boolean
-  onNavigateTab?: (tab: string) => void
+  onNavigateTab?: (tab: string, options?: TabNavigationOptions) => void
   onBackToConfigure?: () => void
   actionablePayload?: x402ExecutionResult['actionablePayload']
   walletAddress?: string
@@ -830,7 +936,7 @@ export function VisualDataDashboard({
     report?.riskSummary ??
     (rawRegister.length > 0
       ? {
-        highestSeverity: rawRegister[0]?.severity ?? 'INFO',
+        highestSeverity: pickHighestSeverityEntry(rawRegister)?.severity ?? 'INFO',
         counts: rawRegister.reduce(
           (acc: Record<string, number>, r: any) => {
             const sev = String(r?.severity ?? 'INFO')
@@ -885,7 +991,7 @@ export function VisualDataDashboard({
     stablecoinSharePct: { label: 'Stablecoin Share', unit: 'pct' },
     apy: { label: 'Annual Yield (APY)', unit: 'pct' },
     yieldApy: { label: 'Vault APY', unit: 'pct' },
-    spreadPct: { label: 'Arb Spread', unit: 'pct' },
+    spreadPct: { label: 'Spot Spread', unit: 'pct' },
     priceImpactPct: { label: 'Price Impact', unit: 'pct' },
     ammPriceImpactPct: { label: 'AMM Price Impact', unit: 'pct' },
     poolFeePct: { label: 'Pool LP Fee', unit: 'pct' },
@@ -987,6 +1093,10 @@ export function VisualDataDashboard({
   const routes: any[] = Array.isArray(view.routes) ? view.routes : []
   const routeComparison: any[] = Array.isArray(data.routeComparison) ? data.routeComparison : []
   const scannedPools: any[] = Array.isArray(data.scannedPools) ? data.scannedPools : []
+  const hasSpreadScannerSummary =
+    (status === 'OPPORTUNITY_DETECTED' || status === 'SPREAD_BELOW_THRESHOLD') &&
+    scannedPools.length > 0 &&
+    Boolean(bestRoute)
   const yieldOpportunities: any[] = Array.isArray(data.opportunities) ? data.opportunities : []
   const defiLpPositions: any[] = Array.isArray(data.lpPositions)
     ? data.lpPositions
@@ -1219,8 +1329,8 @@ export function VisualDataDashboard({
         </div>
       </div>
 
-      {/* Report Masthead — only for non-Trade-Ticket services */}
-      {!hasTradeExecutionSummary && (
+      {/* Report Masthead — only for non-Trade/Spread-Ticket services */}
+      {!hasTradeExecutionSummary && !hasSpreadScannerSummary && (
         <div className="space-y-2 min-w-0 pb-4 border-b border-[rgba(152,150,255,0.12)]">
           <div className="flex items-center gap-2.5 flex-wrap">
             {statusMeta && (
@@ -1349,12 +1459,31 @@ export function VisualDataDashboard({
           ucwHandlers={ucwHandlers}
           onNavigateTab={onNavigateTab}
         />
+      ) : hasSpreadScannerSummary ? (
+        <SpreadScannerTicketReport
+          data={data}
+          actionablePayload={actionablePayload}
+          walletAddress={walletAddress}
+          walletConnected={walletConnected}
+          ucwHandlers={ucwHandlers}
+          onNavigateTab={onNavigateTab}
+        />
       ) : (
         <>
 
           {/* Headline Metric Cards Grid — Stitch Obsidian KPIs with Inline Coin Icons */}
           {numericMetrics.length > 0 && (
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3.5">
+            <div
+              className={`grid gap-3.5 ${
+                numericMetrics.length === 1
+                  ? 'grid-cols-1'
+                  : numericMetrics.length === 2
+                    ? 'grid-cols-1 sm:grid-cols-2'
+                    : numericMetrics.length === 3
+                      ? 'grid-cols-1 sm:grid-cols-3'
+                      : 'grid-cols-2 sm:grid-cols-3 md:grid-cols-4'
+              }`}
+            >
               {numericMetrics.map((m) => {
                 const accentStyle = m.accentTone ? getStatusToneStyle(m.accentTone) : null
                 return (
@@ -1424,20 +1553,22 @@ export function VisualDataDashboard({
                       const impactPct = typeof route.priceImpactPct === 'number' ? route.priceImpactPct : null
                       const ammPct = typeof route.ammPriceImpactPct === 'number' ? route.ammPriceImpactPct : null
                       const feePct = typeof route.poolFeePct === 'number' ? route.poolFeePct : null
+                      const ammBand = ammPct === null ? null : classifyPriceImpact(ammPct)
+                      const impactBand = impactPct === null ? null : classifyPriceImpact(impactPct)
                       const ammColor =
-                        ammPct === null
+                        ammBand === null
                           ? 'var(--fp-2)'
-                          : ammPct >= 2
+                          : ammBand === 'SEVERE'
                             ? STATUS_TONES.error.fg
-                            : ammPct >= 1
+                            : ammBand === 'ELEVATED'
                               ? STATUS_TONES.cancelled.fg
                               : STATUS_TONES.success.fg
                       const impactColor =
-                        impactPct === null
+                        impactBand === null
                           ? 'var(--fp-2)'
-                          : impactPct >= 2
+                          : impactBand === 'SEVERE'
                             ? STATUS_TONES.error.fg
-                            : impactPct >= 1
+                            : impactBand === 'ELEVATED'
                               ? STATUS_TONES.cancelled.fg
                               : STATUS_TONES.success.fg
                       return (
@@ -1599,15 +1730,13 @@ export function VisualDataDashboard({
             </div>
           )}
 
-          {/* Scanned Pools Table (All-Pools Spread & Mispricing Scanner) */}
+          {/* Scanned Pools Table (Arc Pool Spread Scanner) */}
           {scannedPools.length > 0 && (
             <div className="ai-section-card">
               <SectionHeader
                 title="Scanned Arc Pools"
-                eyebrow="Ranked by Net Spread"
                 icon={BarChart3}
                 tone="info"
-                count={scannedPools.length}
               />
               <div className="p-3.5 space-y-2.5 max-h-80 overflow-y-auto">
                 {scannedPools.map((pool: any) => {
@@ -1615,7 +1744,7 @@ export function VisualDataDashboard({
                   return (
                     <div
                       key={pool.pair}
-                      className="p-3.5 rounded-xl border flex flex-wrap items-center justify-between gap-3 transition-colors"
+                      className="p-3.5 rounded-xl border space-y-2.5 transition-colors"
                       style={
                         pool.meetsThreshold
                           ? {
@@ -1639,9 +1768,9 @@ export function VisualDataDashboard({
                               {pool.pair}
                             </span>
                             {pool.meetsThreshold ? (
-                              <StatusBadge tone="success" label="Above Hurdle" size="xs" />
+                              <StatusBadge tone="success" label="Target Met" size="xs" />
                             ) : (
-                              <StatusBadge tone="info" label="Below Hurdle" size="xs" showIcon={false} />
+                              <StatusBadge tone="info" label="Below Target" size="xs" showIcon={false} />
                             )}
                           </div>
                           <span className="text-[10px] font-mono text-white/50 block mt-0.5 tabular-nums">
@@ -1649,19 +1778,20 @@ export function VisualDataDashboard({
                           </span>
                         </div>
                       </div>
-                      <div className="flex items-center gap-4 text-[11px] font-mono tabular-nums">
+                      <div className="pt-2.5 border-t border-white/[0.06] flex flex-wrap items-center justify-between gap-3 text-[11px] font-mono tabular-nums">
                         <span className="text-white/70">
                           Spread: <strong className="text-white">{pool.grossSpreadPct}%</strong>
                         </span>
                         <span
-                          className="inline-flex items-center gap-1 font-bold"
+                          className="inline-flex items-center gap-1.5 font-bold"
                           style={{
                             color: pool.meetsThreshold ? STATUS_TONES.success.fg : 'var(--fp-3)',
                           }}
                         >
-                          <PortfolioAssetIcon symbol="USDC" size={12} className="w-3 h-3 object-contain" />
-                          <span>
-                            Net: {pool.netProfitUsdc} USDC ({pool.netProfitPct}%)
+                          <span className="text-white/70">Net:</span>
+                          <PortfolioAssetIcon symbol="USDC" size={12} className="w-3 h-3 object-contain shrink-0" />
+                          <span className="text-white">
+                            {pool.netProfitUsdc} USDC ({pool.netProfitPct}%)
                           </span>
                         </span>
                       </div>
@@ -1961,18 +2091,38 @@ export function VisualDataDashboard({
           )}
 
           {/* Best route (arbitrage sentinel) */}
-          {bestRoute && (
+          {bestRoute && (() => {
+            const bestRouteQuoteSym =
+              extractTokenSymbols(
+                typeof bestRoute.quoteUnit === 'string' && bestRoute.quoteUnit
+                  ? bestRoute.quoteUnit
+                  : typeof bestRoute.pair === 'string'
+                    ? bestRoute.pair
+                    : '',
+                1
+              )[0] || 'USDC'
+            const buyRateVal =
+              typeof bestRoute.buyPrice === 'number'
+                ? bestRoute.buyPrice
+                : typeof bestRoute.buyPriceUsdc === 'number'
+                  ? bestRoute.buyPriceUsdc
+                  : null
+            const sellRateVal =
+              typeof bestRoute.sellPrice === 'number'
+                ? bestRoute.sellPrice
+                : typeof bestRoute.sellPriceUsdc === 'number'
+                  ? bestRoute.sellPriceUsdc
+                  : null
+            return (
             <div className="ai-section-card">
               <SectionHeader
                 title="Best Spread Route"
-                eyebrow="Oracle Benchmark"
                 icon={Zap}
                 tone="success"
                 rightSlot={
                   typeof bestRoute.pair === 'string' ? (
                     <div className="inline-flex items-center gap-2">
-                      <TokenPairIcons symbols={extractTokenSymbols(bestRoute.pair, 2)} size={15} />
-                      <span className="text-xs font-mono font-bold text-white">{bestRoute.pair}</span>
+                      <TokenPairIcons symbols={extractTokenSymbols(bestRoute.pair, 2)} size={24} />
                     </div>
                   ) : undefined
                 }
@@ -1990,8 +2140,8 @@ export function VisualDataDashboard({
                       {typeof bestRoute.buyDex === 'string' ? bestRoute.buyDex : 'Unavailable'}
                     </div>
                     <div className="text-xs font-mono text-white/80 tabular-nums inline-flex items-center gap-1.5">
-                      <PortfolioAssetIcon symbol="USDC" size={13} className="w-3.5 h-3.5 object-contain" />
-                      <span>{typeof bestRoute.buyPriceUsdc === 'number' ? `${bestRoute.buyPriceUsdc} USDC` : '—'}</span>
+                      <PortfolioAssetIcon symbol={bestRouteQuoteSym} size={13} className="w-3.5 h-3.5 object-contain" />
+                      <span>{buyRateVal !== null ? `${buyRateVal} ${bestRouteQuoteSym}` : '—'}</span>
                     </div>
                   </div>
                   <div className="p-3.5 rounded-xl bg-white/[0.025] border border-white/[0.07] space-y-1">
@@ -2005,8 +2155,8 @@ export function VisualDataDashboard({
                       {typeof bestRoute.sellDex === 'string' ? bestRoute.sellDex : 'Unavailable'}
                     </div>
                     <div className="text-xs font-mono text-white/80 tabular-nums inline-flex items-center gap-1.5">
-                      <PortfolioAssetIcon symbol="USDC" size={13} className="w-3.5 h-3.5 object-contain" />
-                      <span>{typeof bestRoute.sellPriceUsdc === 'number' ? `${bestRoute.sellPriceUsdc} USDC` : '—'}</span>
+                      <PortfolioAssetIcon symbol={bestRouteQuoteSym} size={13} className="w-3.5 h-3.5 object-contain" />
+                      <span>{sellRateVal !== null ? `${sellRateVal} ${bestRouteQuoteSym}` : '—'}</span>
                     </div>
                   </div>
                 </div>
@@ -2017,10 +2167,10 @@ export function VisualDataDashboard({
                     </span>
                   )}
                   {typeof bestRoute.netProfitUsdc === 'number' && (
-                    <span className="inline-flex items-center gap-1">
+                    <span className="text-white/70 inline-flex items-center gap-1">
                       Net:
                       <PortfolioAssetIcon symbol="USDC" size={12} className="w-3 h-3 object-contain" />
-                      <strong className="tabular-nums" style={{ color: STATUS_TONES.success.fg }}>
+                      <strong className="tabular-nums text-white">
                         {bestRoute.netProfitUsdc} USDC
                       </strong>
                     </span>
@@ -2038,7 +2188,8 @@ export function VisualDataDashboard({
                 </p>
               </div>
             </div>
-          )}
+            )
+          })()}
 
           {/* Recommended MEV shield action (advisory only) */}
           {shieldAction && (
@@ -2429,8 +2580,7 @@ export function VisualDataDashboard({
           {riskRegister.length > 0 && (
             <div className="ai-section-card">
               <SectionHeader
-                title={`Risk register (${riskRegister.length})`}
-                eyebrow="Advisory & Risk Register"
+                title={`Risk Register`}
                 icon={ShieldAlert}
                 tone={resolveRiskSeverityTone(reportSummary?.highestSeverity)}
                 rightSlot={
@@ -2598,6 +2748,93 @@ function ServiceFailureBanner({ result }: { result: x402ExecutionResult }) {
       </div>
     </div>
   )
+}
+
+const PLAYGROUND_MIN_SLIPPAGE_PCT = POOL_MIN_SLIPPAGE_BPS / 100
+const PLAYGROUND_MAX_SLIPPAGE_PCT = POOL_MAX_SLIPPAGE_BPS / 100
+
+/**
+ * Schema-driven client-side form validator for every x402 service in the Playground.
+ * Blocks invalid inputs (required, minimum, maximum, enum, pattern, plus Trade Advisor pair/slippage rules)
+ * before paymentOrchestrator opens an EIP-712 / Circle UCW signature prompt.
+ */
+export function validatePlaygroundForm(
+  service: x402Service,
+  formData: Record<string, any>
+): string | null {
+  const isTradeAdvisor = service.id === 'arc-deep-liquidity-slippage-optimizer'
+  const schemaProps = (service.requestSchema?.properties ?? {}) as Record<
+    string,
+    { type?: string; minimum?: number; maximum?: number; enum?: unknown[]; pattern?: string }
+  >
+  const schemaRequired = new Set<string>(
+    Array.isArray(service.requestSchema?.required) ? service.requestSchema.required : []
+  )
+
+  if (isTradeAdvisor) {
+    const fromT = String(formData.fromToken || '').toUpperCase()
+    const toT = String(formData.toToken || '').toUpperCase()
+    if (fromT && toT && fromT === toT) {
+      return `Sell Token and Buy Token must differ — you cannot swap ${formData.fromToken} for itself.`
+    }
+    const amt = formData.amount === '' || formData.amount === undefined ? Number.NaN : Number(formData.amount)
+    if (!Number.isFinite(amt) || amt <= 0) {
+      return 'Enter a trade amount greater than 0 before running the advisor.'
+    }
+    const schemaAmountMin = schemaProps.amount?.minimum
+    if (typeof schemaAmountMin === 'number' && Number.isFinite(schemaAmountMin) && amt < schemaAmountMin) {
+      return `Minimum trade amount is ${schemaAmountMin} ${formData.fromToken || 'tokens'}.`
+    }
+    if (formData.slippageTolerancePct !== '' && formData.slippageTolerancePct !== undefined) {
+      const slip = Number(formData.slippageTolerancePct)
+      if (!Number.isFinite(slip) || slip < PLAYGROUND_MIN_SLIPPAGE_PCT || slip > PLAYGROUND_MAX_SLIPPAGE_PCT) {
+        return `Max Slippage Tolerance must be between ${PLAYGROUND_MIN_SLIPPAGE_PCT}% and ${PLAYGROUND_MAX_SLIPPAGE_PCT}% (Arc DEX bounds).`
+      }
+    }
+  }
+
+  for (const param of service.ui?.form ?? []) {
+    const propSchema = schemaProps[param.name]
+    const isRequired = Boolean(param.required || schemaRequired.has(param.name))
+    const raw = formData[param.name]
+    const isEmpty = raw === undefined || raw === null || (typeof raw === 'string' && raw.trim() === '')
+
+    if (isEmpty) {
+      if (isRequired) {
+        return `${param.label} is required.`
+      }
+      continue
+    }
+
+    if (param.type === 'number' || propSchema?.type === 'number') {
+      const num = Number(raw)
+      if (!Number.isFinite(num)) {
+        return `${param.label} must be a valid number.`
+      }
+      if (typeof propSchema?.minimum === 'number' && Number.isFinite(propSchema.minimum) && num < propSchema.minimum) {
+        return `${param.label} must be at least ${propSchema.minimum}.`
+      }
+      if (typeof propSchema?.maximum === 'number' && Number.isFinite(propSchema.maximum) && num > propSchema.maximum) {
+        return `${param.label} must be at most ${propSchema.maximum}.`
+      }
+    }
+
+    if (Array.isArray(propSchema?.enum) && !propSchema.enum.includes(raw)) {
+      return `${param.label} must be one of the supported options.`
+    }
+
+    if (typeof propSchema?.pattern === 'string' && typeof raw === 'string') {
+      try {
+        if (!new RegExp(propSchema.pattern).test(raw.trim())) {
+          return `${param.label} has an invalid format.`
+        }
+      } catch {
+        // Ignore malformed schema regex
+      }
+    }
+  }
+
+  return null
 }
 
 export default function ServicePlaygroundModal({
@@ -2944,9 +3181,6 @@ export default function ServicePlaygroundModal({
     })
   }
 
-  const minSlippagePct = POOL_MIN_SLIPPAGE_BPS / 100
-  const maxSlippagePct = POOL_MAX_SLIPPAGE_BPS / 100
-
   const selectedSellToken = isTradeAdvisorService
     ? String(formData.fromToken || 'USDC')
     : undefined
@@ -2961,25 +3195,7 @@ export default function ServicePlaygroundModal({
     parsedTradeAmount > 0 &&
     parsedTradeAmount > selectedSellBalance + 1e-9
 
-  const formValidationError: string | null = (() => {
-    if (!isTradeAdvisorService) return null
-    const fromT = String(formData.fromToken || '').toUpperCase()
-    const toT = String(formData.toToken || '').toUpperCase()
-    if (fromT && toT && fromT === toT) {
-      return `Sell Token and Buy Token must differ — you cannot swap ${formData.fromToken} for itself.`
-    }
-    const amt = formData.amount === '' ? Number.NaN : Number(formData.amount)
-    if (!Number.isFinite(amt) || amt <= 0) {
-      return 'Enter a trade amount greater than 0 before running the advisor.'
-    }
-    if (formData.slippageTolerancePct !== '' && formData.slippageTolerancePct !== undefined) {
-      const slip = Number(formData.slippageTolerancePct)
-      if (!Number.isFinite(slip) || slip < minSlippagePct || slip > maxSlippagePct) {
-        return `Max Slippage Tolerance must be between ${minSlippagePct}% and ${maxSlippagePct}% (Arc DEX bounds).`
-      }
-    }
-    return null
-  })()
+  const formValidationError: string | null = validatePlaygroundForm(service, formData)
 
   const handleRun = async () => {
     if (formValidationError) return
@@ -3045,7 +3261,7 @@ export default function ServicePlaygroundModal({
 
       {/* Main Container: Linear Command Box */}
       <div
-        className={`relative w-full rounded-[28px] overflow-hidden transition-all duration-300 my-auto flex flex-col max-h-[92vh] z-10 ${currentStep === 'result' ? 'max-w-3xl' : 'max-w-2xl'
+        className={`relative w-full rounded-[28px] overflow-hidden transition-all duration-300 my-auto flex flex-col max-h-[92vh] z-10 ${currentStep === 'result' ? 'max-w-4xl' : 'max-w-2xl'
           }`}
         style={{
           background: 'linear-gradient(145deg, rgba(16, 20, 36, 0.98) 0%, rgba(10, 13, 24, 0.99) 100%)',
@@ -3093,7 +3309,6 @@ export default function ServicePlaygroundModal({
             {/* Price Per Call Capsule */}
             <div
               className="flex items-center gap-2 px-3 py-1.5 rounded-xl border border-white/10 bg-white/[0.04] select-none shadow-sm"
-              title={`Service Fee: ${service.pricing.priceUsdc} USDC per autonomous call`}
             >
               <img src={UsdcIcon} alt="USDC" className="w-4 h-4 rounded-full flex-shrink-0" />
               <div className="flex items-baseline gap-1 font-mono">
@@ -3233,7 +3448,6 @@ export default function ServicePlaygroundModal({
                             label: opt.label,
                             leadingNode: renderSelectOptionIcon(param.name, String(opt.value)),
                           }))}
-                          menuTitle={param.label}
                         />
                       ) : param.type === 'boolean' ? (
                         <MarketplaceSelect
@@ -3243,7 +3457,6 @@ export default function ServicePlaygroundModal({
                             { value: 'true', label: 'Enabled' },
                             { value: 'false', label: 'Disabled' },
                           ]}
-                          menuTitle={param.label}
                         />
                       ) : param.type === 'number' ? (() => {
                         const schemaProp = (service.requestSchema?.properties as Record<string, any> | undefined)?.[param.name]
@@ -3592,11 +3805,20 @@ export default function ServicePlaygroundModal({
             typeof ticketObj.inputAmount === 'string' &&
             typeof ticketObj.expectedOutput === 'string'
           )
+          const isSpreadTicketResult = Boolean(
+            ticketObj &&
+            (ticketObj.status === 'OPPORTUNITY_DETECTED' || ticketObj.status === 'SPREAD_BELOW_THRESHOLD') &&
+            Array.isArray(ticketObj.scannedPools) &&
+            ticketObj.scannedPools.length > 0 &&
+            ticketObj.bestRoute &&
+            typeof ticketObj.bestRoute === 'object'
+          )
+          const isTicketResult = isTradeTicketResult || isSpreadTicketResult
           const embedActionInTicket = Boolean(
-            isTradeTicketResult &&
+            isTicketResult &&
             outputViewMode === 'visual' &&
             executionResult?.success &&
-            executionResult.actionablePayload
+            (executionResult.actionablePayload || isSpreadTicketResult)
           )
 
           return (
@@ -3604,11 +3826,11 @@ export default function ServicePlaygroundModal({
             {/* Content Display: VisualDataDashboard with unified single-row top command bar */}
             <div
               className={
-                isTradeTicketResult
+                isTicketResult
                   ? 'space-y-3'
                   : 'p-5 sm:p-6 rounded-2xl border border-white/10 shadow-lg min-h-[300px]'
               }
-              style={isTradeTicketResult ? undefined : { background: 'rgba(8, 10, 18, 0.75)' }}
+              style={isTicketResult ? undefined : { background: 'rgba(8, 10, 18, 0.75)' }}
             >
               <VisualDataDashboard
                 data={displayedJson}
@@ -3627,9 +3849,9 @@ export default function ServicePlaygroundModal({
                   }
                 }}
                 isCopied={copiedKey === 'response'}
-                onNavigateTab={(tab) => {
+                onNavigateTab={(tab, options) => {
                   onClose()
-                  if (onNavigateTab) onNavigateTab(tab)
+                  if (onNavigateTab) onNavigateTab(tab, options)
                 }}
                 actionablePayload={embedActionInTicket ? executionResult?.actionablePayload : undefined}
                 walletAddress={walletAddress}
@@ -3647,9 +3869,9 @@ export default function ServicePlaygroundModal({
                   walletAddress={walletAddress}
                   walletConnected={Boolean(walletAddress)}
                   ucwHandlers={ucwHandlers}
-                  onNavigateTab={(tab) => {
+                  onNavigateTab={(tab, options) => {
                     onClose()
-                    if (onNavigateTab) onNavigateTab(tab)
+                    if (onNavigateTab) onNavigateTab(tab, options)
                   }}
                 />
               </div>

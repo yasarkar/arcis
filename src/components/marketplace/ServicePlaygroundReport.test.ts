@@ -9,7 +9,10 @@ import { renderToStaticMarkup } from 'react-dom/server'
 
 vi.mock('../../services/soundService', () => ({ soundService: { play: vi.fn() } }))
 
-import { VisualDataDashboard } from './ServicePlaygroundModal'
+import { validatePlaygroundForm, VisualDataDashboard } from './ServicePlaygroundModal'
+import { extractAuditMetric } from './TradeExecutionTicketReport'
+import { arbitrageSentinelManifest } from '../../config/x402/manifests/arbitrageSentinel'
+import { DEFAULT_MIN_NET_PROFIT_PCT } from '../../services/x402/poolSpreadScanner'
 
 function render(payload: Record<string, unknown>, onNavigateTab: (tab: string) => void = () => {}): string {
   return renderToStaticMarkup(
@@ -198,10 +201,34 @@ describe('VisualDataDashboard institutional report', () => {
     expect(html).toContain('Route Comparison &amp; Execution Sizing')
     expect(html).toContain('Scanned Arc Pools')
     expect(html).toContain('Best Output')
-    expect(html).toContain('Above Hurdle')
+    expect(html).toContain('Target Met')
     expect(html).toContain('alt="USDC"')
     expect(html).toContain('alt="EURC"')
     expect(html).toContain('alt="cirBTC"')
+  })
+
+  it('expands a 3-metric KPI row equally across the full width instead of leaving a 4th empty column', () => {
+    const html = render({
+      status: 'OPPORTUNITY_DETECTED',
+      poolsScannedCount: 6,
+      poolsMeasuredCount: 6,
+      opportunitiesCount: 1,
+      scannedPools: [
+        {
+          pair: 'USDC/EURC',
+          poolRate: 1.08,
+          oracleRate: 1.09,
+          quoteUnit: 'USDC per EURC',
+          grossSpreadPct: 0.9,
+          netProfitUsdc: 224.9,
+          netProfitPct: 0.9,
+          meetsThreshold: true,
+        },
+      ],
+    })
+
+    expect(html).toContain('sm:grid-cols-3')
+    expect(html).not.toContain('md:grid-cols-4')
   })
 
   it('renders the redesigned 4-block Trade Execution Ticket (State B / Zero-Fluff) with guided 2-hop strip and collapsed audit bar', () => {
@@ -291,12 +318,16 @@ describe('VisualDataDashboard institutional report', () => {
       ],
     })
 
-    // Block 1: Hero Trade Ticket (Strategist Recommendation + Sell → Expected + Min Guaranteed + Effective Rate + Gas)
-    expect(html).toContain('Strategist Recommendation')
+    // Block 1: Hero Trade Ticket (Action Headline + Direct 1-2 Sentence Guidance + Sell → Expected + Min Guaranteed + Effective Rate + Gas)
+    expect(html).toContain('Use 2-Step Route (+1.85%)')
+    expect(html).toContain('First swap 10 USDC into ~9.21 EURC, then swap that EURC into ~0.0035 WETH.')
+    expect(html).toContain('Pool depth (-0.5)')
+    expect(html).not.toContain('Score factors:')
+    expect(html).not.toContain('Strategist Recommendation')
     expect(html).toContain('Sell Amount')
     expect(html).toContain('10 USDC')
     expect(html).toContain('0.0035 WETH')
-    expect(html).toContain('Min. Guaranteed (0.5%)')
+    expect(html).toContain('Min. Guaranteed (1% · 2-step)')
     expect(html).toContain('0.003482 WETH')
     expect(html).toContain('Effective Rate')
     expect(html).toContain('1 USDC')
@@ -326,6 +357,10 @@ describe('VisualDataDashboard institutional report', () => {
 
     // Block 3: Route Comparison Table (with coin icons and USDC gas — never $ mixed with USDC)
     expect(html).toContain('Route Comparison')
+    expect(html).toContain('Impact / Fee')
+    expect(html).not.toContain('AMM / Fee')
+    expect(html).not.toContain('Full-order baseline (1× route gas)')
+    expect(html).not.toContain('rgba(172, 198, 233, 0.35)')
     expect(html).toContain('USDC → WETH')
     expect(html).toContain('Best')
     expect(html).toContain('alt="USDC"')
@@ -339,6 +374,295 @@ describe('VisualDataDashboard institutional report', () => {
     expect(html).not.toContain('Recommended Hops')
     expect(html).not.toContain('The router simulates every direct and 2-hop pool combination')
     expect(html).not.toContain('This surveillance monitor compares trade size against live sold-side pool reserve depth')
+  })
+
+  it('renders plain-English Split Plan summary and clear 4-box labels when batching is recommended', () => {
+    const html = render({
+      status: 'ROUTE_OPTIMIZED',
+      fromToken: 'USDC',
+      toToken: 'WETH',
+      inputAmount: '1,000 USDC',
+      expectedOutput: '0.312 WETH',
+      minGuaranteedOutput: '0.3104 WETH',
+      recommendedPath: 'USDC → WETH',
+      recommendedHops: 1,
+      effectiveExecutionPrice: 0.000312,
+      ammPriceImpactPct: 12.4,
+      poolFeePct: 0.3,
+      overallPriceImpactPct: 12.1,
+      signedPriceImpactPct: 12.1,
+      tradeReserveExposurePct: 14.2,
+      estimatedGasCostUsdc: 0.0024,
+      routeComparison: [
+        {
+          path: 'USDC → WETH',
+          hops: 1,
+          recommended: true,
+          expectedOutput: 0.312,
+          netOutputUsdc: 936.0,
+          ammPriceImpactPct: 12.4,
+          poolFeePct: 0.3,
+          estimatedGasUsdc: 0.0024,
+        },
+        {
+          path: 'USDC → EURC → WETH',
+          hops: 2,
+          recommended: false,
+          expectedOutput: 0.312,
+          netOutputUsdc: 917.28,
+          ammPriceImpactPct: 14.1,
+          poolFeePct: 0.34,
+          estimatedGasUsdc: 0.0048,
+        },
+      ],
+      executionSizing: {
+        recommendedBatchCount: 6,
+        perBatchInputAmount: 166.67,
+        perBatchExpectedOutput: 0.0542,
+        perBatchAmmPriceImpactPct: 2.31,
+        singleSwapAmmPriceImpactPct: 12.4,
+        estimatedTotalGasUsdc: 0.0024,
+        suggestedMaxSlippagePct: 0.5,
+      },
+      riskRegister: [
+        {
+          id: 'HIGH_RESERVE_SANDWICH_EXPOSURE',
+          category: 'EXECUTION_RISK',
+          severity: 'HIGH',
+          title: 'High Pool Reserve Pressure',
+        },
+      ],
+    })
+
+    expect(html).toContain('Split into 6 Batches')
+    expect(html).toContain('Split Plan: 6 spaced swaps lower price impact from 12.4% to 2.3% (14.2% of pool liquidity).')
+    expect(html).toContain('Batches')
+    expect(html).toContain('Per Swap')
+    expect(html).toContain('First Swap Out')
+    expect(html).toContain('Impact / Swap')
+    expect(html).toContain('Split into 6 swaps to stay within 5% pool depth')
+    expect(html).toContain('Full-order baseline (1× route gas)')
+    expect(html).toContain('-2.00%')
+    expect(html).toContain('#c9b896')
+    expect(html).toContain('#dcd9f8')
+    expect(html).toContain('color:#c9b896')
+    expect(html).toContain('2.31%')
+
+    const severeHtml = render({
+      status: 'ROUTE_OPTIMIZED',
+      fromToken: 'USDC',
+      toToken: 'WETH',
+      inputAmount: '10,000 USDC',
+      expectedOutput: '1.8 WETH',
+      recommendedPath: 'USDC → WETH',
+      recommendedHops: 1,
+      ammPriceImpactPct: 25.0,
+      signedPriceImpactPct: 26.0,
+      tradeReserveExposurePct: 80.0,
+      executionSizing: {
+        recommendedBatchCount: 10,
+        perBatchInputAmount: 1000,
+        perBatchExpectedOutput: 0.28,
+        perBatchAmmPriceImpactPct: 7.4,
+        singleSwapAmmPriceImpactPct: 25.0,
+        exceedsCappedBatchDepth: true,
+      },
+      riskRegister: [
+        {
+          id: 'HIGH_RESERVE_SANDWICH_EXPOSURE',
+          category: 'EXECUTION_RISK',
+          severity: 'HIGH',
+          title: 'High Pool Reserve Pressure (80% of USDC reserve)',
+          evidence: { tradeReserveExposurePct: 80.0 },
+        },
+      ],
+    })
+    expect(severeHtml).toContain('Reduce Order Size')
+    expect(severeHtml).toContain('Split Cap Exceeded')
+    expect(severeHtml).toContain('Order exceeds 10-batch pool depth cap · Reduce trade size')
+    expect(severeHtml).not.toContain('stay within 5% pool depth')
+    expect(severeHtml).toContain('#e88c8c')
+    expect(severeHtml).toContain('#e8ced3')
+    expect(severeHtml).toContain('color:#e88c8c')
+    expect(severeHtml).toContain('7.40%')
+
+    const lowImpactSplitHtml = render({
+      status: 'ROUTE_OPTIMIZED',
+      fromToken: 'USDC',
+      toToken: 'WETH',
+      inputAmount: '600 USDC',
+      expectedOutput: '0.20 WETH',
+      recommendedPath: 'USDC → WETH',
+      recommendedHops: 1,
+      ammPriceImpactPct: 2.5,
+      signedPriceImpactPct: 2.5,
+      tradeReserveExposurePct: 6.0,
+      executionSizing: {
+        recommendedBatchCount: 3,
+        perBatchInputAmount: 200,
+        perBatchExpectedOutput: 0.067,
+        perBatchAmmPriceImpactPct: 0.75,
+        singleSwapAmmPriceImpactPct: 2.5,
+      },
+    })
+    expect(lowImpactSplitHtml).toContain('color:#c4c2ff')
+    expect(lowImpactSplitHtml).toContain('0.75%')
+  })
+
+  it('keeps Section 2 ticket metrics, oracle subtitles, 2-hop split labels, and highest-severity audit bar consistent', () => {
+    // #7: 0.00% oracle -> Matches oracle spot; #10: 2-hop with 0% gain -> 2-Step route optimal (not Single swap optimal)
+    const zeroOracleTwoHop = render({
+      status: 'ROUTE_OPTIMIZED',
+      fromToken: 'EURC',
+      toToken: 'WETH',
+      inputAmount: '100 EURC',
+      expectedOutput: '0.038 WETH',
+      recommendedPath: 'EURC → USDC → WETH',
+      recommendedHops: 2,
+      twoHopOutputGainPct: 0,
+      ammPriceImpactPct: 0.2,
+      poolFeePct: 0.6,
+      signedPriceImpactPct: 0,
+      tradeReserveExposurePct: 1.0,
+      riskRegister: [
+        {
+          id: 'OPTIMAL_SLIPPAGE_ROUTE',
+          severity: 'INFO',
+          title: 'Optimized Swap Route (0.2% impact)',
+        },
+      ],
+    })
+    expect(zeroOracleTwoHop).toContain('Matches oracle spot')
+    expect(zeroOracleTwoHop).not.toContain('Below oracle spot')
+    expect(zeroOracleTwoHop).toContain('2-Step route optimal')
+    expect(zeroOracleTwoHop).not.toContain('Single swap optimal')
+
+    // #7: 2-hop with adverse oracle (-8%) & low AMM (0.2%) -> Pool spot lags oracle (not Outperforms direct / Elevated curve spread)
+    const lagOracleTwoHop = render({
+      status: 'ROUTE_OPTIMIZED',
+      fromToken: 'EURC',
+      toToken: 'WETH',
+      inputAmount: '100 EURC',
+      expectedOutput: '0.035 WETH',
+      recommendedPath: 'EURC → USDC → WETH',
+      recommendedHops: 2,
+      twoHopOutputGainPct: 1.5,
+      ammPriceImpactPct: 0.2,
+      signedPriceImpactPct: 8.0,
+      tradeReserveExposurePct: 1.0,
+    })
+    expect(lagOracleTwoHop).toContain('Pool spot lags oracle')
+    expect(lagOracleTwoHop).not.toContain('Outperforms direct')
+    expect(lagOracleTwoHop).not.toContain('Elevated curve spread')
+
+    // #8: 2-hop + split -> Total Gas (8 txs), Expected Output (Single-Tx), Batch 1 (2-Step) Out, LP Fee preserved
+    const twoHopSplit = render({
+      status: 'ROUTE_OPTIMIZED',
+      fromToken: 'EURC',
+      toToken: 'WETH',
+      inputAmount: '2,000 EURC',
+      expectedOutput: '0.70 WETH',
+      recommendedPath: 'EURC → USDC → WETH',
+      recommendedHops: 2,
+      ammPriceImpactPct: 9.0,
+      poolFeePct: 0.6,
+      signedPriceImpactPct: 8.5,
+      tradeReserveExposurePct: 10.0,
+      estimatedGasCostUsdc: 0.0032,
+      executionSizing: {
+        recommendedBatchCount: 4,
+        perBatchInputAmount: 500,
+        perBatchExpectedOutput: 0.18,
+        perBatchAmmPriceImpactPct: 2.1,
+        singleSwapAmmPriceImpactPct: 9.0,
+      },
+    })
+    expect(twoHopSplit).toContain('Total Gas (8 txs)')
+    expect(twoHopSplit).toContain('Expected Output (Single-Tx)')
+    expect(twoHopSplit).toContain('Batch 1 (2-Step) Out')
+    expect(twoHopSplit).toContain('LP Fee: 0.60% · Batch 1: 2.10%')
+
+    // #9: extractAuditMetric takes Math.max(amm, priceImpactPct) to match HIGH_SLIPPAGE_RISK title
+    expect(
+      extractAuditMetric({
+        id: 'HIGH_SLIPPAGE_RISK',
+        evidence: { ammPriceImpactPct: 0.5, priceImpactPct: 3.2 },
+      })
+    ).toBe('3.20%')
+
+    // #11: Audit bar picks highest severity (HIGH over earlier MEDIUM) for both dot and summary title
+    const severityOrder = render({
+      status: 'ROUTE_OPTIMIZED',
+      fromToken: 'USDC',
+      toToken: 'WETH',
+      inputAmount: '100 USDC',
+      expectedOutput: '0.035 WETH',
+      recommendedPath: 'USDC → WETH',
+      recommendedHops: 1,
+      ammPriceImpactPct: 1.5,
+      signedPriceImpactPct: 1.5,
+      tradeReserveExposurePct: 3.0,
+      riskRegister: [
+        {
+          id: 'HIGH_SLIPPAGE_RISK',
+          severity: 'MEDIUM',
+          title: 'Elevated Price Impact (1.5%)',
+          evidence: { ammPriceImpactPct: 1.5, priceImpactPct: 1.5 },
+        },
+        {
+          id: 'HIGH_RESERVE_SANDWICH_EXPOSURE',
+          severity: 'HIGH',
+          title: 'Severe Bottleneck Alert',
+          evidence: { tradeReserveExposurePct: 6.2 },
+        },
+      ],
+    })
+    expect(severityOrder).toContain('2 advisories · Severe Bottleneck Alert')
+    expect(severityOrder).toContain('background-color:#e88c8c')
+
+    // #19 & #21: Unified Block 2 typography (text-[17px]), center-zero oracle micro-gauge, clean gas alignment, and slippageClampedFromPct
+    const clampedTicket = render({
+      status: 'ROUTE_OPTIMIZED',
+      fromToken: 'USDC',
+      toToken: 'WETH',
+      inputAmount: '100 USDC',
+      expectedOutput: '0.035 WETH',
+      minGuaranteedOutput: '0.0343 WETH',
+      recommendedPath: 'USDC → WETH',
+      recommendedHops: 1,
+      ammPriceImpactPct: 0.9,
+      signedPriceImpactPct: -0.4,
+      tradeReserveExposurePct: 1.0,
+      estimatedGasCostUsdc: 0.001,
+      executionSizing: {
+        recommendedBatchCount: 1,
+        perBatchInputAmount: 100,
+        suggestedMaxSlippagePct: 2,
+        slippageClampedFromPct: 5,
+      },
+    })
+    expect(clampedTicket).toContain('Clamped from 5% (DEX limit)')
+    expect(clampedTicket).toContain('Centered at 0% oracle spot parity')
+    expect(clampedTicket).not.toContain('text-xl font-bold tabular-nums leading-none')
+    expect(clampedTicket).not.toContain('sm:justify-end" style="font-family:var(--fonts--space-grotesk)')
+
+    // #23: UNAVAILABLE state renders updated SLIPPAGE_QUOTE_UNAVAILABLE copy without claiming oracle is required
+    const quoteUnavailableHtml = render({
+      status: 'UNAVAILABLE',
+      inputAmount: '10 USDC',
+      reason: 'Live Arc pool quotes are temporarily unavailable.',
+      riskRegister: [
+        {
+          id: 'SLIPPAGE_QUOTE_UNAVAILABLE',
+          category: 'DATA_QUALITY',
+          severity: 'HIGH',
+          title: 'Swap Execution Quote Unavailable',
+        },
+      ],
+    })
+    expect(quoteUnavailableHtml).toContain('Swap Quote Unavailable')
+    expect(quoteUnavailableHtml).toContain('External oracle pricing is optional')
+    expect(quoteUnavailableHtml).not.toContain('valid oracle spot pricing to measure relative price impact')
   })
 
   it('never mixes $ with USDC across KPI metrics, pools, bridge quotes, or vault summaries and renders USDC icons', () => {
@@ -364,5 +688,529 @@ describe('VisualDataDashboard institutional report', () => {
     expect(html).toContain('0.0045 USDC')
     expect(html).toContain('$50,000.00')
     expect(html).toContain('alt="USDC"')
+  })
+
+  it('renders the 1-click SpreadScannerTicketReport with inline swap execution, ranked pools table, and collapsed audit bar', () => {
+    const html = render({
+      status: 'OPPORTUNITY_DETECTED',
+      pair: 'ALL_POOLS',
+      bestPair: 'USDC/WETH',
+      poolsScannedCount: 6,
+      poolsMeasuredCount: 6,
+      opportunitiesCount: 1,
+      liveOraclePrices: { USDC: 1, EURC: 1.08, WETH: 3000, cirBTC: 90000 },
+      bestRoute: {
+        pair: 'USDC/WETH',
+        quoteUnit: 'USDC per WETH',
+        buyDex: 'Arcis WETH V4 Pool',
+        buyPriceUsdc: 2865,
+        sellDex: 'External Market Oracle (Reference)',
+        sellPriceUsdc: 3000,
+        grossSpreadPct: 4.712,
+        recommendedTradeSize: 100,
+        estimatedGasCostUsdc: 0.0042,
+        netProfitUsdc: 4.71,
+        netProfitPct: 4.71,
+      },
+      scannedPools: [
+        {
+          pair: 'USDC/WETH',
+          dexName: 'Arcis WETH V4 Pool',
+          poolAddress: '0x4fB42dBbA5AD26723106bd56cA647dEb4a75Cd90',
+          quoteUnit: 'USDC per WETH',
+          poolRate: 2865,
+          oracleRate: 3000,
+          grossSpreadPct: 4.712,
+          grossProfitUsdc: 4.71,
+          estimatedGasCostUsdc: 0.0042,
+          netProfitUsdc: 4.71,
+          netProfitPct: 4.71,
+          meetsThreshold: true,
+          directionHint: 'WETH trades below external oracle on Arcis WETH V4 Pool',
+          reserves: { USDC: 286500, WETH: 100 },
+          executableSwap: {
+            fromToken: 'USDC',
+            toToken: 'WETH',
+            amountIn: 100,
+            expectedOutput: 0.0348,
+            minReceived: '0.034626',
+            slippageTolerancePct: 0.5,
+            effectiveRate: 0.000348,
+            quotedNetEdgeUsdc: 4.4,
+            quotedNetEdgePct: 4.4,
+            actionSummary: 'Buy WETH at 4.712% discount vs oracle',
+            quoteAvailable: true,
+          },
+        },
+        {
+          pair: 'EURC/WETH',
+          dexName: 'Arcis EURC/WETH Pool',
+          poolAddress: '0x00000000000000000000000000000000000000d2',
+          quoteUnit: 'EURC per WETH',
+          poolRate: 2770,
+          oracleRate: 2777.78,
+          grossSpreadPct: 0.28,
+          grossProfitUsdc: 0.28,
+          estimatedGasCostUsdc: 0.0042,
+          netProfitUsdc: 0.28,
+          netProfitPct: 0.28,
+          meetsThreshold: false,
+          directionHint: 'WETH trades below external oracle on Arcis EURC/WETH Pool',
+          reserves: { EURC: 277000, WETH: 100 },
+          executableSwap: {
+            fromToken: 'EURC',
+            toToken: 'WETH',
+            amountIn: 92.59,
+            expectedOutput: 0.0333,
+            minReceived: '0.033133',
+            slippageTolerancePct: 0.5,
+            effectiveRate: 0.00036,
+            quotedNetEdgeUsdc: -0.1,
+            quotedNetEdgePct: -0.1,
+            actionSummary: 'Buy WETH at 0.28% discount vs oracle',
+            quoteAvailable: true,
+          },
+        },
+      ],
+      riskRegister: [
+        {
+          id: 'ARBITRAGE_OPPORTUNITY',
+          severity: 'INFO',
+          title: '1/6 Pools Above Hurdle (Top: USDC/WETH · 4.712%)',
+          finding: 'Largest spread is on USDC/WETH.',
+        },
+      ],
+    })
+
+    expect(html).toContain('Buy WETH at 4.712% discount vs oracle')
+    expect(html).toContain('100 USDC')
+    expect(html).toContain('0.0348 WETH')
+    expect(html).toContain('+4.40 USDC')
+    expect(html).toContain('Min. guaranteed: 0.034626 WETH (0.5%)')
+    expect(html).toContain('Swap 100 USDC → WETH')
+    expect(html).toContain('Customize in Swap')
+    expect(html).toContain('Select a pool to load 1-click swap')
+    expect(html).toContain('USDC → WETH')
+    expect(html).toContain('EURC → WETH')
+    expect(html).toContain('aria-expanded="false"')
+    expect(html).toContain('Opportunity rating: 5.0 out of 5 stars')
+    expect(html).toContain('EURC/WETH rating: 2.0 out of 5 stars')
+    expect(html).toContain('Suitability')
+    expect(html).not.toContain('OPPORTUNITY DETECTED')
+    expect(html).not.toContain('Target Met')
+    expect(html).not.toContain('Below Target')
+    expect(html).not.toContain('Execute Arbitrage Swap')
+    expect(html).not.toMatch(/\$[\d.,]+\s*USDC/i)
+  })
+
+  it('drops the 5-star suitability rating and explains slippage when AMM slippage absorbs the spot spread', () => {
+    const html = render({
+      status: 'OPPORTUNITY_DETECTED',
+      poolsScannedCount: 1,
+      poolsMeasuredCount: 1,
+      opportunitiesCount: 1,
+      bestRoute: { pair: 'USDC/WETH', buyDex: 'Arcis WETH V4 Pool', grossSpreadPct: 2.5 },
+      scannedPools: [
+        {
+          pair: 'USDC/WETH',
+          dexName: 'Arcis WETH V4 Pool',
+          poolAddress: '0x4fB42dBbA5AD26723106bd56cA647dEb4a75Cd90',
+          quoteUnit: 'USDC per WETH',
+          poolRate: 2925,
+          oracleRate: 3000,
+          grossSpreadPct: 2.5,
+          grossProfitUsdc: 2.5,
+          estimatedGasCostUsdc: 0.0042,
+          netProfitUsdc: 2.5,
+          netProfitPct: 2.5,
+          meetsThreshold: true,
+          directionHint: 'WETH trades below external oracle on Arcis WETH V4 Pool',
+          reserves: { USDC: 1000, WETH: 0.34 },
+          executableSwap: {
+            fromToken: 'USDC',
+            toToken: 'WETH',
+            amountIn: 100,
+            expectedOutput: 0.031,
+            minReceived: '0.030845',
+            slippageTolerancePct: 0.5,
+            effectiveRate: 0.00031,
+            quotedNetEdgeUsdc: -7.0,
+            quotedNetEdgePct: -7.0,
+            actionSummary: 'Buy WETH at 2.5% discount vs oracle',
+            quoteAvailable: true,
+          },
+        },
+      ],
+    })
+
+    expect(html).toContain('Opportunity rating: 1.0 out of 5 stars')
+    expect(html).not.toContain('Slippage Warning')
+    expect(html).not.toContain('Target Met')
+    expect(html).toContain('-7.00 USDC')
+    expect(html).toContain('AMM curve impact and LP fees exceed the spread')
+    // #3: Audit bar reflects severe top-pool / HIGH slippage with crimson dot (#e88c8c), never green
+    expect(html).toContain('background-color:#e88c8c')
+  })
+
+  it('uses global riskRegister severity and partial coverage for SpreadScanner Audit Bar tone (#3)', () => {
+    const partialHtml = render({
+      status: 'OPPORTUNITY_DETECTED',
+      poolsScannedCount: 6,
+      poolsMeasuredCount: 1,
+      opportunitiesCount: 1,
+      bestRoute: { pair: 'USDC/WETH', buyDex: 'Arcis WETH V4 Pool', grossSpreadPct: 2.0 },
+      scannedPools: [
+        {
+          pair: 'USDC/WETH',
+          dexName: 'Arcis WETH V4 Pool',
+          poolAddress: '0x4fB42dBbA5AD26723106bd56cA647dEb4a75Cd90',
+          quoteUnit: 'USDC per WETH',
+          poolRate: 2940,
+          oracleRate: 3000,
+          grossSpreadPct: 2.0,
+          grossProfitUsdc: 2.0,
+          estimatedGasCostUsdc: 0.0042,
+          netProfitUsdc: 2.0,
+          netProfitPct: 2.0,
+          meetsThreshold: true,
+          directionHint: 'WETH trades below external oracle on Arcis WETH V4 Pool',
+          reserves: { USDC: 294000, WETH: 100 },
+          executableSwap: {
+            fromToken: 'USDC',
+            toToken: 'WETH',
+            amountIn: 100,
+            expectedOutput: 0.034,
+            minReceived: '0.03383',
+            slippageTolerancePct: 0.5,
+            effectiveRate: 0.00034,
+            quotedNetEdgeUsdc: 1.99,
+            quotedNetEdgePct: 1.99,
+            actionSummary: 'Buy WETH at 2% discount vs oracle',
+            quoteAvailable: true,
+          },
+        },
+      ],
+      riskRegister: [
+        {
+          id: 'PARTIAL_POOL_COVERAGE',
+          category: 'DATA_QUALITY',
+          severity: 'MEDIUM',
+          title: '5 Pool(s) Could Not Be Measured',
+          finding: 'Skipped 5 pools.',
+        },
+        {
+          id: 'ARBITRAGE_OPPORTUNITY',
+          category: 'OPPORTUNITY',
+          severity: 'INFO',
+          title: '1/1 Pools Above Hurdle',
+          finding: 'Best live-quoted net edge is on USDC/WETH.',
+        },
+      ],
+    })
+
+    // Partial coverage (1/6 measured, MEDIUM finding) renders amber audit dot (#c9b896), not green
+    expect(partialHtml).toContain('1/6 Arc pools measured')
+    expect(partialHtml).toContain('background-color:#c9b896')
+  })
+
+  it('labels unquoted spot estimates clearly, floors 18-decimal minReceived, and renders parity copy cleanly (#6, #8)', () => {
+    const html = render({
+      status: 'OPPORTUNITY_DETECTED',
+      poolsScannedCount: 2,
+      poolsMeasuredCount: 2,
+      opportunitiesCount: 1,
+      bestRoute: { pair: 'USDC/WETH', buyDex: 'Arcis WETH Pool', grossSpreadPct: 1.2 },
+      scannedPools: [
+        {
+          pair: 'USDC/WETH',
+          dexName: 'Arcis WETH Pool',
+          poolAddress: '0x4fB42dBbA5AD26723106bd56cA647dEb4a75Cd90',
+          quoteUnit: 'USDC per WETH',
+          poolRate: 2964,
+          oracleRate: 3000,
+          grossSpreadPct: 1.2,
+          grossProfitUsdc: 2500,
+          estimatedGasCostUsdc: 0.0042,
+          netProfitUsdc: 2500,
+          netProfitPct: 1.2,
+          meetsThreshold: true,
+          directionHint: 'WETH trades below external oracle on Arcis WETH Pool',
+          reserves: { USDC: 296400, WETH: 100 },
+          executableSwap: {
+            fromToken: 'USDC',
+            toToken: 'WETH',
+            amountIn: 25000,
+            expectedOutput: null,
+            minReceived: null,
+            slippageTolerancePct: 0.5,
+            effectiveRate: null,
+            quotedNetEdgeUsdc: null,
+            quotedNetEdgePct: null,
+            actionSummary: 'Buy WETH at 1.2% discount vs oracle',
+            quoteAvailable: false,
+          },
+        },
+        {
+          pair: 'USDC/EURC',
+          dexName: 'Arcis StableSwap V4 Pool',
+          poolAddress: '0xC3EdDA15AdfaC31ADfC23aC86dC96d791f72bE8a',
+          quoteUnit: 'USDC per EURC',
+          poolRate: 1,
+          oracleRate: 1,
+          grossSpreadPct: 0,
+          grossProfitUsdc: 0,
+          estimatedGasCostUsdc: 0.0042,
+          netProfitUsdc: 0,
+          netProfitPct: 0,
+          meetsThreshold: false,
+          directionHint: 'EURC trades at parity with external oracle',
+          reserves: { USDC: 100000, EURC: 100000 },
+        },
+      ],
+    })
+
+    // #6: Unquoted spot estimate is formatted with commas/decimals, shows % in Block 1, and carries explicit `spot` tag in Block 2
+    expect(html).toContain('2,500.00 USDC')
+    expect(html).toContain('(1.2%)')
+    expect(html).toContain('~2,500.00 USDC')
+    expect(html).toContain('>spot<')
+
+    // #8: 18-decimal minReceived floors (never rounds up) so WETH (0.5%) is never truncated away
+    const flooredHtml = render({
+      status: 'OPPORTUNITY_DETECTED',
+      poolsScannedCount: 1,
+      poolsMeasuredCount: 1,
+      opportunitiesCount: 1,
+      bestRoute: { pair: 'USDC/WETH', buyDex: 'Arcis WETH Pool', grossSpreadPct: 2.0 },
+      scannedPools: [
+        {
+          pair: 'USDC/WETH',
+          dexName: 'Arcis WETH Pool',
+          poolAddress: '0x4fB42dBbA5AD26723106bd56cA647dEb4a75Cd90',
+          quoteUnit: 'USDC per WETH',
+          poolRate: 2940,
+          oracleRate: 3000,
+          grossSpreadPct: 2.0,
+          grossProfitUsdc: 2.0,
+          estimatedGasCostUsdc: 0.0042,
+          netProfitUsdc: 2.0,
+          netProfitPct: 2.0,
+          meetsThreshold: true,
+          directionHint: 'WETH trades below external oracle on Arcis WETH Pool',
+          reserves: { USDC: 294000, WETH: 100 },
+          executableSwap: {
+            fromToken: 'USDC',
+            toToken: 'WETH',
+            amountIn: 100,
+            expectedOutput: 0.0348,
+            minReceived: '0.034626984920384712',
+            slippageTolerancePct: 0.5,
+            effectiveRate: 0.000348,
+            quotedNetEdgeUsdc: 1.9,
+            quotedNetEdgePct: 1.9,
+            actionSummary: 'Buy WETH at 2% discount vs oracle',
+            quoteAvailable: true,
+          },
+        },
+      ],
+    })
+    expect(flooredHtml).toContain('Min. guaranteed: 0.034626 WETH (0.5%)')
+    expect(flooredHtml).not.toContain('0.034627')
+    // #17: Unquoted Open in Swap button includes micro-interaction & Scanned Arc Pools has sky-sync color
+    expect(html).toContain('hover:scale-[1.01]')
+    expect(html).toContain('color:var(--secondary-colors--sky-sync)')
+  })
+
+  it('validates Spread Scanner form bounds client-side and aligns default hurdle to 0.35% (#15)', () => {
+    const manifestDefault = arbitrageSentinelManifest.ui.form.find((f) => f.name === 'minNetProfitPct')?.defaultValue
+    expect(DEFAULT_MIN_NET_PROFIT_PCT).toBe(0.35)
+    expect(manifestDefault).toBe(DEFAULT_MIN_NET_PROFIT_PCT)
+
+    expect(
+      validatePlaygroundForm(arbitrageSentinelManifest, {
+        pair: 'ALL_POOLS',
+        tradeSizeUsdc: 100,
+        minNetProfitPct: 0.35,
+      })
+    ).toBeNull()
+    expect(
+      validatePlaygroundForm(arbitrageSentinelManifest, {
+        pair: 'ALL_POOLS',
+        tradeSizeUsdc: 100,
+        minNetProfitPct: '',
+      })
+    ).toBeNull()
+    expect(
+      validatePlaygroundForm(arbitrageSentinelManifest, {
+        pair: 'ALL_POOLS',
+        tradeSizeUsdc: '',
+        minNetProfitPct: 0.35,
+      })
+    ).toContain('required')
+    expect(
+      validatePlaygroundForm(arbitrageSentinelManifest, {
+        pair: 'ALL_POOLS',
+        tradeSizeUsdc: 0.5,
+        minNetProfitPct: 0.35,
+      })
+    ).toContain('at least 1')
+    expect(
+      validatePlaygroundForm(arbitrageSentinelManifest, {
+        pair: 'ALL_POOLS',
+        tradeSizeUsdc: 100,
+        minNetProfitPct: -1,
+      })
+    ).toContain('at least 0')
+    expect(
+      validatePlaygroundForm(arbitrageSentinelManifest, {
+        pair: 'INVALID/PAIR',
+        tradeSizeUsdc: 100,
+      })
+    ).toContain('supported options')
+  })
+
+  it('renders warning CTA, non-promotional headline, keyboard-accessible rows, and distinct loss colors (#16, #17)', () => {
+    const html = render({
+      status: 'SPREAD_BELOW_THRESHOLD',
+      poolsScannedCount: 2,
+      poolsMeasuredCount: 2,
+      opportunitiesCount: 0,
+      bestRoute: { pair: 'USDC/WETH', buyDex: 'Arcis WETH V4 Pool', grossSpreadPct: 2.5 },
+      scannedPools: [
+        {
+          pair: 'USDC/WETH',
+          dexName: 'Arcis WETH V4 Pool',
+          poolAddress: '0x4fB42dBbA5AD26723106bd56cA647dEb4a75Cd90',
+          quoteUnit: 'USDC per WETH',
+          poolRate: 2925,
+          oracleRate: 3000,
+          grossSpreadPct: 2.5,
+          grossProfitUsdc: 2.5,
+          estimatedGasCostUsdc: 0.0042,
+          netProfitUsdc: 2.5,
+          netProfitPct: 2.5,
+          meetsThreshold: false,
+          directionHint: 'WETH trades below external oracle on Arcis WETH V4 Pool',
+          reserves: { USDC: 1000, WETH: 0.34 },
+          executableSwap: {
+            fromToken: 'USDC',
+            toToken: 'WETH',
+            amountIn: 100,
+            expectedOutput: 0.031,
+            minReceived: '0.030845',
+            slippageTolerancePct: 0.5,
+            effectiveRate: 0.00031,
+            quotedNetEdgeUsdc: -7.0,
+            quotedNetEdgePct: -7.0,
+            actionSummary: 'Buy WETH at 2.5% discount vs oracle',
+            quoteAvailable: true,
+          },
+        },
+        {
+          pair: 'EURC/WETH',
+          dexName: 'Arcis EURC/WETH Pool',
+          poolAddress: '0x00000000000000000000000000000000000000d2',
+          quoteUnit: 'EURC per WETH',
+          poolRate: 2770,
+          oracleRate: 2777.78,
+          grossSpreadPct: 0.28,
+          grossProfitUsdc: 0.28,
+          estimatedGasCostUsdc: 0.0042,
+          netProfitUsdc: 0.28,
+          netProfitPct: 0.28,
+          meetsThreshold: false,
+          directionHint: 'WETH trades below external oracle on Arcis EURC/WETH Pool',
+          reserves: { EURC: 277000, WETH: 100 },
+          executableSwap: {
+            fromToken: 'EURC',
+            toToken: 'WETH',
+            amountIn: 92.59,
+            expectedOutput: 0.0333,
+            minReceived: '0.033133',
+            slippageTolerancePct: 0.5,
+            effectiveRate: 0.00036,
+            quotedNetEdgeUsdc: -0.1,
+            quotedNetEdgePct: -0.1,
+            actionSummary: 'Buy WETH at 0.28% discount vs oracle',
+            quoteAvailable: true,
+          },
+        },
+      ],
+    })
+
+    // #16: Honest non-promotional headline + warning CTA (no bright purple #7c3aed on a net-loss swap)
+    expect(html).toContain('Net Loss After AMM Impact (-7% vs. Oracle)')
+    expect(html).not.toContain('Buy WETH at 2.5% discount vs oracle')
+    expect(html).toContain('Proceed Anyway: Swap 100 USDC → WETH')
+    expect(html).toContain('rgba(232, 140, 140, 0.14)')
+    expect(html).not.toContain('linear-gradient(135deg, #9896ff 0%, #7c3aed 100%)')
+
+    // #17: Keyboard accessibility on selectable pool rows + crimson/sand contrast for severe/mild losses
+    expect(html).toContain('tabindex="0"')
+    expect(html).toContain('aria-selected="true"')
+    expect(html).toContain('aria-selected="false"')
+    expect(html).toContain('color:#e88c8c')
+    expect(html).toContain('color:#c9b896')
+    expect(html).not.toContain('color:#dcd9f8')
+  })
+
+  it('keeps arbitrageSentinelManifest examples mathematically consistent and renderable by SpreadScannerTicketReport (#18, #19, #20)', () => {
+    const req = arbitrageSentinelManifest.examples.request as Record<string, any>
+    const res = arbitrageSentinelManifest.examples.response as Record<string, any>
+
+    // Request defaults align with UI form defaults
+    expect(req.tradeSizeUsdc).toBe(100)
+    expect(req.minNetProfitPct).toBe(0.35)
+
+    // Oracle prices cover all 4 Arc pool tokens and match bestRoute oracle rate
+    expect(res.liveOraclePrices).toMatchObject({ USDC: 1, EURC: 1.091, WETH: 3000, cirBTC: 90000 })
+    expect(res.bestRoute.buyDex).toBe('Arcis StableSwap V4 Pool')
+    expect(res.bestRoute.buyPrice).toBe(1.082)
+    expect(res.bestRoute.sellDex).toBe('External Market Oracle (Reference)')
+    expect(res.bestRoute.sellPrice).toBe(1.091)
+
+    // Exact unrounded spot spread math: (1.091 - 1.082) / 1.082 * 100 = 0.832%
+    const expectedSpreadPct = Number((((1.091 - 1.082) / 1.082) * 100).toFixed(3))
+    expect(res.bestRoute.grossSpreadPct).toBe(expectedSpreadPct)
+    const expectedNetPct = Number((((100 * ((1.091 - 1.082) / 1.082) - 0.0024) / 100) * 100).toFixed(3))
+    expect(res.bestRoute.netProfitPct).toBe(expectedNetPct)
+
+    // Live-quoted edge math: 92.3095 * 1.091 - 100 - 0.0024 = 0.7072645 -> 0.71 USDC / 0.707%
+    expect(res.bestRoute.quotedNetEdgeUsdc).toBe(0.71)
+    expect(res.bestRoute.quotedNetEdgePct).toBe(0.707)
+
+    // Example response renders directly in SpreadScannerTicketReport via VisualDataDashboard
+    const exampleHtml = render(res)
+    expect(exampleHtml).toContain('Buy EURC at 0.832% discount vs oracle')
+    expect(exampleHtml).toContain('+0.71 USDC')
+    expect(exampleHtml).toContain('Swap 100 USDC → EURC')
+    expect(exampleHtml).toContain('Opportunity rating: 4.0 out of 5 stars')
+
+    // #19 & #20: Legacy UNAVAILABLE / PARTIAL_POOL_COVERAGE diagnosis uses updated terminology
+    const unavailableHtml = render({
+      status: 'UNAVAILABLE',
+      spreadPct: 0,
+      riskRegister: [
+        {
+          id: 'ARBITRAGE_READ_UNAVAILABLE',
+          severity: 'HIGH',
+          title: 'Pool Spread Read Unavailable',
+          finding: 'Could not read reserves.',
+          evidence: { pair: 'USDC/EURC' },
+        },
+        {
+          id: 'PARTIAL_POOL_COVERAGE',
+          severity: 'MEDIUM',
+          title: '2 Pool(s) Could Not Be Measured',
+          finding: 'Skipped 2 pools.',
+          evidence: { skippedPools: 2 },
+        },
+      ],
+    })
+    expect(unavailableHtml).toContain('Pool Spread Scanner Unavailable')
+    expect(unavailableHtml).not.toContain('Arbitrage Scanner Interrupted')
+    expect(unavailableHtml).toContain('Partial Pool Coverage (2 skipped)')
+    expect(unavailableHtml).toContain('Spot Spread')
+    expect(unavailableHtml).not.toContain('Arb Spread')
   })
 })

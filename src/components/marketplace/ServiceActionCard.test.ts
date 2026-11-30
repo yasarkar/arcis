@@ -155,5 +155,98 @@ describe('ServiceActionCard transaction truthfulness', () => {
 
     const html = render(step1Payload)
     expect(html).toContain('Min (0.5%)')
+
+    const inlineErrorHtml = renderToStaticMarkup(
+      React.createElement(ServiceActionCard, {
+        variant: 'inline',
+        payload: {
+          type: 'swap',
+          title: 'Swap 10,000 USDC → WETH',
+          badgeText: '25% Impact · USDC → WETH',
+          details: {
+            fromToken: 'USDC',
+            toToken: 'WETH',
+            amountIn: 10000,
+            estimatedOut: 1.8,
+            buttonTone: 'error',
+            buttonLabel: 'Proceed Anyway: Swap 1/10 (1,000 USDC → WETH)',
+          },
+        },
+      })
+    )
+    expect(inlineErrorHtml).toContain('Proceed Anyway: Swap 1/10 (1,000 USDC → WETH)')
+    expect(inlineErrorHtml).toContain('rgba(232, 140, 140, 0.14)')
+
+    // #20: card variant (Raw JSON / standalone card) applies the exact same error CTA tone, never bright purple
+    const cardErrorHtml = render({
+      type: 'swap',
+      title: 'Swap 10,000 USDC → WETH',
+      badgeText: '7.4% Impact · USDC → WETH',
+      details: {
+        fromToken: 'USDC',
+        toToken: 'WETH',
+        amountIn: 1000,
+        estimatedOut: 0.28,
+        buttonTone: 'error',
+        buttonLabel: 'Proceed Anyway: Swap 1/10 (1,000 USDC → WETH)',
+      },
+    })
+    expect(cardErrorHtml).toContain('Proceed Anyway: Swap 1/10 (1,000 USDC → WETH)')
+    expect(cardErrorHtml).toContain('rgba(232, 140, 140, 0.14)')
+    expect(cardErrorHtml).not.toContain('#7c3aed')
+
+    // #7: card variant shows negative quotedNetEdgeUsdc in error/warning tone rather than green +grossSpreadPct%
+    const negativeEdgeCardHtml = render({
+      type: 'swap',
+      title: 'Swap 100 USDC → WETH',
+      badgeText: '-7% Net · Arcis WETH Pool',
+      details: {
+        fromToken: 'USDC',
+        toToken: 'WETH',
+        amountIn: 100,
+        estimatedOut: 0.031,
+        spreadPct: 2.5,
+        quotedNetEdgeUsdc: -7,
+        quotedNetEdgePct: -7,
+        estimatedProfitUsdc: -7,
+      },
+    })
+    expect(negativeEdgeCardHtml).toContain('-7.00 USDC (-7%)')
+    expect(negativeEdgeCardHtml).toContain('color:#e88c8c')
+    expect(negativeEdgeCardHtml).not.toContain('+2.50%')
+    expect(negativeEdgeCardHtml).not.toContain('+$-')
+
+    // #14: Guaranteed minReceived must be floored (never rounded up above the signed minimum),
+    // and mixed-case `cirBTC` must use 8-decimal precision when deriving fallback minReceived.
+    const flooredHtml = render({
+      type: 'swap',
+      title: 'Swap 100 USDC → WETH',
+      badgeText: 'Arcis WETH Pool',
+      details: {
+        fromToken: 'USDC',
+        toToken: 'WETH',
+        amountIn: 100,
+        estimatedOut: 0.0348,
+        minReceived: '0.0346269',
+        slippageTolerancePct: 0.5,
+      },
+    })
+    expect(flooredHtml).toContain('0.034626 WETH')
+    expect(flooredHtml).not.toContain('0.034627 WETH')
+
+    const tinyCirBtcHtml = render({
+      type: 'swap',
+      title: 'Swap 1 USDC → cirBTC',
+      badgeText: 'Arcis cirBTC Pool',
+      details: {
+        fromToken: 'USDC',
+        toToken: 'cirBTC',
+        amountIn: 1,
+        estimatedOut: 0.00001234,
+        slippageTolerancePct: 0.5,
+      },
+    })
+    // 8 decimals: 1234 sat * 9950 / 10000 = 1227 sat -> 0.00001227 cirBTC (6 decimals would have yielded 0.000011!)
+    expect(tinyCirBtcHtml).toContain('0.00001227 cirBTC')
   })
 })

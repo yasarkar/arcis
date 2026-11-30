@@ -11,15 +11,23 @@ import {
 import { useState } from 'react'
 import type { CopilotUcwHandlers } from '../../services/copilot/copilotCommon'
 import { soundService } from '../../services/soundService'
-import { resolveTradeExecutionVerdict } from '../../services/x402/tradeExecutionAdvisor'
-import type { ActionableSignalPayload } from '../../types/marketplace'
+import { formatRatingDeductions, resolveTradeExecutionVerdict } from '../../services/x402/tradeExecutionAdvisor'
+import {
+  classifyPriceImpact,
+  classifyReserveExposure,
+  HIGH_RESERVE_EXPOSURE_THRESHOLD_PCT,
+  MAX_RECOMMENDED_BATCHES,
+} from '../../services/x402/tradeExecutionThresholds'
+import type { ActionableSignalPayload, TabNavigationOptions } from '../../types/marketplace'
 import { PortfolioAssetIcon } from '../portfolio/PortfolioAssetIcon'
 import {
   extractTokenSymbols,
   getStatusToneStyle,
+  pickHighestSeverityEntry,
   resolveRiskSeverityTone,
   STATUS_TONES,
   type MarketplaceStatusTone,
+  type StatusToneStyle,
 } from './marketplaceDesign'
 import { ExecutionStarRating, TokenIconBadge, TokenPairIcons } from './MarketplaceVisualPrimitives'
 import ServiceActionCard from './ServiceActionCard'
@@ -30,7 +38,7 @@ interface TradeExecutionTicketReportProps {
   walletAddress?: string
   walletConnected?: boolean
   ucwHandlers?: CopilotUcwHandlers
-  onNavigateTab?: (tab: string) => void
+  onNavigateTab?: (tab: string, options?: TabNavigationOptions) => void
 }
 
 function formatRate(rate: number): string {
@@ -60,16 +68,38 @@ function formatCompactAmount(value: number): string {
   return value.toLocaleString('en-US', { maximumFractionDigits: 6 })
 }
 
-function extractAuditMetric(entry: any): string | null {
+export function extractAuditMetric(entry: any): string | null {
   const ev = entry?.evidence && typeof entry.evidence === 'object' ? entry.evidence : null
   if (!ev) return null
   if (typeof ev.tradeReserveExposurePct === 'number') return `${ev.tradeReserveExposurePct.toFixed(2)}%`
+  if (typeof ev.gasCostPct === 'number') return `${ev.gasCostPct.toFixed(1)}%`
   if (typeof ev.twoHopOutputGainPct === 'number' && ev.twoHopOutputGainPct > 0) {
     return `+${ev.twoHopOutputGainPct.toFixed(2)}%`
+  }
+  if (typeof ev.ammPriceImpactPct === 'number' && typeof ev.priceImpactPct === 'number') {
+    return `${Math.max(ev.ammPriceImpactPct, ev.priceImpactPct).toFixed(2)}%`
   }
   if (typeof ev.ammPriceImpactPct === 'number') return `${ev.ammPriceImpactPct.toFixed(2)}%`
   if (typeof ev.priceImpactPct === 'number') return `${ev.priceImpactPct.toFixed(2)}%`
   return null
+}
+
+function getAmmImpactTone(pct: number): StatusToneStyle {
+  const band = classifyPriceImpact(pct)
+  return getStatusToneStyle(band === 'SEVERE' ? 'error' : band === 'ELEVATED' ? 'cancelled' : 'success')
+}
+
+function resolveSignalValueColor(tone: StatusToneStyle | null, fallback = '#ffffff'): string {
+  if (!tone) return fallback
+  return tone.tone === 'success' || tone.tone === 'info' ? tone.fg : tone.dot
+}
+
+const AUDIT_ROW_SURFACES: Record<MarketplaceStatusTone, { bg: string; border: string }> = {
+  error: { bg: 'rgba(232, 140, 140, 0.07)', border: 'rgba(232, 140, 140, 0.24)' },
+  cancelled: { bg: 'rgba(201, 184, 150, 0.07)', border: 'rgba(201, 184, 150, 0.24)' },
+  success: { bg: 'rgba(129, 140, 248, 0.07)', border: 'rgba(152, 150, 255, 0.24)' },
+  info: { bg: 'rgba(172, 198, 233, 0.06)', border: 'rgba(172, 198, 233, 0.20)' },
+  pending: { bg: 'rgba(99, 102, 241, 0.08)', border: 'rgba(152, 150, 255, 0.26)' },
 }
 
 export default function TradeExecutionTicketReport({
@@ -124,12 +154,21 @@ export default function TradeExecutionTicketReport({
     typeof executionSizing?.suggestedMaxSlippagePct === 'number'
       ? executionSizing.suggestedMaxSlippagePct
       : 0.5
+  const slippageClampedFrom =
+    typeof executionSizing?.slippageClampedFromPct === 'number' &&
+    Number.isFinite(executionSizing.slippageClampedFromPct)
+      ? executionSizing.slippageClampedFromPct
+      : null
 
   const routeComparison: any[] = Array.isArray(data.routeComparison) ? data.routeComparison : []
-  const bestRouteOut =
-    routeComparison.find((r) => r?.recommended)?.expectedOutput ??
-    routeComparison[0]?.expectedOutput ??
-    null
+  const bestRouteEntry = routeComparison.find((r) => r?.recommended) ?? routeComparison[0] ?? null
+  const bestRouteOut = bestRouteEntry?.expectedOutput ?? null
+  const bestRouteNetUsd =
+    typeof bestRouteEntry?.netOutputUsdc === 'number' &&
+    Number.isFinite(bestRouteEntry.netOutputUsdc) &&
+    bestRouteEntry.netOutputUsdc > 0
+      ? bestRouteEntry.netOutputUsdc
+      : null
 
   const riskRegister: any[] = Array.isArray(data.riskRegister) ? data.riskRegister : []
   const elevatedAlerts = riskRegister.filter((entry) => {
@@ -137,20 +176,18 @@ export default function TradeExecutionTicketReport({
     return sev === 'CRITICAL' || sev === 'HIGH' || sev === 'MEDIUM'
   })
 
-  const ammTone =
-    ammImpact === null
-      ? null
-      : getStatusToneStyle(ammImpact >= 5 ? 'error' : ammImpact >= 1 ? 'cancelled' : 'success')
+  const ammTone = ammImpact === null ? null : getAmmImpactTone(ammImpact)
   const oracleTone =
     signedOracle === null
       ? null
       : getStatusToneStyle(
         signedOracle < 0 ? 'success' : signedOracle >= 5 ? 'error' : signedOracle >= 1 ? 'cancelled' : 'info'
       )
+  const reserveBand = reserveExp === null ? null : classifyReserveExposure(reserveExp)
   const reserveTone =
-    reserveExp === null
+    reserveBand === null
       ? null
-      : getStatusToneStyle(reserveExp > 5 ? 'error' : reserveExp >= 2 ? 'cancelled' : 'success')
+      : getStatusToneStyle(reserveBand === 'HIGH' ? 'error' : reserveBand === 'MODERATE' ? 'cancelled' : 'success')
 
   // Gauge fill fractions (0–1)
   const ammGaugePct = ammImpact === null ? 0 : Math.min(1, Math.max(0.06, ammImpact / 12))
@@ -161,21 +198,36 @@ export default function TradeExecutionTicketReport({
   const reserveTickPct = Math.min(0.85, 5 / reserveScaleMax)
 
   const gasLabel = isSplitRecommended
-    ? `Total Batch Gas (${batchCount}×)`
+    ? recommendedHops === 2
+      ? `Total Gas (${batchCount * 2} txs)`
+      : `Total Batch Gas (${batchCount}×)`
     : recommendedHops === 2
       ? 'Est. 2-Hop Gas'
       : 'Est. Network Gas'
 
+  const highestAlert = pickHighestSeverityEntry(elevatedAlerts)
   const auditTone: MarketplaceStatusTone =
-    elevatedAlerts.length > 0
-      ? resolveRiskSeverityTone(elevatedAlerts[0]?.severity)
+    highestAlert
+      ? resolveRiskSeverityTone(highestAlert.severity)
       : recommendedHops === 2
         ? 'pending'
         : 'success'
   const auditToneStyle = getStatusToneStyle(auditTone)
 
+  const parsedInputAmount =
+    typeof data.inputAmount === 'string'
+      ? Number.parseFloat(data.inputAmount.replace(/,/g, ''))
+      : Number.NaN
+
+  const exceedsCappedBatchDepth =
+    Boolean(executionSizing?.exceedsCappedBatchDepth) ||
+    (batchCount >= MAX_RECOMMENDED_BATCHES &&
+      reserveExp !== null &&
+      Number((reserveExp / batchCount).toFixed(2)) > HIGH_RESERVE_EXPOSURE_THRESHOLD_PCT)
+
   const computedVerdict = resolveTradeExecutionVerdict({
     ammPriceImpactPct: ammImpact,
+    poolFeePct: poolFee,
     signedPriceImpactPct: signedOracle,
     overallPriceImpactPct:
       typeof data.overallPriceImpactPct === 'number' ? data.overallPriceImpactPct : null,
@@ -184,6 +236,26 @@ export default function TradeExecutionTicketReport({
     perBatchAmmPriceImpactPct:
       typeof executionSizing?.perBatchAmmPriceImpactPct === 'number'
         ? executionSizing.perBatchAmmPriceImpactPct
+        : null,
+    exceedsCappedBatchDepth,
+    recommendedHops,
+    twoHopOutputGainPct: twoHopGainPct,
+    intermediateToken: typeof data.twoHopSteps?.step1To === 'string' ? data.twoHopSteps.step1To : null,
+    estimatedTotalGasUsdc: estGas,
+    tradeValueUsdc: typeof data.tradeValueUsdc === 'number' ? data.tradeValueUsdc : null,
+    fromToken: fromSym,
+    toToken: toSym,
+    amount: Number.isFinite(parsedInputAmount) && parsedInputAmount > 0 ? parsedInputAmount : null,
+    expectedOutputText: typeof data.expectedOutput === 'string' ? data.expectedOutput : null,
+    minGuaranteedOutput: minGuaranteed,
+    slippageTolerancePct: slippagePct,
+    perBatchInputAmount:
+      typeof executionSizing?.perBatchInputAmount === 'number'
+        ? executionSizing.perBatchInputAmount
+        : null,
+    step1EstimatedOut:
+      typeof data.twoHopSteps?.step1EstimatedOut === 'number'
+        ? data.twoHopSteps.step1EstimatedOut
         : null,
   })
   const strategistVerdict =
@@ -194,6 +266,10 @@ export default function TradeExecutionTicketReport({
       ? {
           ...computedVerdict,
           ...(data.executionVerdict as Partial<ReturnType<typeof resolveTradeExecutionVerdict>>),
+          ratingBreakdown: {
+            ...computedVerdict.ratingBreakdown,
+            ...(data.executionVerdict.ratingBreakdown ?? {}),
+          },
           rating:
             typeof data.executionVerdict.rating === 'number' && Number.isFinite(data.executionVerdict.rating)
               ? data.executionVerdict.rating
@@ -202,16 +278,37 @@ export default function TradeExecutionTicketReport({
         }
       : computedVerdict
   const strategistTone = getStatusToneStyle(strategistVerdict.tone)
+  const splitTone = strategistVerdict.tone === 'error' ? STATUS_TONES.error : STATUS_TONES.cancelled
+  const perSwapImpactPct =
+    typeof executionSizing?.perBatchAmmPriceImpactPct === 'number' &&
+    Number.isFinite(executionSizing.perBatchAmmPriceImpactPct)
+      ? executionSizing.perBatchAmmPriceImpactPct
+      : null
+  const perSwapImpactTone = perSwapImpactPct === null ? null : getAmmImpactTone(perSwapImpactPct)
+  const ratingDeductions = formatRatingDeductions(strategistVerdict.ratingBreakdown)
+  const ratingTooltip =
+    ratingDeductions.length > 0
+      ? `${strategistVerdict.rating.toFixed(1)}/${strategistVerdict.maxRating} (${ratingDeductions.join(', ')}): ${strategistVerdict.reason}`
+      : `${strategistVerdict.rating.toFixed(1)}/${strategistVerdict.maxRating}: ${strategistVerdict.reason}`
+
+  const isSevereVerdict = strategistVerdict.code === 'DO_NOT_EXECUTE'
 
   const auditSummaryLine =
     elevatedAlerts.length > 0
-      ? `${elevatedAlerts.length} ${elevatedAlerts.length === 1 ? 'advisory' : 'advisories'} · ${isSplitRecommended
-        ? `Exceeds 5% pool depth split into ${batchCount} spaced batches`
-        : String(elevatedAlerts[0]?.title || 'Review execution trade-off details')
-      }`
-      : recommendedHops === 2 && twoHopGainPct > 0
-        ? `2-Hop beats direct by +${twoHopGainPct.toFixed(2)}% after gas · Step 2 auto-quotes live`
-        : `All checks passed · Single-tx optimal on Arc FIFO · Max slippage ${slippagePct}%`
+      ? `${elevatedAlerts.length} ${elevatedAlerts.length === 1 ? 'advisory' : 'advisories'} · ${
+          exceedsCappedBatchDepth
+            ? `Order exceeds ${MAX_RECOMMENDED_BATCHES}-batch pool depth cap · Reduce trade size`
+            : isSevereVerdict
+              ? `${strategistVerdict.label} · Review execution risk details`
+              : isSplitRecommended
+                ? `Split into ${batchCount} swaps to stay within 5% pool depth`
+                : String(highestAlert?.title || 'Review execution trade-off details')
+        }`
+      : recommendedHops === 2
+        ? twoHopGainPct > 0
+          ? `2-Step route adds +${twoHopGainPct.toFixed(2)}% net output · Step 2 auto-quotes live`
+          : `2-Step route optimal · Step 2 auto-quotes live · Max slippage ${slippagePct}%`
+        : `All checks passed · Single swap optimal · Max slippage ${slippagePct}%`
 
   return (
     <div className="space-y-4">
@@ -231,25 +328,25 @@ export default function TradeExecutionTicketReport({
             <div className="flex flex-wrap items-center gap-2">
               <div className="inline-flex items-center gap-2">
                 <span
-                  className="w-1.5 h-1.5 rounded-full shrink-0"
+                  className="w-2 h-2 rounded-full shrink-0"
                   style={{ backgroundColor: strategistTone.dot }}
                   aria-hidden="true"
                 />
                 <span
-                  className="text-[13px] font-semibold tracking-[0.02em]"
+                  className="text-[18px] font-semibold tracking-[0.02em]"
                   style={{
                     fontFamily: 'var(--font-display, Outfit, sans-serif)',
                     color: '#f4f4fb',
                   }}
                 >
-                  Strategist Recommendation
+                  {strategistVerdict.label}
                 </span>
               </div>
               <ExecutionStarRating
                 rating={strategistVerdict.rating}
                 maxRating={strategistVerdict.maxRating}
                 size={18}
-                tooltip={`${strategistVerdict.rating.toFixed(1)}/${strategistVerdict.maxRating} — ${strategistVerdict.reason}`}
+                tooltip={ratingTooltip}
                 ariaLabel={`Execution rating: ${strategistVerdict.rating.toFixed(1)} out of ${strategistVerdict.maxRating} stars`}
               />
             </div>
@@ -309,7 +406,7 @@ export default function TradeExecutionTicketReport({
               className="text-[9.5px] font-mono uppercase tracking-[1.3px] block"
               style={{ fontFamily: 'var(--fonts--space-mono)', color: 'var(--fp-4)' }}
             >
-              Expected Output
+              {isSplitRecommended ? 'Expected Output (Single-Tx)' : 'Expected Output'}
             </span>
             <div className="inline-flex items-center gap-2 sm:justify-end">
               <TokenIconBadge symbol={toSym} size={24} />
@@ -338,7 +435,9 @@ export default function TradeExecutionTicketReport({
               className="text-[9.5px] font-mono uppercase tracking-[1.1px] block"
               style={{ fontFamily: 'var(--fonts--space-mono)', color: 'var(--fp-4)' }}
             >
-              Min. Guaranteed ({slippagePct}%)
+              {recommendedHops === 2
+                ? `Min. Guaranteed (${Number(((1 - (1 - slippagePct / 100) ** 2) * 100).toFixed(2))}% · 2-step)`
+                : `Min. Guaranteed (${slippagePct}%)`}
             </span>
             <span
               className="text-[13px] font-semibold text-white tabular-nums inline-flex items-center gap-1.5"
@@ -353,6 +452,14 @@ export default function TradeExecutionTicketReport({
                 <span>—</span>
               )}
             </span>
+            {slippageClampedFrom !== null && (
+              <span
+                className="text-[10px] font-mono block"
+                style={{ fontFamily: 'var(--fonts--space-mono)', color: 'var(--fp-4)' }}
+              >
+                Clamped from {slippageClampedFrom}% (DEX limit)
+              </span>
+            )}
           </div>
 
           <div
@@ -404,8 +511,8 @@ export default function TradeExecutionTicketReport({
               {gasLabel}
             </span>
             <span
-              className="text-[13px] font-semibold tabular-nums inline-flex items-center gap-1.5 sm:justify-end"
-              style={{ fontFamily: 'var(--fonts--space-grotesk)', color: 'var(--secondary-colors--sky-sync, #acc6e9)' }}
+              className="text-[13px] font-semibold tabular-nums inline-flex items-center gap-1.5"
+              style={{ fontFamily: 'var(--fonts--space-grotesk)' }}
             >
               {estGas !== null ? (
                 <>
@@ -425,26 +532,28 @@ export default function TradeExecutionTicketReport({
             className="p-3.5 rounded-xl border space-y-2.5"
             style={{
               backgroundColor: '#0f111a',
-              borderColor: 'rgba(152, 150, 255, 0.22)',
+              borderColor: splitTone.border,
             }}
           >
             <div className="flex items-start gap-2">
               <span
                 className="w-1.5 h-1.5 rounded-full shrink-0 mt-1.5"
-                style={{ backgroundColor: STATUS_TONES.cancelled.dot }}
+                style={{ backgroundColor: splitTone.dot }}
                 aria-hidden="true"
               />
               <span
                 className="text-xs font-medium leading-snug"
-                style={{ color: STATUS_TONES.cancelled.fg }}
+                style={{ color: splitTone.fg }}
               >
-                {reserveExp !== null ? `${reserveExp.toFixed(1)}% of pool depth and ` : ''}
-                split into {batchCount} spaced batches
-                {typeof executionSizing.singleSwapAmmPriceImpactPct === 'number' &&
-                  typeof executionSizing.perBatchAmmPriceImpactPct === 'number' &&
-                  executionSizing.perBatchAmmPriceImpactPct < executionSizing.singleSwapAmmPriceImpactPct
-                  ? ` to reduce AMM impact ${executionSizing.singleSwapAmmPriceImpactPct.toFixed(1)}% → ${executionSizing.perBatchAmmPriceImpactPct.toFixed(1)}%`
-                  : ' to reduce AMM curve pressure'}
+                {exceedsCappedBatchDepth
+                  ? `Split Cap Exceeded: ${batchCount} swaps still exceed 5% pool depth${reserveExp !== null ? ` (${reserveExp.toFixed(1)}% of pool liquidity)` : ''} — reduce total order size.`
+                  : isSevereVerdict
+                    ? `Split Plan Warning: ${batchCount} swaps still face severe execution loss${typeof executionSizing.perBatchAmmPriceImpactPct === 'number' ? ` (${executionSizing.perBatchAmmPriceImpactPct.toFixed(1)}% per swap)` : ''} — ${strategistVerdict.label.toLowerCase()}.`
+                    : typeof executionSizing.singleSwapAmmPriceImpactPct === 'number' &&
+                        typeof executionSizing.perBatchAmmPriceImpactPct === 'number' &&
+                        executionSizing.perBatchAmmPriceImpactPct < executionSizing.singleSwapAmmPriceImpactPct
+                      ? `Split Plan: ${batchCount} spaced swaps lower price impact from ${executionSizing.singleSwapAmmPriceImpactPct.toFixed(1)}% to ${executionSizing.perBatchAmmPriceImpactPct.toFixed(1)}%${reserveExp !== null ? ` (${reserveExp.toFixed(1)}% of pool liquidity)` : ''}.`
+                      : `Split Plan: ${batchCount} spaced swaps keep each trade within safe pool liquidity.`}
               </span>
             </div>
 
@@ -461,7 +570,7 @@ export default function TradeExecutionTicketReport({
                 </span>
                 <span
                   className="text-xs font-bold tabular-nums mt-0.5 block"
-                  style={{ fontFamily: 'var(--fonts--space-grotesk)', color: '#c4c2ff' }}
+                  style={{ fontFamily: 'var(--fonts--space-grotesk)'}}
                 >
                   {batchCount} × Swaps
                 </span>
@@ -475,7 +584,7 @@ export default function TradeExecutionTicketReport({
                   className="text-[8.5px] font-mono uppercase tracking-[1px] block"
                   style={{ color: 'var(--fp-4)', fontFamily: 'var(--fonts--space-mono)' }}
                 >
-                  Per Batch
+                  Per Swap
                 </span>
                 <span
                   className="text-xs font-bold text-white tabular-nums mt-0.5 inline-flex items-center gap-1.5"
@@ -496,7 +605,7 @@ export default function TradeExecutionTicketReport({
                   className="text-[8.5px] font-mono uppercase tracking-[1px] block"
                   style={{ color: 'var(--fp-4)', fontFamily: 'var(--fonts--space-mono)' }}
                 >
-                  Batch 1 Out
+                  {recommendedHops === 2 ? 'Batch 1 (2-Step) Out' : 'First Swap Out'}
                 </span>
                 <span
                   className="text-xs font-bold text-white tabular-nums mt-0.5 inline-flex items-center gap-1.5"
@@ -523,15 +632,16 @@ export default function TradeExecutionTicketReport({
                   className="text-[8.5px] font-mono uppercase tracking-[1px] block"
                   style={{ color: 'var(--fp-4)', fontFamily: 'var(--fonts--space-mono)' }}
                 >
-                  Batch 1 Impact
+                  Impact / Swap
                 </span>
                 <span
                   className="text-xs font-bold tabular-nums mt-0.5 block"
-                  style={{ fontFamily: 'var(--fonts--space-grotesk)', color: STATUS_TONES.success.fg }}
+                  style={{
+                    fontFamily: 'var(--fonts--space-grotesk)',
+                    color: resolveSignalValueColor(perSwapImpactTone, 'var(--fp-4)'),
+                  }}
                 >
-                  {typeof executionSizing.perBatchAmmPriceImpactPct === 'number'
-                    ? `${executionSizing.perBatchAmmPriceImpactPct.toFixed(2)}%`
-                    : '—'}
+                  {perSwapImpactPct !== null ? `${perSwapImpactPct.toFixed(2)}%` : '—'}
                 </span>
               </div>
             </div>
@@ -543,7 +653,14 @@ export default function TradeExecutionTicketReport({
           <div className="pt-1">
             <ServiceActionCard
               variant="inline"
-              payload={actionablePayload}
+              payload={
+                actionablePayload.details?.buttonTone
+                  ? actionablePayload
+                  : {
+                      ...actionablePayload,
+                      details: { ...actionablePayload.details, buttonTone: strategistVerdict.tone },
+                    }
+              }
               walletAddress={walletAddress}
               walletConnected={walletConnected}
               ucwHandlers={ucwHandlers}
@@ -553,7 +670,7 @@ export default function TradeExecutionTicketReport({
         )}
       </div>
 
-      {/* ── BLOCK 2: 3-COLUMN VISUAL SIGNAL & GAUGE STRIP (Calm Obsidian + 6px Status Dots) ── */}
+      {/* ── BLOCK 2: 3-COLUMN VISUAL SIGNAL & GAUGE STRIP (Calm Obsidian) ── */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         {/* 1. AMM Price Impact + Micro-Gauge */}
         <div
@@ -563,30 +680,21 @@ export default function TradeExecutionTicketReport({
             borderColor: 'rgba(152, 150, 255, 0.16)',
           }}
         >
-          <div className="flex items-center gap-1.5">
-            {ammTone && (
-              <span
-                className="w-1.5 h-1.5 rounded-full shrink-0"
-                style={{ backgroundColor: ammTone.dot }}
-                aria-hidden="true"
-              />
-            )}
-            <span
-              className="text-[9.5px] font-mono font-bold uppercase tracking-[1.2px] block truncate"
-              style={{ fontFamily: 'var(--fonts--space-mono)', color: 'var(--secondary-colors--sky-sync)' }}
-            >
-              {isSplitRecommended
-                ? 'Full-Order Impact'
-                : recommendedHops === 2
-                  ? 'Combined AMM Impact'
-                  : 'AMM Price Impact'}
-            </span>
-          </div>
+          <span
+            className="text-[10px] font-mono font-bold uppercase tracking-[1.2px] block truncate"
+            style={{ fontFamily: 'var(--fonts--space-mono)', color: 'var(--secondary-colors--sky-sync)' }}
+          >
+            {isSplitRecommended
+              ? 'Full-Order Impact'
+              : recommendedHops === 2
+                ? 'Combined AMM Impact'
+                : 'AMM Price Impact'}
+          </span>
           <div
-            className="text-xl font-bold tabular-nums leading-none"
+            className="text-[17px] font-bold tabular-nums leading-none"
             style={{
               fontFamily: 'var(--fonts--space-grotesk)',
-              color: ammTone ? ammTone.fg : '#ffffff',
+              color: resolveSignalValueColor(ammTone),
             }}
           >
             {ammImpact !== null ? `${ammImpact.toFixed(2)}%` : '—'}
@@ -602,16 +710,18 @@ export default function TradeExecutionTicketReport({
               />
             </div>
           )}
-          <span className="text-[10px] font-mono block tabular-nums" style={{ color: 'var(--fp-4)' }}>
+          <span className="text-[11px] font-mono block tabular-nums" style={{ color: 'var(--fp-4)' }}>
             {isSplitRecommended && typeof executionSizing?.perBatchAmmPriceImpactPct === 'number'
-              ? `Batch 1 drops to ${executionSizing.perBatchAmmPriceImpactPct.toFixed(2)}%`
+              ? poolFee !== null
+                ? `LP Fee: ${poolFee.toFixed(2)}% · Batch 1: ${executionSizing.perBatchAmmPriceImpactPct.toFixed(2)}%`
+                : `Batch 1 drops to ${executionSizing.perBatchAmmPriceImpactPct.toFixed(2)}%`
               : poolFee !== null
                 ? `LP Fee: ${poolFee.toFixed(2)}%${recommendedHops === 2 ? ' (2 legs)' : ' · Curve only'}`
                 : 'Measured from live reserves'}
           </span>
         </div>
 
-        {/* 2. vs. Oracle Spot */}
+        {/* 2. vs. Oracle Spot + Center-Zero Micro-Gauge */}
         <div
           className="p-3.5 rounded-2xl border flex flex-col justify-between gap-2"
           style={{
@@ -619,26 +729,17 @@ export default function TradeExecutionTicketReport({
             borderColor: 'rgba(152, 150, 255, 0.16)',
           }}
         >
-          <div className="flex items-center gap-1.5">
-            {oracleTone && (
-              <span
-                className="w-1.5 h-1.5 rounded-full shrink-0"
-                style={{ backgroundColor: oracleTone.dot }}
-                aria-hidden="true"
-              />
-            )}
-            <span
-              className="text-[9.5px] font-mono font-bold uppercase tracking-[1.2px] block"
-              style={{ fontFamily: 'var(--fonts--space-mono)', color: 'var(--secondary-colors--sky-sync)' }}
-            >
-              vs. Oracle Spot
-            </span>
-          </div>
+          <span
+            className="text-[10px] font-mono font-bold uppercase tracking-[1.2px] block"
+            style={{ fontFamily: 'var(--fonts--space-mono)', color: 'var(--secondary-colors--sky-sync)' }}
+          >
+            vs. Oracle Spot
+          </span>
           <div
-            className="text-xl font-bold tabular-nums leading-none"
+            className="text-[17px] font-bold tabular-nums leading-none"
             style={{
               fontFamily: 'var(--fonts--space-grotesk)',
-              color: oracleTone ? oracleTone.fg : '#ffffff',
+              color: resolveSignalValueColor(oracleTone),
             }}
           >
             {signedOracle === null
@@ -649,15 +750,40 @@ export default function TradeExecutionTicketReport({
                   ? '0.00%'
                   : `-${signedOracle.toFixed(2)}%`}
           </div>
-          <span className="text-[10px] font-mono block" style={{ color: 'var(--fp-4)' }}>
+          {signedOracle !== null && (() => {
+            const halfSpan = Math.min(50, Math.max(4, (Math.abs(signedOracle) / 10) * 50))
+            const fillLeft = signedOracle < 0 ? 50 : signedOracle > 0 ? 50 - halfSpan : 50
+            const fillWidth = signedOracle === 0 ? 0 : halfSpan
+            return (
+              <div
+                className="relative w-full h-1.5 rounded-full bg-[#161926] overflow-hidden"
+                title="Centered at 0% oracle spot parity"
+              >
+                {fillWidth > 0 && (
+                  <div
+                    className="absolute top-0 bottom-0 rounded-full transition-all duration-300"
+                    style={{
+                      left: `${fillLeft}%`,
+                      width: `${fillWidth}%`,
+                      backgroundColor: oracleTone ? oracleTone.dot : STATUS_TONES.info.dot,
+                    }}
+                  />
+                )}
+                <div className="absolute top-0 bottom-0 left-1/2 -translate-x-1/2 w-[2px] bg-white/60" />
+              </div>
+            )
+          })()}
+          <span className="text-[11px] font-mono block" style={{ color: 'var(--fp-4)' }}>
             {signedOracle === null
               ? 'Oracle feed unavailable'
-              : recommendedHops === 2 && twoHopGainPct > 0
-                ? `Outperforms direct +${twoHopGainPct.toFixed(2)}%`
+              : signedOracle === 0
+                ? 'Matches oracle spot'
                 : signedOracle < 0
                   ? 'Better than market spot'
                   : signedOracle >= 5
-                    ? 'Elevated curve spread'
+                    ? ammImpact !== null && ammImpact < 1
+                      ? 'Pool spot lags oracle'
+                      : 'Elevated curve & spot gap'
                     : 'Below oracle spot'}
           </span>
         </div>
@@ -670,26 +796,17 @@ export default function TradeExecutionTicketReport({
             borderColor: 'rgba(152, 150, 255, 0.16)',
           }}
         >
-          <div className="flex items-center gap-1.5">
-            {reserveTone && (
-              <span
-                className="w-1.5 h-1.5 rounded-full shrink-0"
-                style={{ backgroundColor: reserveTone.dot }}
-                aria-hidden="true"
-              />
-            )}
-            <span
-              className="text-[9.5px] font-mono font-bold uppercase tracking-[1.2px] block truncate"
-              style={{ fontFamily: 'var(--fonts--space-mono)', color: 'var(--secondary-colors--sky-sync)' }}
-            >
-              {recommendedHops === 2 ? 'Bottleneck Pressure' : 'Reserve Pressure'}
-            </span>
-          </div>
+          <span
+            className="text-[10px] font-mono font-bold uppercase tracking-[1.2px] block truncate"
+            style={{ fontFamily: 'var(--fonts--space-mono)', color: 'var(--secondary-colors--sky-sync)' }}
+          >
+            {recommendedHops === 2 ? 'Bottleneck Pressure' : 'Reserve Pressure'}
+          </span>
           <div
-            className="text-xl font-bold tabular-nums leading-none"
+            className="text-[17px] font-bold tabular-nums leading-none"
             style={{
               fontFamily: 'var(--fonts--space-grotesk)',
-              color: reserveTone ? reserveTone.fg : '#ffffff',
+              color: resolveSignalValueColor(reserveTone),
             }}
           >
             {reserveExp !== null ? `${reserveExp.toFixed(2)}%` : '—'}
@@ -711,14 +828,15 @@ export default function TradeExecutionTicketReport({
             </div>
           )}
           <span
-            className="text-[10px] font-mono inline-flex items-center gap-1 tabular-nums truncate"
+            className="text-[11px] font-mono inline-flex items-center gap-1 tabular-nums truncate"
             style={{ color: 'var(--fp-4)' }}
           >
             {poolReserveUsd !== null ? (
               <>
-                <PortfolioAssetIcon symbol="USDC" size={12} className="w-3 h-3 object-contain shrink-0" />
                 <span className="truncate">
-                  {`Depth: ${Math.round(poolReserveUsd).toLocaleString('en-US')} USDC · ${reserveExp !== null && reserveExp > 5 ? 'Over 5%' : 'Limit 5%'}`}
+                  {`Depth: ${Math.round(poolReserveUsd).toLocaleString('en-US')} USDC · ${
+                    reserveBand === 'HIGH' ? 'Over 5%' : reserveBand === 'MODERATE' ? 'Caution (2–5%)' : 'Limit 5%'
+                  }`}
                 </span>
               </>
             ) : data.sandwichRiskLevel ? (
@@ -757,6 +875,14 @@ export default function TradeExecutionTicketReport({
                 Route Comparison
               </span>
             </div>
+            {isSplitRecommended && (
+              <span
+                className="text-[10px] font-mono"
+                style={{ fontFamily: 'var(--fonts--space-mono)', color: 'var(--fp-4)' }}
+              >
+                Full-order baseline (1× route gas)
+              </span>
+            )}
           </div>
 
           <div className="overflow-x-auto">
@@ -773,7 +899,7 @@ export default function TradeExecutionTicketReport({
                   <th className="py-2.5 pl-4 pr-2 font-normal">Path</th>
                   <th className="py-2.5 px-2 font-normal text-right">Expected Out</th>
                   <th className="py-2.5 px-2 font-normal text-right">vs Best</th>
-                  <th className="py-2.5 px-2 font-normal text-right">AMM / Fee</th>
+                  <th className="py-2.5 px-2 font-normal text-right">Impact / Fee</th>
                   <th className="py-2.5 pl-2 pr-4 font-normal text-right">Gas</th>
                 </tr>
               </thead>
@@ -781,10 +907,17 @@ export default function TradeExecutionTicketReport({
                 {routeComparison.map((route: any, idx: number) => {
                   const isBest = Boolean(route.recommended)
                   const outNum = typeof route.expectedOutput === 'number' ? route.expectedOutput : null
-                  const deltaPct =
-                    !isBest && outNum !== null && typeof bestRouteOut === 'number' && bestRouteOut > 0
-                      ? ((outNum - bestRouteOut) / bestRouteOut) * 100
+                  const netUsd =
+                    typeof route.netOutputUsdc === 'number' && Number.isFinite(route.netOutputUsdc)
+                      ? route.netOutputUsdc
                       : null
+                  const deltaPct = !isBest
+                    ? netUsd !== null && bestRouteNetUsd !== null
+                      ? ((netUsd - bestRouteNetUsd) / bestRouteNetUsd) * 100
+                      : outNum !== null && typeof bestRouteOut === 'number' && bestRouteOut > 0
+                        ? ((outNum - bestRouteOut) / bestRouteOut) * 100
+                        : null
+                    : null
                   const ammPct = typeof route.ammPriceImpactPct === 'number' ? route.ammPriceImpactPct : null
                   const feePct = typeof route.poolFeePct === 'number' ? route.poolFeePct : null
                   const gasNum = typeof route.estimatedGasUsdc === 'number' ? route.estimatedGasUsdc : null
@@ -805,11 +938,6 @@ export default function TradeExecutionTicketReport({
                     >
                       <td className="py-3 pl-4 pr-2 whitespace-nowrap">
                         <div className="inline-flex items-center gap-2">
-                          <span
-                            className="w-1.5 h-1.5 rounded-full shrink-0"
-                            style={{ backgroundColor: isBest ? '#818cf8' : 'rgba(172, 198, 233, 0.35)' }}
-                            aria-hidden="true"
-                          />
                           {routeSymbols.length > 0 && <TokenPairIcons symbols={routeSymbols} size={14} />}
                           <span
                             className={`text-xs ${isBest ? 'font-semibold text-white' : 'text-white/75'}`}
@@ -867,8 +995,12 @@ export default function TradeExecutionTicketReport({
                         style={{
                           fontFamily: 'var(--fonts--space-mono)',
                           color:
-                            ammPct !== null && ammPct >= 5
-                              ? STATUS_TONES.error.fg
+                            ammPct !== null
+                              ? classifyPriceImpact(ammPct) === 'SEVERE'
+                                ? STATUS_TONES.error.dot
+                                : classifyPriceImpact(ammPct) === 'ELEVATED'
+                                  ? STATUS_TONES.cancelled.dot
+                                  : 'rgba(255, 255, 255, 0.78)'
                               : 'rgba(255, 255, 255, 0.78)',
                         }}
                       >
@@ -945,50 +1077,37 @@ export default function TradeExecutionTicketReport({
             >
               {riskRegister.map((entry, idx) => {
                 const sev = String(entry?.severity ?? 'INFO').toUpperCase()
-                const tone = getStatusToneStyle(resolveRiskSeverityTone(sev))
+                const toneKey = resolveRiskSeverityTone(sev)
+                const tone = getStatusToneStyle(toneKey)
+                const surface = AUDIT_ROW_SURFACES[toneKey] ?? AUDIT_ROW_SURFACES.info
                 const metric = extractAuditMetric(entry)
                 return (
                   <div
                     key={`${String(entry?.id ?? 'audit')}-${idx}`}
                     className="px-3.5 py-2.5 rounded-xl border flex items-center justify-between gap-3"
                     style={{
-                      backgroundColor: '#161926',
-                      borderColor: 'rgba(152, 150, 255, 0.14)',
+                      backgroundColor: surface.bg,
+                      borderColor: surface.border,
                     }}
                   >
-                    <div className="flex items-start gap-2.5 min-w-0">
-                      <span
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[8.5px] font-mono font-semibold uppercase tracking-wider shrink-0 mt-0.5"
-                        style={{
-                          fontFamily: 'var(--fonts--space-mono)',
-                          color: tone.fg,
-                          backgroundColor: '#0f111a',
-                          borderColor: tone.pillBorder,
-                        }}
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="text-xs font-semibold text-white leading-snug">
+                        {String(entry?.title || 'Execution Check')}
+                      </div>
+                      <div
+                        className="text-[10.5px] font-mono leading-snug"
+                        style={{ color: 'var(--fp-4)' }}
                       >
-                        <span
-                          className="w-1.5 h-1.5 rounded-full shrink-0"
-                          style={{ backgroundColor: tone.dot }}
-                          aria-hidden="true"
-                        />
-                        <span>{sev}</span>
-                      </span>
-                      <div className="min-w-0 space-y-0.5">
-                        <div className="text-xs font-semibold text-white leading-snug">
-                          {String(entry?.title || 'Execution Check')}
-                        </div>
-                        <div
-                          className="text-[10.5px] font-mono leading-snug"
-                          style={{ color: 'var(--fp-4)' }}
-                        >
-                          {String(entry?.remediation || entry?.finding || '')}
-                        </div>
+                        {String(entry?.remediation || entry?.finding || '')}
                       </div>
                     </div>
                     {metric && (
                       <span
                         className="text-xs font-bold tabular-nums shrink-0"
-                        style={{ fontFamily: 'var(--fonts--space-grotesk)', color: tone.fg }}
+                        style={{
+                          fontFamily: 'var(--fonts--space-grotesk)',
+                          color: resolveSignalValueColor(tone),
+                        }}
                       >
                         {metric}
                       </span>

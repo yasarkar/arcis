@@ -88,6 +88,16 @@ const TOKEN_ICONS: Record<string, string> = {
   ETH: WethIcon,
 }
 
+function normalizeArcSwapSymbol(sym?: string): string | null {
+  if (!sym) return null
+  const upper = sym.trim().toUpperCase()
+  if (upper === 'USDC') return 'USDC'
+  if (upper === 'EURC') return 'EURC'
+  if (upper === 'WETH' || upper === 'ETH') return 'WETH'
+  if (upper === 'CIRBTC' || upper === 'BTC') return 'cirBTC'
+  return null
+}
+
 interface SwapModalProps {
   isOpen: boolean
   isInline?: boolean
@@ -98,6 +108,13 @@ interface SwapModalProps {
   authSource?: 'passkey' | 'ucw' | 'evm' | null
   initialChainKey?: string
   initialChainNonce?: number
+  initialSwapPrefill?: {
+    fromToken?: string
+    toToken?: string
+    amount?: string
+    chainKey?: string
+    nonce: number
+  } | null
   executeUcwContract?: (params: {
     contractAddress: string
     abiFunctionSignature?: string
@@ -121,6 +138,7 @@ export default function SwapModal({
   authSource,
   initialChainKey,
   initialChainNonce,
+  initialSwapPrefill,
   executeUcwContract,
   onSuccess,
 }: SwapModalProps) {
@@ -162,9 +180,14 @@ export default function SwapModal({
   const fromChain = selectedChain
   const isArcNativeSwap = fromChain === 'Arc_Testnet'
 
-  const [tokenIn, setTokenIn] = useState('USDC')
-  const [tokenOut, setTokenOut] = useState('EURC')
-  const [amountIn, setAmountIn] = useState('')
+  const [tokenIn, setTokenIn] = useState(() => normalizeArcSwapSymbol(initialSwapPrefill?.fromToken) || 'USDC')
+  const [tokenOut, setTokenOut] = useState(() => {
+    const inSym = normalizeArcSwapSymbol(initialSwapPrefill?.fromToken) || 'USDC'
+    const outSym = normalizeArcSwapSymbol(initialSwapPrefill?.toToken)
+    if (outSym && outSym !== inSym) return outSym
+    return inSym === 'EURC' ? 'USDC' : 'EURC'
+  })
+  const [amountIn, setAmountIn] = useState(() => initialSwapPrefill?.amount ?? '')
   const [allowanceStrategy] = useState<'permit' | 'approve'>('permit')
 
   // Wallet-scoped transaction settings (isolated per connected wallet)
@@ -351,7 +374,11 @@ export default function SwapModal({
   useEffect(() => {
     if (isOpen) {
       refetchWalletBalances()
-      setAmountIn('')
+      const prefillIn = normalizeArcSwapSymbol(initialSwapPrefill?.fromToken)
+      const prefillOut = normalizeArcSwapSymbol(initialSwapPrefill?.toToken)
+      if (prefillIn) setTokenIn(prefillIn)
+      if (prefillOut && prefillOut !== (prefillIn || tokenIn)) setTokenOut(prefillOut)
+      setAmountIn(initialSwapPrefill?.amount ?? '')
       setEstimatedOutput('')
       setStopLimit('')
       setRate('')
@@ -372,6 +399,27 @@ export default function SwapModal({
       setShowChainModal(false)
     }
   }, [isOpen])
+
+  // Apply fresh swap prefills (e.g. from AI Services "Customize in Swap") even if SwapModal stays mounted
+  useEffect(() => {
+    if (!initialSwapPrefill) return
+    const prefillIn = normalizeArcSwapSymbol(initialSwapPrefill.fromToken)
+    const prefillOut = normalizeArcSwapSymbol(initialSwapPrefill.toToken)
+    setSelectedChain('Arc_Testnet')
+    if (prefillIn) {
+      setTokenIn(prefillIn)
+      if (prefillOut && prefillOut !== prefillIn) {
+        setTokenOut(prefillOut)
+      } else if (prefillIn === tokenOut) {
+        setTokenOut(prefillIn === 'USDC' ? 'EURC' : 'USDC')
+      }
+    } else if (prefillOut) {
+      setTokenOut(prefillOut)
+    }
+    if (initialSwapPrefill.amount !== undefined) {
+      setAmountIn(initialSwapPrefill.amount)
+    }
+  }, [initialSwapPrefill?.nonce])
 
   // Close Settings modal on ESC key
   useEffect(() => {

@@ -16,7 +16,11 @@ import {
   Coins,
   RefreshCw,
 } from 'lucide-react'
-import type { ActionableSignalPayload, CopilotActionPayload } from '../../types/marketplace'
+import type {
+  ActionableSignalPayload,
+  CopilotActionPayload,
+  TabNavigationOptions,
+} from '../../types/marketplace'
 import type { InlineExecutionReceipt, ExecutionProgressState } from '../../types/sessionKey'
 import { executeDirectCopilotAction } from '../../services/copilotExecutionService'
 import type { CopilotUcwHandlers } from '../../services/copilot/copilotCommon'
@@ -65,6 +69,39 @@ function formatCardTokenAmount(value: number): string {
   return value.toLocaleString('en-US', { minimumFractionDigits: 4, maximumFractionDigits: 6 })
 }
 
+/**
+ * Truncates (floors) a positive decimal string for guaranteed on-chain minimums so the
+ * displayed figure never rounds above the signed `minReceived` / `stopLimit` value.
+ */
+function formatFloorCardTokenAmount(raw: string): string {
+  const trimmed = raw.trim()
+  const match = /^(\d+)(?:\.(\d+))?$/.exec(trimmed)
+  if (!match) {
+    const parsed = Number(trimmed)
+    return Number.isFinite(parsed) ? formatCardTokenAmount(parsed) : '--'
+  }
+  const intRaw = match[1].replace(/^0+(?=\d)/, '') || '0'
+  const fracRaw = match[2] || ''
+  const intFormatted = intRaw.replace(/\B(?=(\d{3})+(?!\d))/g, ',')
+  const num = Number(trimmed)
+  if (!Number.isFinite(num) || num <= 0) return '0.0000'
+
+  if (num < 0.0001) {
+    const firstNonZero = fracRaw.search(/[1-9]/)
+    if (firstNonZero === -1) return '0.0000'
+    const cut = fracRaw.slice(0, firstNonZero + 4).replace(/0+$/, '')
+    return `${intFormatted}.${cut}`
+  }
+
+  const maxPlaces = num >= 100 ? 4 : num >= 0.1 ? 4 : 6
+  const minPlaces = num >= 100 ? 2 : 4
+  let truncated = fracRaw.slice(0, maxPlaces).replace(/0+$/, '')
+  if (truncated.length < minPlaces) {
+    truncated = truncated.padEnd(minPlaces, '0')
+  }
+  return `${intFormatted}.${truncated}`
+}
+
 function resolveActionSlippagePct(details: ActionableSignalPayload['details']): number {
   const raw =
     typeof details.slippageTolerancePct === 'number' && Number.isFinite(details.slippageTolerancePct)
@@ -83,7 +120,7 @@ function resolveSwapMinReceived(
   }
   const est = details.estimatedOut
   if (typeof est !== 'number' || !Number.isFinite(est) || est <= 0) return undefined
-  const decimals = TOKEN_DECIMALS[toTokenUpper] ?? 6
+  const decimals = TOKEN_DECIMALS[toTokenUpper.toUpperCase()] ?? 6
   try {
     const outUnits = parseUnits(est.toFixed(decimals), decimals)
     if (outUnits <= 0n) return undefined
@@ -150,7 +187,7 @@ export function buildNextStepSignalPayload(params: {
       fullPath: nextStep.fullPath,
       step: nextStep.step,
       totalSteps: nextStep.totalSteps,
-      buttonLabel: `Execute Step ${nextStep.step}/${nextStep.totalSteps} (${nextStep.fromToken} → ${nextStep.toToken})`,
+      buttonLabel: `Step ${nextStep.step}/${nextStep.totalSteps}: Swap ${formatCardTokenAmount(confirmedAmountIn)} ${nextStep.fromToken} → ${nextStep.toToken}`,
     },
   }
 }
@@ -216,7 +253,7 @@ interface ServiceActionCardProps {
    * injected EIP-1193 provider, which a UCW-only session does not have.
    */
   ucwHandlers?: CopilotUcwHandlers
-  onNavigateTab?: (tab: string) => void
+  onNavigateTab?: (tab: string, options?: TabNavigationOptions) => void
   /**
    * 'card' (default) renders the standalone ServiceActionCard container.
    * 'inline' embeds a streamlined CTA + live balance + receipt/Step-2 bar inside a Hero Ticket.
@@ -325,8 +362,8 @@ export default function ServiceActionCard({
     activePayload.type === 'swap' ||
     (activePayload.type === 'deposit' && !activePayload.details.navTab)
 
-  const fromTok = (activePayload.details.fromToken || 'USDC').toUpperCase()
-  const toTok = (activePayload.details.toToken || 'EURC').toUpperCase()
+  const fromTok = (activePayload.details.fromToken || 'USDC')
+  const toTok = (activePayload.details.toToken || 'EURC')
   const availableArcBalance = shouldCheckBalance
     ? resolveArcSwapTokenBalance(arcBalances, activePayload.details.fromToken)
     : null
@@ -338,14 +375,24 @@ export default function ServiceActionCard({
   const actionSlippagePct = resolveActionSlippagePct(activePayload.details)
   const previewMinReceived =
     activePayload.type === 'swap'
-      ? resolveSwapMinReceived(activePayload.details, toTok, actionSlippagePct)
+      ? resolveSwapMinReceived(activePayload.details, toTok.toUpperCase(), actionSlippagePct)
       : undefined
   const activeNextStep = extractActionableNextStep(activePayload.details)
+
+  const swapNavOptions: TabNavigationOptions = {
+    chainKey: 'Arc_Testnet',
+    swapPrefill: {
+      fromToken: activePayload.details.fromToken,
+      toToken: activePayload.details.toToken,
+      amount: tradeAmount !== undefined ? String(tradeAmount) : undefined,
+      chainKey: 'Arc_Testnet',
+    },
+  }
 
   const handleExecute = async () => {
     if (activePayload.type === 'arbitrage') {
       soundService.play('pop')
-      if (onNavigateTab) onNavigateTab('swap')
+      if (onNavigateTab) onNavigateTab('swap', swapNavOptions)
       return
     }
 
@@ -472,6 +519,19 @@ export default function ServiceActionCard({
   const feedbackTone = errorKind === 'cancelled' ? STATUS_TONES.cancelled : STATUS_TONES.error
 
   const ctaDisabled = isExecuting || (requiresTradeAmount && !hasValidTradeAmount)
+  const isErrorCtaTone = activePayload.details.buttonTone === 'error'
+  const ctaButtonStyle = !ctaDisabled
+    ? isErrorCtaTone
+      ? {
+          background: 'rgba(232, 140, 140, 0.14)',
+          border: '1px solid rgba(232, 140, 140, 0.36)',
+          color: '#f3d5da',
+        }
+      : {
+          background: 'linear-gradient(135deg, #9896ff 0%, #7c3aed 100%)',
+          boxShadow: '0 6px 22px rgba(152, 150, 255, 0.28)',
+        }
+    : {}
   const ctaLabelText = activePayload.details.buttonLabel
     ? activePayload.details.buttonLabel
     : activePayload.type === 'arbitrage'
@@ -531,12 +591,7 @@ export default function ServiceActionCard({
             }`}
             style={{
               fontFamily: 'var(--font-app)',
-              ...(!ctaDisabled
-                ? {
-                    background: 'linear-gradient(135deg, #9896ff 0%, #7c3aed 100%)',
-                    boxShadow: '0 6px 22px rgba(152, 150, 255, 0.28)',
-                  }
-                : {}),
+              ...ctaButtonStyle,
             }}
           >
             {isExecuting ? (
@@ -588,7 +643,7 @@ export default function ServiceActionCard({
             ) : onNavigateTab ? (
               <button
                 type="button"
-                onClick={() => onNavigateTab('swap')}
+                onClick={() => onNavigateTab('swap', swapNavOptions)}
                 className="px-2.5 py-0.5 rounded-full border text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer hover:brightness-110 transition"
                 style={{
                   backgroundColor: STATUS_TONES.cancelled.pillBg,
@@ -635,7 +690,7 @@ export default function ServiceActionCard({
           >
             <div className="flex items-center gap-2 font-semibold text-white">
               <Clock className="w-3.5 h-3.5 animate-spin" style={{ color: STATUS_TONES.pending.accent }} />
-              <span>Transaction Broadcast — Awaiting Confirmation</span>
+              <span>Transaction Broadcast: Awaiting Confirmation</span>
             </div>
             {receipt.txHash && (
               <a
@@ -829,20 +884,15 @@ export default function ServiceActionCard({
         {!receipt && (
           <button
             onClick={handleExecute}
-            disabled={isExecuting || (requiresTradeAmount && !hasValidTradeAmount)}
+            disabled={ctaDisabled}
             className={`ai-focus-ring px-5 py-2.5 rounded-full font-semibold text-xs tracking-wide transition-all duration-200 flex items-center justify-center gap-2 select-none shrink-0 ${
-              !(isExecuting || (requiresTradeAmount && !hasValidTradeAmount))
+              !ctaDisabled
                 ? 'text-white hover:scale-[1.01] hover:brightness-110 active:scale-[0.98] cursor-pointer'
                 : 'bg-white/[0.04] text-white/40 border border-white/[0.08] cursor-not-allowed opacity-80'
             }`}
             style={{
               fontFamily: 'var(--font-app)',
-              ...(!(isExecuting || (requiresTradeAmount && !hasValidTradeAmount))
-                ? {
-                    background: 'linear-gradient(135deg, #9896ff 0%, #7c3aed 100%)',
-                    boxShadow: '0 6px 24px rgba(152, 150, 255, 0.3)',
-                  }
-                : {}),
+              ...ctaButtonStyle,
             }}
           >
             {isExecuting ? (
@@ -852,15 +902,7 @@ export default function ServiceActionCard({
               </>
             ) : (
               <>
-                <span>
-                  {activePayload.details.buttonLabel
-                    ? activePayload.details.buttonLabel
-                    : activePayload.type === 'arbitrage'
-                      ? 'Review Quote in Swap'
-                      : activePayload.type === 'navigate' || activePayload.type === 'deposit'
-                        ? 'Apply & Proceed'
-                        : 'Execute Opportunity on Arc'}
-                </span>
+                <span>{ctaLabelText}</span>
                 <ArrowRight className="w-3.5 h-3.5 text-white" />
               </>
             )}
@@ -953,7 +995,7 @@ export default function ServiceActionCard({
             </span>
             {previewMinReceived && (
               <span className="block text-[10px] font-mono mt-1 tabular-nums" style={{ color: 'var(--fp-4)' }}>
-                Min ({actionSlippagePct}%): {formatCardTokenAmount(Number(previewMinReceived))} {toTok}
+                Min ({actionSlippagePct}%): {formatFloorCardTokenAmount(previewMinReceived)} {toTok}
               </span>
             )}
           </div>
@@ -969,13 +1011,52 @@ export default function ServiceActionCard({
               title={routeTokens.length >= 2 ? routeTokens.join(' → ') : undefined}
               style={{ fontFamily: 'var(--fonts--space-grotesk)' }}
             >
-              {activePayload.details.spreadPct ? (
+              {typeof activePayload.details.quotedNetEdgeUsdc === 'number' &&
+              Number.isFinite(activePayload.details.quotedNetEdgeUsdc) ? (
+                <span
+                  style={{
+                    color:
+                      activePayload.details.quotedNetEdgeUsdc > 0
+                        ? STATUS_TONES.success.fg
+                        : typeof activePayload.details.quotedNetEdgePct === 'number' &&
+                            activePayload.details.quotedNetEdgePct <= -5
+                          ? STATUS_TONES.error.dot
+                          : STATUS_TONES.cancelled.dot,
+                  }}
+                >
+                  {activePayload.details.quotedNetEdgeUsdc > 0
+                    ? '+'
+                    : activePayload.details.quotedNetEdgeUsdc < 0
+                      ? '-'
+                      : ''}
+                  {Math.abs(activePayload.details.quotedNetEdgeUsdc).toLocaleString('en-US', {
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2,
+                  })}{' '}
+                  USDC
+                  {typeof activePayload.details.quotedNetEdgePct === 'number' &&
+                  Number.isFinite(activePayload.details.quotedNetEdgePct)
+                    ? ` (${activePayload.details.quotedNetEdgePct > 0 ? '+' : ''}${activePayload.details.quotedNetEdgePct}%)`
+                    : ''}
+                </span>
+              ) : typeof activePayload.details.estimatedProfitUsdc === 'number' &&
+                Number.isFinite(activePayload.details.estimatedProfitUsdc) &&
+                activePayload.details.estimatedProfitUsdc <= 0 ? (
+                <span style={{ color: STATUS_TONES.cancelled.dot }}>
+                  {activePayload.details.estimatedProfitUsdc < 0 ? '-' : ''}
+                  {Math.abs(activePayload.details.estimatedProfitUsdc).toLocaleString('en-US', {
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2,
+                  })}{' '}
+                  USDC
+                </span>
+              ) : activePayload.details.spreadPct ? (
                 <span style={{ color: STATUS_TONES.success.fg }}>
                   +{activePayload.details.spreadPct.toFixed(2)}%
                 </span>
               ) : activePayload.details.estimatedProfitUsdc ? (
                 <span style={{ color: STATUS_TONES.success.fg }}>
-                  +${activePayload.details.estimatedProfitUsdc.toFixed(4)}
+                  +{activePayload.details.estimatedProfitUsdc.toFixed(4)} USDC
                 </span>
               ) : routeTokens.length >= 2 ? (
                 routeTokens.map((tok, idx) => (
@@ -1045,7 +1126,7 @@ export default function ServiceActionCard({
                 ) : onNavigateTab ? (
                   <button
                     type="button"
-                    onClick={() => onNavigateTab('swap')}
+                    onClick={() => onNavigateTab('swap', swapNavOptions)}
                     className="px-2.5 py-1 rounded-full border text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer hover:brightness-110 transition"
                     style={{
                       backgroundColor: STATUS_TONES.cancelled.pillBg,
@@ -1124,7 +1205,7 @@ export default function ServiceActionCard({
         >
           <div className="flex items-center gap-2 text-xs font-bold text-white">
             <Clock className="w-4 h-4 animate-spin" style={{ color: STATUS_TONES.pending.accent }} />
-            <span>Transaction Broadcast — Awaiting Confirmation</span>
+            <span>Transaction Broadcast: Awaiting Confirmation</span>
           </div>
           {receipt.txHash && (
             <a
@@ -1302,7 +1383,7 @@ export default function ServiceActionCard({
 
             {onNavigateTab && (
               <button
-                onClick={() => onNavigateTab('swap')}
+                onClick={() => onNavigateTab('swap', swapNavOptions)}
                 className="ai-focus-ring px-3 py-1 rounded-full border text-[10px] font-bold flex items-center gap-1 transition cursor-pointer hover:brightness-110"
                 style={{
                   backgroundColor: STATUS_TONES.success.pillBg,

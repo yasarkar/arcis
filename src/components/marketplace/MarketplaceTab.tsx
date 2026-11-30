@@ -32,6 +32,7 @@ import {
   deriveMarketplaceHeroStats,
   WEB2_CALL_BASELINE_USD,
 } from '../../services/marketplaceHeroStats'
+import { deriveServiceReliability } from '../../services/serviceStats'
 import {
   getSessionKeyConfig,
   MARKETPLACE_SESSION_UPDATED_EVENT,
@@ -42,7 +43,7 @@ import type { UcwTypedDataChallenge } from '../../services/x402/ucwPaymentSigner
 import type { x402Service } from '../../types/marketplace'
 import type { SessionKeyConfig } from '../../types/sessionKey'
 import { getServiceTokenSymbols, STATUS_TONES } from './marketplaceDesign'
-import { InfoTooltip } from '../common/Tooltip'
+import { InfoTooltip, Tooltip } from '../common/Tooltip'
 import { StatusBadge, TokenPairIcons } from './MarketplaceVisualPrimitives'
 import ProviderHubModal from './ProviderHubModal'
 import RegisterServiceModal from './RegisterServiceModal'
@@ -81,7 +82,7 @@ interface MarketplaceTabProps {
   ucwSignTypedData?: UcwTypedDataChallenge
   /** UCW executors for the post-call action card (swap/send), so payer parity is not lost there. */
   ucwHandlers?: CopilotUcwHandlers
-  onNavigate?: (tab: string) => void
+  onNavigate?: (tab: string, options?: import('../../types/marketplace').TabNavigationOptions) => void
 }
 
 export default function MarketplaceTab({
@@ -416,9 +417,9 @@ export default function MarketplaceTab({
             </div>
 
             {/* Live Ecosystem Stats Grid (2x2) */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-">
               <div
-                className="relative hover:z-30 focus-within:z-30 p-3.5 rounded-2xl bg-white/[0.03] border border-white/5 hover:border-[var(--secondary-colors--sky-sync)]/30 transition-all duration-300"
+                className="relative hover:z-30 focus-within:z-30 p-2.5 rounded-2xl bg-white/[0.03] border border-white/5 hover:border-[var(--secondary-colors--sky-sync)]/30 transition-all duration-300"
               >
                 <div className="arc-eyebrow text-[11px] flex items-center justify-between gap-2">
                   <span className="flex items-center gap-1.5">
@@ -837,6 +838,8 @@ export default function MarketplaceTab({
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 relative z-0">
         {displayedServices.map((service) => {
           const telemetry = getServiceTelemetry(service)
+          const reliability = deriveServiceReliability(platformStats, service.id)
+          const pingMeasured = Boolean(telemetry.hasMeasuredLatency || telemetry.sampleCount > 0)
           const tokenSymbols = getServiceTokenSymbols(service)
           const healthTone =
             telemetry.status === 'offline'
@@ -844,6 +847,20 @@ export default function MarketplaceTab({
               : telemetry.status === 'degraded'
                 ? STATUS_TONES.cancelled
                 : STATUS_TONES.success
+          const successColor =
+            reliability.successRatePct === null
+              ? 'rgba(255, 255, 255, 0.55)'
+              : reliability.successRatePct >= 95
+                ? 'var(--earned-green)'
+                : reliability.successRatePct >= 80
+                  ? STATUS_TONES.cancelled.accent
+                  : STATUS_TONES.error.accent
+          const reliabilityTooltip =
+            reliability.totalCalls === null
+              ? `Server execution stats unavailable. Manifest SLA target: ${service.sla.successRate}%.`
+              : reliability.totalCalls === 0
+                ? `No completed server executions yet. Manifest SLA target: ${service.sla.successRate}%.`
+                : `Server-verified executions across all users: ${reliability.acceptedCalls} succeeded, ${reliability.failedCalls} failed (${reliability.totalCalls} total).`
 
           return (
             <div
@@ -976,7 +993,7 @@ export default function MarketplaceTab({
               {/* Card Footer: Metrics & Launch Agent Action */}
               <div className="mt-5 space-y-3 pt-3.5 border-t border-white/[0.07]">
                 {/* Live Verified Performance Metrics */}
-                <div className="flex items-center justify-between text-[11px]">
+                <div className="flex items-center justify-between gap-2 text-[11px]">
                   <div className="flex items-center gap-1.5 text-white/65">
                     <span className="relative flex h-2 w-2">
                       <span
@@ -989,26 +1006,46 @@ export default function MarketplaceTab({
                       />
                     </span>
                     <span style={{ fontFamily: 'var(--fonts--space-mono)' }}>
-                      Ping: <strong className="text-white tabular-nums">{telemetry.latencyMs}ms</strong>
-                    </span>
-                  </div>
-
-                  <div className="flex items-center gap-1.5 text-white/65">
-                    <TrendingUp
-                      className="w-3.5 h-3.5"
-                      style={{ color: 'var(--earned-green)' }}
-                    />
-                    <span style={{ fontFamily: 'var(--fonts--space-mono)' }}>
-                      Success:{' '}
-                      <strong
-                        className="tabular-nums"
-                        style={{ color: 'var(--earned-green)' }}
-                      >
-                        {telemetry.successRate}%
+                      Ping:{' '}
+                      <strong className="text-white tabular-nums">
+                        {pingMeasured ? `${telemetry.latencyMs}ms` : '—'}
                       </strong>
                     </span>
                   </div>
+
+                  <Tooltip content={reliabilityTooltip} position="top" align="end" maxWidth={250}>
+                    <div className="flex items-center gap-1.5 text-white/65 cursor-help">
+                      <TrendingUp
+                        className="w-3.5 h-3.5"
+                        style={{ color: successColor }}
+                      />
+                      <span style={{ fontFamily: 'var(--fonts--space-mono)' }}>
+                        Success:{' '}
+                        <strong
+                          className="tabular-nums"
+                          style={{ color: successColor }}
+                        >
+                          {reliability.successRatePct !== null ? `${reliability.successRatePct}%` : '—'}
+                        </strong>
+                      </span>
+                    </div>
+                  </Tooltip>
                 </div>
+
+                {telemetry.lastFailure && (
+                  <div
+                    className="px-2.5 py-1.5 rounded-lg border text-[10px] leading-snug truncate"
+                    style={{
+                      fontFamily: 'var(--fonts--space-mono)',
+                      color: STATUS_TONES.error.fg,
+                      backgroundColor: STATUS_TONES.error.bg,
+                      borderColor: STATUS_TONES.error.border,
+                    }}
+                    title={telemetry.lastFailure.detail || telemetry.lastFailure.label}
+                  >
+                    Last call voided: {telemetry.lastFailure.label}
+                  </div>
+                )}
 
                 {/* Card Action Button */}
                 <button

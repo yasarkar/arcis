@@ -2,6 +2,10 @@
 // Centralized DESIGN.md semantic status palette, status classifiers, and token/chain
 // metadata extractors for Arcis AI Services (Aave Luxury + Arc Blockchain Obsidian).
 
+import {
+  classifyPriceImpact,
+  classifyReserveExposure,
+} from '../../services/x402/tradeExecutionThresholds'
 import type { x402ExecutionResult, x402Service } from '../../types/marketplace'
 import type { X402FailureDiagnosis } from '../../utils/x402FailureDiagnosis'
 
@@ -108,7 +112,7 @@ export function resolveServiceStatusMeta(status: string | null | undefined): Ser
     return { tone: 'success', heading: 'ROUTE OPTIMIZED', badgeLabel: 'Optimal Route' }
   }
   if (upper === 'OPPORTUNITY_DETECTED') {
-    return { tone: 'success', heading: 'OPPORTUNITY DETECTED', badgeLabel: 'Spread Found' }
+    return { tone: 'success', heading: 'OPPORTUNITY DETECTED', badgeLabel: 'Target Met' }
   }
   if (upper === 'QUOTE_READY') {
     return { tone: 'success', heading: 'QUOTE READY', badgeLabel: 'Live Quote' }
@@ -119,11 +123,14 @@ export function resolveServiceStatusMeta(status: string | null | undefined): Ser
   if (upper === 'VAULT_READ') {
     return { tone: 'info', heading: 'VAULT READ', badgeLabel: 'On-Chain State' }
   }
-  if (upper === 'VAULT_EMPTY' || upper === 'NO_POSITION' || upper === 'SPREAD_BELOW_THRESHOLD') {
+  if (upper === 'SPREAD_BELOW_THRESHOLD') {
+    return { tone: 'info', heading: 'NO OPPORTUNITY', badgeLabel: 'Below Target' }
+  }
+  if (upper === 'VAULT_EMPTY' || upper === 'NO_POSITION') {
     return {
       tone: 'info',
       heading: upper.replace(/_/g, ' '),
-      badgeLabel: upper === 'SPREAD_BELOW_THRESHOLD' ? 'Below Hurdle' : 'Advisory Info',
+      badgeLabel: 'Advisory Info',
     }
   }
   if (upper === 'PARTIAL' || upper === 'STALE') {
@@ -151,6 +158,28 @@ export function resolveRiskSeverityTone(severity: unknown): MarketplaceStatusTon
   if (s === 'CRITICAL' || s === 'HIGH') return 'error'
   if (s === 'MEDIUM') return 'cancelled'
   return 'info'
+}
+
+const RISK_SEVERITY_RANK: Record<string, number> = {
+  CRITICAL: 4,
+  HIGH: 3,
+  MEDIUM: 2,
+  LOW: 1,
+  INFO: 0,
+}
+
+/** Returns the risk-register entry with the highest severity (CRITICAL > HIGH > MEDIUM > LOW > INFO). */
+export function pickHighestSeverityEntry<T extends { severity?: unknown }>(entries: T[]): T | null {
+  let best: T | null = null
+  let bestRank = -1
+  for (const entry of entries) {
+    const rank = RISK_SEVERITY_RANK[String(entry?.severity ?? 'INFO').toUpperCase()] ?? 0
+    if (rank > bestRank) {
+      bestRank = rank
+      best = entry
+    }
+  }
+  return best
 }
 
 const USER_CANCEL_PATTERN = /cancel|canceled by user|cancelled by user|user rejected|user denied|rejected the request/i
@@ -356,8 +385,9 @@ export function inferMetricAccentTone(
     metricKey === 'priceImpactPct' ||
     metricKey === 'ammPriceImpactPct'
   ) {
-    if (numericValue >= 2) return 'error'
-    if (numericValue >= 1) return 'cancelled'
+    const band = classifyPriceImpact(numericValue)
+    if (band === 'SEVERE') return 'error'
+    if (band === 'ELEVATED') return 'cancelled'
     return 'success'
   }
   if (metricKey === 'concentrationPct') {
@@ -366,8 +396,9 @@ export function inferMetricAccentTone(
     return 'success'
   }
   if (metricKey === 'tradeReserveExposurePct') {
-    if (numericValue >= 5) return 'error'
-    if (numericValue >= 2) return 'cancelled'
+    const band = classifyReserveExposure(numericValue)
+    if (band === 'HIGH') return 'error'
+    if (band === 'MODERATE') return 'cancelled'
     return 'success'
   }
   return null
