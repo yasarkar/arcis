@@ -391,8 +391,13 @@ export function inferMetricAccentTone(
     return 'success'
   }
   if (metricKey === 'concentrationPct') {
-    if (numericValue > 75) return 'error'
+    if (numericValue >= 75) return 'error'
     if (numericValue > 50) return 'cancelled'
+    return 'success'
+  }
+  if (metricKey === 'stablecoinSharePct') {
+    if (numericValue < 25) return 'cancelled'
+    if (numericValue < 50) return 'info'
     return 'success'
   }
   if (metricKey === 'tradeReserveExposurePct') {

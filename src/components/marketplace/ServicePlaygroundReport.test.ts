@@ -9,9 +9,15 @@ import { renderToStaticMarkup } from 'react-dom/server'
 
 vi.mock('../../services/soundService', () => ({ soundService: { play: vi.fn() } }))
 
-import { validatePlaygroundForm, VisualDataDashboard } from './ServicePlaygroundModal'
+import {
+  sanitizePlaygroundPayload,
+  validatePlaygroundForm,
+  VisualDataDashboard,
+} from './ServicePlaygroundModal'
 import { extractAuditMetric } from './TradeExecutionTicketReport'
+import { parseRatingTooltip } from './MarketplaceVisualPrimitives'
 import { arbitrageSentinelManifest } from '../../config/x402/manifests/arbitrageSentinel'
+import { portfolioRiskManifest } from '../../config/x402/manifests/portfolioRisk'
 import { DEFAULT_MIN_NET_PROFIT_PCT } from '../../services/x402/poolSpreadScanner'
 
 function render(payload: Record<string, unknown>, onNavigateTab: (tab: string) => void = () => {}): string {
@@ -90,7 +96,8 @@ describe('VisualDataDashboard institutional report', () => {
   it('renders human-friendly technical explanations and omits raw technical metadata clutter', () => {
     const html = render(payload)
 
-    expect(html).toContain('Risk register (2)')
+    expect(html).toContain('Risk Register')
+    expect(html).toContain('>2<')
     expect(html).toContain('High Asset Concentration')
     expect(html).toContain('This automated risk audit continuously tracks portfolio allocation across all connected token contracts on Arc')
     expect(html).not.toContain('Threshold: Largest single-asset share')
@@ -109,7 +116,7 @@ describe('VisualDataDashboard institutional report', () => {
 
     expect(html).toContain('Protocol Risk Flags')
     expect(html).not.toContain('Institutional report')
-    expect(html).not.toContain('Risk register')
+    expect(html).not.toContain('Risk Register')
   })
 
   it('does not print an empty severity pill when the register is absent', () => {
@@ -162,7 +169,8 @@ describe('VisualDataDashboard institutional report', () => {
       report: vaultReport,
     })
 
-    expect(html).toContain('Risk register (1)')
+    expect(html).toContain('Risk Register')
+    expect(html).toContain('>1<')
     expect(html).toContain('Active Yield Vault Reserves')
     expect(html).toContain('Open USDC Yield Vault')
     expect(html).toContain('This automated surveillance audit inspects live accounting state from the Arc ERC-4626 USDC Yield Vault')
@@ -1212,5 +1220,404 @@ describe('VisualDataDashboard institutional report', () => {
     expect(unavailableHtml).toContain('Partial Pool Coverage (2 skipped)')
     expect(unavailableHtml).toContain('Spot Spread')
     expect(unavailableHtml).not.toContain('Arb Spread')
+  })
+
+  it('replaces native star title tooltip with accessible Obsidian popover and parses score breakdowns', () => {
+    expect(parseRatingTooltip('5.0/5 — WETH trades below external oracle')).toEqual({
+      deductions: [],
+      body: 'WETH trades below external oracle',
+    })
+    expect(
+      parseRatingTooltip('4.5/5 (Pool depth (-0.5), AMM impact (-1.0)): Moderate price impact.')
+    ).toEqual({
+      deductions: ['Pool depth (-0.5)', 'AMM impact (-1.0)'],
+      body: 'Moderate price impact.',
+    })
+
+    const html = render(arbitrageSentinelManifest.examples.response as Record<string, unknown>)
+    // Star rating trigger uses keyboard-focusable Obsidian popover instead of native OS `title` chrome
+    expect(html).toContain('Opportunity rating: 4.0 out of 5 stars')
+    expect(html).toContain('cursor-help ai-focus-ring')
+    expect(html).not.toContain('title="4.0/5')
+  })
+
+  it('aligns Portfolio Auditor concentration/stablecoin diagnosis copy and PARTIAL HIGH data-quality tone (#1, #2, #3, #5)', () => {
+    const html = render({
+      status: 'PORTFOLIO_ANALYZED',
+      totalUsd: 1000,
+      concentrationPct: 75,
+      stablecoinSharePct: 19.64,
+      report: {
+        ...report,
+        riskRegister: [
+          {
+            id: 'HIGH_CONCENTRATION',
+            category: 'CONCENTRATION',
+            severity: 'HIGH',
+            title: 'Single-asset concentration above the review threshold',
+            finding: 'USDC accounts for 75% of the measured 1000 USD total.',
+            evidence: { dominantAsset: 'USDC', concentrationPct: 75, totalUsd: 1000 },
+            threshold: 'Largest single-asset share > 50% of the measured total (>= 75% is graded HIGH).',
+            remediation: 'The report states the measured share; it does not instruct a trade.',
+            advisoryOnly: true,
+          },
+          {
+            id: 'LOW_STABLECOIN_SHARE',
+            category: 'COMPOSITION',
+            severity: 'MEDIUM',
+            title: 'Stablecoin share below the review threshold',
+            finding: '19.64% of the measured total is held in stablecoins.',
+            evidence: { stablecoinSharePct: 19.64, totalUsd: 1000 },
+            threshold: 'Stablecoin share < 50% of the measured total (< 25% is graded MEDIUM).',
+            remediation: 'The report states the measured composition.',
+            advisoryOnly: true,
+          },
+        ],
+        riskSummary: { highestSeverity: 'HIGH', counts: { CRITICAL: 0, HIGH: 1, MEDIUM: 1, LOW: 0, INFO: 0 } },
+      },
+    })
+
+    // #1: concentrationPct === 75 uses error crimson dot (#e88c8c), stablecoinSharePct < 25 uses cancelled amber dot (#c9b896)
+    expect(html).toContain('background-color:#e88c8c')
+    expect(html).toContain('background-color:#c9b896')
+
+    // #2: USDC dominance cites single-issuer/peg concentration, never USDC volatility or Circle Gateway/USDC vault diversification
+    expect(html).toContain('single-issuer and peg concentration risk')
+    expect(html).not.toContain('Price volatility in USDC')
+    expect(html).not.toContain('Rebalance via Circle Gateway')
+    expect(html).not.toContain('deploy liquidity into Arc USDC yield pools')
+    expect(html).toContain('Inspect Swap Pairs')
+
+    // #3: LOW_STABLECOIN_SHARE never hardcodes USDC as the sole stablecoin and cites 50%+ review threshold
+    expect(html).toContain('Low Stablecoin Share (19.6% stablecoins)')
+    expect(html).not.toContain('Low Stablecoin Reserve (19.6% USDC)')
+    expect(html).toContain('50%+ combined stablecoin share')
+    expect(html).not.toContain('toward 25%–50%')
+    expect(html).toContain('alt="EURC"')
+
+    // #5: PARTIAL with HIGH DATA_QUALITY finding elevates Unavailable Measurements banner to crimson (#e88c8c),
+    // while PARTIAL with MEDIUM-only Gateway outage stays amber (#c9b896).
+    const partialHighHtml = render({
+      status: 'PARTIAL',
+      unavailable: ['USDC wallet balance'],
+      reason: 'Portfolio total withheld: USDC wallet balance could not be read.',
+      report: {
+        ...report,
+        riskRegister: [
+          {
+            id: 'BALANCE_READ_FAILED',
+            category: 'DATA_QUALITY',
+            severity: 'HIGH',
+            title: 'One or more balance reads returned nothing',
+            finding: '15 of 16 planned reads returned.',
+            evidence: { measuredReads: 15, expectedReads: 16 },
+          },
+        ],
+        riskSummary: { highestSeverity: 'HIGH', counts: { CRITICAL: 0, HIGH: 1, MEDIUM: 0, LOW: 0, INFO: 0 } },
+      },
+    })
+    expect(partialHighHtml).toContain('border-color:rgba(232, 140, 140, 0.24)')
+
+    const partialMediumHtml = render({
+      status: 'PARTIAL',
+      unavailable: ['Circle Gateway unified balance'],
+      reason: 'Portfolio total withheld: Circle Gateway unified balance could not be read.',
+      report: {
+        ...report,
+        riskRegister: [
+          {
+            id: 'GATEWAY_BALANCE_UNAVAILABLE',
+            category: 'DATA_QUALITY',
+            severity: 'MEDIUM',
+            title: 'Circle Gateway balance was requested but not read',
+            finding: 'Gateway balance could not be read.',
+            evidence: { gatewayRequested: true },
+          },
+        ],
+        riskSummary: { highestSeverity: 'MEDIUM', counts: { CRITICAL: 0, HIGH: 0, MEDIUM: 1, LOW: 0, INFO: 0 } },
+      },
+    })
+    expect(partialMediumHtml).toContain('border-color:rgba(152, 150, 255, 0.22)')
+    expect(partialMediumHtml).not.toContain('border-color:rgba(232, 140, 140, 0.24)')
+  })
+
+  it('renders allocation breakdown, unified holdings eyebrow, 4 DeFi risk diagnoses, and safe null/small-balance/en-US formatting (#6, #7, #8)', () => {
+    const html = render({
+      status: 'PORTFOLIO_ANALYZED',
+      totalUsd: 1234.56,
+      concentrationPct: 60,
+      stablecoinSharePct: 70,
+      gatewayBalanceUsdc: 250,
+      allocationBreakdown: {
+        walletTokensUsd: 184.56,
+        vaultUsd: 200,
+        lpPoolsUsd: 600,
+        gatewayUsdc: 250,
+      },
+      defiPositions: {
+        vault: {
+          hasPosition: true,
+          shares: '200.123456789',
+          currentValueUsdc: 1234.56,
+          pendingYieldUsdc: 0.00004,
+        },
+        lpPools: [
+          {
+            poolId: 'usdc-weth-pool',
+            poolName: 'USDC / WETH',
+            tokenA: 'USDC',
+            tokenB: 'WETH',
+            amountA: 300,
+            amountB: 0.00004,
+            poolSharePct: 0.004,
+            valueUsd: 600,
+            pendingFeesUsd: 2.5,
+            impermanentLossRisk: 'Medium',
+          },
+        ],
+        totalVaultUsd: 200,
+        totalLpUsd: 600,
+        totalPendingFeesUsd: 2.5,
+        totalDefiUsd: 800,
+      },
+      holdings: [
+        { symbol: 'USDC', balance: null, valueUsd: null, stablecoin: true },
+        { symbol: 'cirBTC', balance: 0.00004, valueUsd: 3.14, stablecoin: false },
+        { symbol: 'WETH', balance: 1.5, valueUsd: null, stablecoin: false },
+      ],
+      chainExposure: [{ chain: 'Arc_Testnet', valueUsd: 1234.56 }],
+      report: {
+        ...report,
+        riskRegister: [
+          {
+            id: 'UNCLAIMED_DEFI_REWARDS',
+            category: 'COMPOSITION',
+            severity: 'INFO',
+            title: 'Unclaimed yield and LP swap fees available to harvest',
+            finding: '$0.0025 in accrued vault yield and AMM LP fees is ready to harvest on Arc Testnet.',
+            evidence: { vaultPendingYieldUsdc: 0.001, lpPendingFeesUsd: 0.0015, totalPendingRewardsUsd: 0.0025 },
+            remediation: 'Open the Pools tab to harvest your accrued USDC yield and LP swap fees.',
+          },
+          {
+            id: 'LP_IMPERMANENT_LOSS_EXPOSURE',
+            category: 'MARKET_STRUCTURE',
+            severity: 'MEDIUM',
+            title: 'Capital exposed to volatile AMM LP impermanent loss',
+            finding: '$0.0040 (48.6% of total portfolio) sits in volatile constant-product LP pools.',
+            evidence: { volatileLpUsd: 0.004, volatileLpSharePct: 48.6, totalUsd: 1234.56 },
+            remediation: 'Monitor pair divergence and harvest fees.',
+          },
+          {
+            id: 'GATEWAY_BALANCE_UNAVAILABLE',
+            category: 'DATA_QUALITY',
+            severity: 'MEDIUM',
+            title: 'Circle Gateway balance was requested but not read',
+            finding: 'Gateway read failed.',
+            evidence: { gatewayRequested: true, gatewayBalanceUsdc: null },
+          },
+          {
+            id: 'NO_BALANCES',
+            category: 'COMPOSITION',
+            severity: 'INFO',
+            title: 'No measured balance is held',
+            finding: 'All zero.',
+            evidence: { totalUsd: 0 },
+          },
+          {
+            id: 'CUSTOM_TINY_FINDING',
+            category: 'COMPOSITION',
+            severity: 'INFO',
+            title: 'Tiny Finding',
+            finding: 'Accrued $0.0025 fee detected.',
+            remediation: 'Custom remediation preserved.',
+          },
+        ],
+        riskSummary: { highestSeverity: 'MEDIUM', counts: { CRITICAL: 0, HIGH: 0, MEDIUM: 2, LOW: 0, INFO: 3 } },
+      },
+    })
+
+    // #6: Allocation breakdown + DeFi totals + Unified Exposure eyebrow
+    expect(html).toContain('Wallet Tokens')
+    expect(html).toContain('$184.56')
+    expect(html).toContain('Yield Vault')
+    expect(html).toContain('AMM LP Pools')
+    expect(html).toContain('Circle Gateway')
+    expect(html).toContain('250.00 USDC')
+    expect(html).toContain('DeFi $800.00')
+    expect(html).toContain('LP Fees +$2.5000')
+    expect(html).toContain('Portfolio Assets')
+    expect(html).not.toContain('Unified Exposure (Wallet + DeFi + Gateway)')
+
+    // #7: 4 dedicated portfolio risk diagnoses + $0.0025 / $0.0040 preserved (never $0.00) + fallback remediation
+    expect(html).toContain('Unclaimed DeFi Rewards ($0.0025)')
+    expect(html).toContain('Open Pools &amp; Harvest')
+    expect(html).toContain('Volatile LP Impermanent Loss Exposure (48.6%)')
+    expect(html).toContain('$0.0040 (48.6% of measured portfolio)')
+    expect(html).toContain('Inspect LP Pools')
+    expect(html).toContain('Circle Gateway Balance Unavailable')
+    expect(html).toContain('No Measured Portfolio Balances')
+    expect(html).toContain('Open Unified Balance')
+    expect(html).toContain('Accrued $0.0025 fee detected.')
+    expect(html).toContain('Custom remediation preserved.')
+
+    // #8: null balance renders em-dash, 0.00004 cirBTC keeps 6-decimal precision, unpriced WETH sorts ahead of null USDC,
+    // tiny pool share/pending yield avoid 0.00% / +0.0000, and en-US formatting is consistent across all cards.
+    expect(html).toContain('— <span class="text-[11px] font-mono text-white/45">USDC</span>')
+    expect(html).toContain('0.00004 <span class="text-[11px] font-mono text-white/45">cirBTC</span>')
+    expect(html.indexOf('>WETH<')).toBeLessThan(html.indexOf('>USDC<'))
+    expect(html).toContain('&lt;0.01%')
+    expect(html).toContain('Pending Yield: +&lt;0.0001 USDC')
+    expect(html).toContain('1,234.56 USDC')
+    expect(html).toContain('$1,234.56')
+  })
+
+  it('trims padded wallet addresses before execution, renders Risk Register count, and enforces DESIGN.md accessibility/tokens (#15, #16, #17)', () => {
+    // #15: Padded wallet address passes validatePlaygroundForm AND gets trimmed by sanitizePlaygroundPayload
+    const padded = '  0x0000000000000000000000000000000000000001  '
+    expect(
+      validatePlaygroundForm(portfolioRiskManifest, {
+        address: padded,
+        includeGatewayBalance: false,
+      })
+    ).toBeNull()
+    const sanitized = sanitizePlaygroundPayload(portfolioRiskManifest, {
+      address: padded,
+      includeGatewayBalance: false,
+    })
+    expect(sanitized.address).toBe('0x0000000000000000000000000000000000000001')
+    expect(new RegExp(String((portfolioRiskManifest.requestSchema?.properties as any).address.pattern)).test(sanitized.address)).toBe(true)
+
+    // #16 & #17: Risk Register count badge, keyboard-accessible note button/tooltip, DESIGN.md tokens (no text-emerald/amber-400)
+    const html = render({
+      status: 'PORTFOLIO_ANALYZED',
+      address: '0x0000000000000000000000000000000000000001',
+      totalUsd: 500,
+      note: 'Balances are read live at call time.',
+      report,
+    })
+    expect(html).toContain('Risk Register')
+    expect(html).not.toContain('Graded Findings')
+    expect(html).toContain('aria-expanded="false"')
+    expect(html).toContain('>2<')
+    expect(html).toContain('aria-label="Protocol verification note"')
+    expect(html).toContain('role="tooltip"')
+    expect(html).toContain('group-focus-within/note:flex')
+    expect(html).toContain('hover:scale-[1.01]')
+    expect(html).not.toContain('text-emerald-400')
+    expect(html).not.toContain('text-amber-400')
+  })
+
+  it('aligns PRICE_UNAVAILABLE, BALANCE_READ_FAILED, HIGH_CONCENTRATION copy and small-portfolio formatting with backend semantics (#18)', () => {
+    const html = render({
+      status: 'PARTIAL',
+      address: '0x0000000000000000000000000000000000000001',
+      totalUsd: null,
+      report: {
+        ...report,
+        coverage: { measuredReads: 19, expectedReads: 21, coveragePct: 90.5, state: 'PARTIAL' },
+        dataQuality: { grade: 'B', rationale: '19 of 21 reads succeeded.' },
+        riskRegister: [
+          {
+            id: 'PRICE_UNAVAILABLE',
+            category: 'DATA_QUALITY',
+            severity: 'MEDIUM',
+            title: 'Price unavailable for nonzero holding',
+            finding: '1 nonzero holding could not be priced; total USD valuation is withheld.',
+            evidence: { unpricedPositions: 1, totalWithheld: true },
+            threshold: 'All nonzero holdings require a live price.',
+            remediation: 'Retry when oracle feeds recover.',
+            advisoryOnly: true,
+          },
+          {
+            id: 'BALANCE_READ_FAILED',
+            category: 'DATA_QUALITY',
+            severity: 'HIGH',
+            title: 'One or more balance reads failed',
+            finding: '2 on-chain balance reads failed; totalUsd is withheld.',
+            evidence: { failedReads: 2, totalWithheld: true },
+            threshold: 'All planned RPC reads must succeed.',
+            remediation: 'Retry once RPC endpoints stabilize.',
+            advisoryOnly: true,
+          },
+          {
+            id: 'HIGH_CONCENTRATION',
+            category: 'CONCENTRATION',
+            severity: 'HIGH',
+            title: 'Single-asset concentration above 75%',
+            finding: 'USDC represents 100.0% of the measured $0.40 portfolio.',
+            evidence: { dominantAsset: 'USDC', concentrationPct: 100, totalUsd: 0.4 },
+            threshold: 'MEDIUM >= 50%, HIGH >= 75%',
+            remediation: 'Review concentration against mandate.',
+            advisoryOnly: true,
+          },
+        ],
+      },
+    })
+
+    // #18.1: PRICE_UNAVAILABLE states total is withheld (null), never understated or safely adjusted
+    expect(html).toContain('withheld (null)')
+    expect(html).not.toContain('temporarily understated')
+    expect(html).not.toContain('safely adjusted')
+
+    // #18.2: BALANCE_READ_FAILED & HIGH_CONCENTRATION cover Vault, 6 LP pools, multi-chain native gas, and Gateway
+    expect(html).toContain('ERC-4626 Yield Vault')
+    expect(html).toContain('6 Arc V4 LP pools')
+    expect(html).toContain('multi-chain native gas')
+
+    // #18.3: $0.40 total keeps 2 decimals instead of rounding to "$0"
+    expect(html).toContain('$0.40')
+    expect(html).not.toContain('measured $0 portfolio')
+  })
+
+  it('keeps portfolioRiskManifest v1.1 example mathematically consistent, aligned with form defaults, and renderable (#19)', () => {
+    const exReq = portfolioRiskManifest.examples.request as Record<string, any>
+    const exRes = portfolioRiskManifest.examples.response as Record<string, any>
+    const addressField = portfolioRiskManifest.ui?.form?.find((f) => f.name === 'address')
+    const gwField = portfolioRiskManifest.ui?.form?.find((f) => f.name === 'includeGatewayBalance')
+
+    // Form default & description alignment + Risk-Register tag (no contradictory Risk-Score)
+    expect(exReq.includeGatewayBalance).toBe(gwField?.defaultValue)
+    expect(addressField?.description).toContain('inspected address')
+    expect(addressField?.description).not.toContain('No signature is requested.')
+    expect(portfolioRiskManifest.tags).toContain('Risk-Register')
+    expect(portfolioRiskManifest.tags).not.toContain('Risk-Score')
+    expect(portfolioRiskManifest.id).toBe('arc-portfolio-risk-exposure')
+    expect(portfolioRiskManifest.serve.path).toBe('/api/x402/arc-portfolio-risk-exposure')
+
+    // Full v1.1 schema & algebraic invariants
+    expect(exRes.status).toBe('PORTFOLIO_ANALYZED')
+    expect(exRes.report?.schema).toBe('arcis.institutional-report/v1')
+    expect(exRes.report?.coverage).toMatchObject({ measuredReads: 21, expectedReads: 21, state: 'COMPLETE' })
+    expect(exRes.report?.dataQuality?.grade).toBe('A')
+
+    const holdingsSum = (exRes.holdings as Array<{ valueUsd: number }>).reduce((s, h) => s + h.valueUsd, 0)
+    const breakdown = exRes.allocationBreakdown
+    const breakdownSum =
+      breakdown.walletTokensUsd + (breakdown.gatewayUsdc ?? 0) + breakdown.vaultUsd + breakdown.lpPoolsUsd
+    const chainSum = (exRes.chainExposure as Array<{ valueUsd: number }>).reduce((s, c) => s + c.valueUsd, 0)
+    const maxHolding = Math.max(...(exRes.holdings as Array<{ valueUsd: number }>).map((h) => h.valueUsd))
+    const stableSum = (exRes.holdings as Array<{ stablecoin: boolean; valueUsd: number }>)
+      .filter((h) => h.stablecoin)
+      .reduce((s, h) => s + h.valueUsd, 0)
+
+    expect(holdingsSum).toBe(exRes.totalUsd)
+    expect(breakdownSum).toBe(exRes.totalUsd)
+    expect(chainSum).toBe(exRes.totalUsd)
+    expect(exRes.defiPositions.totalDefiUsd).toBe(exRes.defiPositions.totalVaultUsd + exRes.defiPositions.totalLpUsd)
+    expect(exRes.concentrationPct).toBeCloseTo((maxHolding / exRes.totalUsd) * 100, 6)
+    expect(exRes.stablecoinSharePct).toBeCloseTo((stableSum / exRes.totalUsd) * 100, 6)
+    expect(exRes.riskFlags).toEqual((exRes.report.riskRegister as Array<{ id: string }>).map((r) => r.id))
+
+    // Renders cleanly in VisualDataDashboard (hides Circle Gateway bucket when includeGatewayBalance is false)
+    const html = render(exRes)
+    expect(html).toContain('Wallet Tokens')
+    expect(html).toContain('$700.00')
+    expect(html).toContain('DeFi $1,300.00')
+    expect(html).toContain('Arc DeFi Positions')
+    expect(html).toContain('Risk Register')
+    expect(html).toContain('USDC / WETH')
+    expect(html).toContain('Unclaimed DeFi Rewards ($7.50)')
+    expect(html).not.toContain('>Circle Gateway<')
+    expect(html).toContain('sm:grid-cols-3')
   })
 })

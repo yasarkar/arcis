@@ -139,36 +139,45 @@ function getHumanDiagnosis(entry: any): HumanDiagnosis {
   const totalUsd = typeof evidence.totalUsd === 'number' ? evidence.totalUsd : null
 
   const formattedTotal = totalUsd !== null
-    ? `$${totalUsd.toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`
+    ? `$${totalUsd.toLocaleString('en-US', {
+        minimumFractionDigits: totalUsd > 0 && totalUsd < 10 ? 2 : 0,
+        maximumFractionDigits: totalUsd > 0 && totalUsd < 10 ? 2 : 0,
+      })}`
     : ''
 
   if (id === 'HIGH_CONCENTRATION') {
     const pctStr = concentration !== null ? `${concentration.toFixed(1)}%` : 'a significant portion'
     const assetStr = dominant ?? 'a single asset'
+    const isStablecoinDominant =
+      dominant !== null && (dominant.toUpperCase() === 'USDC' || dominant.toUpperCase() === 'EURC')
     return {
       humanTitle: `High Asset Concentration (${pctStr} ${assetStr})`,
       titlePrefix: 'High Asset Concentration',
       pctStr,
       assetSymbol: dominant ?? undefined,
       problemText: `${pctStr} of the measured ${formattedTotal} portfolio is concentrated in a single asset (${assetStr}).`,
-      riskText: `Price volatility in ${assetStr} directly and heavily impacts your total portfolio valuation.`,
-      solutionText: `Rebalance your holdings across chains via Circle Gateway or deploy liquidity into Arc USDC yield pools to diversify risk.`,
-      actionLabel: 'Rebalance via Circle Gateway',
-      actionTab: 'unified',
+      riskText: isStablecoinDominant
+        ? `Heavy exposure to a single stablecoin (${assetStr}) creates single-issuer and peg concentration risk rather than directional price volatility.`
+        : `Price volatility in ${assetStr} directly and heavily impacts your total portfolio valuation.`,
+      solutionText: isStablecoinDominant
+        ? `Advisory observation only — moving ${assetStr} via Circle Gateway or into a single-asset ${assetStr} vault does not reduce asset concentration. Inspect Arc swap pairs if your mandate targets broader asset diversification.`
+        : `Advisory observation only — if your mandate targets lower single-asset exposure, inspect Arc swap pairs or multi-asset pools to evaluate diversification.`,
+      actionLabel: 'Inspect Swap Pairs',
+      actionTab: 'swap',
     }
   }
 
   if (id === 'LOW_STABLECOIN_SHARE') {
     const pctStr = stablecoinShare !== null ? `${stablecoinShare.toFixed(1)}%` : 'low level'
+    const isMedium = stablecoinShare !== null && stablecoinShare < 25
     return {
-      humanTitle: `Low Stablecoin Reserve (${pctStr} USDC)`,
-      titlePrefix: 'Low Stablecoin Reserve',
-      pctStr,
-      assetSymbol: 'USDC',
-      problemText: `Only ${pctStr} of your portfolio is held in stablecoins; the remainder is fully exposed to market volatility.`,
-      riskText: `During market pullbacks, limited cash reserves increase drawdown risk and lack defensive downside protection.`,
-      solutionText: `Consider rebalancing your stablecoin reserve toward 25%–50% to shield your portfolio against sharp drawdowns.`,
-      actionLabel: 'Swap to USDC',
+      humanTitle: `Low Stablecoin Share (${pctStr} stablecoins)`,
+      problemText: `Only ${pctStr} of your measured portfolio is held in stablecoins (USDC + EURC); the remainder is exposed to non-stablecoin price movement.`,
+      riskText: isMedium
+        ? `Combined stablecoin reserves sit below the 25% MEDIUM caution band, leaving limited USD/EUR-pegged liquidity during drawdowns.`
+        : `Combined stablecoin reserves sit between 25% and the 50% review threshold, leaving most of the portfolio exposed to volatile assets.`,
+      solutionText: `Advisory observation only — the review threshold clears at 50%+ combined stablecoin share (USDC/EURC). Inspect Arc swap pairs if your mandate requires a larger stablecoin buffer.`,
+      actionLabel: 'Inspect Stablecoin Swaps',
       actionTab: 'swap',
     }
   }
@@ -176,18 +185,18 @@ function getHumanDiagnosis(entry: any): HumanDiagnosis {
   if (id === 'PRICE_UNAVAILABLE') {
     return {
       humanTitle: 'Unpriced Asset Detected',
-      problemText: 'Real-time market price for one or more wallet assets could not be retrieved from the active oracle feed.',
-      riskText: 'Due to missing price data, the total portfolio valuation may be temporarily understated.',
-      solutionText: 'Re-run the risk scan once oracle feeds and price aggregators refresh.',
+      problemText: 'Verified live market pricing for one or more held assets (wallet, DeFi, or native gas) could not be retrieved from active oracle feeds.',
+      riskText: 'The total portfolio valuation is withheld (null) until live prices recover, so an unpriced holding is never valued at zero.',
+      solutionText: 'Re-run the audit once verified live oracle feeds refresh.',
     }
   }
 
   if (id === 'BALANCE_READ_FAILED') {
     return {
       humanTitle: 'On-Chain Balance Read Delay',
-      problemText: 'One or more token balances could not be verified on the Arc L1 RPC node.',
-      riskText: 'The total portfolio valuation is withheld to prevent inaccurate figures.',
-      solutionText: 'Retry the query once RPC node connectivity stabilizes.',
+      problemText: 'One or more on-chain reads (Arc ERC-20 tokens, ERC-4626 Yield Vault, 6 Arc V4 LP pools, or multi-chain native gas RPCs) could not be verified.',
+      riskText: 'The total portfolio valuation is withheld (null) so a failed RPC read is never silently treated as zero.',
+      solutionText: 'Retry the query once all affected RPC endpoints stabilize.',
     }
   }
 
@@ -225,7 +234,7 @@ function getHumanDiagnosis(entry: any): HumanDiagnosis {
 
   if (id === 'GATEWAY_NET_INFLOW') {
     const netUsdc = typeof evidence.netUsdcInflowUsdc === 'number'
-      ? `+${evidence.netUsdcInflowUsdc.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+      ? `+${evidence.netUsdcInflowUsdc.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
       : 'positive'
     return {
       humanTitle: `Net Liquidity Expansion (${netUsdc} USDC)`,
@@ -262,7 +271,7 @@ function getHumanDiagnosis(entry: any): HumanDiagnosis {
       ? `${evidence.sharePriceUsdc} USDC`
       : 'active'
     const tvl = typeof evidence.totalAssetsUsdc === 'number'
-      ? `${evidence.totalAssetsUsdc.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USDC`
+      ? `${evidence.totalAssetsUsdc.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USDC`
       : 'verified'
     return {
       humanTitle: `Active Yield Vault Reserves (${sharePrice} / share)`,
@@ -550,15 +559,90 @@ function getHumanDiagnosis(entry: any): HumanDiagnosis {
     }
   }
 
+  if (id === 'UNCLAIMED_DEFI_REWARDS') {
+    const totalRewards =
+      typeof evidence.totalPendingRewardsUsd === 'number' ? evidence.totalPendingRewardsUsd : null
+    const rewardsStr =
+      totalRewards !== null
+        ? totalRewards > 0 && totalRewards < 0.01
+          ? `$${totalRewards.toFixed(4)}`
+          : `$${totalRewards.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 })}`
+        : 'accrued rewards'
+    const vaultYield = typeof evidence.vaultPendingYieldUsdc === 'number' ? evidence.vaultPendingYieldUsdc : 0
+    const lpFees = typeof evidence.lpPendingFeesUsd === 'number' ? evidence.lpPendingFeesUsd : 0
+    const sourceParts: string[] = []
+    if (vaultYield > 0) sourceParts.push(`${vaultYield < 0.01 ? vaultYield.toFixed(4) : vaultYield.toFixed(2)} USDC vault yield`)
+    if (lpFees > 0) sourceParts.push(`$${lpFees < 0.01 ? lpFees.toFixed(4) : lpFees.toFixed(2)} AMM LP swap fees`)
+    return {
+      humanTitle: `Unclaimed DeFi Rewards (${rewardsStr})`,
+      problemText:
+        sourceParts.length > 0
+          ? `${rewardsStr} in accrued rewards (${sourceParts.join(' + ')}) is available to harvest on Arc Testnet.`
+          : `${rewardsStr} in accrued vault yield and AMM LP swap fees is ready to harvest on Arc Testnet.`,
+      solutionText: 'Open the Pools tab to harvest accrued USDC yield and LP swap fees without closing your positions.',
+      actionLabel: 'Open Pools & Harvest',
+      actionTab: 'pools',
+    }
+  }
+
+  if (id === 'LP_IMPERMANENT_LOSS_EXPOSURE') {
+    const volatileUsd = typeof evidence.volatileLpUsd === 'number' ? evidence.volatileLpUsd : null
+    const sharePct = typeof evidence.volatileLpSharePct === 'number' ? evidence.volatileLpSharePct : null
+    const usdStr =
+      volatileUsd !== null
+        ? volatileUsd > 0 && volatileUsd < 0.01
+          ? `$${volatileUsd.toFixed(4)}`
+          : `$${volatileUsd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+        : 'active capital'
+    const pctStr = sharePct !== null ? `${sharePct.toFixed(1)}%` : 'a share'
+    const isMedium = sharePct !== null && sharePct >= 30
+    return {
+      humanTitle: `Volatile LP Impermanent Loss Exposure (${pctStr})`,
+      problemText: `${usdStr} (${pctStr} of measured portfolio) is deployed in volatile constant-product AMM LP pools.`,
+      riskText: isMedium
+        ? 'Volatile LP allocation is at or above the 30% MEDIUM caution threshold; sharp relative price divergence between paired tokens increases impermanent loss.'
+        : 'Constant-product volatile pools experience impermanent loss when paired token prices diverge relative to deposit ratios.',
+      solutionText: 'Monitor pair divergence and harvest accumulated LP swap fees in the Pools tab to track fee offset against impermanent loss.',
+      actionLabel: 'Inspect LP Pools',
+      actionTab: 'pools',
+    }
+  }
+
+  if (id === 'GATEWAY_BALANCE_UNAVAILABLE') {
+    return {
+      humanTitle: 'Circle Gateway Balance Unavailable',
+      problemText: 'Circle Gateway unified USDC balance was requested but could not be read from Circle’s balance API.',
+      riskText: 'The unified portfolio total is withheld so unverified Gateway USDC is never silently counted as zero.',
+      solutionText: 'Retry once Circle Gateway responds, or re-run with Include Gateway Balance disabled for a verified Arc-only total.',
+      actionLabel: 'Open Unified Balance',
+      actionTab: 'unified',
+    }
+  }
+
+  if (id === 'NO_BALANCES') {
+    return {
+      humanTitle: 'No Measured Portfolio Balances',
+      problemText: 'Every readable wallet, DeFi, multi-chain gas, and Gateway balance for this address is zero.',
+      solutionText: 'Fund this address on Arc Testnet or deposit USDC via Circle Gateway before running an exposure assessment.',
+      actionLabel: 'Open Unified Balance',
+      actionTab: 'unified',
+    }
+  }
+
   const rawFinding = String(entry?.finding ?? '')
   const cleanFinding = rawFinding.replace(/(\d+\.\d{3,})/g, (match) => {
     const num = parseFloat(match)
-    return isNaN(num) ? match : num.toFixed(2)
+    if (isNaN(num)) return match
+    return Math.abs(num) > 0 && Math.abs(num) < 0.01 ? num.toFixed(4) : num.toFixed(2)
   })
 
   return {
     humanTitle: String(entry?.title ?? 'Risk Finding'),
     problemText: cleanFinding,
+    solutionText:
+      typeof entry?.remediation === 'string' && entry.remediation.trim()
+        ? entry.remediation.trim()
+        : undefined,
   }
 }
 
@@ -570,16 +654,16 @@ function getTechnicalExplanation(entry: any): string {
 
   switch (id) {
     case 'HIGH_CONCENTRATION':
-      return `This automated risk audit continuously tracks portfolio allocation across all connected token contracts on Arc. It triggered because ${dominant} reached ${concentration} of total assets, surpassing the 50% institutional safety threshold. All evaluations are derived directly from verified RPC contract balances to deliver transparent, advisory-only risk intelligence.`
+      return `This automated risk audit continuously tracks portfolio allocation across all connected token contracts on Arc, ERC-4626 Yield Vault shares, all 6 Arc V4 AMM LP pools, multi-chain native gas, and optional Circle Gateway USDC. It triggered because ${dominant} reached ${concentration} of total measured assets, surpassing the 50% concentration review threshold. All evaluations are derived directly from verified on-chain reads to deliver transparent, advisory-only exposure intelligence.`
 
     case 'LOW_STABLECOIN_SHARE':
-      return `This capital preservation rule analyzes the proportion of liquid, USD-pegged stablecoins compared to volatile asset exposure. The monitor flagged this wallet because stablecoin reserves dropped below the recommended downside cushion. Maintaining an adequate stablecoin buffer protects capital during high market volatility and ensures liquid reserves for rebalancing.`
+      return `This capital preservation rule analyzes the combined share of measured stablecoins (USDC + EURC across wallet, Yield Vault, LP pools, and optional Gateway) relative to total measured exposure. It flags LOW below 50% and MEDIUM below 25% as an advisory-only exposure observation.`
 
     case 'PRICE_UNAVAILABLE':
-      return `This data integrity monitor verifies that every token holding with a positive balance has an active, verifiable price feed from connected oracles. It was flagged because real-time market pricing was temporarily unreachable for one or more detected assets. Dependent portfolio calculations are safely adjusted to avoid misleading valuations until oracle connectivity restores.`
+      return `This data integrity monitor verifies that every nonzero holding across Arc wallet tokens, DeFi positions, multi-chain gas, and optional Gateway USDC has a verified live price feed. When pricing is unreachable for any nonzero asset, totalUsd and derived ratios are withheld (null) rather than substituting zero or static fallback prices.`
 
     case 'BALANCE_READ_FAILED':
-      return `This infrastructure health check verifies that all on-chain ERC-20 token queries complete successfully against Arc L1 RPC nodes. The scanner detected latency or transient node query failures when inspecting balances. Aggregated valuation figures are held back to preserve data accuracy until a complete on-chain state read is confirmed.`
+      return `This infrastructure health check verifies that all required on-chain reads complete successfully across Arc L1 ERC-20 contracts, the ERC-4626 USDC Yield Vault, all 6 Arc V4 AMM LP pools, and configured multi-chain native gas RPCs. When any read fails, totalUsd is withheld (null) until a complete on-chain state read is confirmed.`
 
     case 'PRINCIPAL_IMPAIRMENT':
       return `This yield surveillance rule compares current redeemable vault position value against the original deposited capital. The alert engaged because net position value fell below initial principal, indicating unrealized negative yield or temporary vault impairment. It highlights positions that warrant careful review before adding further capital or extending lockup terms.`
@@ -672,6 +756,18 @@ function getTechnicalExplanation(entry: any): string {
 
     case 'FLASH_LOAN_UNAVAILABLE':
       return `Arcis interfaces exclusively with verified smart contract accounting. In the absence of an on-chain liquidation protocol on Arc Testnet, liquidation metrics are withheld.`
+
+    case 'UNCLAIMED_DEFI_REWARDS':
+      return `This reward check reads on-chain pendingYield() from the Arc ERC-4626 USDC Yield Vault and pendingFees() across all 6 deployed Arc V4 AMM pools. Accrued fees sit isolated in pool fee reserves until harvested by the LP.`
+
+    case 'LP_IMPERMANENT_LOSS_EXPOSURE':
+      return `This market-structure check sums pro-rata underlying value deployed in non-stable constant-product (x·y=k) Arc V4 pools (riskLevel !== 'Safe'). Allocations above 0% are flagged LOW and allocations at or above 30% of measured total are graded MEDIUM.`
+
+    case 'GATEWAY_BALANCE_UNAVAILABLE':
+      return `When includeGatewayBalance is enabled, Circle’s Gateway balance API must return a valid unified USDC balance before a unified total is published. A failed Gateway read withholds totalUsd rather than treating the Gateway balance as zero.`
+
+    case 'NO_BALANCES':
+      return `All planned Arc ERC-20, ERC-4626 Vault, Arc V4 LP pool, multi-chain native gas, and optional Gateway reads succeeded and returned zero balances. Concentration and stablecoin share ratios are undefined over a $0 total.`
 
     default: {
       const category = String(entry?.category ?? 'RISK').replace(/_/g, ' ').toLowerCase()
@@ -815,7 +911,7 @@ function RiskRegisterCard({
                 }
                 onNavigateTab(diagnosis.actionTab!)
               }}
-              className="ai-focus-ring inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border text-white text-xs font-semibold transition-all duration-200 cursor-pointer group shrink-0 hover:brightness-110"
+              className="ai-focus-ring inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border text-white text-xs font-semibold transition-all duration-200 cursor-pointer group shrink-0 hover:scale-[1.01] hover:brightness-110 active:scale-[0.98]"
               style={{
                 background: 'linear-gradient(135deg, rgba(99, 102, 241, 0.28) 0%, rgba(152, 150, 255, 0.18) 100%)',
                 borderColor: 'rgba(152, 150, 255, 0.34)',
@@ -899,6 +995,8 @@ export function VisualDataDashboard({
   ucwHandlers?: CopilotUcwHandlers
   generatedAt?: number | string | null
 }) {
+  const [riskRegisterOpen, setRiskRegisterOpen] = useState(false)
+
   if (!data || typeof data !== 'object') {
     return <div className="text-white/40 text-xs font-mono">No structured data available</div>
   }
@@ -1085,7 +1183,10 @@ export function VisualDataDashboard({
     [...list].sort((a, b) => {
       const valA = typeof a?.valueUsd === 'number' ? a.valueUsd : -1
       const valB = typeof b?.valueUsd === 'number' ? b.valueUsd : -1
-      return valB - valA
+      if (valB !== valA) return valB - valA
+      const balA = typeof a?.balance === 'number' ? a.balance : -1
+      const balB = typeof b?.balance === 'number' ? b.balance : -1
+      return balB - balA
     })
 
   const holdings: any[] = sortByValue(Array.isArray(view.holdings) ? view.holdings : [])
@@ -1106,6 +1207,16 @@ export function VisualDataDashboard({
   const defiVaultSummary: Record<string, any> | null =
     data.defiPositions?.vault && typeof data.defiPositions.vault === 'object'
       ? (data.defiPositions.vault as Record<string, any>)
+      : null
+  const defiTotals: Record<string, any> | null =
+    data.defiPositions && typeof data.defiPositions === 'object' && !Array.isArray(data.defiPositions)
+      ? (data.defiPositions as Record<string, any>)
+      : null
+  const allocationBreakdown: Record<string, number | null> | null =
+    data.allocationBreakdown &&
+    typeof data.allocationBreakdown === 'object' &&
+    !Array.isArray(data.allocationBreakdown)
+      ? (data.allocationBreakdown as Record<string, number | null>)
       : null
   const bridgeRailQuote: {
     token: string
@@ -1268,13 +1379,19 @@ export function VisualDataDashboard({
                       triggerFileDownload(`${slug}-${Date.now()}.csv`, csv, 'text/csv;charset=utf-8;')
                       setIsExportOpen(false)
                     }}
-                    className="w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-lg text-left text-white/80 hover:text-white hover:bg-white/[0.08] transition-colors cursor-pointer group"
+                    className="ai-focus-ring w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-lg text-left text-white/80 hover:text-white hover:bg-white/[0.08] transition-colors cursor-pointer group"
                   >
                     <div className="flex items-center gap-2">
                       <FileSpreadsheet
-                        className="w-4 h-4 text-emerald-400 group-hover:scale-110 transition-transform"
+                        className="w-4 h-4 group-hover:scale-110 transition-transform"
+                        style={{ color: 'var(--earned-green, #01d062)' }}
                       />
-                      <span className="font-mono text-[11px] font-medium tracking-wide">CSV</span>
+                      <span
+                        className="font-mono text-[11px] font-medium tracking-wide"
+                        style={{ fontFamily: 'var(--fonts--space-mono)' }}
+                      >
+                        CSV
+                      </span>
                     </div>
                   </button>
 
@@ -1287,13 +1404,19 @@ export function VisualDataDashboard({
                       triggerFileDownload(`${slug}-${Date.now()}.json`, JSON.stringify(data, null, 2), 'application/json')
                       setIsExportOpen(false)
                     }}
-                    className="w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-lg text-left text-white/80 hover:text-white hover:bg-white/[0.08] transition-colors cursor-pointer group"
+                    className="ai-focus-ring w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-lg text-left text-white/80 hover:text-white hover:bg-white/[0.08] transition-colors cursor-pointer group"
                   >
                     <div className="flex items-center gap-2">
                       <FileJson
-                        className="w-4 h-4 text-amber-400 group-hover:scale-110 transition-transform"
+                        className="w-4 h-4 group-hover:scale-110 transition-transform"
+                        style={{ color: 'var(--secondary-colors--blockstream-gold, #e9a13f)' }}
                       />
-                      <span className="font-mono text-[11px] font-medium tracking-wide">JSON</span>
+                      <span
+                        className="font-mono text-[11px] font-medium tracking-wide"
+                        style={{ fontFamily: 'var(--fonts--space-mono)' }}
+                      >
+                        JSON
+                      </span>
                     </div>
                   </button>
                 </div>
@@ -1350,20 +1473,24 @@ export function VisualDataDashboard({
 
             {note && (
               <div className="relative group/note inline-flex">
-                <div
-                  className="inline-flex items-center justify-center p-1.5 rounded-xl border text-[11px] font-mono font-bold tracking-tight transition cursor-help select-none hover:brightness-125"
+                <button
+                  type="button"
+                  aria-label="Protocol verification note"
+                  className="ai-focus-ring inline-flex items-center justify-center p-1.5 rounded-xl border text-[11px] font-mono font-bold tracking-tight transition cursor-help select-none hover:brightness-125"
                   style={{
                     color: STATUS_TONES.info.accent,
                     backgroundColor: STATUS_TONES.info.bg,
                     borderColor: STATUS_TONES.info.border,
+                    fontFamily: 'var(--fonts--space-mono)',
                   }}
                 >
                   <Info className="w-3.5 h-3.5 flex-shrink-0" />
-                </div>
+                </button>
 
-                {/* Note Content Tooltip */}
+                {/* Note Content Tooltip (accessible via hover & keyboard focus) */}
                 <div
-                  className="absolute left-0 top-full mt-2 hidden group-hover/note:flex flex-col z-50 w-80 sm:w-96 p-3.5 rounded-2xl shadow-2xl backdrop-blur-2xl animate-fade-in pointer-events-none border"
+                  role="tooltip"
+                  className="absolute left-0 top-full mt-2 hidden group-hover/note:flex group-focus-within/note:flex flex-col z-50 w-80 sm:w-96 p-3.5 rounded-2xl shadow-2xl backdrop-blur-2xl animate-fade-in pointer-events-none border"
                   style={{
                     backgroundColor: 'rgba(9, 12, 24, 0.98)',
                     borderColor: STATUS_TONES.info.border,
@@ -1371,19 +1498,30 @@ export function VisualDataDashboard({
                 >
                   <div
                     className="flex items-center gap-1.5 mb-1.5 text-[11px] font-mono font-bold uppercase tracking-wider"
-                    style={{ color: STATUS_TONES.info.accent }}
+                    style={{
+                      color: STATUS_TONES.info.accent,
+                      fontFamily: 'var(--fonts--space-mono)',
+                    }}
                   >
                     <Info className="w-3.5 h-3.5 flex-shrink-0" />
                     <span>Protocol Verification Note</span>
                   </div>
-                  <p className="text-xs font-mono leading-relaxed text-white/90">{note}</p>
+                  <p
+                    className="text-xs leading-relaxed text-white/90"
+                    style={{ fontFamily: 'var(--font-app)' }}
+                  >
+                    {note}
+                  </p>
                 </div>
               </div>
             )}
           </div>
 
           {data.address && (
-            <div className="text-xs font-mono text-white/55 flex items-center gap-2 pt-0.5 flex-wrap">
+            <div
+              className="text-xs font-mono text-white/55 flex items-center gap-2 pt-0.5 flex-wrap"
+              style={{ fontFamily: 'var(--fonts--space-mono)' }}
+            >
               <span className="inline-flex items-center gap-1.5 text-[var(--fp-4)]">
                 <Wallet className="w-3.5 h-3.5 text-[var(--secondary-colors--sky-sync)]" />
                 <span>Target:</span>
@@ -2226,7 +2364,16 @@ export function VisualDataDashboard({
 
           {/* Unavailable measurements and the reason they are missing */}
           {(unavailableList.length > 0 || reason) && (() => {
-            const unavailTone = status === 'UNAVAILABLE' ? STATUS_TONES.error : STATUS_TONES.cancelled
+            const hasHighDataQualityIssue =
+              status === 'UNAVAILABLE' ||
+              status === 'INVALID_ADDRESS' ||
+              riskRegister.some(
+                (entry) =>
+                  String(entry?.category ?? '').toUpperCase() === 'DATA_QUALITY' &&
+                  ['CRITICAL', 'HIGH'].includes(String(entry?.severity ?? '').toUpperCase())
+              )
+            const unavailToneKey = hasHighDataQualityIssue ? 'error' : 'cancelled'
+            const unavailTone = STATUS_TONES[unavailToneKey]
             return (
               <div
                 className="rounded-2xl border overflow-hidden"
@@ -2239,7 +2386,7 @@ export function VisualDataDashboard({
                   title="Unavailable Measurements"
                   eyebrow="Coverage Notice"
                   icon={AlertCircle}
-                  tone={status === 'UNAVAILABLE' ? 'error' : 'cancelled'}
+                  tone={unavailToneKey}
                   compact
                 />
                 <div className="p-4 space-y-2.5">
@@ -2273,14 +2420,113 @@ export function VisualDataDashboard({
             )
           })()}
 
+          {/* Capital Allocation Breakdown (Wallet vs Vault vs LP Pools vs optional Gateway) */}
+          {allocationBreakdown &&
+            ['walletTokensUsd', 'vaultUsd', 'lpPoolsUsd', 'gatewayUsdc'].some(
+              (k) => typeof allocationBreakdown[k] === 'number' && Number.isFinite(allocationBreakdown[k])
+            ) && (() => {
+              const showGatewayBucket =
+                (typeof allocationBreakdown.gatewayUsdc === 'number' &&
+                  Number.isFinite(allocationBreakdown.gatewayUsdc)) ||
+                riskRegister.some((r) => r.id === 'GATEWAY_BALANCE_UNAVAILABLE')
+              const buckets = [
+                { key: 'walletTokensUsd', label: 'Wallet Tokens', unit: 'usd' as const },
+                { key: 'vaultUsd', label: 'Yield Vault', unit: 'usd' as const },
+                { key: 'lpPoolsUsd', label: 'AMM LP Pools', unit: 'usd' as const },
+                ...(showGatewayBucket
+                  ? [{ key: 'gatewayUsdc', label: 'Circle Gateway', unit: 'usdc' as const }]
+                  : []),
+              ]
+              return (
+              <div
+                className={`grid gap-2.5 p-3 rounded-2xl border ${
+                  showGatewayBucket ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-1 sm:grid-cols-3'
+                }`}
+                style={{
+                  backgroundColor: '#0f111a',
+                  borderColor: 'rgba(152, 150, 255, 0.14)',
+                }}
+              >
+                {buckets.map((bucket) => {
+                  const val = allocationBreakdown[bucket.key]
+                  const display =
+                    typeof val === 'number' && Number.isFinite(val)
+                      ? bucket.unit === 'usdc'
+                        ? `${val.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USDC`
+                        : `$${val.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                      : '—'
+                  return (
+                    <div
+                      key={bucket.key}
+                      className="px-3 py-2 rounded-xl bg-white/[0.02] border border-white/[0.05] min-w-0"
+                    >
+                      <span
+                        className="block text-[9.5px] font-mono uppercase tracking-[1.2px] truncate"
+                        style={{
+                          fontFamily: 'var(--fonts--space-mono)',
+                          color: 'var(--fp-4)',
+                        }}
+                      >
+                        {bucket.label}
+                      </span>
+                      <span
+                        className="block text-sm font-bold text-white tabular-nums mt-0.5 truncate"
+                        style={{ fontFamily: 'var(--fonts--space-grotesk)' }}
+                      >
+                        {display}
+                      </span>
+                    </div>
+                  )
+                })}
+              </div>
+              )
+            })()}
+
           {/* Active Arc DeFi Positions (Vault & LP Pools with Pending Fees) */}
-          {(defiLpPositions.length > 0 || defiVaultSummary?.hasPosition) && (
+          {(defiLpPositions.length > 0 || defiVaultSummary?.hasPosition) && (() => {
+            const formatCompactAmount = (val: unknown): string => {
+              if (typeof val === 'string' && val.trim() !== '') {
+                const parsed = Number(val)
+                if (Number.isFinite(parsed)) {
+                  if (parsed === 0) return '0'
+                  if (Math.abs(parsed) < 0.000001) return '<0.000001'
+                  return parsed.toLocaleString('en-US', {
+                    maximumFractionDigits: Math.abs(parsed) < 0.01 ? 6 : 4,
+                  })
+                }
+                return val
+              }
+              if (typeof val !== 'number' || !Number.isFinite(val)) return '—'
+              if (val === 0) return '0'
+              if (Math.abs(val) < 0.000001) return '<0.000001'
+              return val.toLocaleString('en-US', {
+                maximumFractionDigits: Math.abs(val) < 0.01 ? 6 : 4,
+              })
+            }
+            const formatSmallReward = (val: number): string =>
+              val > 0 && val < 0.0001 ? '<0.0001' : val.toFixed(4)
+            return (
             <div className="ai-section-card">
               <SectionHeader
                 title="Arc DeFi Positions"
-                eyebrow="Vault + LP Fees"
                 icon={Layers}
                 tone="pending"
+                rightSlot={
+                  defiTotals &&
+                  (typeof defiTotals.totalDefiUsd === 'number' ||
+                    (typeof defiTotals.totalPendingFeesUsd === 'number' && defiTotals.totalPendingFeesUsd > 0)) ? (
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      {typeof defiTotals.totalPendingFeesUsd === 'number' && defiTotals.totalPendingFeesUsd > 0 && (
+                        <StatusBadge
+                          tone="success"
+                          label={`LP Fees +$${formatSmallReward(defiTotals.totalPendingFeesUsd)}`}
+                          size="xs"
+                          showIcon={false}
+                        />
+                      )}
+                    </div>
+                  ) : undefined
+                }
               />
               <div className="p-3.5 space-y-2.5 max-h-72 overflow-y-auto">
                 {defiVaultSummary?.hasPosition && (
@@ -2300,28 +2546,37 @@ export function VisualDataDashboard({
                         >
                           USDC Yield Vault (ERC-4626)
                         </span>
-                        <span className="text-[10px] font-mono text-white/50 block">
-                          Shares: {defiVaultSummary.shares}
+                        <span
+                          className="text-[10px] font-mono text-white/50 block tabular-nums"
+                          style={{ fontFamily: 'var(--fonts--space-mono)' }}
+                        >
+                          Shares: {formatCompactAmount(defiVaultSummary.shares)}
                         </span>
                       </div>
                     </div>
-                    <div className="flex items-center gap-4 text-[14px] font-mono tabular-nums">
-                      <span className="inline-flex items-center gap-1.5 text-white/75">
+                    <div className="text-right space-y-0.5 tabular-nums">
+                      <span className="inline-flex items-center justify-end gap-1.5 text-sm text-white/75">
                         <PortfolioAssetIcon symbol="USDC" size={14} className="w-3.5 h-3.5 object-contain shrink-0" />
                         <strong
-                          className="text-white"
+                          className="text-white font-bold"
                           style={{ fontFamily: 'var(--fonts--space-grotesk)' }}
                         >
                           {typeof defiVaultSummary.currentValueUsdc === 'number'
-                            ? `${defiVaultSummary.currentValueUsdc.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USDC`
+                            ? `${defiVaultSummary.currentValueUsdc.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USDC`
                             : '—'}
                         </strong>
                       </span>
                       {typeof defiVaultSummary.pendingYieldUsdc === 'number' && defiVaultSummary.pendingYieldUsdc > 0 && (
-                        <span className="inline-flex items-center gap-1 font-bold" style={{ color: STATUS_TONES.success.fg }}>
-                          <PortfolioAssetIcon symbol="USDC" size={13} className="w-3.5 h-3.5 object-contain shrink-0" />
-                          <span>Pending Yield: +{defiVaultSummary.pendingYieldUsdc.toFixed(4)} USDC</span>
-                        </span>
+                        <div
+                          className="flex items-center justify-end gap-1 text-[11px] font-mono font-semibold"
+                          style={{
+                            color: STATUS_TONES.success.fg,
+                            fontFamily: 'var(--fonts--space-mono)',
+                          }}
+                        >
+                          <PortfolioAssetIcon symbol="USDC" size={12} className="w-3 h-3 object-contain shrink-0" />
+                          <span>Pending Yield: +{formatSmallReward(defiVaultSummary.pendingYieldUsdc)} USDC</span>
+                        </div>
                       )}
                     </div>
                   </div>
@@ -2349,33 +2604,41 @@ export function VisualDataDashboard({
                             {typeof lp.poolSharePct === 'number' && lp.poolSharePct > 0 && (
                               <StatusBadge
                                 tone="info"
-                                label={`${lp.poolSharePct.toFixed(2)}%`}
+                                label={lp.poolSharePct < 0.01 ? '<0.01%' : `${lp.poolSharePct.toFixed(2)}%`}
                                 size="xs"
                                 showIcon={false}
                               />
                             )}
                           </div>
-                          <span className="text-[10px] font-mono text-white/50 block mt-0.5 tabular-nums">
-                            {lp.amountA ?? '—'} {lp.tokenA} + {lp.amountB ?? '—'} {lp.tokenB} · IL: {lp.impermanentLossRisk}
+                          <span
+                            className="text-[10px] font-mono text-white/50 block mt-0.5 tabular-nums"
+                            style={{ fontFamily: 'var(--fonts--space-mono)' }}
+                          >
+                            {formatCompactAmount(lp.amountA)} {lp.tokenA} + {formatCompactAmount(lp.amountB)} {lp.tokenB} · IL: {lp.impermanentLossRisk}
                           </span>
                         </div>
                       </div>
-                      <div className="flex items-center gap-4 text-[14px] font-mono tabular-nums">
-                        <span className="text-white/75">
-                          {' '}
+                      <div className="text-right space-y-0.5 tabular-nums">
+                        <div className="text-sm text-white/75">
                           <strong
-                            className="text-white"
+                            className="text-white font-bold"
                             style={{ fontFamily: 'var(--fonts--space-grotesk)' }}
                           >
                             {typeof lp.valueUsd === 'number'
-                              ? `$${lp.valueUsd.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                              ? `$${lp.valueUsd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
                               : '—'}
                           </strong>
-                        </span>
+                        </div>
                         {typeof lp.pendingFeesUsd === 'number' && lp.pendingFeesUsd > 0 && (
-                          <span className="font-bold" style={{ color: STATUS_TONES.success.fg }}>
-                            Pending Fees: +${lp.pendingFeesUsd.toFixed(4)}
-                          </span>
+                          <div
+                            className="text-[11px] font-mono font-semibold"
+                            style={{
+                              color: STATUS_TONES.success.fg,
+                              fontFamily: 'var(--fonts--space-mono)',
+                            }}
+                          >
+                            Pending Fees: +${formatSmallReward(lp.pendingFeesUsd)}
+                          </div>
                         )}
                       </div>
                     </div>
@@ -2383,7 +2646,8 @@ export function VisualDataDashboard({
                 })}
               </div>
             </div>
-          )}
+            )
+          })()}
 
           {/* Side-by-Side: Portfolio Assets & Chain Exposure */}
           {(holdings.length > 0 || chainExposure.length > 0) && (
@@ -2393,7 +2657,6 @@ export function VisualDataDashboard({
                 <div className="ai-section-card flex flex-col h-full">
                   <SectionHeader
                     title="Portfolio Assets"
-                    eyebrow="On-Chain Holdings"
                     icon={Coins}
                     tone="info"
                     compact
@@ -2401,11 +2664,20 @@ export function VisualDataDashboard({
                   <div className="p-3 max-h-72 overflow-y-auto flex-1 flex flex-col gap-2">
                     {holdings.map((h, i) => {
                       const symbol = h.symbol || 'ASSET'
-                      const formattedBalance = typeof h.balance === 'number'
-                        ? h.balance.toLocaleString(undefined, { maximumFractionDigits: 4 })
-                        : h.balance
+                      const formattedBalance =
+                        typeof h.balance === 'number' && Number.isFinite(h.balance)
+                          ? h.balance === 0
+                            ? '0'
+                            : Math.abs(h.balance) < 0.000001
+                              ? '<0.000001'
+                              : h.balance.toLocaleString('en-US', {
+                                  maximumFractionDigits: Math.abs(h.balance) < 0.001 ? 6 : 4,
+                                })
+                          : h.balance === null || h.balance === undefined
+                            ? '—'
+                            : String(h.balance)
                       const formattedUsd = typeof h.valueUsd === 'number'
-                        ? `≈ $${h.valueUsd.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                        ? `≈ $${h.valueUsd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
                         : h.valueUsd !== null && h.valueUsd !== undefined
                           ? `≈ $${h.valueUsd}`
                           : null
@@ -2462,7 +2734,6 @@ export function VisualDataDashboard({
                 <div className="ai-section-card flex flex-col h-full">
                   <SectionHeader
                     title="Chain Exposure"
-                    eyebrow="Network Breakdown"
                     icon={Compass}
                     tone="info"
                     compact
@@ -2499,7 +2770,7 @@ export function VisualDataDashboard({
                               style={{ fontFamily: 'var(--fonts--space-grotesk)' }}
                             >
                               {typeof c.valueUsd === 'number'
-                                ? `$${c.valueUsd.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                                ? `$${c.valueUsd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
                                 : c.valueUsd !== null && c.valueUsd !== undefined
                                   ? `$${c.valueUsd}`
                                   : '—'}
@@ -2576,41 +2847,84 @@ export function VisualDataDashboard({
             </div>
           )}
 
-          {/* Graded risk register: Calm Obsidian Advisory Cards */}
-          {riskRegister.length > 0 && (
-            <div className="ai-section-card">
-              <SectionHeader
-                title={`Risk Register`}
-                icon={ShieldAlert}
-                tone={resolveRiskSeverityTone(reportSummary?.highestSeverity)}
-                rightSlot={
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    {(['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'INFO'] as const)
-                      .filter((severity) => (reportSummary?.counts?.[severity] ?? 0) > 0)
-                      .map((severity) => (
-                        <StatusBadge
-                          key={severity}
-                          tone={resolveRiskSeverityTone(severity)}
-                          label={`${severity} ${reportSummary.counts[severity]}`}
-                          size="xs"
-                        />
-                      ))}
+          {/* Graded risk register: Progressive Disclosure Obsidian Drawer */}
+          {riskRegister.length > 0 && (() => {
+            const registerTone = resolveRiskSeverityTone(reportSummary?.highestSeverity)
+            const toneStyle = getStatusToneStyle(registerTone)
+            return (
+              <div
+                className="rounded-2xl border overflow-hidden transition-colors"
+                style={{
+                  backgroundColor: '#0f111a',
+                  borderColor: 'rgba(152, 150, 255, 0.16)',
+                }}
+              >
+                <button
+                  type="button"
+                  aria-expanded={riskRegisterOpen}
+                  onClick={() => {
+                    soundService.play('pop')
+                    setRiskRegisterOpen((prev) => !prev)
+                  }}
+                  className="ai-focus-ring w-full px-4 py-3 flex items-center justify-between gap-3 text-left cursor-pointer hover:bg-[#161926]/80 transition-colors"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <ShieldAlert
+                      className="w-4 h-4 shrink-0"
+                      style={{ color: toneStyle.accent }}
+                      aria-hidden="true"
+                    />
+                    <span
+                      className="text-xs sm:text-[15px] font-semibold text-white tracking-tight truncate"
+                      style={{ fontFamily: 'var(--font-display, Outfit, sans-serif)' }}
+                    >
+                      Risk Register
+                    </span>
                   </div>
-                }
-              />
 
-              <div className="p-4 space-y-3">
-                {riskRegister.map((entry, index) => (
-                  <RiskRegisterCard
-                    key={`${String(entry?.id ?? 'risk')}-${index}`}
-                    entry={entry}
-                    index={index}
-                    onNavigateTab={onNavigateTab}
-                  />
-                ))}
+                  <div className="flex items-center gap-2 shrink-0">
+                    <div className="hidden sm:flex items-center gap-1.5 flex-wrap">
+                      {(['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'INFO'] as const)
+                        .filter((severity) => (reportSummary?.counts?.[severity] ?? 0) > 0)
+                        .map((severity) => (
+                          <StatusBadge
+                            key={severity}
+                            tone={resolveRiskSeverityTone(severity)}
+                            label={`${severity} ${reportSummary.counts[severity]}`}
+                            size="xs"
+                          />
+                        ))}
+                    </div>
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 shrink-0 transition-transform duration-200 ${
+                        riskRegisterOpen ? 'rotate-180' : ''
+                      }`}
+                      style={{ color: 'var(--secondary-colors--sky-sync)' }}
+                      aria-hidden="true"
+                    />
+                  </div>
+                </button>
+
+                <div
+                  className={
+                    riskRegisterOpen
+                      ? 'p-4 space-y-3 border-t animate-fade-in'
+                      : 'hidden'
+                  }
+                  style={{ borderColor: 'rgba(152, 150, 255, 0.10)' }}
+                >
+                  {riskRegister.map((entry, index) => (
+                    <RiskRegisterCard
+                      key={`${String(entry?.id ?? 'risk')}-${index}`}
+                      entry={entry}
+                      index={index}
+                      onNavigateTab={onNavigateTab}
+                    />
+                  ))}
+                </div>
               </div>
-            </div>
-          )}
+            )
+          })()}
 
           {/* Protocol Risk Warnings — only for services without a graded register */}
           {riskFlags.length > 0 && riskRegister.length === 0 && (
@@ -2837,6 +3151,94 @@ export function validatePlaygroundForm(
   return null
 }
 
+/**
+ * Normalizes Playground form inputs right before execution so validated string fields
+ * (e.g. pasted wallet addresses with leading/trailing spaces) match `api/x402.ts` schema checks
+ * instead of failing with HTTP 400 after a wallet signature prompt.
+ */
+export function sanitizePlaygroundPayload(
+  service: x402Service,
+  formData: Record<string, any>
+): Record<string, any> {
+  const sanitizedPayload: Record<string, any> = { ...formData }
+  for (const param of service.ui?.form ?? []) {
+    const raw = sanitizedPayload[param.name]
+    if (param.type === 'number') {
+      if (raw === '' || raw === undefined || raw === null) {
+        if (param.required) {
+          sanitizedPayload[param.name] = Number(param.defaultValue)
+        } else {
+          delete sanitizedPayload[param.name]
+        }
+      } else {
+        sanitizedPayload[param.name] = Number(raw)
+      }
+    } else if (param.type === 'string' && typeof raw === 'string') {
+      const trimmed = raw.trim()
+      if (!trimmed && !param.required) {
+        delete sanitizedPayload[param.name]
+      } else {
+        sanitizedPayload[param.name] = trimmed
+      }
+    }
+  }
+  return sanitizedPayload
+}
+
+function buildInitialPlaygroundFormData(
+  service: ServicePlaygroundModalProps['service'],
+  walletAddress: string | undefined,
+  initialPayload: Record<string, any> | null | undefined,
+  prev: Record<string, any>,
+  serviceChanged: boolean,
+  walletChanged: boolean
+): Record<string, any> {
+  if (!service) return {}
+  const next: Record<string, any> = {}
+  const ZERO_ADDR = '0x0000000000000000000000000000000000000000'
+  service.ui.form.forEach((param) => {
+    const isAddressParam =
+      param.name === 'address' ||
+      param.name === 'walletAddress' ||
+      param.label?.toLowerCase().includes('wallet address')
+
+    if (isAddressParam) {
+      const currentVal = serviceChanged ? undefined : prev[param.name]
+      if (walletAddress) {
+        if (
+          walletChanged ||
+          !currentVal ||
+          currentVal === ZERO_ADDR ||
+          currentVal === param.defaultValue
+        ) {
+          next[param.name] = walletAddress
+          return
+        }
+        next[param.name] = currentVal
+        return
+      }
+      // Disconnected: avoid showing the dead zero address as a prefilled input
+      const fallback = param.defaultValue === ZERO_ADDR ? '' : param.defaultValue
+      next[param.name] = currentVal !== undefined && currentVal !== ZERO_ADDR ? currentVal : fallback
+      return
+    }
+
+    next[param.name] =
+      !serviceChanged && prev[param.name] !== undefined ? prev[param.name] : param.defaultValue
+  })
+
+  // A shelf recommendation supplies the inputs it was derived for (the parameter a re-run
+  // must change, for example). Only declared form fields are accepted, so an unknown key can
+  // never reach a paid request.
+  if (initialPayload) {
+    for (const [key, value] of Object.entries(initialPayload)) {
+      if (Object.prototype.hasOwnProperty.call(next, key)) next[key] = value
+    }
+  }
+
+  return next
+}
+
 export default function ServicePlaygroundModal({
   isOpen,
   onClose,
@@ -2854,7 +3256,10 @@ export default function ServicePlaygroundModal({
   // Step state for Linear Command flow: 'configure' | 'executing' | 'result'
   const [userWantsConfigure, setUserWantsConfigure] = useState<boolean>(false)
   const [outputViewMode, setOutputViewMode] = useState<'visual' | 'raw'>('visual')
-  const [formData, setFormData] = useState<Record<string, any>>({})
+  const [formData, setFormData] = useState<Record<string, any>>(() =>
+    buildInitialPlaygroundFormData(service, walletAddress, initialPayload, {}, true, false)
+  )
+  const [touchedFields, setTouchedFields] = useState<Record<string, boolean>>({})
   const [copiedKey, setCopiedKey] = useState<string | null>(null)
 
   // Session key authority for autonomous agent spending limits (scoped to 'marketplace')
@@ -2948,6 +3353,7 @@ export default function ServicePlaygroundModal({
   // Clear inputs on wallet disconnect
   useClearOnWalletDisconnect(() => {
     setFormData({})
+    setTouchedFields({})
   })
 
   // Keyboard accessibility: ESC key handling
@@ -2967,7 +3373,7 @@ export default function ServicePlaygroundModal({
 
   // Initialize form data cleanly whenever the service, active wallet, or recommendation payload changes.
   // Never leaks field values across different services and never leaves the zero-address placeholder when a wallet is connected.
-  const lastServiceIdRef = useRef<string | null>(null)
+  const lastServiceIdRef = useRef<string | null>(service?.id ?? null)
   const lastWalletRef = useRef<string | undefined>(walletAddress)
   useEffect(() => {
     if (service) {
@@ -2976,51 +3382,17 @@ export default function ServicePlaygroundModal({
       lastServiceIdRef.current = service.id
       lastWalletRef.current = walletAddress
 
-      setFormData((prev) => {
-        const next: Record<string, any> = {}
-        const ZERO_ADDR = '0x0000000000000000000000000000000000000000'
-        service.ui.form.forEach((param) => {
-          const isAddressParam =
-            param.name === 'address' ||
-            param.name === 'walletAddress' ||
-            param.label?.toLowerCase().includes('wallet address')
-
-          if (isAddressParam) {
-            const currentVal = serviceChanged ? undefined : prev[param.name]
-            if (walletAddress) {
-              if (
-                walletChanged ||
-                !currentVal ||
-                currentVal === ZERO_ADDR ||
-                currentVal === param.defaultValue
-              ) {
-                next[param.name] = walletAddress
-                return
-              }
-              next[param.name] = currentVal
-              return
-            }
-            // Disconnected: avoid showing the dead zero address as a prefilled input
-            const fallback = param.defaultValue === ZERO_ADDR ? '' : param.defaultValue
-            next[param.name] = currentVal !== undefined && currentVal !== ZERO_ADDR ? currentVal : fallback
-            return
-          }
-
-          next[param.name] =
-            !serviceChanged && prev[param.name] !== undefined ? prev[param.name] : param.defaultValue
-        })
-
-        // A shelf recommendation supplies the inputs it was derived for (the parameter a re-run
-        // must change, for example). Only declared form fields are accepted, so an unknown key can
-        // never reach a paid request.
-        if (initialPayload) {
-          for (const [key, value] of Object.entries(initialPayload)) {
-            if (Object.prototype.hasOwnProperty.call(next, key)) next[key] = value
-          }
-        }
-
-        return next
-      })
+      setFormData((prev) =>
+        buildInitialPlaygroundFormData(
+          service,
+          walletAddress,
+          initialPayload,
+          prev,
+          serviceChanged,
+          walletChanged
+        )
+      )
+      if (serviceChanged) setTouchedFields({})
       setUserWantsConfigure(false)
     }
   }, [service, walletAddress, initialPayload])
@@ -3156,6 +3528,7 @@ export default function ServicePlaygroundModal({
   if (!isOpen || !service || !telemetry) return null
 
   const handleInputChange = (name: string, value: any) => {
+    setTouchedFields((prev) => (prev[name] ? prev : { ...prev, [name]: true }))
     setFormData((prev) => {
       if (isTradeAdvisorService) {
         if (name === 'fromToken' && typeof value === 'string' && value === prev.toToken) {
@@ -3202,21 +3575,7 @@ export default function ServicePlaygroundModal({
     soundService.play('pop')
     setUserWantsConfigure(false)
     setOutputViewMode('visual')
-    const sanitizedPayload: Record<string, any> = { ...formData }
-    for (const param of service.ui.form) {
-      if (param.type === 'number') {
-        const raw = sanitizedPayload[param.name]
-        if (raw === '' || raw === undefined || raw === null) {
-          if (param.required) {
-            sanitizedPayload[param.name] = Number(param.defaultValue)
-          } else {
-            delete sanitizedPayload[param.name]
-          }
-        } else {
-          sanitizedPayload[param.name] = Number(raw)
-        }
-      }
-    }
+    const sanitizedPayload = sanitizePlaygroundPayload(service, formData)
     try {
       await onExecute(service, sanitizedPayload)
     } catch {
@@ -3384,6 +3743,19 @@ export default function ServicePlaygroundModal({
                             : null
                       : null
 
+                  const fieldId = `playground-field-${param.name}`
+                  const isFormSyncedForService = lastServiceIdRef.current === service.id
+                  const rawFieldVal = formData[param.name]
+                  const hasEnteredValue =
+                    rawFieldVal !== undefined && rawFieldVal !== null && String(rawFieldVal).trim() !== ''
+                  const isFieldInvalid = Boolean(
+                    isFormSyncedForService &&
+                      formValidationError &&
+                      param.label &&
+                      formValidationError.toLowerCase().includes(param.label.toLowerCase()) &&
+                      (hasEnteredValue || touchedFields[param.name])
+                  )
+
                   return (
                     <div
                       key={param.name}
@@ -3391,6 +3763,7 @@ export default function ServicePlaygroundModal({
                     >
                       <div className="flex items-center justify-between gap-2">
                         <label
+                          htmlFor={param.type === 'select' || param.type === 'boolean' ? undefined : fieldId}
                           className="text-xs font-semibold text-white/95 block"
                           style={{ fontFamily: 'var(--font-app)' }}
                         >
@@ -3400,10 +3773,9 @@ export default function ServicePlaygroundModal({
                           <button
                             type="button"
                             onClick={() => handleInputChange(param.name, walletAddress)}
-                            className="text-[10px] text-[var(--purple-1)] hover:text-white font-mono cursor-pointer transition-colors flex items-center gap-1"
+                            className="ai-focus-ring text-[10px] text-indigo-300 bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/30 px-2 py-0.5 rounded-full flex items-center gap-1 cursor-pointer transition select-none"
                           >
-                            <span>Fill Connected Wallet</span>
-                            <ArrowUpRight className="w-2.5 h-2.5" />
+                            <span>Use Connected Wallet</span>
                           </button>
                         )}
                         {isTradeAdvisorService && param.name === 'amount' && selectedSellBalance !== null && selectedSellToken && (
@@ -3475,16 +3847,22 @@ export default function ServicePlaygroundModal({
                               </span>
                             )}
                             <input
+                              id={fieldId}
                               type="number"
                               min={minVal}
                               max={maxVal}
                               step={stepVal}
                               value={currentValue}
+                              aria-invalid={isFieldInvalid}
                               onChange={(e) => {
                                 const raw = e.target.value
                                 handleInputChange(param.name, raw === '' ? '' : Number(raw))
                               }}
-                              className={`w-full ${numberTokenSymbol ? 'pl-11' : 'pl-3.5'} pr-3.5 py-2.5 rounded-xl border border-white/10 text-sm text-white focus:outline-none focus:border-[var(--purple-1)] focus:ring-1 focus:ring-[var(--purple-1)]/30 transition tabular-nums`}
+                              className={`w-full ${numberTokenSymbol ? 'pl-11' : 'pl-3.5'} pr-3.5 py-2.5 rounded-xl border text-sm text-white focus:outline-none transition tabular-nums ${
+                                isFieldInvalid
+                                  ? 'border-[#ef4444] focus:border-[#ef4444] focus:ring-1 focus:ring-[#ef4444]/30'
+                                  : 'border-white/10 focus:border-[var(--purple-1)] focus:ring-1 focus:ring-[var(--purple-1)]/30'
+                              }`}
                               style={{
                                 background: 'rgba(9, 11, 20, 0.85)',
                                 fontFamily: 'var(--fonts--space-grotesk)',
@@ -3494,12 +3872,21 @@ export default function ServicePlaygroundModal({
                         )
                       })() : (
                         <input
+                          id={fieldId}
                           type="text"
                           value={currentValue}
+                          aria-invalid={isFieldInvalid}
                           onChange={(e) => handleInputChange(param.name, e.target.value)}
                           placeholder={isAddressParam && walletAddress ? walletAddress : undefined}
-                          className="w-full px-3.5 py-2.5 rounded-xl border border-white/10 text-xs text-white focus:outline-none focus:border-[var(--purple-1)] focus:ring-1 focus:ring-[var(--purple-1)]/30 transition font-mono"
-                          style={{ background: 'rgba(9, 11, 20, 0.85)' }}
+                          className={`w-full px-3.5 py-2.5 rounded-xl border text-xs text-white focus:outline-none transition font-mono ${
+                            isFieldInvalid
+                              ? 'border-[#ef4444] focus:border-[#ef4444] focus:ring-1 focus:ring-[#ef4444]/30'
+                              : 'border-white/10 focus:border-[var(--purple-1)] focus:ring-1 focus:ring-[var(--purple-1)]/30'
+                          }`}
+                          style={{
+                            background: 'rgba(9, 11, 20, 0.85)',
+                            fontFamily: 'var(--fonts--space-mono)',
+                          }}
                         />
                       )}
 
@@ -3606,7 +3993,13 @@ export default function ServicePlaygroundModal({
             )}
 
             {/* Client-Side Input Validation Banner (prevents wasted x402 signatures) */}
-            {formValidationError && (
+            {lastServiceIdRef.current === service.id &&
+              formValidationError &&
+              (Object.keys(touchedFields).length > 0 ||
+                service.ui.form.some((p) => {
+                  const v = formData[p.name]
+                  return v !== undefined && v !== null && String(v).trim() !== ''
+                })) && (
               <div
                 className="p-3.5 rounded-xl border text-xs flex items-center gap-2.5 animate-fade-in"
                 style={{
