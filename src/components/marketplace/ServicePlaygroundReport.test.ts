@@ -97,9 +97,12 @@ describe('VisualDataDashboard institutional report', () => {
     const html = render(payload)
 
     expect(html).toContain('Risk Register')
-    expect(html).toContain('>2<')
+    expect(html).toContain('HIGH 1')
+    expect(html).toContain('MEDIUM 1')
     expect(html).toContain('High Asset Concentration')
     expect(html).toContain('This automated risk audit continuously tracks portfolio allocation across all connected token contracts on Arc')
+    expect(html).toContain('Rule:')
+    expect(html).toContain('Largest single-asset share &gt; 50% of the measured total.')
     expect(html).not.toContain('Threshold: Largest single-asset share')
     expect(html).not.toContain('Action: The report states the measured share')
   })
@@ -170,7 +173,7 @@ describe('VisualDataDashboard institutional report', () => {
     })
 
     expect(html).toContain('Risk Register')
-    expect(html).toContain('>1<')
+    expect(html).toContain('INFO 1')
     expect(html).toContain('Active Yield Vault Reserves')
     expect(html).toContain('Open USDC Yield Vault')
     expect(html).toContain('This automated surveillance audit inspects live accounting state from the Arc ERC-4626 USDC Yield Vault')
@@ -1281,17 +1284,17 @@ describe('VisualDataDashboard institutional report', () => {
     expect(html).toContain('background-color:#e88c8c')
     expect(html).toContain('background-color:#c9b896')
 
-    // #2: USDC dominance cites single-issuer/peg concentration, never USDC volatility or Circle Gateway/USDC vault diversification
-    expect(html).toContain('single-issuer and peg concentration risk')
+    // #2: USDC dominance cites single-stablecoin peg/issuer risk, never USDC volatility or Circle Gateway/USDC vault diversification
+    expect(html).toContain('peg slip or issuer issue')
     expect(html).not.toContain('Price volatility in USDC')
     expect(html).not.toContain('Rebalance via Circle Gateway')
     expect(html).not.toContain('deploy liquidity into Arc USDC yield pools')
     expect(html).toContain('Inspect Swap Pairs')
 
-    // #3: LOW_STABLECOIN_SHARE never hardcodes USDC as the sole stablecoin and cites 50%+ review threshold
+    // #3: LOW_STABLECOIN_SHARE never hardcodes USDC as the sole stablecoin and cites 50% review threshold
     expect(html).toContain('Low Stablecoin Share (19.6% stablecoins)')
     expect(html).not.toContain('Low Stablecoin Reserve (19.6% USDC)')
-    expect(html).toContain('50%+ combined stablecoin share')
+    expect(html).toContain('50% or more of your portfolio')
     expect(html).not.toContain('toward 25%–50%')
     expect(html).toContain('alt="EURC"')
 
@@ -1443,8 +1446,9 @@ describe('VisualDataDashboard institutional report', () => {
     expect(html).toContain('AMM LP Pools')
     expect(html).toContain('Circle Gateway')
     expect(html).toContain('250.00 USDC')
-    expect(html).toContain('DeFi $800.00')
-    expect(html).toContain('LP Fees +$2.5000')
+    expect(html).toContain('Arc DeFi Positions')
+    expect(html).not.toContain('LP Fees +$')
+    expect(html).not.toContain('Pending Fees:')
     expect(html).toContain('Portfolio Assets')
     expect(html).not.toContain('Unified Exposure (Wallet + DeFi + Gateway)')
 
@@ -1465,13 +1469,12 @@ describe('VisualDataDashboard institutional report', () => {
     expect(html).toContain('— <span class="text-[11px] font-mono text-white/45">USDC</span>')
     expect(html).toContain('0.00004 <span class="text-[11px] font-mono text-white/45">cirBTC</span>')
     expect(html.indexOf('>WETH<')).toBeLessThan(html.indexOf('>USDC<'))
-    expect(html).toContain('&lt;0.01%')
     expect(html).toContain('Pending Yield: +&lt;0.0001 USDC')
     expect(html).toContain('1,234.56 USDC')
     expect(html).toContain('$1,234.56')
   })
 
-  it('trims padded wallet addresses before execution, renders Risk Register count, and enforces DESIGN.md accessibility/tokens (#15, #16, #17)', () => {
+  it('trims padded wallet addresses before execution, renders Risk Register severity pills, and enforces DESIGN.md accessibility/tokens (#15, #16, #17)', () => {
     // #15: Padded wallet address passes validatePlaygroundForm AND gets trimmed by sanitizePlaygroundPayload
     const padded = '  0x0000000000000000000000000000000000000001  '
     expect(
@@ -1487,24 +1490,31 @@ describe('VisualDataDashboard institutional report', () => {
     expect(sanitized.address).toBe('0x0000000000000000000000000000000000000001')
     expect(new RegExp(String((portfolioRiskManifest.requestSchema?.properties as any).address.pattern)).test(sanitized.address)).toBe(true)
 
-    // #16 & #17: Risk Register count badge, keyboard-accessible note button/tooltip, DESIGN.md tokens (no text-emerald/amber-400)
-    const html = render({
+    // #16 & #17: Risk Register severity badge, keyboard-accessible note button/tooltip (non-portfolio), DESIGN.md tokens
+    const portfolioHtml = render({
       status: 'PORTFOLIO_ANALYZED',
       address: '0x0000000000000000000000000000000000000001',
       totalUsd: 500,
       note: 'Balances are read live at call time.',
       report,
     })
-    expect(html).toContain('Risk Register')
-    expect(html).not.toContain('Graded Findings')
-    expect(html).toContain('aria-expanded="false"')
-    expect(html).toContain('>2<')
-    expect(html).toContain('aria-label="Protocol verification note"')
-    expect(html).toContain('role="tooltip"')
-    expect(html).toContain('group-focus-within/note:flex')
-    expect(html).toContain('hover:scale-[1.01]')
-    expect(html).not.toContain('text-emerald-400')
-    expect(html).not.toContain('text-amber-400')
+    expect(portfolioHtml).toContain('Risk Register')
+    expect(portfolioHtml).not.toContain('Graded Findings')
+    expect(portfolioHtml).toContain('aria-expanded="false"')
+    expect(portfolioHtml).toContain('HIGH 1')
+    expect(portfolioHtml).toContain('MEDIUM 1')
+    expect(portfolioHtml).toContain('hover:scale-[1.01]')
+    expect(portfolioHtml).not.toContain('text-emerald-400')
+    expect(portfolioHtml).not.toContain('text-amber-400')
+
+    const noteHtml = render({
+      status: 'REPORT_READY',
+      currentValueUsdc: 500,
+      note: 'Balances are read live at call time.',
+    })
+    expect(noteHtml).toContain('aria-label="Protocol verification note"')
+    expect(noteHtml).toContain('role="tooltip"')
+    expect(noteHtml).toContain('group-focus-within/note:flex')
   })
 
   it('aligns PRICE_UNAVAILABLE, BALANCE_READ_FAILED, HIGH_CONCENTRATION copy and small-portfolio formatting with backend semantics (#18)', () => {
@@ -1612,12 +1622,121 @@ describe('VisualDataDashboard institutional report', () => {
     const html = render(exRes)
     expect(html).toContain('Wallet Tokens')
     expect(html).toContain('$700.00')
-    expect(html).toContain('DeFi $1,300.00')
     expect(html).toContain('Arc DeFi Positions')
+    expect(html).not.toContain('LP Fees +$')
+    expect(html).not.toContain('Pending Fees:')
     expect(html).toContain('Risk Register')
     expect(html).toContain('USDC / WETH')
+    expect(html).toContain('Volatile LP Impermanent Loss Exposure (50.0%)')
     expect(html).toContain('Unclaimed DeFi Rewards ($7.50)')
     expect(html).not.toContain('>Circle Gateway<')
     expect(html).toContain('sm:grid-cols-3')
+  })
+
+  it('always renders fixed PORTFOLIO ANALYSIS REPORT heading without masthead badges on normal reads, shows warning strip only for PARTIAL/STALE, and validates invalid addresses in Configure', () => {
+    const analyzedHtml = render({
+      status: 'PORTFOLIO_ANALYZED',
+      totalUsd: 500,
+      concentrationPct: 100,
+      stablecoinSharePct: 100,
+      note: 'Balances are read from Arc Testnet token contracts.',
+      holdings: [{ symbol: 'USDC', balance: 500, valueUsd: 500, stablecoin: true }],
+      chainExposure: [{ chain: 'Arc_Testnet', valueUsd: 500 }],
+      report: { ...report, riskRegister: [] },
+    })
+    expect(analyzedHtml).toContain('PORTFOLIO ANALYSIS REPORT')
+    expect(analyzedHtml).toContain('Portfolio health rating: 3.5 out of 5 stars')
+    expect(analyzedHtml).toContain('3.5')
+    expect(analyzedHtml).toContain('All Checks Passed')
+    expect(analyzedHtml).toContain('Healthy')
+    expect(analyzedHtml).not.toContain('Risk Register')
+    expect(analyzedHtml).not.toContain('Verified Read')
+    expect(analyzedHtml).not.toContain('Protocol verification note')
+    expect(analyzedHtml).not.toContain('role="status"')
+
+    const partialHtml = render({
+      status: 'PARTIAL',
+      totalUsd: null,
+      holdings: [{ symbol: 'USDC', balance: 500, valueUsd: 500, stablecoin: true }],
+      chainExposure: [{ chain: 'Arc_Testnet', valueUsd: 500 }],
+      report: {
+        ...report,
+        riskRegister: [
+          {
+            id: 'GATEWAY_BALANCE_UNAVAILABLE',
+            category: 'DATA_QUALITY',
+            severity: 'MEDIUM',
+            title: 'Gateway read unavailable',
+            finding: 'Gateway API timed out.',
+          },
+        ],
+      },
+    })
+    expect(partialHtml).toContain('PORTFOLIO ANALYSIS REPORT')
+    expect(partialHtml).toContain('Portfolio health rating: 4.5 out of 5 stars')
+    expect(partialHtml).toContain('Partial Data')
+    expect(partialHtml).toContain('role="status"')
+    expect(partialHtml).not.toContain('>PARTIAL<')
+    expect(partialHtml).not.toContain('All Checks Passed')
+
+    const staleHtml = render({
+      status: 'STALE',
+      totalUsd: 500,
+      holdings: [{ symbol: 'USDC', balance: 500, valueUsd: 500, stablecoin: true }],
+      chainExposure: [{ chain: 'Arc_Testnet', valueUsd: 500 }],
+      report: { ...report, riskRegister: [] },
+    })
+    expect(staleHtml).toContain('Stale Read')
+    expect(staleHtml).toContain('role="status"')
+    expect(staleHtml).not.toContain('All Checks Passed')
+
+    const unavailHtml = render({ status: 'UNAVAILABLE', reason: 'Upstream RPC down' })
+    expect(unavailHtml).not.toContain('>Unavailable<')
+    expect(unavailHtml).not.toContain('>UNAVAILABLE<')
+
+    expect(
+      validatePlaygroundForm(portfolioRiskManifest, {
+        address: 'not-an-evm-address',
+        includeGatewayBalance: false,
+      })
+    ).toContain('20-byte EVM address')
+
+    // Never renders duplicate Gateway Balance KPI card; Circle Gateway bucket only shows when enabled
+    const withGatewayHtml = renderToStaticMarkup(
+      React.createElement(VisualDataDashboard, {
+        serviceId: 'arc-portfolio-risk-exposure',
+        includeGatewayBalance: true,
+        data: {
+          status: 'PORTFOLIO_ANALYZED',
+          totalUsd: 750,
+          gatewayBalanceUsdc: 250,
+          allocationBreakdown: { walletTokensUsd: 500, vaultUsd: 0, lpPoolsUsd: 0, gatewayUsdc: 250 },
+          holdings: [{ symbol: 'USDC', balance: 750, valueUsd: 750, stablecoin: true }],
+          chainExposure: [{ chain: 'Arc_Testnet', valueUsd: 750 }],
+          report: { ...report, riskRegister: [] },
+        },
+      }) as any
+    )
+    expect(withGatewayHtml).not.toContain('Gateway Balance')
+    expect(withGatewayHtml).toContain('Circle Gateway')
+    expect(withGatewayHtml).toContain('250.00 USDC')
+
+    const disabledGatewayHtml = renderToStaticMarkup(
+      React.createElement(VisualDataDashboard, {
+        serviceId: 'arc-portfolio-risk-exposure',
+        includeGatewayBalance: false,
+        data: {
+          status: 'PORTFOLIO_ANALYZED',
+          totalUsd: 750,
+          gatewayBalanceUsdc: 250,
+          allocationBreakdown: { walletTokensUsd: 500, vaultUsd: 0, lpPoolsUsd: 0, gatewayUsdc: 250 },
+          holdings: [{ symbol: 'USDC', balance: 750, valueUsd: 750, stablecoin: true }],
+          chainExposure: [{ chain: 'Arc_Testnet', valueUsd: 750 }],
+          report: { ...report, riskRegister: [] },
+        },
+      }) as any
+    )
+    expect(disabledGatewayHtml).not.toContain('Gateway Balance')
+    expect(disabledGatewayHtml).not.toContain('>Circle Gateway<')
   })
 })

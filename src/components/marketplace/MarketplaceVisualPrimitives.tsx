@@ -345,6 +345,7 @@ export function ExecutionStarRating({
   maxRating = 5,
   size = 18,
   showScore = true,
+  scoreTitle = 'Suitability Score',
   tooltip,
   ariaLabel,
   className = '',
@@ -353,6 +354,7 @@ export function ExecutionStarRating({
   maxRating?: number
   size?: number
   showScore?: boolean
+  scoreTitle?: string
   tooltip?: string
   ariaLabel?: string
   className?: string
@@ -595,7 +597,7 @@ export function ExecutionStarRating({
                         color: 'var(--secondary-colors--sky-sync, #acc6e9)',
                       }}
                     >
-                      {parsedTooltip.deductions.length > 0 ? 'Rating Breakdown' : 'Suitability Score'}
+                      {parsedTooltip.deductions.length > 0 ? 'Rating Breakdown' : scoreTitle}
                     </span>
 
                     <span

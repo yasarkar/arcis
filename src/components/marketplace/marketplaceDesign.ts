@@ -98,14 +98,22 @@ export interface ServiceStatusMeta {
 
 /**
  * Maps an x402 service payload `status` to its headline, semantic tone, and compact badge label.
- * Keeps `ANALYSIS REPORT` for PORTFOLIO_ANALYZED / REPORT_READY (verified by report tests).
+ * Portfolio reports always keep `PORTFOLIO ANALYSIS REPORT`; REPORT_READY keeps `ANALYSIS REPORT`.
+ * UNAVAILABLE and INVALID_ADDRESS return null (UNAVAILABLE will use a dedicated cross-service modal;
+ * INVALID_ADDRESS is enforced upfront during Configure validation).
  */
 export function resolveServiceStatusMeta(status: string | null | undefined): ServiceStatusMeta | null {
   if (!status || typeof status !== 'string') return null
   const upper = status.trim().toUpperCase()
   if (!upper) return null
 
-  if (upper === 'PORTFOLIO_ANALYZED' || upper === 'REPORT_READY') {
+  if (upper === 'UNAVAILABLE' || upper === 'INVALID_ADDRESS') {
+    return null
+  }
+  if (upper === 'PORTFOLIO_ANALYZED') {
+    return { tone: 'success', heading: 'PORTFOLIO ANALYSIS REPORT', badgeLabel: 'Verified Read' }
+  }
+  if (upper === 'REPORT_READY') {
     return { tone: 'success', heading: 'ANALYSIS REPORT', badgeLabel: 'Verified Read' }
   }
   if (upper === 'ROUTE_OPTIMIZED') {
@@ -138,13 +146,6 @@ export function resolveServiceStatusMeta(status: string | null | undefined): Ser
       tone: 'cancelled',
       heading: upper.replace(/_/g, ' '),
       badgeLabel: upper === 'STALE' ? 'Stale Read' : 'Partial Data',
-    }
-  }
-  if (upper === 'UNAVAILABLE' || upper === 'INVALID_ADDRESS') {
-    return {
-      tone: 'error',
-      heading: upper.replace(/_/g, ' '),
-      badgeLabel: upper === 'INVALID_ADDRESS' ? 'Invalid Input' : 'Unavailable',
     }
   }
   return { tone: 'info', heading: upper.replace(/_/g, ' '), badgeLabel: 'Report Info' }
@@ -407,4 +408,178 @@ export function inferMetricAccentTone(
     return 'success'
   }
   return null
+}
+
+export interface PortfolioHealthRatingBreakdown {
+  concentrationPenalty: number
+  stablecoinPenalty: number
+  volatileLpPenalty: number
+  vaultHealthPenalty: number
+  rpcReadPenalty: number
+  unpricedPenalty: number
+  partialReadPenalty: number
+  emptyPortfolioPenalty: number
+}
+
+export interface PortfolioHealthRating {
+  rating: number
+  maxRating: 5
+  reason: string
+  deductions: string[]
+  tooltip: string
+  breakdown: PortfolioHealthRatingBreakdown
+}
+
+/**
+ * Deterministic 1.0–5.0 star portfolio health & data completeness rating computed strictly from
+ * measured portfolio report fields (`concentrationPct`, `stablecoinSharePct`, LP volatile share,
+ * vault health, `report.coverage`, and DATA_QUALITY / NO_BALANCES findings).
+ */
+export function resolvePortfolioHealthRating(
+  data: Record<string, any> | null | undefined,
+  riskRegister: Array<Record<string, any>> = []
+): PortfolioHealthRating | null {
+  if (!data || typeof data !== 'object') return null
+
+  const findRisk = (id: string) =>
+    riskRegister.find((entry) => String(entry?.id ?? '').toUpperCase() === id)
+  const hasRisk = (id: string) => Boolean(findRisk(id))
+
+  const statusUpper = typeof data.status === 'string' ? data.status.trim().toUpperCase() : ''
+  const totalUsd = typeof data.totalUsd === 'number' && Number.isFinite(data.totalUsd) ? data.totalUsd : null
+  const concentrationPct =
+    typeof data.concentrationPct === 'number' && Number.isFinite(data.concentrationPct)
+      ? data.concentrationPct
+      : null
+  const stablecoinSharePct =
+    typeof data.stablecoinSharePct === 'number' && Number.isFinite(data.stablecoinSharePct)
+      ? data.stablecoinSharePct
+      : null
+
+  // 1. Single-asset concentration penalty (aligned with portfolioRisk.ts: >50% MEDIUM, >=75% HIGH)
+  let concentrationPenalty = 0
+  if (concentrationPct !== null) {
+    if (concentrationPct >= 75) concentrationPenalty = 1.5
+    else if (concentrationPct > 50) concentrationPenalty = 0.5
+  }
+
+  // 2. Stablecoin reserve cushion penalty (<50% LOW, <25% MEDIUM)
+  let stablecoinPenalty = 0
+  if (stablecoinSharePct !== null) {
+    if (stablecoinSharePct < 25) stablecoinPenalty = 1.0
+    else if (stablecoinSharePct < 50) stablecoinPenalty = 0.5
+  }
+
+  // 3. Volatile AMM LP impermanent loss exposure (>=30% of portfolio in volatile pools)
+  let volatileLpPenalty = 0
+  const ilRisk = findRisk('LP_IMPERMANENT_LOSS_EXPOSURE')
+  if (ilRisk) {
+    if (String(ilRisk.severity ?? '').toUpperCase() === 'MEDIUM') {
+      volatileLpPenalty = 0.5
+    }
+  } else if (totalUsd !== null && totalUsd > 0 && Array.isArray(data.defiPositions?.lpPools)) {
+    const volatileLpUsd = (data.defiPositions.lpPools as Array<Record<string, any>>)
+      .filter((pool) => pool?.isVolatile && typeof pool.valueUsd === 'number' && Number.isFinite(pool.valueUsd))
+      .reduce((sum, pool) => sum + (pool.valueUsd as number), 0)
+    if ((volatileLpUsd / totalUsd) * 100 >= 30) {
+      volatileLpPenalty = 0.5
+    }
+  }
+
+  // 4. Vault principal impairment
+  const vaultHealthPenalty = hasRisk('PRINCIPAL_IMPAIRMENT') ? 1.0 : 0
+
+  // 5. Data completeness & live oracle pricing coverage
+  const coverageState = String(data.report?.coverage?.state ?? '').toUpperCase()
+  const rpcReadPenalty = hasRisk('BALANCE_READ_FAILED') || coverageState === 'INSUFFICIENT' ? 1.5 : 0
+  const unpricedPenalty =
+    hasRisk('PRICE_UNAVAILABLE') ||
+    (Array.isArray(data.holdings) &&
+      data.holdings.some(
+        (h: any) =>
+          typeof h?.balance === 'number' &&
+          Number.isFinite(h.balance) &&
+          h.balance > 0 &&
+          h.valueUsd === null
+      ))
+      ? 1.0
+      : 0
+  const partialReadPenalty =
+    rpcReadPenalty === 0 &&
+    (hasRisk('GATEWAY_BALANCE_UNAVAILABLE') ||
+      statusUpper === 'PARTIAL' ||
+      coverageState === 'PARTIAL')
+      ? 0.5
+      : 0
+
+  // 6. Empty wallet / zero active holdings guard (avoid showing 5.0/5 when no balances exist)
+  const hasRewards = hasRisk('UNCLAIMED_DEFI_REWARDS')
+  const emptyPortfolioPenalty =
+    hasRisk('NO_BALANCES') || (totalUsd === 0 && !hasRewards && rpcReadPenalty === 0 && unpricedPenalty === 0)
+      ? 2.0
+      : 0
+
+  const raw =
+    5.0 -
+    (concentrationPenalty +
+      stablecoinPenalty +
+      volatileLpPenalty +
+      vaultHealthPenalty +
+      rpcReadPenalty +
+      unpricedPenalty +
+      partialReadPenalty +
+      emptyPortfolioPenalty)
+
+  const rating = Math.round(Math.min(5, Math.max(1, raw)) * 2) / 2
+
+  const deductionEntries: Array<[number, string]> = [
+    [concentrationPenalty, 'Concentration'],
+    [stablecoinPenalty, 'Low stablecoins'],
+    [volatileLpPenalty, 'Volatile LP IL'],
+    [vaultHealthPenalty, 'Vault impairment'],
+    [rpcReadPenalty, 'RPC read gap'],
+    [unpricedPenalty, 'Unpriced assets'],
+    [partialReadPenalty, 'Partial coverage'],
+    [emptyPortfolioPenalty, 'No active holdings'],
+  ]
+  const deductions = deductionEntries
+    .filter(([penalty]) => penalty > 0)
+    .map(([penalty, label]) => `${label} (-${penalty.toFixed(1)})`)
+
+  let reason: string
+  if (emptyPortfolioPenalty > 0) {
+    reason = 'No active on-chain balances or DeFi positions were detected across inspected networks.'
+  } else if (rpcReadPenalty > 0 || unpricedPenalty > 0 || partialReadPenalty > 0) {
+    reason =
+      totalUsd === null
+        ? 'Total USD valuation is withheld until all required RPC reads and live oracle prices succeed.'
+        : 'Score reflects partial on-chain read coverage alongside measured portfolio exposure.'
+  } else if (deductions.length === 0) {
+    reason = 'Balanced asset allocation, >=50% stablecoin cushion, and complete on-chain read coverage.'
+  } else {
+    reason = 'Score reflects measured asset concentration, stablecoin reserves, and DeFi LP exposure.'
+  }
+
+  const tooltip =
+    deductions.length > 0
+      ? `${rating.toFixed(1)}/5 (${deductions.join(', ')}): ${reason}`
+      : `${rating.toFixed(1)}/5 — ${reason}`
+
+  return {
+    rating,
+    maxRating: 5,
+    reason,
+    deductions,
+    tooltip,
+    breakdown: {
+      concentrationPenalty,
+      stablecoinPenalty,
+      volatileLpPenalty,
+      vaultHealthPenalty,
+      rpcReadPenalty,
+      unpricedPenalty,
+      partialReadPenalty,
+      emptyPortfolioPenalty,
+    },
+  }
 }

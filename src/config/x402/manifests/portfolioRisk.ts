@@ -129,7 +129,6 @@ export const portfolioRiskManifest: ServiceManifest = {
             poolName: 'USDC / WETH',
             contractAddress: '0x0000000000000000000000000000000000000001',
             lpShares: '24.5000',
-            poolSharePct: 0.25,
             tokenA: 'USDC',
             tokenB: 'WETH',
             amountA: 400,

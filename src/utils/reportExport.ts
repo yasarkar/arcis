@@ -107,7 +107,7 @@ export function buildReportCsv(serviceId: string, data: Record<string, any>): st
       lp.poolName ?? lp.poolId ?? '',
       'Position USD / Pending Fees USD',
       `${lp.valueUsd !== null && lp.valueUsd !== undefined ? `$${lp.valueUsd}` : 'unavailable'} / Fees: ${lp.pendingFeesUsd !== null && lp.pendingFeesUsd !== undefined ? `$${lp.pendingFeesUsd}` : 'unavailable'}`,
-      `${lp.amountA ?? '?'} ${lp.tokenA ?? ''} + ${lp.amountB ?? '?'} ${lp.tokenB ?? ''} (${lp.poolSharePct ?? '?'}% share)`,
+      `${lp.amountA ?? '?'} ${lp.tokenA ?? ''} + ${lp.amountB ?? '?'} ${lp.tokenB ?? ''}`,
     ])
   }
 

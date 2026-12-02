@@ -37,7 +37,6 @@ export interface ArcLpPosition {
   poolName: string
   contractAddress: string
   lpShares: string
-  poolSharePct: number | null
   tokenA: string
   tokenB: string
   amountA: number | null
@@ -162,7 +161,6 @@ async function readSingleLpPosition(
   let rawAmountB: number | null = 0
   let amountA: number | null = 0
   let amountB: number | null = 0
-  let poolSharePct: number | null = 0
   let valueUsd: number | null = 0
   let reservesReadOk = true
 
@@ -179,7 +177,6 @@ async function readSingleLpPosition(
       rawAmountB = null
       amountA = null
       amountB = null
-      poolSharePct = null
       valueUsd = null
       unavailableLabels.push(`${pool.name} LP reserves`)
     } else {
@@ -192,7 +189,6 @@ async function readSingleLpPosition(
       rawAmountB = Number(formatUnits(userUnitsB, tokenB.decimals))
       amountA = roundTokenAmount(rawAmountA, tokenA.decimals)
       amountB = roundTokenAmount(rawAmountB, tokenB.decimals)
-      poolSharePct = Number((lpUnits * 100_000_000n + totalLp / 2n) / totalLp) / 1_000_000
 
       const valA = rawAmountA === 0 ? 0 : priceA !== null ? rawAmountA * priceA : null
       const valB = rawAmountB === 0 ? 0 : priceB !== null ? rawAmountB * priceB : null
@@ -212,7 +208,6 @@ async function readSingleLpPosition(
       poolName: pool.name,
       contractAddress: pool.contractAddress,
       lpShares: formatUnits(lpUnits, 18),
-      poolSharePct,
       tokenA: tokenA.symbol,
       tokenB: tokenB.symbol,
       amountA,

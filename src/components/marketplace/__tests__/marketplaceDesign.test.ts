@@ -9,15 +9,16 @@ import {
   parseRouteTokenSequence,
   pickHighestSeverityEntry,
   resolveFailurePresentation,
+  resolvePortfolioHealthRating,
   resolveRiskSeverityTone,
   resolveServiceStatusMeta,
 } from '../marketplaceDesign'
 
 describe('marketplaceDesign semantic status & token helpers', () => {
-  it('classifies service statuses into success, info, cancelled, and error tones', () => {
+  it('classifies service statuses into success, info, cancelled, and removes report headers for UNAVAILABLE/INVALID_ADDRESS', () => {
     expect(resolveServiceStatusMeta('PORTFOLIO_ANALYZED')).toEqual({
       tone: 'success',
-      heading: 'ANALYSIS REPORT',
+      heading: 'PORTFOLIO ANALYSIS REPORT',
       badgeLabel: 'Verified Read',
     })
     expect(resolveServiceStatusMeta('REPORT_READY')?.heading).toBe('ANALYSIS REPORT')
@@ -32,8 +33,8 @@ describe('marketplaceDesign semantic status & token helpers', () => {
     expect(resolveServiceStatusMeta('PARTIAL')?.tone).toBe('cancelled')
     expect(resolveServiceStatusMeta('STALE')?.tone).toBe('cancelled')
 
-    expect(resolveServiceStatusMeta('UNAVAILABLE')?.tone).toBe('error')
-    expect(resolveServiceStatusMeta('INVALID_ADDRESS')?.tone).toBe('error')
+    expect(resolveServiceStatusMeta('UNAVAILABLE')).toBeNull()
+    expect(resolveServiceStatusMeta('INVALID_ADDRESS')).toBeNull()
   })
 
   it('maps risk register severities consistently', () => {
@@ -137,5 +138,70 @@ describe('marketplaceDesign semantic status & token helpers', () => {
       expect(symbols.length).toBeGreaterThan(0)
       expect(symbols).toContain('USDC')
     }
+  })
+
+  it('computes monotonic 1.0–5.0 star portfolio health ratings from measured report parameters', () => {
+    // 1. Balanced diversified portfolio with >=50% stablecoins & COMPLETE reads => 5.0/5
+    const balanced = resolvePortfolioHealthRating({
+      status: 'PORTFOLIO_ANALYZED',
+      totalUsd: 1000,
+      concentrationPct: 40,
+      stablecoinSharePct: 60,
+      report: { coverage: { state: 'COMPLETE', coveragePct: 100 } },
+    })
+    expect(balanced?.rating).toBe(5.0)
+    expect(balanced?.deductions).toEqual([])
+
+    // 2. Moderate concentration (60%) + volatile LP (>=30% MEDIUM) => 4.0/5
+    const moderate = resolvePortfolioHealthRating(
+      {
+        status: 'PORTFOLIO_ANALYZED',
+        totalUsd: 2000,
+        concentrationPct: 60,
+        stablecoinSharePct: 60,
+        report: { coverage: { state: 'COMPLETE', coveragePct: 100 } },
+      },
+      [{ id: 'LP_IMPERMANENT_LOSS_EXPOSURE', severity: 'MEDIUM' }]
+    )
+    expect(moderate?.rating).toBe(4.0)
+    expect(moderate?.deductions).toEqual(['Concentration (-0.5)', 'Volatile LP IL (-0.5)'])
+
+    // 3. Severe concentration (>=75%) + low stablecoin cushion (<25%) => 2.5/5
+    const concentrated = resolvePortfolioHealthRating({
+      status: 'PORTFOLIO_ANALYZED',
+      totalUsd: 1000,
+      concentrationPct: 75,
+      stablecoinSharePct: 19.64,
+      report: { coverage: { state: 'COMPLETE', coveragePct: 100 } },
+    })
+    expect(concentrated?.rating).toBe(2.5)
+    expect(concentrated?.deductions).toEqual(['Concentration (-1.5)', 'Low stablecoins (-1.0)'])
+
+    // 4. Empty wallet => 3.0/5 neutral (never 5.0/5)
+    const empty = resolvePortfolioHealthRating(
+      { status: 'PORTFOLIO_ANALYZED', totalUsd: 0 },
+      [{ id: 'NO_BALANCES', severity: 'INFO' }]
+    )
+    expect(empty?.rating).toBe(3.0)
+
+    // 5. Partial / RPC & Price failure => penalized, clamped in [1, 5]
+    const degraded = resolvePortfolioHealthRating(
+      {
+        status: 'PARTIAL',
+        totalUsd: null,
+        report: { coverage: { state: 'INSUFFICIENT', coveragePct: 20 } },
+      },
+      [
+        { id: 'BALANCE_READ_FAILED', severity: 'HIGH' },
+        { id: 'PRICE_UNAVAILABLE', severity: 'HIGH' },
+        { id: 'PRINCIPAL_IMPAIRMENT', severity: 'HIGH' },
+      ]
+    )
+    expect(degraded?.rating).toBe(1.5)
+    expect(degraded?.deductions).toEqual([
+      'Vault impairment (-1.0)',
+      'RPC read gap (-1.5)',
+      'Unpriced assets (-1.0)',
+    ])
   })
 })

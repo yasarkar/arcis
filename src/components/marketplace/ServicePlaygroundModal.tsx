@@ -22,6 +22,7 @@ import {
   Layers,
   Shield,
   ShieldAlert,
+  ShieldCheck,
   Sparkles,
   TrendingUp,
   Wallet,
@@ -71,6 +72,7 @@ import {
   isUserCanceledMessage,
   pickHighestSeverityEntry,
   resolveFailurePresentation,
+  resolvePortfolioHealthRating,
   resolveRiskSeverityTone,
   resolveServiceStatusMeta,
   STATUS_TONES,
@@ -78,6 +80,7 @@ import {
 import MarketplaceSelect from './MarketplaceSelect'
 import {
   ChainPill,
+  ExecutionStarRating,
   InlineTokenChip,
   RouteTokenFlow,
   SectionHeader,
@@ -146,7 +149,7 @@ function getHumanDiagnosis(entry: any): HumanDiagnosis {
     : ''
 
   if (id === 'HIGH_CONCENTRATION') {
-    const pctStr = concentration !== null ? `${concentration.toFixed(1)}%` : 'a significant portion'
+    const pctStr = concentration !== null ? `${concentration.toFixed(1)}%` : 'a large share'
     const assetStr = dominant ?? 'a single asset'
     const isStablecoinDominant =
       dominant !== null && (dominant.toUpperCase() === 'USDC' || dominant.toUpperCase() === 'EURC')
@@ -155,28 +158,28 @@ function getHumanDiagnosis(entry: any): HumanDiagnosis {
       titlePrefix: 'High Asset Concentration',
       pctStr,
       assetSymbol: dominant ?? undefined,
-      problemText: `${pctStr} of the measured ${formattedTotal} portfolio is concentrated in a single asset (${assetStr}).`,
+      problemText: `${pctStr} of your${formattedTotal ? ` ${formattedTotal}` : ''} portfolio is currently held in ${assetStr}.`,
       riskText: isStablecoinDominant
-        ? `Heavy exposure to a single stablecoin (${assetStr}) creates single-issuer and peg concentration risk rather than directional price volatility.`
-        : `Price volatility in ${assetStr} directly and heavily impacts your total portfolio valuation.`,
+        ? `Most of your balance depends on one stablecoin (${assetStr}). Any peg slip or issuer issue affecting ${assetStr} would impact nearly your entire portfolio.`
+        : `Your total balance depends heavily on ${assetStr}, so sharp price swings in ${assetStr} will move your portfolio value significantly.`,
       solutionText: isStablecoinDominant
-        ? `Advisory observation only — moving ${assetStr} via Circle Gateway or into a single-asset ${assetStr} vault does not reduce asset concentration. Inspect Arc swap pairs if your mandate targets broader asset diversification.`
-        : `Advisory observation only — if your mandate targets lower single-asset exposure, inspect Arc swap pairs or multi-asset pools to evaluate diversification.`,
+        ? `Moving ${assetStr} across chains via Circle Gateway or into a ${assetStr} vault keeps your exposure in ${assetStr}. If you want lower single-asset exposure, inspect Arc swap pairs to diversify.`
+        : `If you want less single-asset risk, review Arc swap pairs or multi-asset pools to spread your holdings.`,
       actionLabel: 'Inspect Swap Pairs',
       actionTab: 'swap',
     }
   }
 
   if (id === 'LOW_STABLECOIN_SHARE') {
-    const pctStr = stablecoinShare !== null ? `${stablecoinShare.toFixed(1)}%` : 'low level'
+    const pctStr = stablecoinShare !== null ? `${stablecoinShare.toFixed(1)}%` : 'a low share'
     const isMedium = stablecoinShare !== null && stablecoinShare < 25
     return {
       humanTitle: `Low Stablecoin Share (${pctStr} stablecoins)`,
-      problemText: `Only ${pctStr} of your measured portfolio is held in stablecoins (USDC + EURC); the remainder is exposed to non-stablecoin price movement.`,
+      problemText: `Only ${pctStr} of your portfolio is held in stablecoins (USDC and EURC). The rest is in assets whose prices move with the market.`,
       riskText: isMedium
-        ? `Combined stablecoin reserves sit below the 25% MEDIUM caution band, leaving limited USD/EUR-pegged liquidity during drawdowns.`
-        : `Combined stablecoin reserves sit between 25% and the 50% review threshold, leaving most of the portfolio exposed to volatile assets.`,
-      solutionText: `Advisory observation only — the review threshold clears at 50%+ combined stablecoin share (USDC/EURC). Inspect Arc swap pairs if your mandate requires a larger stablecoin buffer.`,
+        ? `With less than 25% in stablecoins, you have a smaller cash-like cushion if volatile asset prices drop.`
+        : `With less than 50% in stablecoins, most of your portfolio fluctuates with market price moves.`,
+      solutionText: `This check clears once stablecoins (USDC + EURC) make up 50% or more of your portfolio. Inspect Arc swap pairs if you want a larger stablecoin buffer.`,
       actionLabel: 'Inspect Stablecoin Swaps',
       actionTab: 'swap',
     }
@@ -185,18 +188,24 @@ function getHumanDiagnosis(entry: any): HumanDiagnosis {
   if (id === 'PRICE_UNAVAILABLE') {
     return {
       humanTitle: 'Unpriced Asset Detected',
-      problemText: 'Verified live market pricing for one or more held assets (wallet, DeFi, or native gas) could not be retrieved from active oracle feeds.',
-      riskText: 'The total portfolio valuation is withheld (null) until live prices recover, so an unpriced holding is never valued at zero.',
-      solutionText: 'Re-run the audit once verified live oracle feeds refresh.',
+      problemText: 'One or more assets with a balance could not be matched to a live USD price.',
+      riskText: 'Your total portfolio value is withheld (null) until live prices recover, so holdings are never wrongly valued at $0.',
+      solutionText: 'Run the check again in a moment once live price feeds refresh.',
     }
   }
 
   if (id === 'BALANCE_READ_FAILED') {
+    const measuredReads = typeof evidence.measuredReads === 'number' ? evidence.measuredReads : null
+    const expectedReads = typeof evidence.expectedReads === 'number' ? evidence.expectedReads : null
+    const progressNote =
+      measuredReads !== null && expectedReads !== null
+        ? ` (${measuredReads} of ${expectedReads} checks responded)`
+        : ''
     return {
       humanTitle: 'On-Chain Balance Read Delay',
-      problemText: 'One or more on-chain reads (Arc ERC-20 tokens, ERC-4626 Yield Vault, 6 Arc V4 LP pools, or multi-chain native gas RPCs) could not be verified.',
-      riskText: 'The total portfolio valuation is withheld (null) so a failed RPC read is never silently treated as zero.',
-      solutionText: 'Retry the query once all affected RPC endpoints stabilize.',
+      problemText: `Some balances could not be verified across Arc ERC-20 tokens, ERC-4626 Yield Vault, 6 Arc V4 LP pools, or multi-chain native gas RPCs${progressNote}.`,
+      riskText: 'Your total portfolio value is withheld (null) instead of guessing, because a failed read is never treated as a zero balance.',
+      solutionText: 'Retry the check once all network endpoints respond normally.',
     }
   }
 
@@ -572,22 +581,32 @@ function getHumanDiagnosis(entry: any): HumanDiagnosis {
     const lpFees = typeof evidence.lpPendingFeesUsd === 'number' ? evidence.lpPendingFeesUsd : 0
     const sourceParts: string[] = []
     if (vaultYield > 0) sourceParts.push(`${vaultYield < 0.01 ? vaultYield.toFixed(4) : vaultYield.toFixed(2)} USDC vault yield`)
-    if (lpFees > 0) sourceParts.push(`$${lpFees < 0.01 ? lpFees.toFixed(4) : lpFees.toFixed(2)} AMM LP swap fees`)
+    if (lpFees > 0) sourceParts.push(`$${lpFees < 0.01 ? lpFees.toFixed(4) : lpFees.toFixed(2)} LP swap fees`)
     return {
       humanTitle: `Unclaimed DeFi Rewards (${rewardsStr})`,
       problemText:
         sourceParts.length > 0
-          ? `${rewardsStr} in accrued rewards (${sourceParts.join(' + ')}) is available to harvest on Arc Testnet.`
-          : `${rewardsStr} in accrued vault yield and AMM LP swap fees is ready to harvest on Arc Testnet.`,
-      solutionText: 'Open the Pools tab to harvest accrued USDC yield and LP swap fees without closing your positions.',
+          ? `You have ${rewardsStr} in earned rewards (${sourceParts.join(' + ')}) ready to claim on Arc Testnet.`
+          : `You have ${rewardsStr} in earned vault yield and LP swap fees ready to claim on Arc Testnet.`,
+      solutionText: 'Open the Pools tab to harvest your USDC yield and LP swap fees without closing your positions.',
       actionLabel: 'Open Pools & Harvest',
       actionTab: 'pools',
     }
   }
 
   if (id === 'LP_IMPERMANENT_LOSS_EXPOSURE') {
-    const volatileUsd = typeof evidence.volatileLpUsd === 'number' ? evidence.volatileLpUsd : null
-    const sharePct = typeof evidence.volatileLpSharePct === 'number' ? evidence.volatileLpSharePct : null
+    const volatileUsd =
+      typeof evidence.volatileLpUsd === 'number'
+        ? evidence.volatileLpUsd
+        : typeof evidence.totalVolatileLpUsd === 'number'
+          ? evidence.totalVolatileLpUsd
+          : null
+    const sharePct =
+      typeof evidence.volatileLpSharePct === 'number'
+        ? evidence.volatileLpSharePct
+        : typeof evidence.portfolioSharePct === 'number'
+          ? evidence.portfolioSharePct
+          : null
     const usdStr =
       volatileUsd !== null
         ? volatileUsd > 0 && volatileUsd < 0.01
@@ -598,11 +617,11 @@ function getHumanDiagnosis(entry: any): HumanDiagnosis {
     const isMedium = sharePct !== null && sharePct >= 30
     return {
       humanTitle: `Volatile LP Impermanent Loss Exposure (${pctStr})`,
-      problemText: `${usdStr} (${pctStr} of measured portfolio) is deployed in volatile constant-product AMM LP pools.`,
+      problemText: `${usdStr} (${pctStr} of measured portfolio) is currently in volatile liquidity pools.`,
       riskText: isMedium
-        ? 'Volatile LP allocation is at or above the 30% MEDIUM caution threshold; sharp relative price divergence between paired tokens increases impermanent loss.'
-        : 'Constant-product volatile pools experience impermanent loss when paired token prices diverge relative to deposit ratios.',
-      solutionText: 'Monitor pair divergence and harvest accumulated LP swap fees in the Pools tab to track fee offset against impermanent loss.',
+        ? 'At 30% or more of your portfolio, sharp price moves between the paired tokens can cause impermanent loss, leaving your pool position worth less than holding the tokens separately.'
+        : 'When paired token prices move apart, your pool position can experience impermanent loss compared to simply holding those tokens in your wallet.',
+      solutionText: 'Watch price divergence in your active pools and harvest earned swap fees in the Pools tab to help offset potential impermanent loss.',
       actionLabel: 'Inspect LP Pools',
       actionTab: 'pools',
     }
@@ -611,9 +630,9 @@ function getHumanDiagnosis(entry: any): HumanDiagnosis {
   if (id === 'GATEWAY_BALANCE_UNAVAILABLE') {
     return {
       humanTitle: 'Circle Gateway Balance Unavailable',
-      problemText: 'Circle Gateway unified USDC balance was requested but could not be read from Circle’s balance API.',
-      riskText: 'The unified portfolio total is withheld so unverified Gateway USDC is never silently counted as zero.',
-      solutionText: 'Retry once Circle Gateway responds, or re-run with Include Gateway Balance disabled for a verified Arc-only total.',
+      problemText: 'You asked to include your Circle Gateway USDC balance, but Circle’s Gateway API did not respond.',
+      riskText: 'Your unified total is withheld so any USDC held in Gateway is never silently counted as $0.',
+      solutionText: 'Try again in a moment, or turn off Include Gateway Balance to view an Arc-only portfolio report.',
       actionLabel: 'Open Unified Balance',
       actionTab: 'unified',
     }
@@ -622,8 +641,8 @@ function getHumanDiagnosis(entry: any): HumanDiagnosis {
   if (id === 'NO_BALANCES') {
     return {
       humanTitle: 'No Measured Portfolio Balances',
-      problemText: 'Every readable wallet, DeFi, multi-chain gas, and Gateway balance for this address is zero.',
-      solutionText: 'Fund this address on Arc Testnet or deposit USDC via Circle Gateway before running an exposure assessment.',
+      problemText: 'Every wallet token, DeFi position, multi-chain gas, and Gateway balance for this address is currently $0.',
+      solutionText: 'Fund this address on Arc Testnet or deposit USDC via Circle Gateway, then re-run to inspect your portfolio breakdown.',
       actionLabel: 'Open Unified Balance',
       actionTab: 'unified',
     }
@@ -654,16 +673,16 @@ function getTechnicalExplanation(entry: any): string {
 
   switch (id) {
     case 'HIGH_CONCENTRATION':
-      return `This automated risk audit continuously tracks portfolio allocation across all connected token contracts on Arc, ERC-4626 Yield Vault shares, all 6 Arc V4 AMM LP pools, multi-chain native gas, and optional Circle Gateway USDC. It triggered because ${dominant} reached ${concentration} of total measured assets, surpassing the 50% concentration review threshold. All evaluations are derived directly from verified on-chain reads to deliver transparent, advisory-only exposure intelligence.`
+      return `This automated risk audit continuously tracks portfolio allocation across all connected token contracts on Arc, ERC-4626 Yield Vault shares, all 6 Arc V4 LP pools, multi-chain native gas, and optional Circle Gateway USDC. It triggered because ${dominant} reached ${concentration} of your portfolio, which is above the 50% MEDIUM review line (and flagged HIGH at 75% or above).`
 
     case 'LOW_STABLECOIN_SHARE':
-      return `This capital preservation rule analyzes the combined share of measured stablecoins (USDC + EURC across wallet, Yield Vault, LP pools, and optional Gateway) relative to total measured exposure. It flags LOW below 50% and MEDIUM below 25% as an advisory-only exposure observation.`
+      return `Sums your USDC and EURC value across wallet tokens, the USDC Yield Vault, Arc V4 LP pools, and optional Circle Gateway, then divides by total portfolio value. Flags LOW under 50% and MEDIUM under 25%.`
 
     case 'PRICE_UNAVAILABLE':
-      return `This data integrity monitor verifies that every nonzero holding across Arc wallet tokens, DeFi positions, multi-chain gas, and optional Gateway USDC has a verified live price feed. When pricing is unreachable for any nonzero asset, totalUsd and derived ratios are withheld (null) rather than substituting zero or static fallback prices.`
+      return `Checks that every nonzero asset in your wallet, DeFi positions, multi-chain gas, and optional Gateway USDC has a live USD price feed. If any price is missing, totalUsd is withheld instead of using a static fallback or $0.`
 
     case 'BALANCE_READ_FAILED':
-      return `This infrastructure health check verifies that all required on-chain reads complete successfully across Arc L1 ERC-20 contracts, the ERC-4626 USDC Yield Vault, all 6 Arc V4 AMM LP pools, and configured multi-chain native gas RPCs. When any read fails, totalUsd is withheld (null) until a complete on-chain state read is confirmed.`
+      return `Checks that every planned read succeeds across Arc ERC-20 tokens, the ERC-4626 USDC Yield Vault, all 6 Arc V4 LP pools, and multi-chain native gas RPCs. If any read fails, totalUsd is withheld so missing data is never counted as $0.`
 
     case 'PRINCIPAL_IMPAIRMENT':
       return `This yield surveillance rule compares current redeemable vault position value against the original deposited capital. The alert engaged because net position value fell below initial principal, indicating unrealized negative yield or temporary vault impairment. It highlights positions that warrant careful review before adding further capital or extending lockup terms.`
@@ -758,16 +777,16 @@ function getTechnicalExplanation(entry: any): string {
       return `Arcis interfaces exclusively with verified smart contract accounting. In the absence of an on-chain liquidation protocol on Arc Testnet, liquidation metrics are withheld.`
 
     case 'UNCLAIMED_DEFI_REWARDS':
-      return `This reward check reads on-chain pendingYield() from the Arc ERC-4626 USDC Yield Vault and pendingFees() across all 6 deployed Arc V4 AMM pools. Accrued fees sit isolated in pool fee reserves until harvested by the LP.`
+      return `Reads your claimable yield from the Arc ERC-4626 USDC Yield Vault and uncollected swap fees across all 6 Arc V4 AMM pools. These rewards stay safely in the pool contracts until you harvest them.`
 
     case 'LP_IMPERMANENT_LOSS_EXPOSURE':
-      return `This market-structure check sums pro-rata underlying value deployed in non-stable constant-product (x·y=k) Arc V4 pools (riskLevel !== 'Safe'). Allocations above 0% are flagged LOW and allocations at or above 30% of measured total are graded MEDIUM.`
+      return `Sums your share of capital in non-stable Arc V4 AMM pools where token prices can move relative to each other. Any volatile LP exposure above 0% is flagged LOW, and 30% or more of your portfolio is flagged MEDIUM.`
 
     case 'GATEWAY_BALANCE_UNAVAILABLE':
-      return `When includeGatewayBalance is enabled, Circle’s Gateway balance API must return a valid unified USDC balance before a unified total is published. A failed Gateway read withholds totalUsd rather than treating the Gateway balance as zero.`
+      return `When Include Gateway Balance is turned on, Circle’s Gateway API must return your unified USDC balance before a combined total is shown. If Gateway does not respond, totalUsd is withheld instead of assuming $0.`
 
     case 'NO_BALANCES':
-      return `All planned Arc ERC-20, ERC-4626 Vault, Arc V4 LP pool, multi-chain native gas, and optional Gateway reads succeeded and returned zero balances. Concentration and stablecoin share ratios are undefined over a $0 total.`
+      return `All planned balance checks across Arc tokens, Yield Vault, LP pools, connected testnet gas, and optional Gateway returned $0. Ratios like concentration and stablecoin share cannot be computed on a zero balance.`
 
     default: {
       const category = String(entry?.category ?? 'RISK').replace(/_/g, ' ').toLowerCase()
@@ -808,11 +827,6 @@ function RiskRegisterCard({
       {/* Heading-First Top Row */}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex items-center gap-2.5 min-w-0 flex-1">
-          <span
-            className="w-2 h-2 rounded-full shrink-0"
-            style={{ backgroundColor: toneStyle.dot }}
-            aria-hidden="true"
-          />
           {inferredSymbols.length > 0 && (
             <TokenPairIcons symbols={inferredSymbols} size={18} />
           )}
@@ -950,7 +964,7 @@ function RiskRegisterCard({
 
       {/* Expanded Technical Specifications Panel */}
       <div
-        className={`mt-2.5 p-3.5 rounded-xl border transition-all ${isTechOpen ? 'block' : 'hidden'}`}
+        className={`mt-2.5 p-3.5 rounded-xl border transition-all space-y-2 ${isTechOpen ? 'block' : 'hidden'}`}
         style={{
           backgroundColor: '#0f111a',
           borderColor: 'rgba(152, 150, 255, 0.16)',
@@ -959,6 +973,20 @@ function RiskRegisterCard({
         <p className="text-xs leading-relaxed font-sans" style={{ color: 'var(--fp-2)' }}>
           {getTechnicalExplanation(entry)}
         </p>
+        {typeof entry?.threshold === 'string' && entry.threshold.trim() !== '' && (
+          <div
+            className="pt-2 border-t border-[rgba(152,150,255,0.10)] text-[11px] font-mono leading-relaxed flex flex-wrap items-baseline gap-1.5"
+            style={{ fontFamily: 'var(--fonts--space-mono)', color: 'var(--fp-4)' }}
+          >
+            <span
+              className="uppercase tracking-[0.08em] font-semibold"
+              style={{ color: 'var(--secondary-colors--sky-sync)' }}
+            >
+              Rule:
+            </span>
+            <span>{entry.threshold.trim()}</span>
+          </div>
+        )}
       </div>
     </div>
   )
@@ -970,6 +998,7 @@ function RiskRegisterCard({
  */
 export function VisualDataDashboard({
   data,
+  serviceId,
   outputViewMode = 'visual',
   onToggleViewMode,
   onCopy,
@@ -981,8 +1010,10 @@ export function VisualDataDashboard({
   walletConnected,
   ucwHandlers,
   generatedAt,
+  includeGatewayBalance,
 }: {
   data: any
+  serviceId?: string
   outputViewMode?: 'visual' | 'raw'
   onToggleViewMode?: () => void
   onCopy?: () => void
@@ -994,6 +1025,7 @@ export function VisualDataDashboard({
   walletConnected?: boolean
   ucwHandlers?: CopilotUcwHandlers
   generatedAt?: number | string | null
+  includeGatewayBalance?: boolean
 }) {
   const [riskRegisterOpen, setRiskRegisterOpen] = useState(false)
 
@@ -1046,8 +1078,43 @@ export function VisualDataDashboard({
       }
       : null)
 
-  const statusMeta = resolveServiceStatusMeta(status)
+  const rawStatusMeta = resolveServiceStatusMeta(status)
+  const isPortfolioAuditReport = Boolean(
+    serviceId === 'arc-portfolio-risk-exposure' ||
+      status === 'PORTFOLIO_ANALYZED' ||
+      report?.kind === 'PORTFOLIO_EXPOSURE' ||
+      (Array.isArray(data.holdings) && Array.isArray(data.chainExposure))
+  )
+  const statusMeta = isPortfolioAuditReport
+    ? rawStatusMeta
+      ? { ...rawStatusMeta, heading: 'PORTFOLIO ANALYSIS REPORT' }
+      : { tone: 'info' as const, heading: 'PORTFOLIO ANALYSIS REPORT', badgeLabel: 'Portfolio Audit' }
+    : rawStatusMeta
   const statusTone = statusMeta ? getStatusToneStyle(statusMeta.tone) : null
+  const portfolioHealthRating = isPortfolioAuditReport
+    ? resolvePortfolioHealthRating(view, riskRegister)
+    : null
+  const hasHighDataQualityIssue = riskRegister.some(
+    (entry) =>
+      String(entry?.category ?? '').toUpperCase() === 'DATA_QUALITY' &&
+      ['CRITICAL', 'HIGH'].includes(String(entry?.severity ?? '').toUpperCase())
+  )
+  const portfolioStatusUpper = status ? status.trim().toUpperCase() : ''
+  const portfolioWarningNotice = !isPortfolioAuditReport
+    ? null
+    : portfolioStatusUpper === 'PARTIAL'
+      ? {
+          tone: hasHighDataQualityIssue ? ('error' as const) : ('cancelled' as const),
+          label: 'Partial Data',
+          text: 'Some on-chain or Gateway balance reads could not be completed; affected totals may be withheld.',
+        }
+      : portfolioStatusUpper === 'STALE'
+        ? {
+            tone: 'cancelled' as const,
+            label: 'Stale Read',
+            text: 'Snapshot data may be outdated; re-run for live on-chain state.',
+          }
+        : null
 
   const bestRoute: Record<string, any> | null =
     data.bestRoute && typeof data.bestRoute === 'object' && !Array.isArray(data.bestRoute)
@@ -1107,7 +1174,6 @@ export function VisualDataDashboard({
     totalLpValueUsd: { label: 'Active LP Value', unit: 'usd' },
     totalPendingLpFeesUsd: { label: 'Pending LP Fees', unit: 'usd' },
     totalHarvestableYieldAndFeesUsd: { label: 'Harvestable Total', unit: 'usd' },
-    gatewayBalanceUsdc: { label: 'Gateway Balance', unit: 'usdc' },
     gasCostUsdc: { label: 'Gas Cost', unit: 'usdc', smallCurrency: true },
     estimatedGasCostUsdc: { label: 'Est. Gas Cost', unit: 'usdc', smallCurrency: true },
     netProfitUsdc: { label: 'Net Profit', unit: 'usdc' },
@@ -1142,7 +1208,7 @@ export function VisualDataDashboard({
 
   for (const [k, v] of Object.entries(view)) {
     if (typeof v === 'number' && Number.isFinite(v)) {
-      if (k === 'readAt' || k === 'timestamp' || k === 'shareDecimals' || k === 'decimals') continue
+      if (k === 'readAt' || k === 'timestamp' || k === 'shareDecimals' || k === 'decimals' || k === 'gatewayBalanceUsdc') continue
       if (hasTradeExecutionSummary && TRADE_SUMMARY_HANDLED_KEYS.has(k)) continue
       const meta = knownMetrics[k] || { label: k.replace(/([A-Z])/g, ' $1').replace(/^./, (str) => str.toUpperCase()) }
       const inferredSymbol = inferMetricTokenSymbol(k)
@@ -1207,10 +1273,6 @@ export function VisualDataDashboard({
   const defiVaultSummary: Record<string, any> | null =
     data.defiPositions?.vault && typeof data.defiPositions.vault === 'object'
       ? (data.defiPositions.vault as Record<string, any>)
-      : null
-  const defiTotals: Record<string, any> | null =
-    data.defiPositions && typeof data.defiPositions === 'object' && !Array.isArray(data.defiPositions)
-      ? (data.defiPositions as Record<string, any>)
       : null
   const allocationBreakdown: Record<string, number | null> | null =
     data.allocationBreakdown &&
@@ -1452,8 +1514,12 @@ export function VisualDataDashboard({
         </div>
       </div>
 
-      {/* Report Masthead — only for non-Trade/Spread-Ticket services */}
-      {!hasTradeExecutionSummary && !hasSpreadScannerSummary && (
+      {(() => {
+        const isTicket = hasTradeExecutionSummary || hasSpreadScannerSummary
+        const reportBody = (
+          <>
+            {/* Report Masthead — only for non-Trade/Spread-Ticket services */}
+            {!isTicket && (statusMeta || (!isPortfolioAuditReport && note)) && (
         <div className="space-y-2 min-w-0 pb-4 border-b border-[rgba(152,150,255,0.12)]">
           <div className="flex items-center gap-2.5 flex-wrap">
             {statusMeta && (
@@ -1467,11 +1533,23 @@ export function VisualDataDashboard({
                 >
                   {statusMeta.heading}
                 </h3>
-                <StatusBadge tone={statusMeta.tone} label={statusMeta.badgeLabel} size="sm" />
+                {portfolioHealthRating && (
+                  <ExecutionStarRating
+                    rating={portfolioHealthRating.rating}
+                    maxRating={portfolioHealthRating.maxRating}
+                    size={18}
+                    scoreTitle="Portfolio Health Score"
+                    tooltip={portfolioHealthRating.tooltip}
+                    ariaLabel={`Portfolio health rating: ${portfolioHealthRating.rating.toFixed(1)} out of ${portfolioHealthRating.maxRating} stars`}
+                  />
+                )}
+                {!isPortfolioAuditReport && (
+                  <StatusBadge tone={statusMeta.tone} label={statusMeta.badgeLabel} size="sm" />
+                )}
               </>
             )}
 
-            {note && (
+            {!isPortfolioAuditReport && note && (
               <div className="relative group/note inline-flex">
                 <button
                   type="button"
@@ -1608,6 +1686,33 @@ export function VisualDataDashboard({
         />
       ) : (
         <>
+
+          {/* Portfolio degraded/incomplete read notice — only shown when PARTIAL or STALE */}
+          {portfolioWarningNotice && (() => {
+            const warnTone = STATUS_TONES[portfolioWarningNotice.tone]
+            return (
+              <div
+                role="status"
+                className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl border text-xs"
+                style={{
+                  backgroundColor: warnTone.bg,
+                  borderColor: warnTone.border,
+                  color: warnTone.fg,
+                }}
+              >
+                <AlertCircle className="w-4 h-4 shrink-0" style={{ color: warnTone.accent }} />
+                <p className="leading-snug">
+                  <span
+                    className="font-mono font-bold uppercase tracking-wider mr-2"
+                    style={{ fontFamily: 'var(--fonts--space-mono)', color: warnTone.accent }}
+                  >
+                    {portfolioWarningNotice.label}
+                  </span>
+                  <span>{portfolioWarningNotice.text}</span>
+                </p>
+              </div>
+            )
+          })()}
 
           {/* Headline Metric Cards Grid — Stitch Obsidian KPIs with Inline Coin Icons */}
           {numericMetrics.length > 0 && (
@@ -2364,14 +2469,6 @@ export function VisualDataDashboard({
 
           {/* Unavailable measurements and the reason they are missing */}
           {(unavailableList.length > 0 || reason) && (() => {
-            const hasHighDataQualityIssue =
-              status === 'UNAVAILABLE' ||
-              status === 'INVALID_ADDRESS' ||
-              riskRegister.some(
-                (entry) =>
-                  String(entry?.category ?? '').toUpperCase() === 'DATA_QUALITY' &&
-                  ['CRITICAL', 'HIGH'].includes(String(entry?.severity ?? '').toUpperCase())
-              )
             const unavailToneKey = hasHighDataQualityIssue ? 'error' : 'cancelled'
             const unavailTone = STATUS_TONES[unavailToneKey]
             return (
@@ -2425,10 +2522,13 @@ export function VisualDataDashboard({
             ['walletTokensUsd', 'vaultUsd', 'lpPoolsUsd', 'gatewayUsdc'].some(
               (k) => typeof allocationBreakdown[k] === 'number' && Number.isFinite(allocationBreakdown[k])
             ) && (() => {
+              const gatewayEnabledByUser = includeGatewayBalance !== false
               const showGatewayBucket =
-                (typeof allocationBreakdown.gatewayUsdc === 'number' &&
-                  Number.isFinite(allocationBreakdown.gatewayUsdc)) ||
-                riskRegister.some((r) => r.id === 'GATEWAY_BALANCE_UNAVAILABLE')
+                gatewayEnabledByUser &&
+                (includeGatewayBalance === true ||
+                  (typeof allocationBreakdown.gatewayUsdc === 'number' &&
+                    Number.isFinite(allocationBreakdown.gatewayUsdc)) ||
+                  riskRegister.some((r) => r.id === 'GATEWAY_BALANCE_UNAVAILABLE'))
               const buckets = [
                 { key: 'walletTokensUsd', label: 'Wallet Tokens', unit: 'usd' as const },
                 { key: 'vaultUsd', label: 'Yield Vault', unit: 'usd' as const },
@@ -2461,7 +2561,7 @@ export function VisualDataDashboard({
                       className="px-3 py-2 rounded-xl bg-white/[0.02] border border-white/[0.05] min-w-0"
                     >
                       <span
-                        className="block text-[9.5px] font-mono uppercase tracking-[1.2px] truncate"
+                        className="block text-[9.5px] mb-1.5 font-mono uppercase tracking-[1.2px] truncate"
                         style={{
                           fontFamily: 'var(--fonts--space-mono)',
                           color: 'var(--fp-4)',
@@ -2482,7 +2582,7 @@ export function VisualDataDashboard({
               )
             })()}
 
-          {/* Active Arc DeFi Positions (Vault & LP Pools with Pending Fees) */}
+          {/* Active Arc DeFi Positions (Vault & LP Pools) */}
           {(defiLpPositions.length > 0 || defiVaultSummary?.hasPosition) && (() => {
             const formatCompactAmount = (val: unknown): string => {
               if (typeof val === 'string' && val.trim() !== '') {
@@ -2511,22 +2611,6 @@ export function VisualDataDashboard({
                 title="Arc DeFi Positions"
                 icon={Layers}
                 tone="pending"
-                rightSlot={
-                  defiTotals &&
-                  (typeof defiTotals.totalDefiUsd === 'number' ||
-                    (typeof defiTotals.totalPendingFeesUsd === 'number' && defiTotals.totalPendingFeesUsd > 0)) ? (
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      {typeof defiTotals.totalPendingFeesUsd === 'number' && defiTotals.totalPendingFeesUsd > 0 && (
-                        <StatusBadge
-                          tone="success"
-                          label={`LP Fees +$${formatSmallReward(defiTotals.totalPendingFeesUsd)}`}
-                          size="xs"
-                          showIcon={false}
-                        />
-                      )}
-                    </div>
-                  ) : undefined
-                }
               />
               <div className="p-3.5 space-y-2.5 max-h-72 overflow-y-auto">
                 {defiVaultSummary?.hasPosition && (
@@ -2546,12 +2630,6 @@ export function VisualDataDashboard({
                         >
                           USDC Yield Vault (ERC-4626)
                         </span>
-                        <span
-                          className="text-[10px] font-mono text-white/50 block tabular-nums"
-                          style={{ fontFamily: 'var(--fonts--space-mono)' }}
-                        >
-                          Shares: {formatCompactAmount(defiVaultSummary.shares)}
-                        </span>
                       </div>
                     </div>
                     <div className="text-right space-y-0.5 tabular-nums">
@@ -2565,6 +2643,12 @@ export function VisualDataDashboard({
                             ? `${defiVaultSummary.currentValueUsdc.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USDC`
                             : '—'}
                         </strong>
+                      </span>
+                      <span
+                        className="text-[10px] font-mono text-white/50 block tabular-nums"
+                        style={{ fontFamily: 'var(--fonts--space-mono)' }}
+                      >
+                        Shares: {formatCompactAmount(defiVaultSummary.shares)}
                       </span>
                       {typeof defiVaultSummary.pendingYieldUsdc === 'number' && defiVaultSummary.pendingYieldUsdc > 0 && (
                         <div
@@ -2601,21 +2685,7 @@ export function VisualDataDashboard({
                             >
                               {lp.poolName}
                             </span>
-                            {typeof lp.poolSharePct === 'number' && lp.poolSharePct > 0 && (
-                              <StatusBadge
-                                tone="info"
-                                label={lp.poolSharePct < 0.01 ? '<0.01%' : `${lp.poolSharePct.toFixed(2)}%`}
-                                size="xs"
-                                showIcon={false}
-                              />
-                            )}
                           </div>
-                          <span
-                            className="text-[10px] font-mono text-white/50 block mt-0.5 tabular-nums"
-                            style={{ fontFamily: 'var(--fonts--space-mono)' }}
-                          >
-                            {formatCompactAmount(lp.amountA)} {lp.tokenA} + {formatCompactAmount(lp.amountB)} {lp.tokenB} · IL: {lp.impermanentLossRisk}
-                          </span>
                         </div>
                       </div>
                       <div className="text-right space-y-0.5 tabular-nums">
@@ -2629,17 +2699,12 @@ export function VisualDataDashboard({
                               : '—'}
                           </strong>
                         </div>
-                        {typeof lp.pendingFeesUsd === 'number' && lp.pendingFeesUsd > 0 && (
-                          <div
-                            className="text-[11px] font-mono font-semibold"
-                            style={{
-                              color: STATUS_TONES.success.fg,
-                              fontFamily: 'var(--fonts--space-mono)',
-                            }}
-                          >
-                            Pending Fees: +${formatSmallReward(lp.pendingFeesUsd)}
-                          </div>
-                        )}
+                        <span
+                          className="text-[10px] font-mono text-white/50 block tabular-nums"
+                          style={{ fontFamily: 'var(--fonts--space-mono)' }}
+                        >
+                          {formatCompactAmount(lp.amountA)} {lp.tokenA} + {formatCompactAmount(lp.amountB)} {lp.tokenB}
+                        </span>
                       </div>
                     </div>
                   )
@@ -2847,6 +2912,49 @@ export function VisualDataDashboard({
             </div>
           )}
 
+          {/* Healthy Portfolio State: shown instead of Risk Register when all checks pass */}
+          {isPortfolioAuditReport &&
+            riskRegister.length === 0 &&
+            riskFlags.length === 0 &&
+            portfolioStatusUpper === 'PORTFOLIO_ANALYZED' && (
+              <div
+                className="rounded-2xl border p-4 sm:p-5 space-y-2.5"
+                style={{
+                  backgroundColor: STATUS_TONES.success.bg,
+                  borderColor: STATUS_TONES.success.border,
+                }}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <span
+                      className="w-8 h-8 rounded-xl border flex items-center justify-center shrink-0"
+                      style={{
+                        backgroundColor: 'rgba(22, 25, 38, 0.9)',
+                        borderColor: STATUS_TONES.success.pillBorder,
+                        color: STATUS_TONES.success.accent,
+                      }}
+                      aria-hidden="true"
+                    >
+                      <ShieldCheck className="w-4 h-4" />
+                    </span>
+                    <span
+                      className="text-sm sm:text-base font-semibold text-white tracking-tight"
+                      style={{ fontFamily: 'var(--font-display, Outfit, sans-serif)' }}
+                    >
+                      All Checks Passed
+                    </span>
+                  </div>
+                  <StatusBadge tone="success" label="Healthy" size="xs" />
+                </div>
+                <p
+                  className="text-xs leading-relaxed"
+                  style={{ color: 'var(--fp-2, rgba(255, 255, 255, 0.88))' }}
+                >
+                  Your asset distribution is well-balanced: no single asset dominates your portfolio, your stablecoin reserve is healthy, and all on-chain balances and live prices verified cleanly.
+                </p>
+              </div>
+            )}
+
           {/* Graded risk register: Progressive Disclosure Obsidian Drawer */}
           {riskRegister.length > 0 && (() => {
             const registerTone = resolveRiskSeverityTone(reportSummary?.highestSeverity)
@@ -2868,14 +2976,20 @@ export function VisualDataDashboard({
                   }}
                   className="ai-focus-ring w-full px-4 py-3 flex items-center justify-between gap-3 text-left cursor-pointer hover:bg-[#161926]/80 transition-colors"
                 >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <ShieldAlert
-                      className="w-4 h-4 shrink-0"
-                      style={{ color: toneStyle.accent }}
-                      aria-hidden="true"
-                    />
+                  <div className="flex items-center gap-3 min-w-0">
                     <span
-                      className="text-xs sm:text-[15px] font-semibold text-white tracking-tight truncate"
+                      className="w-8 h-8 rounded-xl border flex items-center justify-center shrink-0"
+                      style={{
+                        backgroundColor: 'rgba(22, 25, 38, 0.9)',
+                        borderColor: 'rgba(152, 150, 255, 0.18)',
+                        color: toneStyle.accent,
+                      }}
+                      aria-hidden="true"
+                    >
+                      <ShieldAlert className="w-4 h-4" />
+                    </span>
+                    <span
+                      className="text-xs sm:text-[16px] font-semibold text-white tracking-tight truncate"
                       style={{ fontFamily: 'var(--font-display, Outfit, sans-serif)' }}
                     >
                       Risk Register
@@ -2883,7 +2997,7 @@ export function VisualDataDashboard({
                   </div>
 
                   <div className="flex items-center gap-2 shrink-0">
-                    <div className="hidden sm:flex items-center gap-1.5 flex-wrap">
+                    <div className="flex items-center justify-end gap-1.5 flex-wrap">
                       {(['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'INFO'] as const)
                         .filter((severity) => (reportSummary?.counts?.[severity] ?? 0) > 0)
                         .map((severity) => (
@@ -2974,6 +3088,20 @@ export function VisualDataDashboard({
           )}
         </>
       )}
+          </>
+        )
+
+        if (isTicket) return reportBody
+
+        return (
+          <div
+            className="p-5 sm:p-6 rounded-2xl border border-white/10 shadow-lg min-h-[300px] space-y-4"
+            style={{ background: 'rgba(8, 10, 18, 0.75)' }}
+          >
+            {reportBody}
+          </div>
+        )
+      })()}
     </div>
   )
 }
@@ -3135,6 +3263,18 @@ export function validatePlaygroundForm(
 
     if (Array.isArray(propSchema?.enum) && !propSchema.enum.includes(raw)) {
       return `${param.label} must be one of the supported options.`
+    }
+
+    const isEvmAddressField =
+      param.name === 'address' ||
+      param.name === 'walletAddress' ||
+      param.label?.toLowerCase().includes('wallet address') ||
+      propSchema?.pattern === '^0x[a-fA-F0-9]{40}$'
+
+    if (isEvmAddressField) {
+      if (typeof raw !== 'string' || !/^0x[a-fA-F0-9]{40}$/.test(raw.trim())) {
+        return `${param.label} is invalid — enter a valid 20-byte EVM address (0x followed by 40 hex characters).`
+      }
     }
 
     if (typeof propSchema?.pattern === 'string' && typeof raw === 'string') {
@@ -3997,6 +4137,7 @@ export default function ServicePlaygroundModal({
               formValidationError &&
               (Object.keys(touchedFields).length > 0 ||
                 service.ui.form.some((p) => {
+                  if (p.type === 'boolean') return false
                   const v = formData[p.name]
                   return v !== undefined && v !== null && String(v).trim() !== ''
                 })) && (
@@ -4123,23 +4264,29 @@ export default function ServicePlaygroundModal({
         {/* ── STEP 2B: WALLET-CANCELLED SETTLEMENT (NO EMPTY REPORT SCREEN) ── */}
         {currentStep === 'canceled' && (
           <div className="flex-1 flex flex-col items-center justify-center p-6 sm:p-10 space-y-4 text-center animate-fade-in my-auto w-full">
-            {/* Cancelled Settlement Emblem (Blockstream Gold) */}
+            {/* Cancelled Settlement Emblem (Obsidian Crimson) */}
             <div className="relative w-28 h-28 flex items-center justify-center">
               <div
                 className="absolute inset-0 rounded-full"
                 style={{
                   background:
-                    'radial-gradient(circle, rgba(233, 161, 63, 0.24) 0%, rgba(233, 161, 63, 0.08) 48%, transparent 72%)',
+                    'radial-gradient(circle, rgba(239, 68, 68, 0.34) 0%, rgba(220, 38, 38, 0.14) 46%, transparent 75%)',
                 }}
               />
               <div
                 className="absolute inset-2 rounded-full border"
-                style={{ borderColor: STATUS_TONES.cancelled.border }}
+                style={{
+                  borderColor: 'var(--status-error-border, rgba(248, 113, 113, 0.38))',
+                  boxShadow: '0 0 36px rgba(239, 68, 68, 0.22), inset 0 0 18px rgba(239, 68, 68, 0.12)',
+                }}
               />
-              <div
-              className="relative w-16 h-16 rounded-2xl flex items-center justify-center">
-                <Ban className="w-12 h-12" style={{ color: STATUS_TONES.cancelled.accent }} />
-              </div>
+                <Ban
+                  className="w-14 h-14"
+                  style={{
+                    color: 'var(--status-error-accent, #f87171)',
+                    filter: 'drop-shadow(0 0 15px rgba(239, 68, 68, 0.55))',
+                  }}
+                />
             </div>
 
             <div className="space-y-2.5 max-w-md flex flex-col items-center">
@@ -4217,16 +4364,11 @@ export default function ServicePlaygroundModal({
           return (
           <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-4 animate-fade-in">
             {/* Content Display: VisualDataDashboard with unified single-row top command bar */}
-            <div
-              className={
-                isTicketResult
-                  ? 'space-y-3'
-                  : 'p-5 sm:p-6 rounded-2xl border border-white/10 shadow-lg min-h-[300px]'
-              }
-              style={isTicketResult ? undefined : { background: 'rgba(8, 10, 18, 0.75)' }}
-            >
+            {displayedJson && (
+            <div className="space-y-3">
               <VisualDataDashboard
                 data={displayedJson}
+                serviceId={service.id}
                 outputViewMode={outputViewMode}
                 onBackToConfigure={() => {
                   soundService.play('pop')
@@ -4251,8 +4393,14 @@ export default function ServicePlaygroundModal({
                 walletConnected={Boolean(walletAddress)}
                 ucwHandlers={ucwHandlers}
                 generatedAt={executionResult?.authProof?.timestamp}
+                includeGatewayBalance={
+                  service.id === 'arc-portfolio-risk-exposure'
+                    ? Boolean(formData.includeGatewayBalance)
+                    : undefined
+                }
               />
             </div>
+            )}
 
             {/* Actionable Signal Card (external card for non-ticket services or raw JSON view) */}
             {!embedActionInTicket && executionResult?.success && executionResult.actionablePayload && (
