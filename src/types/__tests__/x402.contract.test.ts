@@ -9,8 +9,15 @@ import { ARC_TESTNET_TOKENS } from '../../config/arcChain'
 import { SERVICE_CATEGORIES, ALL_CATEGORY_LABELS } from '../../config/x402/categories'
 
 describe('x402 Architectural Contracts & Manifest Integrity', () => {
-  it('contains all 7 official manifests with valid v2 structure', () => {
-    expect(OFFICIAL_MANIFESTS.length).toBe(7)
+  it('contains all 5 official manifests with valid v2 structure', () => {
+    expect(OFFICIAL_MANIFESTS.length).toBe(5)
+    expect(OFFICIAL_MANIFESTS.map((m) => m.id)).toEqual([
+      'arc-deep-liquidity-slippage-optimizer',
+      'arc-cross-dex-arbitrage-sentinel',
+      'arc-gateway-fee-route-scout',
+      'arc-portfolio-risk-exposure',
+      'arc-cross-chain-gateway-flow-indexer',
+    ])
     
     for (const manifest of OFFICIAL_MANIFESTS) {
       // Identity & Version
@@ -24,11 +31,12 @@ describe('x402 Architectural Contracts & Manifest Integrity', () => {
       expect(['native', 'llm', 'proxy']).toContain(manifest.engine)
       expect(manifest.engine).toBe('native')
 
-      // Listing & Provider
+      // Listing & Provider (no hardcoded verification or reputation claims)
       expect(manifest.listing.kind).toBe('official')
       expect(manifest.listing.ownerAddress).toMatch(/^0x[a-fA-F0-9]{40}$/)
       expect(manifest.provider.address).toMatch(/^0x[a-fA-F0-9]{40}$/)
-      expect(manifest.provider.isVerified).toBe(true)
+      expect('isVerified' in manifest.provider).toBe(false)
+      expect(manifest.provider.reputationScore).toBeUndefined()
 
       // Invariant I7: Pricing is single source of truth and positive
       expect(manifest.pricing).toBeDefined()
@@ -58,10 +66,8 @@ describe('x402 Architectural Contracts & Manifest Integrity', () => {
       expect(manifest.ui.form).toBeDefined()
       expect(Array.isArray(manifest.ui.form)).toBe(true)
 
-      // SLA & Telemetry
-      expect(manifest.sla.p95LatencyMs).toBeGreaterThan(0)
-      expect(manifest.sla.uptimePct).toBeGreaterThanOrEqual(99.0)
-      expect(manifest.sla.successRate).toBeGreaterThanOrEqual(99.0)
+      // Static manifests carry no hardcoded SLA claims (populated dynamically by the server)
+      expect(manifest.sla).toBeUndefined()
 
       // Examples
       expect(manifest.examples.request).toBeDefined()

@@ -21,10 +21,43 @@ export function buildReportCsv(serviceId: string, data: Record<string, any>): st
   rows.push(['Summary', 'Service ID', 'serviceId', serviceId, ''])
   if (data.status) rows.push(['Summary', 'Status', 'status', data.status, ''])
   if (data.address) rows.push(['Summary', 'Wallet', 'address', data.address, ''])
+  if (typeof data.timeWindow === 'string') rows.push(['Summary', 'Time Window', 'timeWindow', data.timeWindow, ''])
+  if (typeof data.flowDirection === 'string') {
+    rows.push(['Summary', 'Flow Direction', 'flowDirection', data.flowDirection, ''])
+  }
+  if (typeof data.source === 'string') rows.push(['Summary', 'Source', 'source', data.source, ''])
+  if (data.report && typeof data.report === 'object') {
+    if (typeof data.report.reportId === 'string') {
+      rows.push(['Summary', 'Report ID', 'reportId', data.report.reportId, ''])
+    }
+    if (typeof data.report.dataQuality?.grade === 'string') {
+      rows.push([
+        'Summary',
+        'Data Quality Grade',
+        'dataQualityGrade',
+        data.report.dataQuality.grade,
+        typeof data.report.dataQuality.rationale === 'string' ? data.report.dataQuality.rationale : '',
+      ])
+    }
+    if (typeof data.report.coverage?.coveragePct === 'number') {
+      rows.push([
+        'Summary',
+        'Coverage',
+        'coveragePct',
+        `${data.report.coverage.coveragePct}%`,
+        typeof data.report.coverage.state === 'string' ? data.report.coverage.state : '',
+      ])
+    }
+  }
   if (data.readAt) {
     const iso = typeof data.readAt === 'number' ? new Date(data.readAt).toISOString() : String(data.readAt)
     rows.push(['Summary', 'Read Time (UTC)', 'readAt', iso, ''])
   }
+
+  const isGatewayFlow =
+    serviceId === 'arc-cross-chain-gateway-flow-indexer' ||
+    data.report?.kind === 'GATEWAY_FLOW' ||
+    (data.window && typeof data.window === 'object' && 'scannedBlocks' in data.window)
 
   const scalarSource =
     data.measured && typeof data.measured === 'object' && !Array.isArray(data.measured)
@@ -33,8 +66,46 @@ export function buildReportCsv(serviceId: string, data: Record<string, any>): st
 
   for (const [key, val] of Object.entries(scalarSource)) {
     if (key === 'readAt' || key === 'timestamp' || key === 'shareDecimals') continue
+    if (isGatewayFlow && (key === 'ageSeconds' || key === 'requestedWindowSeconds')) continue
     if (typeof val === 'number' && Number.isFinite(val)) {
       rows.push(['Metric', key, key, String(val), ''])
+    } else if (
+      isGatewayFlow &&
+      val === null &&
+      (key === 'grossInflowUsdc' ||
+        key === 'grossOutflowUsdc' ||
+        key === 'netUsdcInflowUsdc' ||
+        key === 'transferCount' ||
+        key === 'whaleTransferCount')
+    ) {
+      rows.push(['Metric', key, key, 'unavailable', 'Withheld due to failed on-chain scan'])
+    }
+  }
+
+  // 1b. Gateway Window Coverage (Cross-Chain Gateway Flow Monitor)
+  if (isGatewayFlow && data.window && typeof data.window === 'object' && !Array.isArray(data.window)) {
+    const w = data.window as Record<string, unknown>
+    if (typeof w.fromBlock === 'number' && typeof w.toBlock === 'number') {
+      rows.push([
+        'Window Coverage',
+        'Block Range',
+        'fromBlock -> toBlock',
+        `${w.fromBlock} -> ${w.toBlock}`,
+        typeof w.scannedBlocks === 'number' ? `${w.scannedBlocks} scanned blocks` : '',
+      ])
+    }
+    if (typeof w.coveredSeconds === 'number' && typeof w.requestedSeconds === 'number') {
+      const pct = w.requestedSeconds > 0 ? `${Math.min(100, (w.coveredSeconds / w.requestedSeconds) * 100).toFixed(1)}%` : ''
+      rows.push([
+        'Window Coverage',
+        'Time Span',
+        'coveredSeconds / requestedSeconds',
+        `${w.coveredSeconds}s / ${w.requestedSeconds}s`,
+        `${w.partialWindow === true ? 'Partial window' : 'Full window'}${pct ? ` (${pct})` : ''}`,
+      ])
+    }
+    if (typeof w.gapBlocks === 'number' && w.gapBlocks > 0) {
+      rows.push(['Window Coverage', 'Explorer Gap', 'gapBlocks', String(w.gapBlocks), 'Unscanned blocks between explorer tip and RPC tail'])
     }
   }
 
@@ -145,6 +216,29 @@ export function buildReportCsv(serviceId: string, data: Record<string, any>): st
         `Risk: ${op.riskLevel ?? ''} · Fee: ${op.feeTierPct ?? 0}%`,
       ])
     }
+  }
+
+  // 4b. Gateway Source Chain Breakdown (Cross-Chain Gateway Flow Monitor)
+  if (Array.isArray(data.topSourceChains)) {
+    for (const entry of data.topSourceChains) {
+      const inflowStr =
+        typeof entry?.inflowUsdc === 'number' && Number.isFinite(entry.inflowUsdc)
+          ? `${entry.inflowUsdc} USDC`
+          : 'unavailable'
+      const shareStr =
+        typeof entry?.sharePct === 'number' && Number.isFinite(entry.sharePct)
+          ? `${entry.sharePct}%`
+          : 'unavailable'
+      rows.push([
+        'Gateway Source Chain',
+        entry?.chain ?? '',
+        'Inflow USDC / Share %',
+        `${inflowStr} (${shareStr})`,
+        entry?.domain !== null && entry?.domain !== undefined ? `Domain ${entry.domain}` : '',
+      ])
+    }
+  } else if (isGatewayFlow && data.topSourceChains === null) {
+    rows.push(['Gateway Source Chain', 'All Source Domains', 'Inflow USDC / Share %', 'unavailable', 'On-chain log scan failed'])
   }
 
   // 5. Institutional Risk Register

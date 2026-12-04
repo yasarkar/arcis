@@ -44,9 +44,8 @@ export interface ServiceManifest {
   provider: {
     name: string
     address: string
-    isVerified: boolean
-    reputationScore?: number
-    verifiedAt?: number
+    /** Server-derived reliability score (0–100) from shared execution stats; null when unmeasured. */
+    reputationScore?: number | null
   }
   pricing: PricingModel
   accepts: Array<{
@@ -85,10 +84,11 @@ export interface ServiceManifest {
     request: Record<string, any>
     response: Record<string, any>
   }
-  sla: {
-    p95LatencyMs: number
-    uptimePct: number
-    successRate: number
+  /** Server-derived live SLA metrics; omitted in static manifests, populated dynamically by API. */
+  sla?: {
+    p95LatencyMs: number | null
+    uptimePct: number | null
+    successRate: number | null
   }
   healthcheckUrl?: string
   agentPrompts?: string[]
@@ -199,6 +199,7 @@ export interface PlatformStatsSnapshot {
   settledCalls: number
   volumeUsdc: number
   byService: PlatformStatsServiceRow[]
+  byProvider?: PlatformStatsProviderRow[]
   updatedAt: number | null
 }
 
@@ -207,6 +208,17 @@ export interface PlatformStatsServiceRow {
   acceptedCalls: number
   settledCalls: number
   failedCalls: number
+  p95LatencyMs?: number | null
+  uptimePct?: number | null
+  uptimeChecks?: number
+}
+
+export interface PlatformStatsProviderRow {
+  providerAddress: string
+  acceptedCalls: number
+  settledCalls: number
+  failedCalls: number
+  reputationScore: number | null
 }
 
 /**

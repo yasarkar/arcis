@@ -17,7 +17,7 @@ describe('diagnoseX402Failure', () => {
     const model = diagnoseX402Failure({
       ...VOID,
       diagnostics: {
-        serviceId: 'arc-vault-yield-tax-report',
+        serviceId: 'custom-llm-agent',
         engine: 'llm',
         resultStatus: 'UNAVAILABLE',
         unavailable: ['LLM narrative (output budget exhausted before any content)'],
@@ -54,6 +54,23 @@ describe('diagnoseX402Failure', () => {
     })
     expect(result?.kind).toBe('payment_voided')
     expect(result?.detail).toBe(VOID.error)
+  })
+
+  it('surfaces the server diagnostics reason when a voided service provides error context', () => {
+    const result = diagnoseX402Failure({
+      ...VOID,
+      diagnostics: {
+        serviceId: 'arc-cross-chain-gateway-flow-indexer',
+        engine: 'native',
+        resultStatus: 'UNAVAILABLE',
+        unavailable: [],
+        reason: 'RPC Request failed.',
+        charged: false,
+      },
+    })
+    expect(result?.kind).toBe('payment_voided')
+    expect(result?.detail).toBe('RPC Request failed.')
+    expect(result?.charged).toBe(false)
   })
 
   it('keeps the server wording for a compute failure and marks it uncharged', () => {
