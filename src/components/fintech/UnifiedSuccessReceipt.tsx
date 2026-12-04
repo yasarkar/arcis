@@ -430,12 +430,12 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
         {/* Status icon: pending must not use success coloring or checkmark. */}
         <div className="flex justify-center">
           <div className={status === 'pending'
-            ? `${isInline ? 'w-10 h-10' : 'w-30 h-30'} rounded-full bg-amber-500/15 border border-amber-500/35 flex items-center justify-center text-amber-300`
-            : `${isInline ? 'w-10 h-10 shadow-[0_0_12px_rgba(16,185,129,0.25)]' : 'w-30 h-30 shadow-[0_0_24px_rgba(16,185,129,0.25)]'} rounded-full bg-emerald-500/15 border border-emerald-500/35 flex items-center justify-center text-emerald-300`}>
+            ? `${isInline ? 'w-15 h-15' : 'w-8 h-8'} rounded-full bg-amber-500/15 border border-amber-500/35 flex items-center justify-center text-amber-300`
+            : `${isInline ? 'w-15 h-15 shadow-[0_0_12px_rgba(16,185,129,0.25)]' : 'w-8 h-8 shadow-[0_0_24px_rgba(16,185,129,0.25)]'} rounded-full bg-emerald-500/15 border border-emerald-500/35 flex items-center justify-center text-emerald-300`}>
             {status === 'pending' ? (
-              <Clock3 className={`${isInline ? 'w-5 h-5' : 'w-20 h-20'} text-amber-300`} />
+              <Clock3 className={`${isInline ? 'w-15 h-15' : 'w-8 h-8'} text-amber-300`} />
             ) : (
-              <CheckCircle2 className={`${isInline ? 'w-5 h-5' : 'w-20 h-20'} text-emerald-300 animate-pulse`} />
+              <CheckCircle2 className={`${isInline ? 'w-15 h-15' : 'w-8 h-8'} text-emerald-300 animate-pulse`} />
             )}
           </div>
         </div>
@@ -779,7 +779,7 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
                 </div>
               )}
             </>
-     
+
           ) : (
             <>
               {/* Send: Sent Amount */}
@@ -959,7 +959,6 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
           {actualGasUsdc != null && (
             <div
               className={`text-slate-400 ${isInline ? 'text-[11px] font-medium pt-1 border-t border-slate-800/60 space-y-0.5' : 'text-xs sm:text-[13px] pt-1.5 border-t border-white/[0.04] space-y-1'}`}
-              title="Exact fee paid on-chain, read from the transaction receipt (gasUsed × effectiveGasPrice) — matches ArcScan. Sponsored transactions may not deduct this from your wallet."
             >
               <div className="flex items-center justify-between">
                 <span>Network Fee:</span>
@@ -1008,7 +1007,6 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
           {approvalFee && (
             <div
               className={`flex items-center justify-between text-slate-400 ${isInline ? 'text-[11px] font-medium pt-1 border-t border-slate-800/60' : 'text-xs sm:text-[13px] pt-1.5 border-t border-white/[0.04]'}`}
-              title="Exact fee charged by the network for the token approval transaction, read from its mined receipt."
             >
               <span>Approval Fee:</span>
               <span className={`text-slate-200 font-mono ${isInline ? 'text-[11px] font-semibold' : 'text-xs sm:text-[13px]'}`}>{formattedApprovalFee}</span>
