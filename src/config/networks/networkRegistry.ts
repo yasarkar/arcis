@@ -64,14 +64,14 @@ export const arcTestnet = defineChain({
   rpcUrls: {
     default: {
       http: customArcRpc
-        ? [customArcRpc, 'https://rpc.testnet.arc.network', 'https://rpc.testnet.arc.io']
-        : ['https://rpc.testnet.arc.network', 'https://rpc.testnet.arc.io'],
+        ? [customArcRpc, 'https://rpc.testnet.arc.io', 'https://rpc.testnet.arc.network']
+        : ['https://rpc.testnet.arc.io', 'https://rpc.testnet.arc.network'],
       webSocket: ['wss://rpc.testnet.arc.network'],
     },
     public: {
       http: customArcRpc
-        ? [customArcRpc, 'https://rpc.testnet.arc.network', 'https://rpc.testnet.arc.io']
-        : ['https://rpc.testnet.arc.network', 'https://rpc.testnet.arc.io'],
+        ? [customArcRpc, 'https://rpc.testnet.arc.io', 'https://rpc.testnet.arc.network']
+        : ['https://rpc.testnet.arc.io', 'https://rpc.testnet.arc.network'],
       webSocket: ['wss://rpc.testnet.arc.network'],
     },
   },
@@ -545,9 +545,9 @@ export const TESTNET_NETWORKS: Record<string, NetworkConfig> = {
     },
     nativeCurrency: { name: 'USDC', symbol: 'USDC', decimals: 18 },
     rpcUrls: {
-      primary: customArcRpc || 'https://rpc.testnet.arc.network',
+      primary: customArcRpc || 'https://rpc.testnet.arc.io',
       fallbacks: [
-        'https://rpc.testnet.arc.io',
+        'https://rpc.testnet.arc.network',
         'https://rpc.quicknode.testnet.arc.io',
       ],
       ws: 'wss://rpc.testnet.arc.network',

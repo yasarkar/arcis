@@ -26,8 +26,6 @@ export const arbitrageSentinelManifest: ServiceManifest = {
   provider: {
     name: 'Arc Alpha Labs & Quantitative AI',
     address: '0x360049f5E86E2070f80B0F3Ac9443Bf38e78fC3A',
-    isVerified: true,
-    reputationScore: 99,
   },
   pricing: {
     model: 'per_call',
@@ -227,11 +225,6 @@ export const arbitrageSentinelManifest: ServiceManifest = {
         },
       ],
     },
-  },
-  sla: {
-    p95LatencyMs: 280,
-    uptimePct: 99.9,
-    successRate: 99.9,
   },
   healthcheckUrl: '/api/x402/health/arc-cross-dex-arbitrage-sentinel',
   agentPrompts: [

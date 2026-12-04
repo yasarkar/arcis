@@ -6,27 +6,21 @@ import { arbitrageSentinelManifest } from './arbitrageSentinel.js'
 import { slippageOptimizerManifest } from './slippageOptimizer.js'
 import { gatewayIndexerManifest } from './gatewayIndexer.js'
 import { gatewayRouteScoutManifest } from './gatewayRouteScout.js'
-import { vaultAnalyticsManifest } from './vaultAnalytics.js'
 import { portfolioRiskManifest } from './portfolioRisk.js'
-import { vaultYieldReportManifest } from './vaultYieldReport.js'
 
 export {
   arbitrageSentinelManifest,
   slippageOptimizerManifest,
   gatewayIndexerManifest,
   gatewayRouteScoutManifest,
-  vaultAnalyticsManifest,
   portfolioRiskManifest,
-  vaultYieldReportManifest,
 }
 
 export const OFFICIAL_MANIFESTS: ServiceManifest[] = [
   slippageOptimizerManifest,
   arbitrageSentinelManifest,
   gatewayRouteScoutManifest,
-  vaultAnalyticsManifest,
   portfolioRiskManifest,
-  vaultYieldReportManifest,
   gatewayIndexerManifest,
 ]
 

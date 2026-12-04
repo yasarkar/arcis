@@ -29,8 +29,6 @@ export const gatewayRouteScoutManifest: ServiceManifest = {
   provider: {
     name: 'Arcis Gateway Routing Desk',
     address: PROVIDER_ADDRESS,
-    isVerified: true,
-    reputationScore: 98,
   },
   pricing: {
     model: 'per_call',
@@ -158,11 +156,6 @@ export const gatewayRouteScoutManifest: ServiceManifest = {
       readAt: null,
       note: 'Illustrative shape only — no quote was taken.',
     },
-  },
-  sla: {
-    p95LatencyMs: 4000,
-    uptimePct: 99.5,
-    successRate: 99.5,
   },
   healthcheckUrl: '/api/x402/health/arc-gateway-fee-route-scout',
   agentPrompts: [

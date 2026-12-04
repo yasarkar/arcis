@@ -28,8 +28,6 @@ export const portfolioRiskManifest: ServiceManifest = {
   provider: {
     name: 'Arcis Risk Desk',
     address: PROVIDER_ADDRESS,
-    isVerified: true,
-    reputationScore: 98,
   },
   pricing: {
     model: 'per_call',
@@ -236,11 +234,6 @@ export const portfolioRiskManifest: ServiceManifest = {
       ],
       note: 'Illustrative v1.1 example — balances are read live at call time. Concentration and stablecoin share are arithmetic on the measured total, not a risk score.',
     },
-  },
-  sla: {
-    p95LatencyMs: 2500,
-    uptimePct: 99.6,
-    successRate: 99.6,
   },
   healthcheckUrl: '/api/x402/health/arc-portfolio-risk-exposure',
   agentPrompts: [

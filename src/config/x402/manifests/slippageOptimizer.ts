@@ -34,8 +34,6 @@ export const slippageOptimizerManifest: ServiceManifest = {
   provider: {
     name: 'Arcis Core Routing Engine',
     address: '0x522fAf9A91c41c443c66765030741e4AaCe147D0',
-    isVerified: true,
-    reputationScore: 100,
   },
   pricing: {
     model: 'per_call',
@@ -212,11 +210,6 @@ export const slippageOptimizerManifest: ServiceManifest = {
         },
       ],
     },
-  },
-  sla: {
-    p95LatencyMs: 250,
-    uptimePct: 99.95,
-    successRate: 99.95,
   },
   healthcheckUrl: '/api/x402/health/arc-deep-liquidity-slippage-optimizer',
   agentPrompts: [

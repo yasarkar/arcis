@@ -26,8 +26,6 @@ export const gatewayIndexerManifest: ServiceManifest = {
   provider: {
     name: 'Circle Gateway Analytics Collective',
     address: '0x5407d034bf3ed112646252AfA7A76c5E3d18CE4B',
-    isVerified: true,
-    reputationScore: 99,
   },
   pricing: {
     model: 'per_call',
@@ -93,6 +91,38 @@ export const gatewayIndexerManifest: ServiceManifest = {
     // UNAVAILABLE together with the `readAt` time it was read; when the read yields nothing the
     // service says so with its read time instead of substituting a number.
     response: {
+      report: {
+        schema: 'arcis.institutional-report/v1',
+        reportId: null,
+        kind: 'GATEWAY_FLOW',
+        serviceId: 'arc-cross-chain-gateway-flow-indexer',
+        title: 'Cross-Chain Gateway Flow Report',
+        subject: { type: 'NETWORK', identifier: 'Arc Testnet (1h)' },
+        issuedAt: null,
+        asOf: null,
+        freshness: { state: 'UNKNOWN', ageSeconds: null },
+        coverage: { measuredReads: 0, expectedReads: 2, coveragePct: 0, state: 'INSUFFICIENT' },
+        dataQuality: { grade: 'UNRATED', rationale: 'Illustrative shape only — no measurement was taken.' },
+        riskRegister: [],
+        riskSummary: { highestSeverity: null, counts: { CRITICAL: 0, HIGH: 0, MEDIUM: 0, LOW: 0, INFO: 0 } },
+        methodology: [
+          'GatewayMinter.AttestationUsed logs are the mint side (USDC arriving on Arc) and GatewayWallet.GatewayBurned logs are the burn side (USDC leaving Arc), summed in exact micro-USDC BigInt units.',
+        ],
+        limitations: [
+          'Only Circle Gateway contract activity is measured; USDC moved by other rails (direct CCTP v2 burns, exchange transfers) is outside this report.',
+        ],
+        disclosure: {
+          readOnly: true,
+          advisoryOnly: true,
+          notInvestmentAdvice: true,
+          disclaimer:
+            'Read-only measurement. No transaction was signed, submitted or advised, and this report is not investment, legal or tax advice.',
+        },
+      },
+      limitations: [
+        'Only Circle Gateway contract activity is measured; USDC moved by other rails (direct CCTP v2 burns, exchange transfers) is outside this report.',
+      ],
+      unavailable: [],
       status: 'EXAMPLE',
       source:
         'Circle Gateway contracts on Arc L1: GatewayMinter.AttestationUsed + GatewayWallet.GatewayBurned logs',
@@ -104,6 +134,8 @@ export const gatewayIndexerManifest: ServiceManifest = {
       grossOutflowUsdc: null,
       netUsdcInflowUsdc: null,
       transferCount: null,
+      inflowTransferCount: null,
+      outflowTransferCount: null,
       whaleTransferCount: null,
       topSourceChains: [{ chain: '<resolved from AttestationUsed.sourceDomain>', domain: null, inflowUsdc: null, sharePct: null }],
       flowDirection: null,
@@ -118,11 +150,6 @@ export const gatewayIndexerManifest: ServiceManifest = {
       },
       note: 'Illustrative shape only — no measurement was taken. A real response carries status LIVE (or STALE / UNAVAILABLE) and the readAt time of the on-chain read.',
     },
-  },
-  sla: {
-    p95LatencyMs: 130,
-    uptimePct: 99.85,
-    successRate: 99.85,
   },
   healthcheckUrl: '/api/x402/health/arc-cross-chain-gateway-flow-indexer',
   agentPrompts: [

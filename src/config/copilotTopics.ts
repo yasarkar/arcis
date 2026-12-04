@@ -158,18 +158,6 @@ export const EXPLORE_TOPIC_CATEGORIES: TopicCategory[] = [
         prompt: 'Run a portfolio risk analysis on my wallet.',
         requiresWallet: true,
       },
-      {
-        id: 'arb-7',
-        title: 'Generate my AI yield & LP fees statement.',
-        prompt: 'Generate my vault yield report.',
-        requiresWallet: true,
-      },
-      {
-        id: 'arb-8',
-        title: 'Compare live Arc vault TVL and all 6 pool yield opportunities.',
-        prompt: "What is the vault's TVL and share price per share?",
-        requiresWallet: true,
-      },
     ],
   },
   {
@@ -334,9 +322,26 @@ export function isGatewayFlowReportQuery(query: string): boolean {
   return (
     p.includes('inflows to arc l1') ||
     p.includes('inflows into arc l1') ||
+    p.includes('inflows and outflows on arc') ||
+    p.includes('usdc inflows and outflows') ||
+    p.includes('most usdc liquidity to arc') ||
     p.includes('cross-chain usdc flow') ||
+    p.includes('cross-chain gateway flow') ||
+    p.includes('gateway flow') ||
     p.includes('usdc flow report')
   )
+}
+
+/** Extracts the requested Gateway flow observation window from natural language, defaulting to 1h. */
+export function resolveGatewayFlowTimeWindow(query: string): '1h' | '24h' | '7d' {
+  const p = (query || '').toLowerCase()
+  if (/\b(?:7\s*d|7\s*days?|7\s*gün|weekly|haftalık|past\s+week|last\s+week|son\s+hafta)\b/i.test(p)) {
+    return '7d'
+  }
+  if (/\b(?:24\s*h|24\s*hours?|24\s*saat|daily|günlük|past\s+day|last\s+day|1\s*day|1\s*gün)\b/i.test(p)) {
+    return '24h'
+  }
+  return '1h'
 }
 
 /**
@@ -369,48 +374,6 @@ export function isPortfolioAnalysisQuery(query: string): boolean {
     'konsantrasyon',
     'dağılım',
     'maruziyet',
-  ].some((keyword) => p.includes(keyword))
-}
-
-/**
- * Detects a vault reporting request that the paid `arc-vault-yield-tax-report` agent answers.
- * Explaining what the vault is (APY, af-USDC mechanics) is not a report and stays free.
- */
-export function isVaultReportQuery(query: string): boolean {
-  if (!query) return false
-  const p = query.toLowerCase()
-  const mentionsVault = p.includes('vault') || p.includes('af-usdc') || p.includes('getiri')
-  if (!mentionsVault) return false
-  return ['report', 'tax', 'statement', 'position', 'rapor', 'vergi', 'pozisyon'].some((keyword) =>
-    p.includes(keyword)
-  )
-}
-
-/**
- * Detects a question about the vault's own economics — TVL, total assets, share price or
- * outstanding shares — which the vault analytics agent measures on-chain. Position reports stay
- * on their own flow, and a conversational APY explanation never matches here.
- */
-export function isVaultAnalyticsQuery(query: string): boolean {
-  if (!query) return false
-  if (isVaultReportQuery(query)) return false
-  const p = query.toLowerCase()
-  const mentionsVault = p.includes('vault') || p.includes('af-usdc')
-  if (!mentionsVault) return false
-  return [
-    'tvl',
-    'total assets',
-    'total value locked',
-    'share price',
-    'price per share',
-    'value of one share',
-    'one vault share',
-    'share worth',
-    'shares outstanding',
-    'toplam varlık',
-    'pay fiyatı',
-    'pay değeri',
-    'hisse fiyatı',
   ].some((keyword) => p.includes(keyword))
 }
 
@@ -506,7 +469,7 @@ export function isActionOrStrategyIntent(query: string): boolean {
   // Analytics report queries are answered by the Gateway flow service, not an action intent.
   if (isGatewayFlowReportQuery(query)) return false
   // Paid analysis/reporting intents are measurements, not transaction actions.
-  if (isPortfolioAnalysisQuery(query) || isVaultReportQuery(query) || isVaultAnalyticsQuery(query)) return false
+  if (isPortfolioAnalysisQuery(query)) return false
 
   const p = query.toLowerCase().trim()
   const isStrategyOrPortfolio =
