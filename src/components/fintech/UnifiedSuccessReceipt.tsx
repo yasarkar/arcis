@@ -461,7 +461,7 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
                       className={`${isInline ? 'w-5 h-5' : 'w-5 h-5 sm:w-6 sm:h-6'} object-contain rounded-full`}
                     />
                   )}
-                  <span className={`font-bold ${isInline ? 'text-xs sm:text-sm' : 'text-base sm:text-lg'} text-white tabular-nums`} title={amountIn ? String(amountIn) : undefined}>
+                  <span className={`font-bold ${isInline ? 'text-xs sm:text-sm' : 'text-base sm:text-lg'} text-white tabular-nums`} >
                     {formatSubscriptZero(amountIn)} {tokenIn}
                   </span>
                 </div>
@@ -478,7 +478,7 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
                       className={`${isInline ? 'w-5 h-5' : 'w-5 h-5 sm:w-6 sm:h-6'} object-contain rounded-full`}
                     />
                   )}
-                  <span className={`font-bold ${isInline ? 'text-xs sm:text-sm' : 'text-base sm:text-lg'} text-white tabular-nums`} title={amountOut ? String(amountOut) : undefined}>
+                  <span className={`font-bold ${isInline ? 'text-xs sm:text-sm' : 'text-base sm:text-lg'} text-white tabular-nums`}>
                     {formatSubscriptZero(amountOut)} {tokenOut}
                   </span>
                 </div>
@@ -497,7 +497,7 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
                       className={`${isInline ? 'w-5 h-5' : 'w-5 h-5 sm:w-6 sm:h-6'} object-contain rounded-full`}
                     />
                   )}
-                  <span className={`font-bold ${isInline ? 'text-xs sm:text-sm' : 'text-base sm:text-lg'} text-white tabular-nums`} title={amount ? String(amount) : undefined}>
+                  <span className={`font-bold ${isInline ? 'text-xs sm:text-sm' : 'text-base sm:text-lg'} text-white tabular-nums`}>
                     {formatSubscriptZero(amount)} {tokenSymbol}
                   </span>
                 </div>
@@ -515,7 +515,7 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
                         className={`${isInline ? 'w-5 h-5' : 'w-5 h-5 sm:w-6 sm:h-6'} object-contain rounded-full`}
                       />
                     )}
-                    <span className={`font-bold ${isInline ? 'text-xs sm:text-sm' : 'text-base sm:text-lg'} text-white tabular-nums`} title={netReceived ? String(netReceived) : undefined}>
+                    <span className={`font-bold ${isInline ? 'text-xs sm:text-sm' : 'text-base sm:text-lg'} text-white tabular-nums`}>
                       {formatSubscriptZero(netReceived)} {tokenSymbol}
                     </span>
                   </div>
@@ -539,7 +539,7 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
                         className={`${isInline ? 'w-5 h-5' : 'w-5 h-5 sm:w-6 sm:h-6'} object-contain rounded-full`}
                       />
                     )}
-                    <span className={`font-bold ${isInline ? 'text-xs sm:text-sm' : 'text-base sm:text-lg'} text-white tabular-nums`} title={amount ? String(amount) : undefined}>
+                    <span className={`font-bold ${isInline ? 'text-xs sm:text-sm' : 'text-base sm:text-lg'} text-white tabular-nums`}>
                       {formatSubscriptZero(amount)} {tokenSymbol}
                     </span>
                   </div>
@@ -757,7 +757,7 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
                       className={`${isInline ? 'w-5 h-5' : 'w-5 h-5 sm:w-6 sm:h-6'} object-contain rounded-full`}
                     />
                   )}
-                  <span className={`font-bold ${isInline ? 'text-xs sm:text-sm' : 'text-base sm:text-lg'} text-white tabular-nums`} title={amount ? String(amount) : undefined}>
+                  <span className={`font-bold ${isInline ? 'text-xs sm:text-sm' : 'text-base sm:text-lg'} text-white tabular-nums`}>
                     {formatSubscriptZero(amount)} {tokenSymbol}
                   </span>
                 </div>
@@ -790,7 +790,7 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
                       className={`${isInline ? 'w-5 h-5' : 'w-5 h-5 sm:w-6 sm:h-6'} object-contain rounded-full`}
                     />
                   )}
-                  <span className={`font-bold ${isInline ? 'text-xs sm:text-sm' : 'text-base sm:text-lg'} text-white tabular-nums`} title={amount ? String(amount) : undefined}>
+                  <span className={`font-bold ${isInline ? 'text-xs sm:text-sm' : 'text-base sm:text-lg'} text-white tabular-nums`}>
                     {formatSubscriptZero(amount)} {tokenSymbol}
                   </span>
                 </div>
@@ -934,7 +934,6 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
               <span>Network Fee:</span>
               <span
                 className={`text-slate-200 font-mono ${isInline ? 'text-[11px] font-semibold' : 'text-xs sm:text-[13px]'}`}
-                title={rawGasFee || undefined}
               >
                 {displayGasFee}
               </span>
@@ -980,7 +979,6 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
                 <span>{sourceFeeLabel}</span>
                 <span
                   className={`text-slate-200 font-mono ${isInline ? 'text-[11px] font-semibold' : 'text-xs sm:text-[13px]'}`}
-                  title={networkFee || undefined}
                 >
                   {sourceFeeValue}
                 </span>
@@ -989,7 +987,6 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
           ) : feeSponsored ? (
             <div
               className={`flex items-center justify-between text-slate-400 ${isInline ? 'text-[11px] font-medium pt-1 border-t border-slate-800/60' : 'text-xs sm:text-[13px] pt-1.5 border-t border-white/[0.04]'}`}
-              title="Gas for this deposit was paid by the sponsorer (Circle Gas Station paymaster), so nothing was deducted from your wallet."
             >
               <span>Network Fee:</span>
               <span className={`text-emerald-300 font-medium ${isInline ? 'text-[11px]' : 'text-xs sm:text-[13px]'}`}>Sponsored</span>
@@ -1003,12 +1000,10 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
           {destinationFee && (
             <div
               className={`flex items-center justify-between text-slate-400 ${isInline ? 'text-[11px] font-medium pt-1 border-t border-slate-800/60' : 'text-xs sm:text-[13px] pt-1.5 border-t border-white/[0.04]'}`}
-              title="Actual gas the destination chain charged for the mint transaction, read from its mined receipt (gasUsed × effectiveGasPrice). Forwarded transfers have this mint submitted and paid by Circle's Forwarding Service."
             >
               <span>Destination Network Fee:</span>
               <span
                 className={`text-slate-200 font-mono ${isInline ? 'text-[11px] font-semibold' : 'text-xs sm:text-[13px]'}`}
-                title={destinationFee}
               >
                 {formattedDestinationFee}
               </span>
@@ -1023,7 +1018,6 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
               <span>Approval Fee:</span>
               <span
                 className={`text-slate-200 font-mono ${isInline ? 'text-[11px] font-semibold' : 'text-xs sm:text-[13px]'}`}
-                title={approvalFee}
               >
                 {formattedApprovalFee}
               </span>
@@ -1036,7 +1030,6 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
               <span>Memo:</span>
               <span
                 className={`text-indigo-300 font-medium truncate max-w-[220px] ${isInline ? 'text-[11px]' : 'text-xs sm:text-[13px]'}`}
-                title={memoText}
               >
                 {memoText}
               </span>
