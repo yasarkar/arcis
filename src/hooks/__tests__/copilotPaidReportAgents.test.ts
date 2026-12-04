@@ -82,10 +82,11 @@ import {
 import { executeX402Call } from '../../services/x402Client'
 import {
   exploreTopicQuestions,
+  isGatewayFlowReportQuery,
   isPortfolioAnalysisQuery,
-  isVaultAnalyticsQuery,
-  isVaultReportQuery,
+  resolveGatewayFlowTimeWindow,
 } from '../../config/copilotTopics'
+import { gatewayIndexerManifest } from '../../config/x402/manifests/gatewayIndexer'
 
 const WALLET = '0x1111111111111111111111111111111111111111'
 
@@ -129,46 +130,6 @@ const ANALYST_DATA = {
   note: 'narrative contains no figures',
 }
 
-const VAULT_ANALYTICS_DATA = {
-  status: 'VAULT_READ',
-  riskPreference: 'all',
-  walletAddress: WALLET,
-  vaultAddress: '0xb2a6D2BF896b431a77FB9198519fE334Caf39e9A',
-  totalAssetsUsdc: 250000,
-  totalSupplyShares: '237867.75',
-  sharePriceUsdc: 1.05,
-  tvlUsdc: 250000,
-  shareDecimals: 9,
-  poolsScannedCount: 6,
-  poolsMeasuredCount: 6,
-  totalProtocolTvlUsd: 550000,
-  opportunities: [],
-  readAt: 1761234567890,
-  unavailable: [],
-  limitations: ['No historical time series is readable on-chain, so no multi-day drawdown or realized return is computed.'],
-  note: 'Read from the vault contract and Arc AMM pools.',
-}
-
-const VAULT_DATA = {
-  status: 'REPORT_READY',
-  address: WALLET,
-  measured: {
-    shares: '1',
-    currentValueUsdc: 1000,
-    principalUsdc: 900,
-    pendingYieldUsdc: 5,
-    unrealizedYieldUsdc: 100,
-  },
-  narrative: {
-    headline: 'Position is above its recorded principal',
-    observations: ['Redeemable value exceeds the recorded principal.'],
-    risks: ['Reported value depends on the vault share price at read time.'],
-  },
-  limitations: ['Only the vault principal recorded on-chain is used as a basis.'],
-  unavailable: [],
-  note: 'not a tax filing',
-}
-
 function render(
   wallet: string | undefined = WALLET,
   authSource: 'evm' | 'ucw' = 'evm',
@@ -203,8 +164,6 @@ beforeEach(() => {
   vi.useFakeTimers()
   vi.mocked(executeX402Call).mockImplementation(async (service: any) => {
     if (service.id === 'arc-portfolio-risk-exposure') return paidResult(RISK_DATA, 0.004) as any
-    if (service.id === 'arc-vault-yield-tax-report') return paidResult(VAULT_DATA, 0.012) as any
-    if (service.id === 'arc-yield-vault-analytics') return paidResult(VAULT_ANALYTICS_DATA, 0.002) as any
     throw new Error(`unexpected service ${service.id}`)
   })
 })
@@ -393,145 +352,16 @@ describe('paid portfolio analysis intent', () => {
   })
 })
 
-describe('paid vault report intent', () => {
-  it('classifies report asks but not vault explanations', () => {
-    expect(isVaultReportQuery('Generate my vault yield report.')).toBe(true)
-    expect(isVaultReportQuery('vault getiri raporumu çıkar')).toBe(true)
-    expect(isVaultReportQuery('How does the Real-Yield Vault (af-USDC) earn APY?')).toBe(false)
-  })
-
-  it('buys one report and shows measured values and limitations', async () => {
-    await query('Generate my vault yield report.')
-
-    expect(executeX402Call).toHaveBeenCalledTimes(1)
-    expect(vi.mocked(executeX402Call).mock.calls[0][0].id).toBe('arc-vault-yield-tax-report')
-
-    const final = messages().filter((message) => message.role === 'assistant').at(-1)!
-    expect(final.content).toContain('Redeemable value')
-    expect(final.content).toContain('$1,000.00')
-    expect(final.content).toContain('not a tax filing')
-    expect(final.content).toContain('Only the vault principal')
-    expect(final.totalCostUsdc).toBeCloseTo(0.012, 6)
-    expect(final.steps?.[0].costUsdc).toBeCloseTo(0.012, 6)
-  })
-
-  it('attaches the impairment cross-check from the report it just bought', async () => {
-    const now = Date.now()
-    const report = buildInstitutionalReport({
-      kind: 'VAULT_POSITION',
-      serviceId: 'arc-vault-yield-tax-report',
-      title: 'Vault Yield & Tax Report',
-      subject: { type: 'WALLET', identifier: WALLET },
-      issuedAt: now,
-      asOf: now,
-      coverage: { measuredReads: 5, expectedReads: 5 },
-      risks: [
-        institutionalRisk({
-          id: 'PRINCIPAL_IMPAIRMENT',
-          category: 'COMPOSITION',
-          severity: 'HIGH',
-          title: 'Redeemable value is below the recorded principal',
-          finding: 'Redeemable value is 6% below principal.',
-          evidence: { shortfallPct: 6 },
-          threshold: 'Shortfall >= 5% is graded HIGH.',
-          remediation: 'Review the position against the vault’s own read.',
-        }),
-      ],
-      methodology: ['read vault position'],
-      limitations: ['no cost basis'],
-    })
-    vi.mocked(executeX402Call).mockResolvedValueOnce(
-      paidResult({ ...VAULT_DATA, report }, 0.012) as any
-    )
-
-    await query('Generate my vault yield report.')
-
-    const final = messages().filter((message) => message.role === 'assistant').at(-1)!
-    expect(final.content).toContain('ARX-')
-  })
-
-  it('shows the graded position findings when the report carries an envelope', async () => {
-    const report = {
-      reportId: 'ARX-VPR-20261022-1B2C3D4E',
-      dataQuality: { grade: 'A', rationale: '5 of 5 planned reads returned.' },
-      coverage: { measuredReads: 5, expectedReads: 5, coveragePct: 100, state: 'COMPLETE' },
-      freshness: { state: 'CURRENT', ageSeconds: 0 },
-      riskSummary: { highestSeverity: 'INFO', counts: { CRITICAL: 0, HIGH: 0, MEDIUM: 0, LOW: 0, INFO: 3 } },
-      riskRegister: [
-        {
-          id: 'UNREALIZED_YIELD_UNSETTLED',
-          category: 'MARKET_STRUCTURE',
-          severity: 'INFO',
-          title: 'Measured gain is unrealized',
-          finding: 'Redeemable value exceeds principal by 100 USDC.',
-          evidence: { unrealizedYieldUsdc: 100 },
-          threshold: null,
-          remediation: 'The gain is not a settled return.',
-          advisoryOnly: true,
-        },
-      ],
-    }
-
-    vi.mocked(executeX402Call).mockResolvedValueOnce(
-      paidResult({ ...VAULT_DATA, report }, 0.012) as any
-    )
-
-    await query('Generate my vault yield report.')
-
-    const final = messages().filter((message) => message.role === 'assistant').at(-1)!
-    expect(final.content).toContain('ARX-VPR-20261022-1B2C3D4E')
-    expect(final.content).toContain('[INFO] Measured gain is unrealized')
-    expect(final.content).toContain('Redeemable value exceeds principal by 100 USDC.')
-  })
-})
-
-describe('paid vault analytics', () => {
-  it('classifies vault TVL and share-price asks but not an APY explanation', () => {
-    expect(isVaultAnalyticsQuery("What is the vault's TVL right now?")).toBe(true)
-    expect(isVaultAnalyticsQuery('How much is one vault share worth?')).toBe(true)
-    expect(isVaultAnalyticsQuery('vault pay fiyatı ne kadar')).toBe(true)
-    expect(isVaultAnalyticsQuery('How does the Real-Yield Vault (af-USDC) earn APY?')).toBe(false)
-    expect(isVaultAnalyticsQuery('Generate my vault yield report.')).toBe(false)
-  })
-
-  it('buys the vault read when asked for its TVL, and never for an APY explanation', async () => {
-    await query("What is the vault's TVL right now?")
-
-    const calls = vi.mocked(executeX402Call).mock.calls
-    expect(calls.map(([service]) => service.id)).toEqual(['arc-yield-vault-analytics'])
-    expect(calls[0][1]).toEqual({ riskPreference: 'all', walletAddress: WALLET })
-
-    vi.mocked(executeX402Call).mockClear()
-    await query('How does the Real-Yield Vault (af-USDC) earn APY?')
-    expect(executeX402Call).not.toHaveBeenCalled()
-  })
-
-  it('offers a one-click chip in AI Services whose prompt buys the vault read', async () => {
-    const chip = exploreTopicQuestions('ai-services', true).find((question) => /tvl/i.test(question.prompt))
-    expect(chip).toBeDefined()
-    expect(chip!.title).toContain('TVL')
-
-    await query(chip!.prompt)
-
-    expect(vi.mocked(executeX402Call).mock.calls.map(([service]) => service.id)).toEqual([
-      'arc-yield-vault-analytics',
-    ])
-  })
-})
-
 describe('paid-service chips behind a connected wallet', () => {
   it('hides only the paid prompts until a wallet is connected', () => {
     const free = exploreTopicQuestions('ai-services', false)
     expect(free.some((question) => question.requiresWallet)).toBe(false)
-    expect(free.map((question) => question.id)).not.toContain('arb-8')
     expect(free.map((question) => question.id)).not.toContain('arb-6')
     expect(free.length).toBeGreaterThan(0)
 
     const connected = exploreTopicQuestions('ai-services', true)
-    expect(connected.map((question) => question.id)).toEqual(
-      expect.arrayContaining(['arb-6', 'arb-7', 'arb-8'])
-    )
-    expect(connected.length).toBe(free.length + 3)
+    expect(connected.map((question) => question.id)).toContain('arb-6')
+    expect(connected.length).toBe(free.length + 1)
   })
 
   it('returns no questions for a topic that does not exist', () => {
@@ -602,5 +432,24 @@ describe('session enclave payment fallback (ARCO-09)', () => {
     await vi.runAllTimersAsync()
     expect(vi.mocked(executeX402Call)).toHaveBeenCalledTimes(1)
     expect(vi.mocked(executeX402Call).mock.calls[0][4]).toBe('session_eoa')
+  })
+
+  it('extracts 24h and 7d timeWindow from Gateway flow queries and defaults to 1h', async () => {
+    expect(resolveGatewayFlowTimeWindow('cross-chain usdc flow report')).toBe('1h')
+    expect(resolveGatewayFlowTimeWindow('cross-chain usdc flow report last 24 hours')).toBe('24h')
+    expect(resolveGatewayFlowTimeWindow('inflows to arc l1 over 7 days')).toBe('7d')
+
+    // Every official agentPrompt shipped by gatewayIndexerManifest must route to the Gateway Flow agent (#11)
+    for (const prompt of gatewayIndexerManifest.agentPrompts ?? []) {
+      expect(isGatewayFlowReportQuery(prompt)).toBe(true)
+    }
+    expect(resolveGatewayFlowTimeWindow(gatewayIndexerManifest.agentPrompts![0])).toBe('24h')
+    expect(resolveGatewayFlowTimeWindow(gatewayIndexerManifest.agentPrompts![1])).toBe('1h')
+
+    vi.mocked(executeX402Call).mockResolvedValueOnce(
+      paidResult({ status: 'LIVE', timeWindow: '24h', grossInflowUsdc: 100, grossOutflowUsdc: 0, netUsdcInflowUsdc: 100, topSourceChains: [] }, 0.003) as any
+    )
+    await query('Show me the cross-chain usdc flow report for the past 24 hours.', WALLET, 'evm')
+    expect(vi.mocked(executeX402Call).mock.calls[0][1]).toEqual({ timeWindow: '24h' })
   })
 })

@@ -112,7 +112,8 @@ import {
   createArcisWelcomeMessage,
   createArcoWelcomeMessage,
   isGatewayFlowReportQuery,
-  isActionOrStrategyIntent, isPortfolioAnalysisQuery, isVaultReportQuery, isVaultAnalyticsQuery,
+  resolveGatewayFlowTimeWindow,
+  isActionOrStrategyIntent, isPortfolioAnalysisQuery,
   exploreTopicQuestions, isTopicPrompt, isPureEducationalQuery,
 } from '../config/copilotTopics'
 
@@ -124,7 +125,8 @@ export {
   createArcisWelcomeMessage,
   createArcoWelcomeMessage,
   isGatewayFlowReportQuery,
-  isActionOrStrategyIntent, isPortfolioAnalysisQuery, isVaultReportQuery,
+  resolveGatewayFlowTimeWindow,
+  isActionOrStrategyIntent, isPortfolioAnalysisQuery,
   exploreTopicQuestions, isTopicPrompt, isPureEducationalQuery,
 }
 
@@ -1088,329 +1090,6 @@ export function useArcCopilot(
     })
   }
 
-  const runPaidVaultReport = async (targetAddressInput?: string): Promise<void> => {
-    const steps: CopilotStepLog[] = []
-    let totalCost = 0
-    const targetAddress = targetAddressInput || walletAddress
-
-    if (!walletAddress) {
-      addMessage({
-        id: 'assistant-' + Date.now(),
-        role: 'assistant',
-        content: 'Connect a wallet first: the vault report is a paid call charged to the connected EOA (an injected wallet or a Circle Wallet).',
-        timestamp: Date.now(),
-      })
-      setCurrentSteps([])
-      return
-    }
-    if (!targetAddress) {
-      addMessage({
-        id: 'assistant-' + Date.now(),
-        role: 'assistant',
-        content: 'Give me a 20-byte Arc address whose vault position should be reported.',
-        timestamp: Date.now(),
-      })
-      setCurrentSteps([])
-      return
-    }
-    if (!hasPaidCallPayer) {
-      addMessage({
-        id: 'assistant-' + Date.now(),
-        role: 'assistant',
-        content: 'Circle Gateway paid calls require an external EOA or an active Circle Wallet signing session (or a funded Session Enclave); passkey/MSCA wallets alone are unsupported.',
-        timestamp: Date.now(),
-      })
-      setCurrentSteps([])
-      return
-    }
-
-    const service = ARC_SERVICES_REGISTRY.find((s) => s.id === 'arc-vault-yield-tax-report')
-    if (!service) {
-      addMessage({
-        id: 'assistant-' + Date.now(),
-        role: 'assistant',
-        content: 'The vault reporting service is not listed in the catalog, so no paid call was made.',
-        timestamp: Date.now(),
-      })
-      setCurrentSteps([])
-      return
-    }
-
-    steps.push({
-      stepNumber: 1,
-      serviceId: service.id,
-      serviceName: service.name,
-      status: 'executing',
-      costUsdc: 0,
-      durationMs: 0,
-      detail: 'Reading vault shares, principal, pending yield and redeemable value on-chain...',
-    })
-    setCurrentSteps([...steps])
-
-    let report: any
-    try {
-      const resolvedPayer = await resolveEffectivePaidCallPayer(service.pricing.priceUsdc)
-      if (!resolvedPayer) {
-        throw new Error('No eligible Circle Gateway payer is available.')
-      }
-      report = await executeX402Call(
-        service,
-        { address: targetAddress },
-        walletAddress,
-        provider,
-        resolvedPayer.kind,
-        resolvedPayer.signer
-      )
-    } catch (err: any) {
-      steps[0].status = 'failed'
-      steps[0].resultSummary = err?.message || 'Vault report call failed.'
-      setCurrentSteps([...steps])
-      addMessage({
-        id: 'assistant-' + Date.now(),
-        role: 'assistant',
-        content: `Vault report failed before a measurement was returned: ${err?.message || 'unknown error'}.`,
-        timestamp: Date.now(),
-        steps: [...steps],
-      })
-      return
-    }
-
-    const paid = isPaidOrSettled(report)
-    if (paid) {
-      totalCost += report.costUsdc
-      steps[0].costUsdc = report.costUsdc
-    }
-    const data = report?.data as any
-    const usable = isServiceDataAvailable(report)
-    steps[0].durationMs = report?.executionTimeMs || 0
-    steps[0].status = usable ? 'completed' : 'failed'
-    steps[0].resultSummary = usable
-      ? data?.status === 'NO_POSITION'
-        ? 'This address holds no vault shares.'
-        : 'Vault position measured on-chain and narrated.'
-      : `Report unavailable: ${report?.error || data?.reason || 'service data unavailable'}`
-    setCurrentSteps([...steps])
-
-    if (!usable) {
-      const unavailable = Array.isArray(data?.unavailable) ? data.unavailable.join(', ') : null
-      const reportNote = formatX402FailureNote(report)
-      addMessage({
-        id: 'assistant-' + Date.now(),
-        role: 'assistant',
-        content: `Vault report could not be produced.${unavailable ? `\n\n• <strong>Unavailable:</strong> ${unavailable}` : ''}${data?.reason ? `\n\n${data.reason}` : ''}${reportNote ? `\n\n${reportNote}` : ''}${totalCost > 0 ? `\n\nPayment: ${totalCost} USDC; Gateway acceptance is not final settlement.` : ''}`,
-        timestamp: Date.now(),
-        steps: [...steps],
-        ...(totalCost > 0 ? { totalCostUsdc: totalCost } : {}),
-      })
-      return
-    }
-
-    const measured = data?.measured && typeof data.measured === 'object' ? data.measured : {}
-    const limitations: string[] = Array.isArray(data?.limitations) ? data.limitations : []
-
-    const lines: string[] = []
-    if (data?.status === 'NO_POSITION') {
-      lines.push('Vault report completed — this address holds no vault shares, so there is no position to report.')
-    } else {
-      lines.push('Paid vault report completed — measured from the ERC-4626 vault; this is not a tax filing.')
-      lines.push(
-        [
-          `• <strong>Shares:</strong> ${measured?.shares ?? 'unavailable'}`,
-          `• <strong>Redeemable value:</strong> ${formatUsdReportValue(measured?.currentValueUsdc)}`,
-          `• <strong>Principal:</strong> ${formatUsdReportValue(measured?.principalUsdc)}`,
-          `• <strong>Pending yield:</strong> ${formatUsdReportValue(measured?.pendingYieldUsdc)}`,
-          `• <strong>Unrealized yield:</strong> ${formatUsdReportValue(measured?.unrealizedYieldUsdc)}`,
-        ].join('\n')
-      )
-    }
-
-    const positionReportHeader = formatInstitutionalReportHeader(data?.report)
-    if (positionReportHeader) lines.push(positionReportHeader)
-    const positionRegisterLines = formatRiskRegisterLines(data?.report, 4)
-    if (positionRegisterLines.length > 0) lines.push(positionRegisterLines.join('\n'))
-
-    if (limitations.length > 0) {
-      lines.push(`<strong>Limitations:</strong> ${limitations.join(' ')}`)
-    }
-    if (totalCost > 0) {
-      lines.push(
-        `Payment: ${totalCost.toFixed(3)} USDC. Gateway acceptance is not final settlement; provider accounting stays pending until reconciliation.`
-      )
-    }
-    addMessage({
-      id: 'assistant-' + Date.now(),
-      role: 'assistant',
-      content: lines.join('\n\n'),
-      timestamp: Date.now(),
-      steps: [...steps],
-      ...(totalCost > 0 ? { totalCostUsdc: totalCost } : {}),
-      actionPayload: { type: 'ai-services', title: 'Open AI Services Catalog', data: {} },
-    })
-  }
-
-
-  // Measures the ERC-4626 USDC Yield Vault and all 6 live Arc V4 AMM pools on-chain.
-  const runPaidVaultAnalytics = async (riskPreferenceInput?: unknown): Promise<void> => {
-    const steps: CopilotStepLog[] = []
-    let totalCost = 0
-    const rawPref = String(riskPreferenceInput ?? 'all').toLowerCase()
-    const riskPreference =
-      rawPref === 'stable_only' || rawPref === 'volatile_only' ? rawPref : 'all'
-
-    if (!walletAddress) {
-      addMessage({
-        id: 'assistant-' + Date.now(),
-        role: 'assistant',
-        content: 'Connect a wallet first: the vault analytics read is a paid call charged to the connected EOA (an injected wallet or a Circle Wallet).',
-        timestamp: Date.now(),
-      })
-      setCurrentSteps([])
-      return
-    }
-    if (!hasPaidCallPayer) {
-      addMessage({
-        id: 'assistant-' + Date.now(),
-        role: 'assistant',
-        content: 'Circle Gateway paid calls require an external EOA or an active Circle Wallet signing session (or a funded Session Enclave); passkey/MSCA wallets alone are unsupported.',
-        timestamp: Date.now(),
-      })
-      setCurrentSteps([])
-      return
-    }
-
-    const service = ARC_SERVICES_REGISTRY.find((s) => s.id === 'arc-yield-vault-analytics')
-    if (!service) {
-      addMessage({
-        id: 'assistant-' + Date.now(),
-        role: 'assistant',
-        content: 'The yield & pool finder service is not listed in the catalog, so no paid call was made.',
-        timestamp: Date.now(),
-      })
-      setCurrentSteps([])
-      return
-    }
-
-    steps.push({
-      stepNumber: 1,
-      serviceId: service.id,
-      serviceName: service.name,
-      status: 'executing',
-      costUsdc: 0,
-      durationMs: 0,
-      detail: 'Scanning ERC-4626 vault accounting and all 6 live Arc V4 AMM pools on-chain...',
-    })
-    setCurrentSteps([...steps])
-
-    let result: any
-    try {
-      const resolvedPayer = await resolveEffectivePaidCallPayer(service.pricing.priceUsdc)
-      if (!resolvedPayer) {
-        throw new Error('No eligible Circle Gateway payer is available.')
-      }
-      result = await executeX402Call(
-        service,
-        { riskPreference, walletAddress },
-        walletAddress,
-        provider,
-        resolvedPayer.kind,
-        resolvedPayer.signer
-      )
-    } catch (err: any) {
-      steps[0].status = 'failed'
-      steps[0].resultSummary = err?.message || 'Vault analytics call failed.'
-      setCurrentSteps([...steps])
-      addMessage({
-        id: 'assistant-' + Date.now(),
-        role: 'assistant',
-        content: `Vault analytics failed before a measurement was returned: ${err?.message || 'unknown error'}.`,
-        timestamp: Date.now(),
-        steps: [...steps],
-      })
-      return
-    }
-
-    const paid = isPaidOrSettled(result)
-    if (paid) {
-      totalCost += result.costUsdc
-      steps[0].costUsdc = result.costUsdc
-    }
-    const data = result?.data as any
-    const usable = isServiceDataAvailable(result)
-    steps[0].durationMs = result?.executionTimeMs || 0
-    steps[0].status = usable ? 'completed' : 'failed'
-    steps[0].resultSummary = usable
-      ? data?.status === 'VAULT_EMPTY'
-        ? `Vault holds ${formatUsdReportValue(data?.tvlUsdc)} of assets against zero shares, so no share price is measurable.`
-        : `Vault TVL ${formatUsdReportValue(data?.tvlUsdc)} at ${formatUsdReportValue(data?.sharePriceUsdc)} per share.`
-      : `Vault analytics unavailable: ${result?.error || data?.reason || 'service data unavailable'}`
-    setCurrentSteps([...steps])
-
-    if (!usable) {
-      const unavailable = Array.isArray(data?.unavailable) ? data.unavailable.join(', ') : null
-      const readNote = formatX402FailureNote(result)
-      addMessage({
-        id: 'assistant-' + Date.now(),
-        role: 'assistant',
-        content: `Vault analytics could not measure the vault.${unavailable ? `\n\n• <strong>Unavailable:</strong> ${unavailable}` : ''}${data?.reason ? `\n\n${data.reason}` : ''}${readNote ? `\n\n${readNote}` : ''}${totalCost > 0 ? `\n\nPayment: ${totalCost} USDC; Gateway acceptance is not final settlement.` : ''}`,
-        timestamp: Date.now(),
-        steps: [...steps],
-        ...(totalCost > 0 ? { totalCostUsdc: totalCost } : {}),
-      })
-      return
-    }
-
-    const limitations: string[] = Array.isArray(data?.limitations) ? data.limitations : []
-    const sharesText =
-      typeof data?.totalSupplyShares === 'string'
-        ? `${data.totalSupplyShares} shares (${data?.shareDecimals ?? '?'} decimals)`
-        : 'unavailable'
-
-    const lines: string[] = []
-    lines.push(
-      data?.status === 'VAULT_EMPTY'
-        ? 'Paid vault analytics completed — the vault holds assets but no shares are outstanding, so no holder has a claim priced by a share.'
-        : 'Paid vault analytics completed — measured from the ERC-4626 vault itself, not inferred from a position.'
-    )
-
-    const vaultReportHeader = formatInstitutionalReportHeader(data?.report)
-    if (vaultReportHeader) lines.push(vaultReportHeader)
-
-    lines.push(
-      [
-        `• <strong>Vault TVL:</strong> ${formatUsdReportValue(data?.tvlUsdc)}`,
-        `• <strong>Share price:</strong> ${formatUsdReportValue(data?.sharePriceUsdc)}`,
-        `• <strong>Total assets:</strong> ${formatUsdReportValue(data?.totalAssetsUsdc)}`,
-        `• <strong>Shares outstanding:</strong> ${sharesText}`,
-        `• <strong>Vault:</strong> ${data?.vaultAddress || 'unavailable'}`,
-        ...(typeof data?.poolsMeasuredCount === 'number'
-          ? [`• <strong>Live Arc AMM pools scanned:</strong> ${data.poolsMeasuredCount}/${data.poolsScannedCount ?? 6} (filter: ${riskPreference})`]
-          : []),
-        `• <strong>On-chain snapshot:</strong> no historical APY series is published on-chain; pool fee run-rates reflect 24h rolling volume only.`,
-      ].join('\n')
-    )
-
-    const registerLines = formatRiskRegisterLines(data?.report, 4)
-    if (registerLines.length > 0) lines.push(registerLines.join('\n'))
-
-    if (limitations.length > 0) {
-      lines.push(`<strong>Limitations:</strong> ${limitations.join(' ')}`)
-    }
-    if (totalCost > 0) {
-      lines.push(
-        `Payment: ${totalCost.toFixed(3)} USDC. Gateway acceptance is not final settlement; provider accounting stays pending until reconciliation.`
-      )
-    }
-    addMessage({
-      id: 'assistant-' + Date.now(),
-      role: 'assistant',
-      content: lines.join('\n\n'),
-      timestamp: Date.now(),
-      steps: [...steps],
-      ...(totalCost > 0 ? { totalCostUsdc: totalCost } : {}),
-      actionPayload: { type: 'ai-services', title: 'Open AI Services Catalog', data: {} },
-    })
-  }
-
   // Orchestrate execution of natural language query or quick prompt
   const executeQuery = async (queryText: string) => {
     if (!queryText.trim()) return
@@ -1451,19 +1130,9 @@ export function useArcCopilot(
       if (intent.kind === 'command') invalidateDrafts()
       // Paid analysis/report intents are answered before the generic read-only-reply gate:
       // they are measurements bought per call, not transaction drafts.
-      if (
-        isVaultReportQuery(queryText) ||
-        isPortfolioAnalysisQuery(queryText) ||
-        isVaultAnalyticsQuery(queryText)
-      ) {
+      if (isPortfolioAnalysisQuery(queryText)) {
         const paidTargetAddress = queryText.match(/0x[a-fA-F0-9]{40}/)?.[0]
-        if (isVaultReportQuery(queryText)) {
-          await runPaidVaultReport(paidTargetAddress)
-        } else if (isVaultAnalyticsQuery(queryText)) {
-          await runPaidVaultAnalytics()
-        } else {
-          await runPaidPortfolioAnalysis(paidTargetAddress)
-        }
+        await runPaidPortfolioAnalysis(paidTargetAddress)
         setCurrentSteps([])
         return
       }
@@ -2101,15 +1770,13 @@ This is advisory analysis only; no trade or relayer protection was executed.`
         role: 'assistant',
         content: `x402 AI Services Catalog Pricing (configured pay-per-call rates on Arc Testnet):
 
-<strong>Listed Official Services (7 Active):</strong>
+<strong>Listed Official Services (5 Active):</strong>
 
 1. <strong>Smart Trade & Execution Advisor:</strong> $0.003 USDC/call — direct vs 2-hop routing, pool reserve exposure, and batch sizing before a swap.
 2. <strong>Arc Pool Spread Scanner:</strong> $0.005 USDC/call — scans all 6 Arc pools against live market oracles after USDC gas.
 3. <strong>Bridge & Gateway Cost Optimizer:</strong> $0.003 USDC/call — live Circle Gateway, CCTP v2 and CCTP-X fee comparison for USDC, EURC, wETH and cirBTC.
-4. <strong>Arc Yield & Pool Opportunity Finder:</strong> $0.002 USDC/call — live TVL, 24h volume, fee tiers and wallet matching across all 6 Arc pools + ERC-4626 vault.
-5. <strong>Full Portfolio & DeFi Health Auditor:</strong> $0.004 USDC/call — audits wallet tokens, ERC-4626 vault shares, all 6 Arc LP pools, multi-chain gas, and Gateway USDC.
-6. <strong>Yield, LP Fees & Position Statement (AI):</strong> $0.012 USDC/call — vault principal, accrued yield, and all 6 LP pool fees with AI summary & CSV/JSON export.
-7. <strong>Cross-Chain Gateway Flow Monitor:</strong> $0.003 USDC/call — live on-chain Gateway USDC inflows and outflows on Arc L1.
+4. <strong>Full Portfolio & DeFi Health Auditor:</strong> $0.004 USDC/call — audits wallet tokens, ERC-4626 vault shares, all 6 Arc LP pools, multi-chain gas, and Gateway USDC.
+5. <strong>Cross-Chain Gateway Flow Monitor:</strong> $0.003 USDC/call — live on-chain Gateway USDC inflows and outflows on Arc L1.
 
 These are catalog rates, not successful calls. Paid calls require an external EOA or a Circle Wallet EOA, Arc Testnet and a previously funded Circle Gateway balance. Circle facilitator acceptance serves the result, while provider earnings remain pending until nonce reconciliation confirms settlement. Passkey/MSCA and autonomous session payments are unsupported; this app never deposits automatically.`,
         timestamp: Date.now(),
@@ -2136,14 +1803,12 @@ A provider can register a service manifest signed by an external EOA or Circle W
         const assistantMsg: CopilotMessage = {
           id: 'assistant-' + Date.now(),
           role: 'assistant',
-          content: `Choosing an x402 AI service (7 active official services on Arc Testnet):
+          content: `Choosing an x402 AI service (5 active official services on Arc Testnet):
 
 • <strong>Before a swap (routes, impact & sizing):</strong> Smart Trade & Execution Advisor ($0.003/call).
 • <strong>All 6 pools vs oracle price spread:</strong> Arc Pool Spread Scanner ($0.005/call).
 • <strong>Before bridging (USDC, EURC, wETH, cirBTC fees):</strong> Bridge & Gateway Cost Optimizer ($0.003/call).
-• <strong>Compare all 6 pools & vault yield opportunities:</strong> Arc Yield & Pool Opportunity Finder ($0.002/call).
 • <strong>Full wallet, LP & Vault risk audit:</strong> Full Portfolio & DeFi Health Auditor ($0.004/call).
-• <strong>AI-narrated yield & LP fees statement (CSV/JSON):</strong> Yield, LP Fees & Position Statement (AI) ($0.012/call).
 • <strong>On-chain Arc USDC inflow/outflow tracking:</strong> Cross-Chain Gateway Flow Monitor ($0.003/call).
 
 These are catalog entries. Paid testnet calls require an external EOA or Circle Wallet EOA with a funded Circle Gateway balance. Open the AI Services tab to launch any service.`,
@@ -2349,9 +2014,10 @@ Once connected, ask me again or open the AI Services tab to run the live report!
       })
       setCurrentSteps([...steps])
 
+      const flowWindow = resolveGatewayFlowTimeWindow(q)
       const resolvedFlowPayer = await resolveEffectivePaidCallPayer(s.pricing.priceUsdc)
       const r = resolvedFlowPayer
-        ? await executeX402Call(s, { timeWindow: '1h' }, walletAddress, provider, resolvedFlowPayer.kind, resolvedFlowPayer.signer)
+        ? await executeX402Call(s, { timeWindow: flowWindow }, walletAddress, provider, resolvedFlowPayer.kind, resolvedFlowPayer.signer)
         : { statusCode: 503, success: false, error: 'Circle Gateway payments require an external EOA, an active Circle Wallet signing session, or a funded Session Enclave.', executionTimeMs: 0, costUsdc: 0 } as Awaited<ReturnType<typeof executeX402Call>>
       const settlementVerified = hasVerifiedX402Settlement(r)
       const paymentAccepted = r.payment?.status === 'settlement_pending' && r.success
@@ -2368,7 +2034,7 @@ Once connected, ask me again or open the AI Services tab to run the live report!
         ? `${paymentAccepted ? 'Circle Gateway accepted this testnet payment; provider settlement is pending reconciliation.\n\n' : ''}${formatGatewayFlowReport(rData)}`
         : formatGatewayFlowReport({
             status: 'UNAVAILABLE',
-            timeWindow: '1h',
+            timeWindow: flowWindow,
             readAt: new Date().toISOString(),
             source: GATEWAY_FLOW_SOURCE,
             error: r.error || 'paid service data or trusted settlement could not be verified',

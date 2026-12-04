@@ -67,10 +67,31 @@ export function usePlatformStats() {
             else nextByService.push(updatedRow)
           }
 
+          const nextByProvider = [...(current.byProvider || [])]
+          const lowerProvider = detail?.providerAddress?.toLowerCase()
+          if (lowerProvider && /^0x[0-9a-f]{40}$/.test(lowerProvider)) {
+            const pIdx = nextByProvider.findIndex((row) => row.providerAddress === lowerProvider)
+            const existingProv = pIdx >= 0
+              ? nextByProvider[pIdx]
+              : { providerAddress: lowerProvider, acceptedCalls: 0, settledCalls: 0, failedCalls: 0, reputationScore: null }
+            const nextAccepted = outcome === 'accepted' ? existingProv.acceptedCalls + 1 : existingProv.acceptedCalls
+            const nextFailed = outcome === 'failed' ? existingProv.failedCalls + 1 : existingProv.failedCalls
+            const total = nextAccepted + nextFailed
+            const updatedProv = {
+              ...existingProv,
+              acceptedCalls: nextAccepted,
+              failedCalls: nextFailed,
+              reputationScore: total > 0 ? Math.round((nextAccepted / total) * 100) : null,
+            }
+            if (pIdx >= 0) nextByProvider[pIdx] = updatedProv
+            else nextByProvider.push(updatedProv)
+          }
+
           return {
             ...current,
             acceptedCalls: outcome === 'accepted' ? current.acceptedCalls + 1 : current.acceptedCalls,
             byService: nextByService,
+            byProvider: nextByProvider,
           }
         }
       )

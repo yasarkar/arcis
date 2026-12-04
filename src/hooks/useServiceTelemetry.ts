@@ -46,11 +46,7 @@ export function useServiceTelemetry(services: x402Service[] = []) {
       if (telemetryMap[service.id]) {
         return telemetryMap[service.id]
       }
-      return serviceTelemetryService.getOrCreateServiceTelemetry(
-        service.id,
-        service.sla.p95LatencyMs,
-        service.sla.successRate
-      )
+      return serviceTelemetryService.getOrCreateServiceTelemetry(service.id)
     },
     [telemetryMap]
   )

@@ -26,10 +26,28 @@ import type {
 
 const CUSTOM_SERVICES_KEY = 'arcis_custom_registered_services_v2'
 
+function sanitizeStoredService(raw: any): x402Service | null {
+  if (!raw || typeof raw !== 'object' || typeof raw.id !== 'string') return null
+  const { sla: _legacySla, provider, ...rest } = raw
+  if (!provider || typeof provider !== 'object') return null
+  return {
+    ...rest,
+    provider: {
+      name: String(provider.name || ''),
+      address: String(provider.address || ''),
+    },
+  } as x402Service
+}
+
 function loadCustomServices(): x402Service[] {
   try {
     const raw = localStorage.getItem(CUSTOM_SERVICES_KEY)
-    if (raw) return JSON.parse(raw)
+    if (raw) {
+      const parsed = JSON.parse(raw)
+      if (Array.isArray(parsed)) {
+        return parsed.map(sanitizeStoredService).filter((item): item is x402Service => item !== null)
+      }
+    }
   } catch (e) {
     console.error('Failed to load custom services', e)
   }
@@ -58,12 +76,32 @@ export function useMarketplaceServices(
   const [stats, setStats] = useState<MarketplaceStats>(() => ecosystemStatsService.getStats())
   const [selectedCategory, setSelectedCategory] = useState<ServiceCategory>('All')
   const [searchQuery, setSearchQuery] = useState<string>('')
-  const [filterCommunity, setFilterCommunity] = useState<'all' | 'verified' | 'community'>('all')
+  const [filterCommunity, setFilterCommunity] = useState<'all' | 'community'>('all')
 
   // Modals
   const [isProviderHubOpen, setIsProviderHubOpen] = useState<boolean>(false)
   const [isRegisterModalOpen, setIsRegisterModalOpen] = useState<boolean>(false)
   
+  // Sync catalog (including shared community services & live server metrics) from GET /api/x402/services
+  useEffect(() => {
+    let cancelled = false
+    fetch('/api/x402/services', { headers: { Accept: 'application/json' } })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((body) => {
+        if (cancelled || !body || !Array.isArray(body.services)) return
+        const serverServices = body.services as x402Service[]
+        const serverIds = new Set(serverServices.map((item) => item.id))
+        const localOnly = loadCustomServices().filter((item) => !serverIds.has(item.id))
+        setServices([...serverServices, ...localOnly])
+      })
+      .catch(() => {
+        // Offline / unit-test fallback keeps ARC_SERVICES_REGISTRY + sanitized local custom services.
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
   // Subscribe to live ecosystem stats updates
   useEffect(() => {
     const unsubscribe = ecosystemStatsService.subscribe((updatedStats) => {
@@ -136,7 +174,6 @@ export function useMarketplaceServices(
         s.tags.some((t) => t.toLowerCase().includes(q))
       const matchesCommunity =
         filterCommunity === 'all' ||
-        (filterCommunity === 'verified' && s.provider.isVerified) ||
         (filterCommunity === 'community' && s.listing.kind === 'community')
       return matchesCategory && matchesSearch && matchesCommunity
     })
