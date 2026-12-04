@@ -37,7 +37,7 @@ export interface ServiceTelemetryData {
   lastFailure?: ServiceLastFailure | null
 }
 
-const STORAGE_KEY = 'arcis_live_service_telemetry_v2'
+const STORAGE_KEY = 'arcis_live_service_telemetry_v3'
 const MAX_HISTORY_WINDOW = 30
 const PROBE_TIMEOUT_MS = 4500
 
@@ -94,12 +94,12 @@ class ServiceTelemetryService {
   }
 
   /**
-   * Ensures a service entry exists without fabricating fake probe samples in history
+   * Ensures a service entry exists without seeding fake SLA values or probe samples
    */
   public getOrCreateServiceTelemetry(
     serviceId: string,
-    defaultLatencyMs = 120,
-    defaultSuccessRate = 99.8
+    defaultLatencyMs = 0,
+    defaultSuccessRate = 0
   ): ServiceTelemetryData {
     if (!this.telemetryMap[serviceId]) {
       this.telemetryMap[serviceId] = {
@@ -127,7 +127,7 @@ class ServiceTelemetryService {
     success: boolean,
     failure?: { kind: string; label: string; detail: string } | null
   ) {
-    const entry = this.getOrCreateServiceTelemetry(serviceId, measuredLatencyMs, 99.8)
+    const entry = this.getOrCreateServiceTelemetry(serviceId, 0, 0)
 
     // A successful call clears the previous reason; a probe must not overwrite it, so this is only
     // written by real executions (which is what `recordExecution` records).
@@ -147,23 +147,17 @@ class ServiceTelemetryService {
    * Performs a physical network probe to measure real latency to the service endpoint or Arc RPC
    */
   public async probeService(service: x402Service): Promise<ServiceTelemetryData> {
-    const defaultLatency = service.sla.p95LatencyMs
-    const defaultSuccess = service.sla.successRate
-    const endpoint = service.upstream?.url || service.serve.path
+    const endpoint = service.healthcheckUrl || service.serve.path || service.upstream?.url || ''
     const isCommunity = service.listing.kind === 'community'
 
-    const entry = this.getOrCreateServiceTelemetry(
-      service.id,
-      defaultLatency,
-      defaultSuccess
-    )
+    const entry = this.getOrCreateServiceTelemetry(service.id)
 
     entry.isProbing = true
     this.notify()
 
     const startTime = performance.now()
     let probeSuccess = true
-    let measuredLatency = defaultLatency
+    let measuredLatency = 0
 
     let probeTarget: 'endpoint' | 'rpc' = 'endpoint'
 
@@ -184,7 +178,16 @@ class ServiceTelemetryService {
           clearTimeout(timer)
           measuredLatency = Math.round(performance.now() - probeStart)
           probeTarget = 'endpoint'
-          probeSuccess = res.status === 402 || res.ok
+          if (res.ok && endpoint.includes('/x402/health/')) {
+            try {
+              const body = await res.json()
+              probeSuccess = body?.status === 'ready'
+            } catch {
+              probeSuccess = true
+            }
+          } else {
+            probeSuccess = res.status === 402 || res.ok
+          }
         } catch {
           clearTimeout(timer)
           measuredLatency = Math.round(performance.now() - probeStart)

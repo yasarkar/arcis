@@ -3,14 +3,14 @@
 // Delegates each official x402 service to its single-owner on-chain module.
 
 import type { x402Service, ActionableSignalPayload } from '../types/marketplace.js'
-import { readVaultAnalytics } from './x402/vaultAnalytics.js'
 import { readPortfolioRisk } from './x402/portfolioRisk.js'
 import { scoutGatewayRoutes, type RouteScoutUrgency } from './x402/gatewayRouteScout.js'
-import { readVaultYieldReport } from './x402/vaultYieldReport.js'
 import { analyzeTradeExecution } from './x402/tradeExecutionAdvisor.js'
 import { scanArcPoolSpreads } from './x402/poolSpreadScanner.js'
 import {
   buildGatewayFlowServiceData,
+  GATEWAY_FLOW_SOURCE,
+  GATEWAY_FLOW_WINDOW_SECONDS,
   readGatewayFlow,
   type GatewayFlowWindow,
 } from './gatewayFlowIndexer.js'
@@ -56,9 +56,35 @@ export async function generateLiveServiceData(
   // 3. CROSS-CHAIN GATEWAY FLOW MONITOR
   // ─────────────────────────────────────────────────────────────
   if (service.id === 'arc-cross-chain-gateway-flow-indexer') {
-    const requestedWindow = String(inputPayload.timeWindow || '1h')
-    const timeWindow: GatewayFlowWindow =
-      requestedWindow === '24h' || requestedWindow === '7d' ? requestedWindow : '1h'
+    const rawWindow = inputPayload.timeWindow
+    const normalizedWindow =
+      rawWindow === undefined || rawWindow === null ? '1h' : String(rawWindow).trim()
+    if (normalizedWindow !== '1h' && normalizedWindow !== '24h' && normalizedWindow !== '7d') {
+      const readAt = new Date().toISOString()
+      return {
+        data: buildGatewayFlowServiceData({
+          status: 'UNAVAILABLE',
+          source: GATEWAY_FLOW_SOURCE,
+          readAt,
+          ageSeconds: 0,
+          timeWindow: '1h',
+          requestedWindowSeconds: GATEWAY_FLOW_WINDOW_SECONDS['1h'],
+          grossInflowUsdc: null,
+          grossOutflowUsdc: null,
+          netInflowUsdc: null,
+          transferCount: null,
+          inflowTransferCount: null,
+          outflowTransferCount: null,
+          whaleTransferCount: null,
+          topSourceChains: null,
+          flowDirection: null,
+          window: null,
+          unavailable: ['timeWindow parameter'],
+          error: `Unsupported timeWindow "${normalizedWindow}". Supported values are 1h, 24h, and 7d.`,
+        }),
+      }
+    }
+    const timeWindow: GatewayFlowWindow = normalizedWindow
 
     // Real read: Circle Gateway AttestationUsed / GatewayBurned logs on Arc L1.
     const flow = await readGatewayFlow(timeWindow)
@@ -143,20 +169,7 @@ export async function generateLiveServiceData(
   }
 
   // ─────────────────────────────────────────────────────────────
-  // 5. ARC YIELD & POOL OPPORTUNITY FINDER
-  // ─────────────────────────────────────────────────────────────
-  if (service.id === 'arc-yield-vault-analytics') {
-    const analytics = await readVaultAnalytics({
-      riskPreference: inputPayload.riskPreference,
-      walletAddress: inputPayload.walletAddress,
-      windowDays: inputPayload.windowDays,
-    })
-
-    return { data: analytics }
-  }
-
-  // ─────────────────────────────────────────────────────────────
-  // 6. PORTFOLIO & DEFI HEALTH AUDITOR
+  // 5. PORTFOLIO & DEFI HEALTH AUDITOR
   // ─────────────────────────────────────────────────────────────
   if (service.id === 'arc-portfolio-risk-exposure') {
     const address = String(inputPayload.address || '').trim()
@@ -168,17 +181,7 @@ export async function generateLiveServiceData(
   }
 
   // ─────────────────────────────────────────────────────────────
-  // 7. YIELD & POSITION STATEMENT (AI)
-  // ─────────────────────────────────────────────────────────────
-  if (service.id === 'arc-vault-yield-tax-report') {
-    const address = String(inputPayload.address || '').trim()
-    const report = await readVaultYieldReport({ address })
-
-    return { data: report }
-  }
-
-  // ─────────────────────────────────────────────────────────────
-  // 8. CUSTOM / COMMUNITY REGISTERED SERVICE FALLBACK
+  // 6. CUSTOM / COMMUNITY REGISTERED SERVICE FALLBACK
   // ─────────────────────────────────────────────────────────────
   return {
     data: {

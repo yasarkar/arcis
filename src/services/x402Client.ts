@@ -159,9 +159,19 @@ export async function executeX402Call(
   )
 
   if (res.success) {
-    notifyPlatformCallRecorded({ serviceId: service.id, outcome: 'accepted' })
+    notifyPlatformCallRecorded({
+      serviceId: service.id,
+      providerAddress: service.provider.address,
+      latencyMs: res.executionTimeMs,
+      outcome: 'accepted',
+    })
   } else if ((res as any).status === 'voided' || Boolean(res.diagnostics)) {
-    notifyPlatformCallRecorded({ serviceId: service.id, outcome: 'failed' })
+    notifyPlatformCallRecorded({
+      serviceId: service.id,
+      providerAddress: service.provider.address,
+      latencyMs: res.executionTimeMs,
+      outcome: 'failed',
+    })
   }
 
   const challenge: x402PaymentChallenge | undefined = res.requirements ? {

@@ -60,8 +60,6 @@ const mockService: x402Service = {
   provider: {
     name: 'Arc Quantitative Test Labs',
     address: '0x1111111111111111111111111111111111111111',
-    isVerified: true,
-    reputationScore: 98,
   },
   pricing: {
     model: 'per_call',
@@ -84,7 +82,6 @@ const mockService: x402Service = {
   requestSchema: { type: 'object' },
   ui: { form: [] },
   examples: { request: {}, response: {} },
-  sla: { p95LatencyMs: 120, uptimePct: 99.9, successRate: 99.9 },
   tags: ['Arbitrage', 'DEX'],
 }
 

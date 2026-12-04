@@ -12,9 +12,7 @@ import { arbitrageSentinelManifest } from '../../config/x402/manifests/arbitrage
 import { resolveSpreadOpportunityVerdict, type ScannedPoolSpread } from '../x402/poolSpreadScanner'
 import { slippageOptimizerManifest } from '../../config/x402/manifests/slippageOptimizer'
 import { gatewayRouteScoutManifest } from '../../config/x402/manifests/gatewayRouteScout'
-import { vaultAnalyticsManifest } from '../../config/x402/manifests/vaultAnalytics'
 import { portfolioRiskManifest } from '../../config/x402/manifests/portfolioRisk'
-import { vaultYieldReportManifest } from '../../config/x402/manifests/vaultYieldReport'
 import { ARC_TESTNET_TOKENS } from '../../config/arcChain'
 import { POOL_CONTRACTS } from '../../config/poolsConfig'
 import { generateLiveServiceData } from '../aiServicesDataProvider'
@@ -1352,91 +1350,6 @@ describe('generateLiveServiceData — gateway fee & route scout', () => {
   })
 })
 
-describe('generateLiveServiceData — yield & pool opportunity finder', () => {
-  it('derives vault TVL/share price and scans all 6 Arc AMM pools live on-chain', async () => {
-    state.prices = { USDC: 1, EURC: 1.1, WETH: 3000, cirBTC: 90000 }
-    state.reserves = { reserveA: usdc(100_000), reserveB: usdc(90_000) }
-    state.vaultAssets = 1_234_567_890n // 1,234.567890 USDC
-    state.vaultSupply = 1_000_000_000_000n // 1,000 shares at 9 decimals
-
-    const { data, actionablePayload } = await generateLiveServiceData(vaultAnalyticsManifest, {
-      riskPreference: 'all',
-    })
-
-    expect(data.status).toBe('VAULT_READ')
-    expect(data.riskPreference).toBe('all')
-    expect(data.tvlUsdc).toBe(1234.56789)
-    expect(data.sharePriceUsdc).toBe(1.234568)
-    expect(data.totalSupplyShares).toBe('1000')
-    expect(data.shareDecimals).toBe(9)
-    expect(data.poolsScannedCount).toBe(6)
-    expect(data.poolsMeasuredCount).toBe(6)
-    expect(data.opportunities).toHaveLength(7) // 1 Vault + 6 AMM pools
-    expect(data.opportunities.some((o: any) => o.kind === 'vault')).toBe(true)
-    expect(data.opportunities.filter((o: any) => o.kind === 'lp_pool')).toHaveLength(6)
-    expect(actionablePayload).toBeUndefined()
-
-    expect(data.report.kind).toBe('VAULT_ANALYTICS')
-    expect(data.report.coverage.state).toBe('COMPLETE')
-    expect(data.report.dataQuality.grade).toBe('A')
-    const registerIds = data.report.riskRegister.map((entry: any) => entry.id)
-    expect(registerIds).toContain('NO_HISTORICAL_SERIES')
-    expect(registerIds).toContain('VAULT_ACTIVE_RESERVES')
-  })
-
-  it('filters opportunities by riskPreference and tags wallet-matched pools when walletAddress is provided', async () => {
-    const wallet = '0x1111111111111111111111111111111111111111'
-    state.prices = { USDC: 1, EURC: 1.1, WETH: 3000, cirBTC: 90000 }
-    state.reserves = { reserveA: usdc(100_000), reserveB: usdc(90_000) }
-    state.vaultAssets = 500_000_000n
-    state.vaultSupply = 500_000_000_000n
-    state.balances = {
-      [ARC_TESTNET_TOKENS.USDC.toLowerCase()]: 250_000_000n, // holds 250 USDC
-    }
-
-    const stableOnly = await generateLiveServiceData(vaultAnalyticsManifest, {
-      riskPreference: 'stable_only',
-      walletAddress: wallet,
-    })
-    expect(stableOnly.data.opportunities).toHaveLength(2) // USDC Yield Vault + USDC/EURC StableSwap
-    expect(stableOnly.data.opportunities.every((o: any) => o.walletEligible === true)).toBe(true)
-    expect(stableOnly.data.opportunities.every((o: any) => o.matchedTokens.includes('USDC'))).toBe(true)
-    expect(stableOnly.data.report.riskRegister.map((e: any) => e.id)).toContain('WALLET_OPPORTUNITIES_MATCHED')
-
-    const volatileOnly = await generateLiveServiceData(vaultAnalyticsManifest, {
-      riskPreference: 'volatile_only',
-    })
-    expect(volatileOnly.data.opportunities).toHaveLength(5)
-    expect(volatileOnly.data.opportunities.every((o: any) => o.kind === 'lp_pool' && o.riskLevel !== 'Safe')).toBe(true)
-  })
-
-  it('does not compute a share price when the vault has no shares', async () => {
-    state.vaultAssets = 0n
-    state.vaultSupply = 0n
-
-    const { data } = await generateLiveServiceData(vaultAnalyticsManifest, { riskPreference: 'all' })
-
-    expect(data.status).toBe('VAULT_EMPTY')
-    expect(data.sharePriceUsdc).toBeNull()
-    expect(data.tvlUsdc).toBe(0)
-  })
-
-  it('reports UNAVAILABLE rather than a zero when totalAssets cannot be read', async () => {
-    state.vaultAssets = null
-    state.vaultSupply = 1_000_000_000_000n
-
-    const { data } = await generateLiveServiceData(vaultAnalyticsManifest, { riskPreference: 'all' })
-
-    expect(data.status).toBe('UNAVAILABLE')
-    expect(data.totalAssetsUsdc).toBeNull()
-    expect(data.sharePriceUsdc).toBeNull()
-    expect(data.tvlUsdc).toBeNull()
-    expect(data.unavailable).toContain('vault totalAssets()')
-    expect(data.report.coverage.state).toBe('PARTIAL')
-    expect(data.report.riskRegister.map((entry: any) => entry.id)).toContain('VAULT_READ_FAILED')
-  })
-})
-
 describe('generateLiveServiceData — portfolio risk & exposure', () => {
   const USDC = ARC_TESTNET_TOKENS.USDC.toLowerCase()
   const EURC = ARC_TESTNET_TOKENS.EURC.toLowerCase()
@@ -1860,106 +1773,6 @@ describe('generateLiveServiceData — portfolio risk & exposure', () => {
     expect(dustEth.data.holdings.find((h: any) => h.symbol === 'ETH')?.valueUsd).toBe(0.001)
     expect(dustEth.data.chainExposure.find((c: any) => c.chain === 'Ethereum_Sepolia')?.valueUsd).toBe(0.001)
     expect(dustEth.data.riskFlags).not.toContain('NO_BALANCES')
-  })
-})
-
-describe('generateLiveServiceData — LLM vault yield report', () => {
-  const address = '0x0000000000000000000000000000000000000001'
-
-  it('measures principal and redeemable value on-chain, then narrates them', async () => {
-    state.vaultAssets = 1_234_567_890n
-    state.vaultSupply = 1_000_000_000_000n
-    state.vaultShares = 1_000_000_000n
-    state.vaultPrincipal = 900_000_000n
-    state.vaultPending = 5_000_000n
-    state.vaultRedeem = 1_000_000_000n
-    const fetchMock = stubLlmNarrative()
-
-    const { data } = await generateLiveServiceData(vaultYieldReportManifest, { address })
-
-    expect(data.status).toBe('REPORT_READY')
-    expect(data.measured.currentValueUsdc).toBe(1000)
-    expect(data.measured.principalUsdc).toBe(900)
-    expect(data.measured.pendingYieldUsdc).toBe(5)
-    expect(data.measured.unrealizedYieldUsdc).toBe(100)
-    expect(data.measured.shares).toBe('1')
-    expect(data.narrative.headline).toBeTruthy()
-    expect(data.limitations.join(' ')).toMatch(/cost basis|jurisdiction/i)
-    expect(fetchMock).toHaveBeenCalledTimes(1)
-
-    expect(data.report.kind).toBe('VAULT_POSITION')
-    expect(data.report.coverage.state).toBe('COMPLETE')
-    const unrealized = data.report.riskRegister.find(
-      (entry: any) => entry.id === 'UNREALIZED_YIELD_UNSETTLED'
-    )
-    expect(unrealized.severity).toBe('INFO')
-    expect(unrealized.evidence.unrealizedYieldUsdc).toBe(100)
-    // The disclosure items are always present, whatever the position looks like.
-    expect(data.report.riskRegister.map((entry: any) => entry.id)).toEqual(
-      expect.arrayContaining(['COST_BASIS_OUTSIDE_VAULT', 'TAX_RULES_NOT_APPLIED'])
-    )
-    expect(data.limitations).toEqual(data.report.limitations)
-  })
-
-  it('skips the model and reports NO_POSITION when the address holds no shares', async () => {
-    state.vaultAssets = 1_234_567_890n
-    state.vaultSupply = 1_000_000_000_000n
-    state.vaultShares = 0n
-    state.vaultPrincipal = 0n
-    state.vaultPending = 0n
-    const fetchMock = stubLlmNarrative()
-
-    const { data } = await generateLiveServiceData(vaultYieldReportManifest, { address })
-
-    expect(data.status).toBe('NO_POSITION')
-    expect(data.measured.currentValueUsdc).toBe(0)
-    expect(data.narrative).toBeNull()
-    expect(fetchMock).not.toHaveBeenCalled()
-  })
-
-  it('includes active AMM LP positions and pending fees in the AI statement and exports valid CSV', async () => {
-    const stablePool = POOL_CONTRACTS.STABLE_SWAP_POOL.toLowerCase()
-    state.prices = { USDC: 1, EURC: 1.0 }
-    state.vaultAssets = 1_000_000_000n
-    state.vaultSupply = 1_000_000_000_000n
-    state.vaultShares = 0n // zero vault shares, but active LP position!
-    state.vaultPrincipal = 0n
-    state.vaultPending = 0n
-    state.balances = { [stablePool]: 10n * 10n ** 18n }
-    state.totalLp = 100n * 10n ** 18n
-    state.reserves = { reserveA: usdc(5000), reserveB: usdc(5000) } // 10% share = $1,000 LP
-    state.pendingFees = { [stablePool]: [3_000_000n, 2_000_000n] } // $5 pending fees
-    const fetchMock = stubLlmNarrative()
-
-    const { data } = await generateLiveServiceData(vaultYieldReportManifest, { address })
-
-    expect(data.status).toBe('REPORT_READY')
-    expect(data.lpPositions).toHaveLength(1)
-    expect(data.measured.activeLpPositionsCount).toBe(1)
-    expect(data.measured.totalLpValueUsd).toBe(1000)
-    expect(data.measured.totalPendingLpFeesUsd).toBe(5)
-    expect(data.report.riskRegister.map((e: any) => e.id)).toContain('UNCLAIMED_LP_FEES')
-    expect(fetchMock).toHaveBeenCalledTimes(1)
-
-    const csv = buildReportCsv(vaultYieldReportManifest.id, data)
-    expect(csv).toContain('Section,Item,Metric / Detail,Value,Notes')
-    expect(csv).toContain('LP Position,USDC / EURC')
-    expect(csv).toContain('Harvestable AMM LP swap fees accrued')
-  })
-
-  it('returns UNAVAILABLE when the share balance cannot be read', async () => {
-    state.vaultAssets = 1_234_567_890n
-    state.vaultSupply = 1_000_000_000_000n
-    state.vaultShares = null
-    const fetchMock = stubLlmNarrative()
-
-    const { data } = await generateLiveServiceData(vaultYieldReportManifest, { address })
-
-    expect(data.status).toBe('UNAVAILABLE')
-    expect(data.measured).toEqual({})
-    expect(data.narrative).toBeNull()
-    expect(data.unavailable).toContain('vault balanceOf(address)')
-    expect(fetchMock).not.toHaveBeenCalled()
   })
 })
 

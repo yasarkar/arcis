@@ -5,7 +5,11 @@
 // the bounded 60-second sessionStorage cache only paints a recent live reading while revalidating,
 // and an `unavailable` response immediately clears it so the card renders a dash (`—`).
 
-import type { PlatformStatsSnapshot, PlatformStatsServiceRow } from '../types/x402'
+import type {
+  PlatformStatsProviderRow,
+  PlatformStatsServiceRow,
+  PlatformStatsSnapshot,
+} from '../types/x402'
 
 export const PLATFORM_STATS_ENDPOINT = '/api/x402/stats'
 
@@ -28,6 +32,12 @@ function toCount(value: unknown): number {
   return Number.isFinite(parsed) && parsed > 0 ? Math.trunc(parsed) : 0
 }
 
+function toNullableNonNegative(value: unknown): number | null {
+  if (value === null || value === undefined || value === '') return null
+  const parsed = Number(value)
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : null
+}
+
 function normalizeServiceRows(value: unknown): PlatformStatsServiceRow[] {
   if (!Array.isArray(value)) return []
   return value
@@ -37,8 +47,25 @@ function normalizeServiceRows(value: unknown): PlatformStatsServiceRow[] {
       acceptedCalls: toCount(row.acceptedCalls),
       settledCalls: toCount(row.settledCalls),
       failedCalls: toCount(row.failedCalls),
+      p95LatencyMs: toNullableNonNegative(row.p95LatencyMs),
+      uptimePct: toNullableNonNegative(row.uptimePct),
+      uptimeChecks: toCount(row.uptimeChecks),
     }))
     .filter((row) => row.serviceId.length > 0)
+}
+
+function normalizeProviderRows(value: unknown): PlatformStatsProviderRow[] {
+  if (!Array.isArray(value)) return []
+  return value
+    .filter((row): row is Record<string, unknown> => Boolean(row) && typeof row === 'object')
+    .map((row) => ({
+      providerAddress: String(row.providerAddress || '').toLowerCase(),
+      acceptedCalls: toCount(row.acceptedCalls),
+      settledCalls: toCount(row.settledCalls),
+      failedCalls: toCount(row.failedCalls),
+      reputationScore: toNullableNonNegative(row.reputationScore),
+    }))
+    .filter((row) => /^0x[0-9a-f]{40}$/.test(row.providerAddress))
 }
 
 /** Accepts only a well-formed payload; anything else is treated as an unreadable counter. */
@@ -54,6 +81,7 @@ export function normalizePlatformStats(body: unknown): PlatformStatsSnapshot | n
     settledCalls: toCount(record.settledCalls),
     volumeUsdc: Number.isFinite(Number(record.volumeUsdc)) ? Number(record.volumeUsdc) : 0,
     byService: normalizeServiceRows(record.byService),
+    byProvider: normalizeProviderRows(record.byProvider),
     updatedAt: Number.isFinite(updatedAt) && updatedAt > 0 ? updatedAt : null,
   }
 }
@@ -139,6 +167,8 @@ export function platformStatsPollIntervalMs(): number {
 
 export interface PlatformCallRecordedDetail {
   serviceId?: string
+  providerAddress?: string
+  latencyMs?: number
   outcome?: 'accepted' | 'failed'
 }
 

@@ -62,4 +62,21 @@ describe('serviceTelemetryService.probeService', () => {
     expect(result.hasMeasuredLatency).toBe(true)
     expect(result.status).not.toBe('online')
   })
+
+  it('treats an HTTP 200 health probe reporting status=degraded as a failed probe', async () => {
+    const manifest = OFFICIAL_MANIFESTS[1]
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ status: 'degraded' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    const result = await serviceTelemetryService.probeService(manifest as any)
+
+    expect(fetchMock).toHaveBeenCalledWith(manifest.healthcheckUrl, expect.any(Object))
+    expect(result.hasMeasuredLatency).toBe(true)
+    expect(result.status).not.toBe('online')
+  })
 })
