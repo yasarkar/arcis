@@ -1,6 +1,6 @@
 // src/services/x402/arcDefiPositions.ts
-// Shared on-chain Arc DeFi position reader used by both `arc-portfolio-risk-exposure`
-// (Full Portfolio & DeFi Health Auditor) and `arc-vault-yield-tax-report` (Yield & Position Statement).
+// On-chain Arc DeFi position reader used by `arc-portfolio-risk-exposure`
+// (Full Portfolio & DeFi Health Auditor).
 //
 // Reads:
 //   1. ERC-4626 USDC Yield Vault (`balanceOf`, `previewRedeem`, `pendingYield`)

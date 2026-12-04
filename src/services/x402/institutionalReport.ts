@@ -1,7 +1,6 @@
 // src/services/x402/institutionalReport.ts
 // Shared institutional report envelope for the reporting & risk agents
-// (`arc-portfolio-risk-exposure`, `arc-vault-yield-tax-report`,
-// `arc-yield-vault-analytics`, `arc-cross-chain-gateway-flow-indexer`).
+// (`arc-portfolio-risk-exposure`, `arc-cross-chain-gateway-flow-indexer`).
 //
 // Every one of those services used to answer with a flat body plus `riskFlags: string[]`: a flag
 // name carried no severity, no threshold and no evidence, so a reader could not tell a withheld
@@ -28,8 +27,6 @@ export const INSTITUTIONAL_REPORT_SCHEMA = 'arcis.institutional-report/v1'
 
 export type InstitutionalReportKind =
   | 'PORTFOLIO_EXPOSURE'
-  | 'VAULT_ANALYTICS'
-  | 'VAULT_POSITION'
   | 'GATEWAY_FLOW'
 
 export type ReportSubjectType = 'WALLET' | 'VAULT' | 'NETWORK'
@@ -137,8 +134,6 @@ const SEVERITY_RANK: RiskSeverity[] = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'INF
 
 const KIND_PREFIX: Record<InstitutionalReportKind, string> = {
   PORTFOLIO_EXPOSURE: 'PRX',
-  VAULT_ANALYTICS: 'VAN',
-  VAULT_POSITION: 'VPR',
   GATEWAY_FLOW: 'GFI',
 }
 

@@ -58,6 +58,7 @@ describe('F2 Tollgate API & Dispatcher (/api/x402)', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
+    __resetPlatformStatsForTests()
     vi.stubEnv('ENABLE_GATEWAY_SETTLE', 'false')
     vi.stubEnv('X402_TREASURY_ADDRESS', treasuryAddress)
     vi.stubEnv('X402_TREASURY_PRIVATE_KEY', treasuryPrivateKey)
@@ -79,9 +80,9 @@ describe('F2 Tollgate API & Dispatcher (/api/x402)', () => {
     expect(res.status).toBe(200)
     const data = await res.json()
     expect(data.success).toBe(true)
-    expect(data.count).toBe(7)
-    expect(data.services.length).toBe(7)
-    expect(data.services.filter((service: any) => service.engine === 'native')).toHaveLength(7)
+    expect(data.count).toBe(5)
+    expect(data.services.length).toBe(5)
+    expect(data.services.filter((service: any) => service.engine === 'native')).toHaveLength(5)
   })
 
   it('rejects new-service payloads that violate their manifest schema before any payment', async () => {
@@ -111,7 +112,7 @@ describe('F2 Tollgate API & Dispatcher (/api/x402)', () => {
       engine: 'proxy' as const,
       description: 'Community service used by the x402 registration test.',
       listing: { kind: 'community' as const, ownerAddress: payerAccount.address, createdAt: Date.now() },
-      provider: { name: 'Community Provider', address: payerAccount.address, isVerified: false, reputationScore: 0 },
+      provider: { name: 'Community Provider', address: payerAccount.address },
       pricing: { model: 'per_call' as const, priceUsdc: 0.005, maxAmountUsdc: 0.005, protocolFeeBps: 0 },
       accepts: [{ ...manifest.accepts[0], payTo: payerAccount.address, amount: '5000' }],
       serve: { method: 'POST' as const, path: `/api/x402/${serviceId}` },
@@ -119,7 +120,6 @@ describe('F2 Tollgate API & Dispatcher (/api/x402)', () => {
       requestSchema: { type: 'object', additionalProperties: false, required: ['query'], properties: { query: { type: 'string' } } },
       ui: { form: [{ name: 'query', label: 'Query', type: 'string' as const, description: 'Input query', required: true }] },
       examples: { request: { query: 'sample' }, response: { result: 'sample' } },
-      sla: { p95LatencyMs: 1000, uptimePct: 99, successRate: 99 },
       healthcheckUrl: '/api/x402/health',
       tags: ['Community'],
     }
@@ -155,6 +155,14 @@ describe('F2 Tollgate API & Dispatcher (/api/x402)', () => {
     const data = await res.json()
     expect(data.success).toBe(true)
     expect(data.manifest.id).toBe(customService.id)
+
+    const catalogRes = await GET(new Request('http://localhost:3000/api/x402/services', { method: 'GET' }))
+    const catalogBody = await catalogRes.json()
+    const listed = catalogBody.services.find((item: any) => item.id === customService.id)
+    expect(listed).toBeDefined()
+    expect('isVerified' in listed.provider).toBe(false)
+    expect(listed.provider.reputationScore).toBeNull()
+    expect(listed.sla).toEqual({ p95LatencyMs: null, uptimePct: null, successRate: null })
   })
 
   it('rejects community upstreams outside the HTTPS allowlist and private IP space', async () => {
@@ -376,6 +384,9 @@ describe('F2 Tollgate API & Dispatcher (/api/x402)', () => {
       acceptedCalls: 0,
       settledCalls: 0,
       failedCalls: 1,
+      p95LatencyMs: expect.any(Number),
+      uptimePct: 0,
+      uptimeChecks: 1,
     })
   })
 

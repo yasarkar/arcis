@@ -8,7 +8,6 @@ export interface ManifestFilterOptions {
   category?: ServiceCategory
   search?: string
   kind?: 'official' | 'community' | 'all'
-  verifiedOnly?: boolean
 }
 
 class ManifestClient {
@@ -23,7 +22,18 @@ class ManifestClient {
     try {
       const stored = localStorage.getItem('arcis_custom_services_v2')
       if (stored) {
-        this.customManifests = JSON.parse(stored)
+        const parsed = JSON.parse(stored)
+        if (Array.isArray(parsed)) {
+          this.customManifests = parsed
+            .filter((m): m is Record<string, any> => Boolean(m && typeof m === 'object'))
+            .map(({ sla: _sla, provider, ...rest }) => ({
+              ...rest,
+              provider: {
+                name: String(provider?.name || ''),
+                address: String(provider?.address || ''),
+              },
+            })) as ServiceManifest[]
+        }
       }
     } catch (e) {
       console.warn('[ManifestClient] Failed to load custom manifests from localStorage:', e)
@@ -60,10 +70,6 @@ class ManifestClient {
       }
 
       if (filters?.kind && filters.kind !== 'all' && m.listing.kind !== filters.kind) {
-        return false
-      }
-
-      if (filters?.verifiedOnly && !m.provider.isVerified) {
         return false
       }
 
