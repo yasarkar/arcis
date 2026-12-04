@@ -174,7 +174,8 @@ function stubProvider(message: Record<string, unknown>) {
   const fetchSpy = vi.fn(async (input: any) => {
     const json = (payload: unknown) =>
       new Response(JSON.stringify(payload), { status: 200, headers: { 'Content-Type': 'application/json' } })
-    if (String(input).includes('rpc.testnet.arc.network')) {
+    const url = String(input)
+    if (url.includes('rpc.testnet.arc.io') || url.includes('rpc.testnet.arc.network')) {
       return json({ jsonrpc: '2.0', id: 1, result: { baseFeePerGas: '0x4a817c800' } })
     }
     return json({ choices: [{ message }] })

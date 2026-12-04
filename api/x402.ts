@@ -34,6 +34,7 @@ import {
 } from '../src/config/x402/schemes.js'
 import { arePayoutAddressesConfirmed, auditManifestPayout } from '../src/config/x402/payouts.js'
 import { generateLiveServiceData } from '../src/services/aiServicesDataProvider.js'
+import { enrichManifestWithLiveStats } from '../src/services/serviceStats.js'
 import type {
   PaymentReceipt,
   ProviderLedger,
@@ -60,7 +61,7 @@ import { readLatencySnapshot } from './_utils/x402Latency.js'
 import { isX402PayoutConfigured, resolveX402TreasurySigner, sendProviderPayout } from './_utils/x402Payout.js'
 import { runReconcileSweep } from './_utils/x402Reconciler.js'
 import { reconcileSettlementByNonce } from './_utils/x402Settlement.js'
-import { readPlatformStats, recordPlatformCall } from './_utils/x402Stats.js'
+import { readPlatformStats, recordPlatformCall, recordServiceHealthSample } from './_utils/x402Stats.js'
 
 function getEnv(key: string): string {
   const localEnv = (typeof process !== 'undefined' && process.env) || {}
@@ -190,11 +191,11 @@ function validateUiField(field: unknown, properties: Record<string, any>): boole
 function validateCommunityManifest(value: unknown): value is ServiceManifest {
   try {
     const manifest: any = value
-    const topKeys = ['id', 'version', 'name', 'tagline', 'category', 'engine', 'description', 'listing', 'provider', 'pricing', 'accepts', 'serve', 'upstream', 'requestSchema', 'responseSchema', 'ui', 'examples', 'sla', 'healthcheckUrl', 'agentPrompts', 'tags']
-    if (!hasOnlyKeys(manifest, topKeys) || Object.keys(manifest).length < 18 || Object.keys(manifest).some((key) => manifest[key] === undefined)) return false
-    if (!isRecord(manifest.listing) || !isRecord(manifest.provider) || !isRecord(manifest.pricing) || !isRecord(manifest.serve) || !isRecord(manifest.upstream) || !isRecord(manifest.ui) || !isRecord(manifest.examples) || !isRecord(manifest.sla)) return false
+    const topKeys = ['id', 'version', 'name', 'tagline', 'category', 'engine', 'description', 'listing', 'provider', 'pricing', 'accepts', 'serve', 'upstream', 'requestSchema', 'responseSchema', 'ui', 'examples', 'healthcheckUrl', 'agentPrompts', 'tags']
+    if (!hasOnlyKeys(manifest, topKeys) || Object.keys(manifest).length < 17 || Object.keys(manifest).some((key) => manifest[key] === undefined)) return false
+    if (!isRecord(manifest.listing) || !isRecord(manifest.provider) || !isRecord(manifest.pricing) || !isRecord(manifest.serve) || !isRecord(manifest.upstream) || !isRecord(manifest.ui) || !isRecord(manifest.examples)) return false
     if (!hasOnlyKeys(manifest.listing, ['kind', 'ownerAddress', 'createdAt']) || manifest.listing.kind !== 'community') return false
-    if (!hasOnlyKeys(manifest.provider, ['name', 'address', 'isVerified', 'reputationScore']) || manifest.provider.isVerified !== false || manifest.provider.verifiedAt !== undefined) return false
+    if (!hasOnlyKeys(manifest.provider, ['name', 'address'])) return false
     if (!hasOnlyKeys(manifest.pricing, ['model', 'priceUsdc', 'maxAmountUsdc', 'protocolFeeBps']) || manifest.pricing.model !== 'per_call' || manifest.pricing.protocolFeeBps !== 0) return false
     if (!hasOnlyKeys(manifest.serve, ['method', 'path']) || !hasOnlyKeys(manifest.upstream, ['url', 'method'])) return false
     if (!hasOnlyKeys(manifest.ui, ['form']) || !Array.isArray(manifest.ui.form) || manifest.ui.form.length > 20) return false
@@ -207,7 +208,6 @@ function validateCommunityManifest(value: unknown): value is ServiceManifest {
     if (typeof accepted.extra.name !== 'string' || typeof accepted.extra.version !== 'string' || typeof accepted.extra.verifyingContract !== 'string') return false
     if (!hasOnlyKeys(manifest.examples, ['request', 'response']) || !isRecord(manifest.examples.request) || !isRecord(manifest.examples.response)) return false
     if (Object.keys(manifest.examples.request).length > 50 || Object.keys(manifest.examples.response).length > 50) return false
-    if (!hasOnlyKeys(manifest.sla, ['p95LatencyMs', 'uptimePct', 'successRate'])) return false
     if (!hasOnlyKeys(manifest.ui.form[0] || {}, ['name', 'label', 'type', 'defaultValue', 'options', 'description', 'required']) && manifest.ui.form.length > 0) return false
     if (typeof manifest.id !== 'string' || !/^[a-z0-9][a-z0-9-]{2,63}$/.test(manifest.id)) return false
     if (typeof manifest.version !== 'string' || !/^\d+\.\d+\.\d+$/.test(manifest.version)) return false
@@ -217,7 +217,6 @@ function validateCommunityManifest(value: unknown): value is ServiceManifest {
     if (!['Arbitrage', 'Liquidity & Routing', 'Yield & Flash-Loan', 'MEV & Security', 'Cross-Chain Gateway', 'Agent & Copilot', 'Automation', 'Risk & Compliance', 'Payments & Invoicing', 'Reporting & Tax', 'Data & Oracles'].includes(manifest.category)) return false
     if (!isAddress(manifest.provider.address) || !isAddress(manifest.listing.ownerAddress) || manifest.provider.address.toLowerCase() !== manifest.listing.ownerAddress.toLowerCase()) return false
     if (typeof manifest.provider.name !== 'string' || manifest.provider.name.trim().length < 2 || manifest.provider.name.length > 100) return false
-    if (manifest.provider.reputationScore !== undefined && (typeof manifest.provider.reputationScore !== 'number' || !Number.isFinite(manifest.provider.reputationScore) || manifest.provider.reputationScore < 0 || manifest.provider.reputationScore > 100)) return false
     if (!Number.isSafeInteger(manifest.listing.createdAt) || manifest.listing.createdAt < 0 || manifest.listing.createdAt > Date.now()) return false
     if (typeof manifest.pricing.priceUsdc !== 'number' || !Number.isFinite(manifest.pricing.priceUsdc) || manifest.pricing.priceUsdc < 0.001 || manifest.pricing.priceUsdc > 1 || Math.round(manifest.pricing.priceUsdc * 1e6) / 1e6 !== manifest.pricing.priceUsdc) return false
     if (typeof manifest.pricing.maxAmountUsdc !== 'number' || !Number.isFinite(manifest.pricing.maxAmountUsdc) || manifest.pricing.maxAmountUsdc !== manifest.pricing.priceUsdc) return false
@@ -231,7 +230,6 @@ function validateCommunityManifest(value: unknown): value is ServiceManifest {
     if (!manifest.ui.form.every((field: unknown) => validateUiField(field, manifest.requestSchema.properties || {}))) return false
     if (!Array.isArray(manifest.tags) || manifest.tags.length === 0 || manifest.tags.length > 20 || manifest.tags.some((tag: unknown) => typeof tag !== 'string' || tag.length === 0 || tag.length > 40 || /[\r\n<>]/.test(tag))) return false
     if (manifest.agentPrompts !== undefined && (!Array.isArray(manifest.agentPrompts) || manifest.agentPrompts.length > 20 || manifest.agentPrompts.some((prompt: unknown) => typeof prompt !== 'string' || prompt.length > 300))) return false
-    if (typeof manifest.sla.p95LatencyMs !== 'number' || !Number.isFinite(manifest.sla.p95LatencyMs) || manifest.sla.p95LatencyMs < 0 || manifest.sla.p95LatencyMs > 86_400_000 || typeof manifest.sla.uptimePct !== 'number' || !Number.isFinite(manifest.sla.uptimePct) || manifest.sla.uptimePct < 0 || manifest.sla.uptimePct > 100 || typeof manifest.sla.successRate !== 'number' || !Number.isFinite(manifest.sla.successRate) || manifest.sla.successRate < 0 || manifest.sla.successRate > 100) return false
     if (manifest.healthcheckUrl !== undefined && (typeof manifest.healthcheckUrl !== 'string' || !/^\/api\/x402\/health(?:\/[a-z0-9-]+)?$/.test(manifest.healthcheckUrl) || manifest.healthcheckUrl.includes('..') || manifest.healthcheckUrl.length > 256)) return false
     if (accepted.scheme !== X402_SCHEMES.EXACT || (accepted.network !== X402_NETWORKS.CAIP2_ARC_TESTNET && accepted.network !== X402_NETWORKS.ARC_TESTNET) || (accepted.asset !== 'USDC' && accepted.asset.toLowerCase() !== ARC_TESTNET_TOKENS.USDC.toLowerCase()) || !isAddress(accepted.payTo) || accepted.payTo.toLowerCase() !== manifest.provider.address.toLowerCase()) return false
     if (accepted.domain.chainId !== arcTestnet.id || accepted.domain.name !== DEFAULT_X402_DOMAIN.name || accepted.domain.version !== DEFAULT_X402_DOMAIN.version || typeof accepted.domain.verifyingContract !== 'string' || accepted.domain.verifyingContract.toLowerCase() !== ARC_TESTNET_TOKENS.USDC.toLowerCase()) return false
@@ -242,6 +240,29 @@ function validateCommunityManifest(value: unknown): value is ServiceManifest {
   } catch {
     return false
   }
+}
+
+/** Strips legacy self-declared SLA/verification fields from stored KV community manifests. */
+function normalizeStoredCommunityManifest(value: unknown): ServiceManifest | null {
+  if (!isRecord(value)) return null
+  const { sla: _sla, provider, ...rest } = value
+  const cleaned = isRecord(provider)
+    ? {
+        ...rest,
+        provider: {
+          ...(typeof provider.name === 'string' ? { name: provider.name } : {}),
+          ...(typeof provider.address === 'string' ? { address: provider.address } : {}),
+        },
+      }
+    : value
+  return validateCommunityManifest(cleaned) ? cleaned : null
+}
+
+function parseStoredCommunityManifests(customList: unknown): ServiceManifest[] {
+  if (!Array.isArray(customList)) return []
+  return customList
+    .map(normalizeStoredCommunityManifest)
+    .filter((item): item is ServiceManifest => item !== null)
 }
 
 function isPublicIpAddress(address: string): boolean {
@@ -357,12 +378,18 @@ function createServiceFailureDiagnostics(manifest: ServiceManifest, data: unknow
         .slice(0, 10)
         .map((item) => item.slice(0, 160))
     : []
+  const rawReason =
+    typeof source.reason === 'string'
+      ? source.reason
+      : typeof source.error === 'string'
+        ? source.error
+        : null
   return {
     serviceId: manifest.id,
     engine: manifest.engine,
     resultStatus: typeof source.status === 'string' ? source.status.slice(0, 40) : null,
     unavailable,
-    reason: typeof source.reason === 'string' ? source.reason.slice(0, 400) : null,
+    reason: rawReason ? rawReason.slice(0, 400) : null,
     charged: false,
   }
 }
@@ -436,9 +463,9 @@ async function findManifest(serviceId: string): Promise<ServiceManifest | null> 
     const customListJson = await kvGet('arcis:x402:custom_manifests')
     if (customListJson) {
       const customList: unknown = JSON.parse(customListJson)
-      if (!Array.isArray(customList)) return null
-      const found = customList.find((item) => isRecord(item) && item.id === serviceId)
-      if (found && validateCommunityManifest(found)) return found
+      const parsed = parseStoredCommunityManifests(customList)
+      const found = parsed.find((item) => item.id === serviceId)
+      if (found) return found
     }
   } catch (err) {
     console.warn('[x402-tollgate] Failed to fetch custom manifests:', err)
@@ -668,14 +695,16 @@ export async function GET(req: Request): Promise<Response> {
       const customListJson = await kvGet('arcis:x402:custom_manifests')
       if (customListJson) {
         const customList: unknown = JSON.parse(customListJson)
-        if (Array.isArray(customList)) allManifests = [...allManifests, ...customList.filter(validateCommunityManifest)]
+        if (Array.isArray(customList)) allManifests = [...allManifests, ...parseStoredCommunityManifests(customList)]
       }
     } catch (err) {
       // Best-effort read: an unreadable community-manifest list only means the catalog is served
       // with official services only, so it is logged and the request continues.
       console.warn('[x402-tollgate] Community manifest list could not be read; serving official services only:', err)
     }
-    return new Response(JSON.stringify({ success: true, protocol: 'x402-Gateway-V1', chainId: arcTestnet.id, gasToken: arcTestnet.nativeCurrency.symbol, count: allManifests.length, services: allManifests }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    const stats = await readPlatformStats()
+    const enrichedServices = allManifests.map((manifest) => enrichManifestWithLiveStats(manifest, stats))
+    return new Response(JSON.stringify({ success: true, protocol: 'x402-Gateway-V1', chainId: arcTestnet.id, gasToken: arcTestnet.nativeCurrency.symbol, count: enrichedServices.length, services: enrichedServices }), { status: 200, headers: { 'Content-Type': 'application/json' } })
   }
   if (pathname.endsWith('/health')) {
     return new Response(JSON.stringify({ status: 'healthy', protocol: 'x402-Gateway-V1', network: arcTestnet.name, chainId: arcTestnet.id, timestamp: Date.now() }), { status: 200, headers: { 'Content-Type': 'application/json' } })
@@ -690,14 +719,23 @@ export async function GET(req: Request): Promise<Response> {
     if (!manifest) {
       return new Response(JSON.stringify({ success: false, error: `Service "${healthMatch[1]}" not found`, statusCode: 404 }), { status: 404, headers: { 'Content-Type': 'application/json' } })
     }
+    const settlementEnabled = getEnv('ENABLE_GATEWAY_SETTLE').toLowerCase() === 'true'
+    const settlementUnavailable = createSettlementUnavailableResponse(manifest)
     const payout = auditManifestPayout(manifest)
     const payoutConfirmed = arePayoutAddressesConfirmed()
     const checks = [
       { id: 'manifest', ok: true, detail: 'Service manifest is registered.' },
       { id: 'payout', ok: payout.usable, detail: payout.usable ? 'Provider payout address can receive USDC.' : payout.reason || 'Provider payout address is unusable.' },
-      { id: 'payout-confirmation', ok: payoutConfirmed, detail: payoutConfirmed ? 'Operator confirmed the provider payout addresses.' : 'X402_PAYOUT_ADDRESSES_CONFIRMED is not set.' },
+      { id: 'payout-confirmation', ok: !settlementEnabled || payoutConfirmed, detail: payoutConfirmed ? 'Operator confirmed the provider payout addresses.' : settlementEnabled ? 'X402_PAYOUT_ADDRESSES_CONFIRMED is not set.' : 'Settlement is disabled; payout confirmation applies once enabled.' },
+      ...(settlementEnabled
+        ? [{ id: 'settlement-route', ok: !settlementUnavailable, detail: settlementUnavailable ? 'Treasury or payout signer is not configured for fee settlement.' : 'Settlement route is ready.' }]
+        : []),
+      ...(manifest.engine === 'llm'
+        ? [{ id: 'llm-credentials', ok: Boolean(getEnv('OPENROUTER_API_KEY')), detail: getEnv('OPENROUTER_API_KEY') ? 'LLM credentials are configured.' : 'OPENROUTER_API_KEY is missing.' }]
+        : []),
     ]
     const ready = checks.every((check) => check.ok)
+    await recordServiceHealthSample(manifest.id, ready)
     return new Response(
       JSON.stringify({
         success: true,
@@ -705,7 +743,7 @@ export async function GET(req: Request): Promise<Response> {
         engine: manifest.engine,
         status: ready ? 'ready' : 'degraded',
         checks,
-        settlementEnabled: getEnv('ENABLE_GATEWAY_SETTLE').toLowerCase() === 'true',
+        settlementEnabled,
         timestamp: Date.now(),
       }),
       { status: 200, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } }
@@ -809,7 +847,7 @@ export async function POST(req: Request): Promise<Response> {
         if (savedJson) {
           const parsed: unknown = JSON.parse(savedJson)
           if (!Array.isArray(parsed)) return new Response(JSON.stringify({ success: false, error: 'Stored service registry is invalid' }), { status: 503, headers: { 'Content-Type': 'application/json' } })
-          existing = parsed.filter(validateCommunityManifest)
+          existing = parseStoredCommunityManifests(parsed)
         }
         if (existing.some((item) => item.id === manifest.id && item.listing.ownerAddress.toLowerCase() !== owner.toLowerCase())) return new Response(JSON.stringify({ success: false, error: 'This service ID belongs to another provider' }), { status: 409, headers: { 'Content-Type': 'application/json' } })
         const reserved = await kvSetIfAbsent(nonceKey, '1', Math.max(1, deadline - Math.floor(Date.now() / 1000)))
@@ -1044,20 +1082,24 @@ export async function POST(req: Request): Promise<Response> {
     }
   } catch (error: any) {
     await kvDelIfValue(scopedReservationKey, `${manifest.id}:${providerChecksum.toLowerCase()}`)
+    await recordServiceHealthSample(manifest.id, false)
     await recordPlatformCall('failed', {
       providerAddress: providerChecksum,
       nonce: resolvedNonce,
       serviceId: manifest.id,
+      latencyMs: Math.round(performance.now() - startTime),
     })
     return new Response(JSON.stringify({ statusCode: 500, success: false, error: `Service compute failed: ${error.message}. Payment authorization voided with 0 charge.`, costUsdc: 0, status: 'voided' }), { status: 500, headers: { 'Content-Type': 'application/json' } })
   }
 
   if (!isX402ServiceResultAvailable(serviceData)) {
     await kvDelIfValue(scopedReservationKey, `${manifest.id}:${providerChecksum.toLowerCase()}`)
+    await recordServiceHealthSample(manifest.id, false)
     await recordPlatformCall('failed', {
       providerAddress: providerChecksum,
       nonce: resolvedNonce,
       serviceId: manifest.id,
+      latencyMs: Math.round(performance.now() - startTime),
     })
     return new Response(JSON.stringify({
       statusCode: 503,
@@ -1138,6 +1180,7 @@ export async function POST(req: Request): Promise<Response> {
       providerAddress: providerChecksum,
       nonce: resolvedNonce,
       serviceId: manifest.id,
+      latencyMs: Math.round(performance.now() - startTime),
     })
     const unknownReceipt: PaymentReceipt = { id: `rcpt_${Date.now()}`, idempotencyKey: `${manifest.id}:${payerAddress.toLowerCase()}:${resolvedNonce}`, payer: payerAddress, payTo: settlementRecipient, payerAddress, providerAddress: providerChecksum, serviceId: manifest.id, serviceVersion: manifest.version, amountUsdc: 0, authorizedMaxUsdc: manifest.pricing.priceUsdc, scheme: 'exact', network: X402_NETWORKS.CAIP2_ARC_TESTNET, authorizationSignature: signature, protocolFeeUsdc: 0, providerEarnedUsdc: 0, latencyMs: Math.round(performance.now() - startTime), status: 'settlement_pending', engineMode: 'gateway_batched', gasSponsored: false, createdAt: Date.now() }
     return new Response(JSON.stringify({ statusCode: 503, success: false, error: 'Gateway settlement outcome is unknown. Do not retry this authorization; reconcile it by nonce before any further action.', costUsdc: 0, payment: unknownReceipt, requirements }), { status: 503, headers: { 'Content-Type': 'application/json' } })
@@ -1150,17 +1193,20 @@ export async function POST(req: Request): Promise<Response> {
       providerAddress: providerChecksum,
       nonce: resolvedNonce,
       serviceId: manifest.id,
+      latencyMs: Math.round(performance.now() - startTime),
     })
     console.error('[x402-tollgate] Gateway accepted payment but pending ledger transition failed; reconcile by nonce', { provider: providerChecksum, nonce: resolvedNonce, settlementRef })
     return new Response(JSON.stringify({ statusCode: 503, success: false, error: 'Gateway accepted the payment but durable provider accounting is unavailable. Do not retry; reconcile by nonce before taking action.', settlementRef, costUsdc: 0, requirements }), { status: 503, headers: { 'Content-Type': 'application/json' } })
   }
   // The facilitator accepted this authorization, so it is a paid call. The counter's claim key makes
   // this exactly-once even when reconciliation later observes the same settlement.
+  await recordServiceHealthSample(manifest.id, true)
   await recordPlatformCall('accepted', {
     providerAddress: providerChecksum,
     nonce: resolvedNonce,
     serviceId: manifest.id,
     amountMicros: Number(requiredBaseUnits),
+    latencyMs: Math.round(performance.now() - startTime),
   })
   serverNonceStore.add(nonceIdentity)
   serverUsedAuthorizationNonces.add(nonceIdentity)
