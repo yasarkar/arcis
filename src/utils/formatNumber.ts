@@ -120,18 +120,57 @@ export function formatSubscriptZero(
   return plainStr
 }
 
+export interface DynamicAmountOptions {
+  /** Maximum decimal places to display (default: 6). */
+  maxDecimals?: number
+  /** Keep at least 2 decimal places when abs(value) >= 1 (default: false). */
+  keepTwoDecimalsAboveOne?: boolean
+  /** Include thousands separators (default: true; set false for form inputs). */
+  useGrouping?: boolean
+}
+
+/**
+ * Formats a numeric/string token amount without meaningless trailing zeros
+ * (e.g. 0.0010 -> "0.001", 1.5000 -> "1.5", 10.00 -> "10").
+ */
+export function formatDynamicAmount(
+  value: number | string | null | undefined,
+  options: DynamicAmountOptions = {}
+): string {
+  if (value == null || value === '') return '0'
+  const numeric =
+    typeof value === 'string' ? Number.parseFloat(value.replace(/,/g, '')) : value
+  if (!Number.isFinite(numeric) || numeric === 0) return '0'
+
+  const {
+    maxDecimals = 6,
+    keepTwoDecimalsAboveOne = false,
+    useGrouping = true,
+  } = options
+
+  const abs = Math.abs(numeric)
+  const threshold = 10 ** -maxDecimals
+  if (abs < threshold) {
+    const thresholdStr = threshold.toFixed(maxDecimals)
+    return numeric < 0 ? `>-${thresholdStr}` : `<${thresholdStr}`
+  }
+
+  const minDecimals = keepTwoDecimalsAboveOne && abs >= 1 ? 2 : 0
+  return numeric.toLocaleString('en-US', {
+    useGrouping,
+    minimumFractionDigits: minDecimals,
+    maximumFractionDigits: maxDecimals,
+  })
+}
+
 /** Alias for formatSubscriptZero */
 export const formatCompactCryptoAmount = formatSubscriptZero
 
 /**
- * Formats token amounts for broadcast notification cards with consistent,
- * human-friendly precision:
- * - Stablecoins (USDC, EURC): exactly 2 decimals if >= 1 (e.g. 5 -> "5.00", 1250.5 -> "1,250.50"),
- *   up to 4 decimals if < 1 (e.g. 0.0034 -> "0.0034", 0.5 -> "0.50").
- * - High-value assets (BTC, cirBTC, ETH, WETH): 2 to 4 decimals (e.g. 0.00343834 -> "0.0034", 1 -> "1.00").
- *   Amounts < 0.0001 are formatted as "< 0.0001".
- * - LP tokens (af-USDC-...): up to 4 decimals (e.g. 14.839201 -> "14.8392").
- * - Text strings or non-numeric inputs pass through unchanged.
+ * Formats token amounts for broadcast notification cards without trailing zeros
+ * (e.g. 0.0010 -> "0.001", 5.00 -> "5", 1250.5 -> "1,250.5").
+ * Amounts < 0.0001 are formatted as "< 0.0001".
+ * Text strings or non-numeric inputs pass through unchanged.
  */
 export function formatBroadcastAmount(
   value: number | string | undefined | null,
@@ -148,60 +187,15 @@ export function formatBroadcastAmount(
     return str
   }
 
-  if (numeric === 0) return '0.00'
+  if (numeric === 0) return '0'
 
   const abs = Math.abs(numeric)
   const isNegative = numeric < 0
   const prefix = isNegative ? '-' : ''
 
-  const sym = (symbol || '').toUpperCase().trim()
-  const isHighValue = ['CIRBTC', 'BTC', 'WBTC', 'WETH', 'ETH'].includes(sym)
-  const isLp = sym.startsWith('AF-') || sym.startsWith('AF') || sym.includes('LP')
-  const isStable = ['USDC', 'EURC'].includes(sym) || (!sym && !isHighValue && !isLp)
-
-  // 1. High-Value Crypto (BTC, ETH)
-  if (isHighValue) {
-    if (abs < 0.0001) return '< 0.0001'
-    return `${prefix}${abs.toLocaleString('en-US', {
-      minimumFractionDigits: abs >= 1 ? 2 : 4,
-      maximumFractionDigits: 4,
-    })}`
-  }
-
-  // 2. LP Tokens
-  if (isLp) {
-    if (abs < 0.0001) return '< 0.0001'
-    return `${prefix}${abs.toLocaleString('en-US', {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 4,
-    })}`
-  }
-
-  // 3. Stablecoins (USDC, EURC) & Default
-  if (isStable) {
-    if (abs >= 1) {
-      return `${prefix}${abs.toLocaleString('en-US', {
-        minimumFractionDigits: 2,
-        maximumFractionDigits: 2,
-      })}`
-    }
-    if (abs < 0.0001) return '< 0.0001'
-    return `${prefix}${abs.toLocaleString('en-US', {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 4,
-    })}`
-  }
-
-  // 4. Other ecosystem tokens (e.g. S, OKB, XPL, PHRS)
-  if (abs >= 1) {
-    return `${prefix}${abs.toLocaleString('en-US', {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 4,
-    })}`
-  }
   if (abs < 0.0001) return '< 0.0001'
   return `${prefix}${abs.toLocaleString('en-US', {
-    minimumFractionDigits: 2,
+    minimumFractionDigits: 0,
     maximumFractionDigits: 4,
   })}`
 }

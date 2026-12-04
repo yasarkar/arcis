@@ -343,7 +343,7 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
   }, [fee, effectiveFeeToken])
 
   // Clean Network Fee display (strips any verbose "(Base: ... + Priority: ...)" breakdown)
-  const displayGasFee = useMemo(() => {
+  const rawGasFee = useMemo(() => {
     if (!gasFee) return null
     return String(gasFee).replace(/\s*\([^)]*Base:[^)]*\)/i, '').trim()
   }, [gasFee])
@@ -382,31 +382,28 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
   const sourceFeeLabel = type === 'bridge' ? 'Source Network Fee:' : 'Network Fee:'
 
   // Represent tiny sub-precision amounts as <0.00001 instead of rounding to 0.
-  const formattedNetworkFee = useMemo(() => {
-    if (!networkFee) return networkFee
-    return networkFee.replace(/(\d+)\.(\d{6,})/g, (_m, intPart, decPart) => {
-      const val = parseFloat(`${intPart}.${decPart}`)
+  const formatCompactFee = (fee?: string): string | undefined => {
+    if (!fee) return fee
+    return fee.replace(/(\d+(?:\.\d+)?e-\d+)|(\d+)\.(\d{6,})/gi, (match, sciPart, intPart, decPart) => {
+      const val = sciPart ? parseFloat(sciPart) : parseFloat(`${intPart}.${decPart}`)
+      if (!Number.isFinite(val)) return match
       if (val > 0 && val < 0.00001) {
         return '<0.00001'
       }
       const rounded = (Math.round(val * 1e5) / 1e5).toFixed(5)
       return parseFloat(rounded).toString()
     })
-  }, [networkFee])
+  }
 
-  const formattedApprovalFee = useMemo(() => {
-    if (!approvalFee) return approvalFee
-    return approvalFee.replace(/(\d+)\.(\d{6,})/g, (_m, intPart, decPart) => {
-      const val = parseFloat(`${intPart}.${decPart}`)
-      if (val > 0 && val < 0.00001) {
-        return '<0.00001'
-      }
-      const rounded = (Math.round(val * 1e5) / 1e5).toFixed(5)
-      return parseFloat(rounded).toString()
-    })
-  }, [approvalFee])
+  const displayGasFee = useMemo(
+    () => (rawGasFee ? formatCompactFee(rawGasFee) ?? rawGasFee : null),
+    [rawGasFee]
+  )
+  const formattedNetworkFee = useMemo(() => formatCompactFee(networkFee), [networkFee])
+  const formattedDestinationFee = useMemo(() => formatCompactFee(destinationFee), [destinationFee])
+  const formattedApprovalFee = useMemo(() => formatCompactFee(approvalFee), [approvalFee])
 
-  const sourceFeeValue = (type === 'bridge' ? networkFee : formattedNetworkFee) ?? '0.00 USDC'
+  const sourceFeeValue = formattedNetworkFee ?? '0.00 USDC'
   const sourceFeeTooltip = networkFee
     ? type === 'bridge'
       ? 'Actual gas paid for the source-chain bridge transaction, read from its mined receipt (gasUsed × effectiveGasPrice).'
@@ -430,12 +427,12 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
         {/* Status icon: pending must not use success coloring or checkmark. */}
         <div className="flex justify-center">
           <div className={status === 'pending'
-            ? `${isInline ? 'w-15 h-15' : 'w-8 h-8'} rounded-full bg-amber-500/15 border border-amber-500/35 flex items-center justify-center text-amber-300`
-            : `${isInline ? 'w-15 h-15 shadow-[0_0_12px_rgba(16,185,129,0.25)]' : 'w-8 h-8 shadow-[0_0_24px_rgba(16,185,129,0.25)]'} rounded-full bg-emerald-500/15 border border-emerald-500/35 flex items-center justify-center text-emerald-300`}>
+            ? `${isInline ? 'w-14 h-14' : 'w-7 h-7'} rounded-full bg-amber-500/15 border border-amber-500/35 flex items-center justify-center text-amber-300`
+            : `${isInline ? 'w-20 h-20 shadow-[0_0_12px_rgba(16,185,129,0.25)]' : 'w-10 h-10 shadow-[0_0_24px_rgba(16,185,129,0.25)]'} rounded-full bg-emerald-500/15 border border-emerald-500/35 flex items-center justify-center text-emerald-300`}>
             {status === 'pending' ? (
-              <Clock3 className={`${isInline ? 'w-15 h-15' : 'w-8 h-8'} text-amber-300`} />
+              <Clock3 className={`${isInline ? 'w-14 h-14' : 'w-7 h-7'} text-amber-300`} />
             ) : (
-              <CheckCircle2 className={`${isInline ? 'w-15 h-15' : 'w-8 h-8'} text-emerald-300 animate-pulse`} />
+              <CheckCircle2 className={`${isInline ? 'w-14 h-14' : 'w-7 h-7'} text-emerald-300 animate-pulse`} />
             )}
           </div>
         </div>
@@ -935,7 +932,12 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
           {!showSourceFeeRow && displayGasFee && (
             <div className={`flex items-center justify-between text-slate-400 ${isInline ? 'text-[11px] font-medium pt-1 border-t border-slate-800/60' : 'text-xs sm:text-[13px] pt-1.5 border-t border-white/[0.04]'}`}>
               <span>Network Fee:</span>
-              <span className={`text-slate-200 font-mono ${isInline ? 'text-[11px] font-semibold' : 'text-xs sm:text-[13px]'}`}>{displayGasFee}</span>
+              <span
+                className={`text-slate-200 font-mono ${isInline ? 'text-[11px] font-semibold' : 'text-xs sm:text-[13px]'}`}
+                title={rawGasFee || undefined}
+              >
+                {displayGasFee}
+              </span>
             </div>
           )}
 
@@ -976,7 +978,12 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
             >
               <div className="flex items-center justify-between">
                 <span>{sourceFeeLabel}</span>
-                <span className={`text-slate-200 font-mono ${isInline ? 'text-[11px] font-semibold' : 'text-xs sm:text-[13px]'}`}>{sourceFeeValue}</span>
+                <span
+                  className={`text-slate-200 font-mono ${isInline ? 'text-[11px] font-semibold' : 'text-xs sm:text-[13px]'}`}
+                  title={networkFee || undefined}
+                >
+                  {sourceFeeValue}
+                </span>
               </div>
             </div>
           ) : feeSponsored ? (
@@ -999,7 +1006,12 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
               title="Actual gas the destination chain charged for the mint transaction, read from its mined receipt (gasUsed × effectiveGasPrice). Forwarded transfers have this mint submitted and paid by Circle's Forwarding Service."
             >
               <span>Destination Network Fee:</span>
-              <span className={`text-slate-200 font-mono ${isInline ? 'text-[11px] font-semibold' : 'text-xs sm:text-[13px]'}`}>{destinationFee}</span>
+              <span
+                className={`text-slate-200 font-mono ${isInline ? 'text-[11px] font-semibold' : 'text-xs sm:text-[13px]'}`}
+                title={destinationFee}
+              >
+                {formattedDestinationFee}
+              </span>
             </div>
           )}
 
@@ -1009,7 +1021,12 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
               className={`flex items-center justify-between text-slate-400 ${isInline ? 'text-[11px] font-medium pt-1 border-t border-slate-800/60' : 'text-xs sm:text-[13px] pt-1.5 border-t border-white/[0.04]'}`}
             >
               <span>Approval Fee:</span>
-              <span className={`text-slate-200 font-mono ${isInline ? 'text-[11px] font-semibold' : 'text-xs sm:text-[13px]'}`}>{formattedApprovalFee}</span>
+              <span
+                className={`text-slate-200 font-mono ${isInline ? 'text-[11px] font-semibold' : 'text-xs sm:text-[13px]'}`}
+                title={approvalFee}
+              >
+                {formattedApprovalFee}
+              </span>
             </div>
           )}
 

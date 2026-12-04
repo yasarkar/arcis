@@ -57,6 +57,7 @@ import { normalizeAppError } from '../utils/errorNormalizer'
 import { addTransaction } from '../utils/history'
 import { logger } from '../utils/logger'
 import { saveRecipient } from '../utils/recentRecipients'
+import { formatDynamicAmount } from '../utils/formatNumber'
 import { CHAIN_NATIVE_MAP, getDisplayTokenSymbol } from '../utils/tokenUtils'
 import { useBroadcast } from './BroadcastNotification'
 import { ChainIcon } from './common/ChainIcon'
@@ -168,13 +169,6 @@ export function isValidInjectiveAddress(addr: string): boolean {
   return INJECTIVE_BECH32_PATTERN.test(addr)
 }
 
-// Circle UCW blockchain mapping and the Gateway max-fee floor moved to the
-// shared single source of truth:
-//   src/utils/circleBlockchain.ts   (normalizeCircleBlockchain, isCircleUcwChain)
-//   src/utils/bridgeAmountUtils.ts  (gatewayMaxFeeUsdc)
-// Keep using those imports everywhere so the Send and Bridge flows can never
-// disagree about which chain a transfer is signed on.
-
 /** Resolves the appropriate tokenAddress parameter for Circle UCW transfers */
 export function resolveUcwTokenAddress(
   chain: string,
@@ -190,10 +184,6 @@ export function resolveUcwTokenAddress(
     return ''
   }
   if (tokenSymbol === 'USDC') {
-    // Arc Testnet uses native USDC for gas, so empty string represents native currency
-    if (chain === 'Arc_Testnet') {
-      return ''
-    }
     return USDC_ADDRESSES[chain] || ''
   }
   if (tokenSymbol === 'EURC') {
@@ -262,7 +252,6 @@ interface SendModalProps {
   }) => Promise<{
     success: boolean
     txHash?: string
-    /** Challenge executed, but Circle has not published the broadcast hash yet. */
     hashPending?: boolean
     challengeId?: string
     error?: string
@@ -369,7 +358,6 @@ export default function SendModal({
 
   // Address validation helpers (EVM checksum, Solana base58, Injective bech32)
   // live at module scope above so they can be unit tested.
-
   const isChainSolana = selectedChain.toLowerCase().includes('solana')
   const isChainInjective = selectedChain.toLowerCase().includes('injective')
 
@@ -381,13 +369,11 @@ export default function SendModal({
         : isValidEvmAddress(recipient)
     : false
 
-  // Dynamic Token selector
   const [token, setToken] = useState('USDC')
   const [showTokenModal, setShowTokenModal] = useState(false)
   const [isCustom, setIsCustom] = useState(false)
   const [customTokenAddress, setCustomTokenAddress] = useState('')
   const [customTokenResult, setCustomTokenResult] = useState<CustomTokenInfo | null>(null)
-  const [customTokenError, setCustomTokenError] = useState<string | null>(null)
   const [isInspectingCustomToken, setIsInspectingCustomToken] = useState(false)
   const [isSending, setIsSending] = useState(false)
 
@@ -398,7 +384,6 @@ export default function SendModal({
   const [estimatedFee, setEstimatedFee] = useState<string | null>(null)
   const [nativeBalance, setNativeBalance] = useState('0.00')
 
-  // Arc Transaction Memo State
   const [showMemoPanel, setShowMemoPanel] = useState(false)
   const [memoText, setMemoText] = useState('')
   const [customMemoId, setCustomMemoId] = useState('')
@@ -421,7 +406,6 @@ export default function SendModal({
     setRecipientError(null)
     setCustomTokenAddress('')
     setCustomTokenResult(null)
-    setCustomTokenError(null)
     setMemoText('')
     setCustomMemoId('')
     setSelectedPresetId(null)
@@ -626,13 +610,11 @@ export default function SendModal({
     const trimmedAddress = customTokenAddress.trim()
     if (!isValidEvmAddress(trimmedAddress)) {
       setCustomTokenResult(null)
-      setCustomTokenError(trimmedAddress ? 'Invalid ERC-20 token address' : null)
       return
     }
 
     let isMounted = true
     setIsInspectingCustomToken(true)
-    setCustomTokenError(null)
 
     const inspectToken = async () => {
       // Debounce so typing does not fire an RPC round trip per keystroke.
@@ -675,7 +657,6 @@ export default function SendModal({
         console.error('[SendModal] Custom token inspection failed:', err)
         if (isMounted) {
           setCustomTokenResult(null)
-          setCustomTokenError('Failed to inspect ERC-20 token contract.')
           setIsInspectingCustomToken(false)
         }
       }
@@ -728,7 +709,7 @@ export default function SendModal({
                 amount || '1'
               )
               const feeNum = engineQuote?.fee ? parseFloat(formatUnits(BigInt(engineQuote.fee), 18)) : 0
-              if (feeNum > 0) quoted = feeNum < 0.00001 ? '<0.00001' : feeNum.toFixed(5)
+              if (feeNum > 0) quoted = formatDynamicAmount(feeNum, { maxDecimals: 5, useGrouping: false })
             } catch {
               // Engine quote unavailable — fall through to the dynamic base-fee estimate.
             }
@@ -758,9 +739,7 @@ export default function SendModal({
             const feeNum = parseFloat(formatted)
             setEstimatedFee(
               feeNum > 0
-                ? feeNum < 0.00001
-                  ? '<0.00001'
-                  : feeNum.toFixed(5)
+                ? formatDynamicAmount(feeNum, { maxDecimals: 5, useGrouping: false })
                 : null
             )
           }
@@ -1166,8 +1145,8 @@ export default function SendModal({
             txHash,
             explorerUrl,
             gasFee: isSameDomain
-              ? '0% Gateway transfer fee (same-domain)'
-              : `0.005% Gateway transfer fee ≈ ${(sendAmt * 0.00005).toFixed(6)} USDC (max fee buffer reserved)`,
+              ? '0% Gateway transfer fee'
+              : `0.005% Gateway transfer fee ≈ ${formatDynamicAmount(sendAmt * 0.00005, { maxDecimals: 6 })} USDC (max fee buffer reserved)`,
             blockNumber: 'Instant Gateway Finalized',
           })
           recordRecipient()
@@ -1383,6 +1362,52 @@ export default function SendModal({
     setAmount(truncateToDecimal(calculated, amountDecimals))
   }
 
+  const sendChainItems = useMemo(() => {
+    if (!connectedAddress || isCustom || sendMode === 'gateway') return availableSendChains
+
+    return availableSendChains.map((c) => {
+      const bal = walletBalances[c.chain]
+      const nativeSym = CHAIN_NATIVE_MAP[c.chain]?.symbol || bal?.nativeSymbol
+      let rawBal: string | undefined
+      let resolvedSymbol = token === 'NATIVE' ? nativeSym : token
+
+      if (token === 'USDC') {
+        rawBal = USDC_ADDRESSES[c.chain] || c.chain === 'Arc_Testnet' ? bal?.usdc : undefined
+      } else if (token === 'EURC') {
+        rawBal = EURC_ADDRESSES[c.chain] ? bal?.eurc : undefined
+      } else if (token === 'cirBTC') {
+        rawBal = CIRBTC_ADDRESSES[c.chain] ? bal?.cirbtc : undefined
+      } else if (token === 'WETH') {
+        rawBal = WETH_ADDRESSES[c.chain] ? bal?.weth : undefined
+        resolvedSymbol = 'WETH'
+      } else if (token === 'ETH') {
+        if (nativeSym === 'ETH') {
+          rawBal = bal?.nativeAmount
+          resolvedSymbol = 'ETH'
+        } else if (WETH_ADDRESSES[c.chain]) {
+          rawBal = bal?.weth
+          resolvedSymbol = 'WETH'
+        }
+      } else if (nativeSym && (token === nativeSym || token === 'NATIVE')) {
+        rawBal = bal?.nativeAmount
+      }
+
+      if (rawBal === undefined) return c
+      return {
+        ...c,
+        balance: formatDynamicAmount(rawBal, { maxDecimals: token === 'cirBTC' ? 5 : 4 }),
+        balanceSymbol: resolvedSymbol,
+      }
+    })
+  }, [
+    availableSendChains,
+    connectedAddress,
+    isCustom,
+    sendMode,
+    walletBalances,
+    token,
+  ])
+
   // Token list for selector modal (derived dynamically from walletNetworkResolver
   // backed by Master Network Registry; Gateway mode exposes USDC only).
   const tokenList: TokenItem[] = useMemo(() => {
@@ -1505,7 +1530,7 @@ export default function SendModal({
               ? parseFloat(arcTransferFeeFallbackUsdc(token, false, speedTier))
               : 0.0005
           if (tokenSymbol === 'USDC' && (selectedChain === 'Arc_Testnet' || !CHAIN_NATIVE_MAP[selectedChain] || CHAIN_NATIVE_MAP[selectedChain]?.symbol === 'USDC')) {
-            return `${(amtNum + gasCost).toFixed(selectedChain === 'Arc_Testnet' ? 6 : 4)} USDC`
+            return `${formatDynamicAmount(amtNum + gasCost, { maxDecimals: selectedChain === 'Arc_Testnet' ? 6 : 4 })} USDC`
           }
           return `${amount} ${tokenSymbol} + ${gasCost} ${CHAIN_NATIVE_MAP[selectedChain]?.symbol || 'USDC'}`
         })(),
@@ -1888,7 +1913,7 @@ export default function SendModal({
       <ChainSelectorModal
         isOpen={showChainModal}
         onClose={() => setShowChainModal(false)}
-        chains={availableSendChains}
+        chains={sendChainItems}
         selectedChain={selectedChain}
         onSelectChain={(chainKey) => {
           if (sendMode === 'gateway' && GATEWAY_DOMAINS[chainKey] === undefined) {
@@ -1897,7 +1922,9 @@ export default function SendModal({
           const targetNet = getNetwork(chainKey)
           const oldNative = CHAIN_NATIVE_MAP[selectedChain]?.symbol
           const newNative = CHAIN_NATIVE_MAP[chainKey]?.symbol || targetNet?.nativeCurrency.symbol
-          if (token === oldNative || token === 'NATIVE') {
+          if (token === 'ETH' && newNative !== 'ETH' && WETH_ADDRESSES[chainKey]) {
+            setToken('WETH')
+          } else if (token === oldNative || token === 'NATIVE') {
             if (newNative && newNative !== 'USDC') {
               setToken(newNative)
             } else {

@@ -52,6 +52,7 @@ import {
 } from '../config/poolsConfig'
 import { getChainIconId } from '../config/swapConfig'
 import { getExplorerTxUrl } from '../config/sendConfig'
+import { formatDynamicAmount } from '../utils/formatNumber'
 import { formatFeeDecimals } from '../utils/tokenUtils'
 import type { SwapQuoteResult } from '../types/swap'
 import {
@@ -678,7 +679,7 @@ export default function SwapModal({
             rate: rate
               ? `1 ${p.tokenIn} = ${rate} ${p.tokenOut}`
               : p.amountIn && p.amountOut
-              ? `1 ${p.tokenIn} ≈ ${(parseFloat(p.amountOut) / parseFloat(p.amountIn)).toFixed(4)} ${p.tokenOut}`
+              ? `1 ${p.tokenIn} ≈ ${formatDynamicAmount(parseFloat(p.amountOut) / parseFloat(p.amountIn), { maxDecimals: 4 })} ${p.tokenOut}`
               : undefined,
             slippage: `${(slippageTolerance * 100).toFixed(1)}%`,
             speedTier: speedTier.charAt(0).toUpperCase() + speedTier.slice(1),
@@ -929,7 +930,7 @@ export default function SwapModal({
           rate: rate
             ? `1 ${tokenIn} = ${rate} ${tokenOut}`
             : amountIn && estimatedOutput
-            ? `1 ${tokenIn} ≈ ${(parseFloat(estimatedOutput) / parseFloat(amountIn)).toFixed(4)} ${tokenOut}`
+            ? `1 ${tokenIn} ≈ ${formatDynamicAmount(parseFloat(estimatedOutput) / parseFloat(amountIn), { maxDecimals: 4 })} ${tokenOut}`
             : undefined,
           slippage: `${(slippageTolerance * 100).toFixed(1)}%`,
           speedTier: speedTier.charAt(0).toUpperCase() + speedTier.slice(1),
@@ -1128,7 +1129,7 @@ export default function SwapModal({
   const handleQuickPercentage = (pct: number) => {
     const calculated = computeQuickAmount(maxSpendable, pct, tokenInPlaces)
     if (calculated <= 0) return
-    setAmountIn(calculated.toFixed(tokenInPlaces))
+    setAmountIn(formatDynamicAmount(calculated, { maxDecimals: tokenInPlaces, useGrouping: false }))
   }
 
   // Transaction breakdown items
@@ -1401,7 +1402,11 @@ export default function SwapModal({
               tokenIcon={TOKEN_ICONS[tokenIn]}
               onSelectToken={() => setShowTokenInModal(true)}
               balance={tokenInBalance}
-              onMaxClick={() => setAmountIn(maxSpendable.toFixed(tokenInPlaces))}
+              onMaxClick={() => {
+                const factor = 10 ** tokenInPlaces
+                const truncated = Math.floor(maxSpendable * factor) / factor
+                setAmountIn(formatDynamicAmount(truncated, { maxDecimals: tokenInPlaces, useGrouping: false }))
+              }}
               maxDecimals={tokenIn === 'cirBTC' ? 8 : (tokenIn === 'WETH' ? 18 : 6)}
               quickPercentages={[25, 50, 75, 100]}
               onSelectPercentage={handleQuickPercentage}

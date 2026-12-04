@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { useClearOnWalletDisconnect } from '../../hooks/useClearOnWalletDisconnect'
 import { useBodyScrollLock } from '../../hooks/useBodyScrollLock'
-import { Search, X, Check } from 'lucide-react'
+import { Search, X } from 'lucide-react'
 import { ChainIcon } from '../common/ChainIcon'
 
 export interface ChainItem {
@@ -10,6 +10,7 @@ export interface ChainItem {
   name: string
   shortName?: string
   balance?: string
+  balanceSymbol?: string
   disabled?: boolean
   disabledReason?: string
 }
@@ -62,14 +63,33 @@ export const ChainSelectorModal: React.FC<ChainSelectorModalProps> = ({
 
   if (!isOpen || typeof document === 'undefined') return null
 
-  const filteredChains = chains.filter((c) => {
-    const query = search.toLowerCase().trim()
-    return (
-      c.name.toLowerCase().includes(query) ||
-      c.chain.toLowerCase().includes(query) ||
-      (c.shortName && c.shortName.toLowerCase().includes(query))
-    )
-  })
+  const parseChainBalance = (balance?: string): number => {
+    if (balance === undefined) return -1
+    const trimmed = balance.trim()
+    if (!trimmed) return -1
+    if (trimmed.startsWith('<')) {
+      const bound = Number.parseFloat(trimmed.slice(1).replace(/,/g, ''))
+      return Number.isFinite(bound) && bound > 0 ? bound * 0.5 : 0
+    }
+    const num = Number.parseFloat(trimmed.replace(/,/g, ''))
+    return Number.isFinite(num) ? num : -1
+  }
+
+  const filteredChains = chains
+    .filter((c) => {
+      const query = search.toLowerCase().trim()
+      return (
+        c.name.toLowerCase().includes(query) ||
+        c.chain.toLowerCase().includes(query) ||
+        (c.shortName && c.shortName.toLowerCase().includes(query))
+      )
+    })
+    .sort((a, b) => {
+      if (Boolean(a.disabled) !== Boolean(b.disabled)) {
+        return a.disabled ? 1 : -1
+      }
+      return parseChainBalance(b.balance) - parseChainBalance(a.balance)
+    })
 
   return createPortal(
     <div
@@ -177,11 +197,10 @@ export const ChainSelectorModal: React.FC<ChainSelectorModalProps> = ({
                     ) : (
                       <div className="flex items-center gap-2">
                         {c.balance !== undefined && (
-                          <span className={`text-xs font-mono font-medium ${isSelected ? 'text-indigo-300' : 'text-slate-400'}`}>
-                            {c.balance} USDC
+                          <span className={`text-xs font-mono font-medium text-slate-300'}`}>
+                            {c.balance} {c.balanceSymbol || 'USDC'}
                           </span>
                         )}
-                        {isSelected && <Check className="w-4 h-4 text-indigo-400" />}
                       </div>
                     )}
                   </div>

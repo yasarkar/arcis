@@ -37,6 +37,7 @@ import {
   mapChainKeyToCircleBlockchain,
 } from '../services/gatewayUcwService'
 import { createViemAdapter } from '../services/sendService'
+import { formatDynamicAmount } from '../utils/formatNumber'
 import { normalizeAppError } from '../utils/errorNormalizer'
 import { buildBridgeReceipt, applyBridgeDelivery, resolveBridgeNetReceived } from '../utils/bridgeReceipt'
 import {
@@ -1551,10 +1552,10 @@ export default function BridgeModal({
             ? '0.00 USDC'
             : isUcwCctpxRoute
               ? `${sourceChain === 'Arc_Testnet'
-                  ? `~${((ESTIMATED_CCTP_BURN_GAS * SPEED_TIERS[speedTier].arcGas.maxFeePerGasGwei) / 1_000_000_000).toFixed(4)} USDC`
+                  ? `~${formatDynamicAmount((ESTIMATED_CCTP_BURN_GAS * SPEED_TIERS[speedTier].arcGas.maxFeePerGasGwei) / 1_000_000_000, { maxDecimals: 4 })} USDC`
                   : `< 0.001 ${CHAIN_NATIVE_MAP[sourceChain]?.symbol || 'ETH'}`}${ucwCctpxRelayerFee ? ` + ~${formatFeeDecimals(ucwCctpxRelayerFee)} ${CHAIN_NATIVE_MAP[sourceChain]?.symbol || 'ETH'}` : ''}`
               : sourceChain === 'Arc_Testnet'
-                ? `~${((ESTIMATED_CCTP_BURN_GAS * SPEED_TIERS[speedTier].arcGas.maxFeePerGasGwei) / 1_000_000_000).toFixed(4)} USDC`
+                ? `~${formatDynamicAmount((ESTIMATED_CCTP_BURN_GAS * SPEED_TIERS[speedTier].arcGas.maxFeePerGasGwei) / 1_000_000_000, { maxDecimals: 4 })} USDC`
                 : `< 0.001 ${CHAIN_NATIVE_MAP[sourceChain]?.symbol || 'ETH'}`,
       },
       {
@@ -1778,8 +1779,8 @@ export default function BridgeModal({
             onMaxClick={() => {
               if (selectedToken === 'ETH') {
                 const rawBal = parseFloat(activeBalance) || 0
-                const safeMax = Math.max(0, rawBal - 0.002).toFixed(4)
-                setAmount(safeMax)
+                const truncated = Math.floor(Math.max(0, rawBal - 0.002) * 1e4) / 1e4
+                setAmount(formatDynamicAmount(truncated, { maxDecimals: 4, useGrouping: false }))
               } else {
                 setAmount(maxBridgeAmount(activeBalance, amountReserves))
               }
@@ -1789,7 +1790,8 @@ export default function BridgeModal({
               if (selectedToken === 'ETH') {
                 const rawBal = parseFloat(activeBalance) || 0
                 const safeMax = Math.max(0, rawBal - 0.002)
-                const next = ((safeMax * pct) / 100).toFixed(4)
+                const truncated = Math.floor(((safeMax * pct) / 100) * 1e4) / 1e4
+                const next = formatDynamicAmount(truncated, { maxDecimals: 4, useGrouping: false })
                 if (parseFloat(next) > 0) {
                   setAmount(next)
                 }
