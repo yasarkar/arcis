@@ -12,7 +12,6 @@ import {
   RefreshCw,
   Search,
   Settings,
-  ShieldCheck,
   Sparkles,
   TrendingUp,
   Users,
@@ -32,7 +31,7 @@ import {
   deriveMarketplaceHeroStats,
   WEB2_CALL_BASELINE_USD,
 } from '../../services/marketplaceHeroStats'
-import { deriveServiceReliability } from '../../services/serviceStats'
+import { deriveServiceReliability, enrichManifestWithLiveStats } from '../../services/serviceStats'
 import {
   getSessionKeyConfig,
   MARKETPLACE_SESSION_UPDATED_EVENT,
@@ -69,7 +68,7 @@ const SORT_OPTIONS: Array<{
     { value: 'default', label: 'Default Order', icon: Sparkles },
     { value: 'price_asc', label: 'Price: Low to High', icon: ArrowDown },
     { value: 'price_desc', label: 'Price: High to Low', icon: ArrowUp },
-    { value: 'latency_asc', label: 'Latency: Fastest', icon: Zap, badge: 'SLA' },
+    { value: 'latency_asc', label: 'Latency: Fastest', icon: Zap, badge: 'LIVE' },
     { value: 'name_asc', label: 'Name: A to Z', icon: ArrowUpDown },
   ]
 
@@ -243,7 +242,6 @@ export default function MarketplaceTab({
   )
   const ActiveSortIcon = currentSortConfig.icon
 
-  const verifiedCount = useMemo(() => services.filter((s) => s.provider.isVerified).length, [services])
   const communityCount = useMemo(() => services.filter((s) => s.listing.kind === 'community').length, [services])
 
   // Show only categories that actually contain at least one listed service, preventing empty tabs.
@@ -253,22 +251,23 @@ export default function MarketplaceTab({
   }, [services])
 
   const displayedServices = useMemo(() => {
-    const list = [...filteredServices]
+    const list = filteredServices.map((svc) => enrichManifestWithLiveStats(svc, platformStats))
     if (sortBy === 'price_asc') {
       list.sort((a, b) => a.pricing.priceUsdc - b.pricing.priceUsdc)
     } else if (sortBy === 'price_desc') {
       list.sort((a, b) => b.pricing.priceUsdc - a.pricing.priceUsdc)
     } else if (sortBy === 'latency_asc') {
-      list.sort((a, b) => {
-        const latA = telemetryMap[a.id]?.latencyMs ?? a.sla.p95LatencyMs
-        const latB = telemetryMap[b.id]?.latencyMs ?? b.sla.p95LatencyMs
-        return latA - latB
-      })
+      const resolveMeasuredLatency = (svc: x402Service): number => {
+        const probe = telemetryMap[svc.id]
+        if (probe && (probe.hasMeasuredLatency || probe.sampleCount > 0)) return probe.latencyMs
+        return svc.sla?.p95LatencyMs ?? Number.POSITIVE_INFINITY
+      }
+      list.sort((a, b) => resolveMeasuredLatency(a) - resolveMeasuredLatency(b))
     } else if (sortBy === 'name_asc') {
       list.sort((a, b) => a.name.localeCompare(b.name))
     }
     return list
-  }, [filteredServices, sortBy, telemetryMap])
+  }, [filteredServices, sortBy, telemetryMap, platformStats])
 
   const isFiltered = searchQuery !== '' || filterCommunity !== 'all' || sortBy !== 'default'
 
@@ -577,7 +576,7 @@ export default function MarketplaceTab({
             )}
           </div>
 
-          {/* Source Segmented Control (All / Verified / Community) */}
+          {/* Source Segmented Control (All / Community) */}
           <div
             className="flex items-center gap-1 p-1 h-9 rounded-xl border border-white/10 text-xs flex-shrink-0 overflow-x-auto"
             style={{ background: 'rgba(9, 11, 20, 0.85)' }}
@@ -600,27 +599,6 @@ export default function MarketplaceTab({
                   }`}
               >
                 {services.length}
-              </span>
-            </button>
-
-            <button
-              onClick={() => {
-                soundService.play('pop')
-                setFilterCommunity('verified')
-              }}
-              className={`flex items-center gap-1.5 px-3 h-full rounded-lg transition font-medium text-xs cursor-pointer ${filterCommunity === 'verified'
-                ? 'text-white shadow-sm font-semibold border border-white/20'
-                : 'text-white/60 hover:text-white hover:bg-white/5 border border-transparent'
-                }`}
-              style={filterCommunity === 'verified' ? { background: 'linear-gradient(135deg, #9896ff 0%, #7c3aed 100%)' } : undefined}
-            >
-              <ShieldCheck className="w-3 h-3 text-[var(--secondary-colors--sky-sync)]" />
-              <span>Verified</span>
-              <span
-                className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono ${filterCommunity === 'verified' ? 'bg-white/20 text-white' : 'bg-white/5 text-white/50'
-                  }`}
-              >
-                {verifiedCount}
               </span>
             </button>
 
@@ -838,7 +816,11 @@ export default function MarketplaceTab({
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 relative z-0">
         {displayedServices.map((service) => {
           const telemetry = getServiceTelemetry(service)
-          const reliability = deriveServiceReliability(platformStats, service.id)
+          const reliability = deriveServiceReliability(
+            platformStats,
+            service.id,
+            service.provider.address
+          )
           const pingMeasured = Boolean(telemetry.hasMeasuredLatency || telemetry.sampleCount > 0)
           const tokenSymbols = getServiceTokenSymbols(service)
           const healthTone =
@@ -855,12 +837,18 @@ export default function MarketplaceTab({
                 : reliability.successRatePct >= 80
                   ? STATUS_TONES.cancelled.accent
                   : STATUS_TONES.error.accent
+          const liveTelemetryExtras = [
+            reliability.p95LatencyMs !== null ? `p95 exec: ${reliability.p95LatencyMs}ms` : null,
+            reliability.uptimePct !== null ? `Uptime: ${reliability.uptimePct}%` : null,
+            reliability.reputationScore !== null ? `Provider score: ${reliability.reputationScore}/100` : null,
+          ].filter(Boolean)
+          const extrasSuffix = liveTelemetryExtras.length > 0 ? ` · ${liveTelemetryExtras.join(' · ')}` : ''
           const reliabilityTooltip =
             reliability.totalCalls === null
-              ? `Server execution stats unavailable. Manifest SLA target: ${service.sla.successRate}%.`
+              ? 'Shared server execution stats are currently unavailable.'
               : reliability.totalCalls === 0
-                ? `No completed server executions yet. Manifest SLA target: ${service.sla.successRate}%.`
-                : `Server-verified executions across all users: ${reliability.acceptedCalls} succeeded, ${reliability.failedCalls} failed (${reliability.totalCalls} total).`
+                ? `No completed server executions yet.${extrasSuffix}`
+                : `Live server executions across all users: ${reliability.acceptedCalls} succeeded, ${reliability.failedCalls} failed (${reliability.totalCalls} total)${extrasSuffix}.`
 
           return (
             <div
@@ -992,7 +980,7 @@ export default function MarketplaceTab({
 
               {/* Card Footer: Metrics & Launch Agent Action */}
               <div className="mt-5 space-y-3 pt-3.5 border-t border-white/[0.07]">
-                {/* Live Verified Performance Metrics */}
+                {/* Live Performance Metrics */}
                 <div className="flex items-center justify-between gap-2 text-[11px]">
                   <div className="flex items-center gap-1.5 text-white/65">
                     <span className="relative flex h-2 w-2">
@@ -1013,7 +1001,7 @@ export default function MarketplaceTab({
                     </span>
                   </div>
 
-                  <Tooltip content={reliabilityTooltip} position="top" align="end" maxWidth={250}>
+                  <Tooltip content={reliabilityTooltip} position="top" align="end" maxWidth={260}>
                     <div className="flex items-center gap-1.5 text-white/65 cursor-help">
                       <TrendingUp
                         className="w-3.5 h-3.5"
@@ -1031,6 +1019,33 @@ export default function MarketplaceTab({
                     </div>
                   </Tooltip>
                 </div>
+
+                {/* Live Server SLA & Provider Score Row (null -> — until measured) */}
+                <Tooltip content={reliabilityTooltip} position="top" align="center" maxWidth={280}>
+                  <div
+                    className="flex items-center justify-between gap-2 text-[10px] text-white/50 tabular-nums cursor-help"
+                    style={{ fontFamily: 'var(--fonts--space-mono)' }}
+                  >
+                    <span>
+                      p95:{' '}
+                      <strong className="text-white/80">
+                        {reliability.p95LatencyMs !== null ? `${reliability.p95LatencyMs}ms` : '—'}
+                      </strong>
+                    </span>
+                    <span>
+                      Uptime:{' '}
+                      <strong className="text-white/80">
+                        {reliability.uptimePct !== null ? `${reliability.uptimePct}%` : '—'}
+                      </strong>
+                    </span>
+                    <span>
+                      Score:{' '}
+                      <strong className="text-white/80">
+                        {reliability.reputationScore !== null ? `${reliability.reputationScore}/100` : '—'}
+                      </strong>
+                    </span>
+                  </div>
+                </Tooltip>
 
                 {telemetry.lastFailure && (
                   <div

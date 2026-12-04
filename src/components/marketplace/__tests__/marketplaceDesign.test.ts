@@ -9,6 +9,7 @@ import {
   parseRouteTokenSequence,
   pickHighestSeverityEntry,
   resolveFailurePresentation,
+  resolveGatewayFlowRating,
   resolvePortfolioHealthRating,
   resolveRiskSeverityTone,
   resolveServiceStatusMeta,
@@ -203,5 +204,40 @@ describe('marketplaceDesign semantic status & token helpers', () => {
       'RPC read gap (-1.5)',
       'Unpriced assets (-1.0)',
     ])
+  })
+
+  it('computes monotonic 1.0–5.0 star Gateway Flow quality ratings and flow KPI tones', () => {
+    expect(inferMetricAccentTone('grossInflowUsdc', 100)).toBe('success')
+    expect(inferMetricAccentTone('grossInflowUsdc', 0)).toBe('info')
+    expect(inferMetricAccentTone('grossOutflowUsdc', 50)).toBe('cancelled')
+    expect(inferMetricAccentTone('grossOutflowUsdc', 0)).toBe('info')
+
+    const clean = resolveGatewayFlowRating({
+      status: 'LIVE',
+      grossInflowUsdc: 1000,
+      grossOutflowUsdc: 200,
+      window: { partialWindow: false, coveredSeconds: 3600, requestedSeconds: 3600 },
+    })
+    expect(clean?.rating).toBe(5.0)
+    expect(clean?.deductions).toEqual([])
+
+    const staleAndPartial = resolveGatewayFlowRating(
+      {
+        status: 'STALE',
+        grossInflowUsdc: 1000,
+        grossOutflowUsdc: null,
+        window: { partialWindow: true, coveredSeconds: 20_000, requestedSeconds: 86_400 },
+      },
+      [{ id: 'OUTFLOW_SCAN_FAILED', severity: 'HIGH' }]
+    )
+    expect(staleAndPartial?.rating).toBe(1.0)
+    expect(staleAndPartial?.deductions).toEqual([
+      'Outflow scan missing (-1.5)',
+      'Stale replay (-1.0)',
+      'Partial coverage (-1.5)',
+    ])
+
+    expect(resolveGatewayFlowRating({ status: 'UNAVAILABLE' })).toBeNull()
+    expect(resolveGatewayFlowRating({ status: 'EXAMPLE' })).toBeNull()
   })
 })

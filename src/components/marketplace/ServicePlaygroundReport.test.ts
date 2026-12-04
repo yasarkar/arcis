@@ -16,6 +16,7 @@ import {
 } from './ServicePlaygroundModal'
 import { extractAuditMetric } from './TradeExecutionTicketReport'
 import { parseRatingTooltip } from './MarketplaceVisualPrimitives'
+import { buildReportCsv } from '../../utils/reportExport'
 import { arbitrageSentinelManifest } from '../../config/x402/manifests/arbitrageSentinel'
 import { portfolioRiskManifest } from '../../config/x402/manifests/portfolioRisk'
 import { DEFAULT_MIN_NET_PROFIT_PCT } from '../../services/x402/poolSpreadScanner'
@@ -142,41 +143,6 @@ describe('VisualDataDashboard institutional report', () => {
     expect(html).toContain('Redeemable Value')
     expect(html).not.toContain('Share Decimals')
     expect(html).not.toContain('SHARE DECIMALS')
-  })
-
-  it('renders vault analytics risk register entry with action button and technical explanation', () => {
-    const vaultReport = {
-      schema: 'arcis.institutional-report/v1',
-      reportId: 'ARX-VAN-20261023-ABCDEF12',
-      kind: 'VAULT_ANALYTICS',
-      riskRegister: [
-        {
-          id: 'VAULT_ACTIVE_RESERVES',
-          category: 'COMPOSITION',
-          severity: 'INFO',
-          title: 'USDC Yield Vault Operating Normally',
-          finding: 'Vault holds 1234.56 USDC in verified on-chain assets across 1000 shares.',
-          evidence: { totalAssetsUsdc: 1234.56, sharePriceUsdc: 1.234568 },
-          threshold: 'Vault totalAssets() > 0',
-          remediation: 'Deposit liquidity',
-          advisoryOnly: true,
-        },
-      ],
-      riskSummary: { highestSeverity: 'INFO', counts: { CRITICAL: 0, HIGH: 0, MEDIUM: 0, LOW: 0, INFO: 1 } },
-    }
-
-    const html = render({
-      status: 'VAULT_READ',
-      tvlUsdc: 1234.56,
-      sharePriceUsdc: 1.234568,
-      report: vaultReport,
-    })
-
-    expect(html).toContain('Risk Register')
-    expect(html).toContain('INFO 1')
-    expect(html).toContain('Active Yield Vault Reserves')
-    expect(html).toContain('Open USDC Yield Vault')
-    expect(html).toContain('This automated surveillance audit inspects live accounting state from the Arc ERC-4626 USDC Yield Vault')
   })
 
   it('renders prominent section headings, semantic status badges, and coin icons for routes and pools', () => {
@@ -1738,5 +1704,180 @@ describe('VisualDataDashboard institutional report', () => {
     )
     expect(disabledGatewayHtml).not.toContain('Gateway Balance')
     expect(disabledGatewayHtml).not.toContain('>Circle Gateway<')
+  })
+
+  it('renders Gateway Flow source-chain breakdown, window coverage, and exports CSV rows cleanly', () => {
+    const gatewayPayload = {
+      status: 'LIVE',
+      timeWindow: '24h',
+      requestedWindowSeconds: 86_400,
+      ageSeconds: 0,
+      grossInflowUsdc: 3_450,
+      grossOutflowUsdc: 450,
+      netUsdcInflowUsdc: 3_000,
+      transferCount: 2,
+      whaleTransferCount: 0,
+      flowDirection: 'INFLOW',
+      note: 'Read directly from the Circle Gateway contracts on Arc L1.',
+      topSourceChains: [
+        { chain: 'Ethereum Sepolia', domain: 0, inflowUsdc: 2_450, sharePct: 71.01 },
+        { chain: 'Base Sepolia', domain: 6, inflowUsdc: 1_000, sharePct: 28.99 },
+      ],
+      window: {
+        fromBlock: 1_950_000,
+        toBlock: 2_000_000,
+        scannedBlocks: 50_000,
+        requestedSeconds: 86_400,
+        secondsPerBlock: 0.5,
+        coveredSeconds: 25_000,
+        partialWindow: true,
+      },
+      report: { ...report, kind: 'GATEWAY_FLOW', serviceId: 'arc-cross-chain-gateway-flow-indexer', riskRegister: [] },
+    }
+
+    const html = renderToStaticMarkup(
+      React.createElement(VisualDataDashboard, {
+        serviceId: 'arc-cross-chain-gateway-flow-indexer',
+        data: gatewayPayload,
+        outputViewMode: 'visual',
+      }) as any
+    )
+
+    expect(html).toContain('GATEWAY FLOW REPORT')
+    expect(html).not.toContain('Live Read')
+    expect(html).not.toContain('Protocol Verification Note')
+    expect(html).toContain('Source Chain Breakdown')
+    expect(html).toContain('Ethereum Sepolia')
+    expect(html).toContain('Base Sepolia')
+    expect(html).toContain('71.01%')
+    expect(html).toContain('Net Inflow')
+    expect(html).toContain('Partial Window')
+    expect(html).toContain('1,950,000')
+    expect(html).not.toContain('Age Seconds')
+    expect(html).not.toContain('Requested Window Seconds')
+
+    const emptyHtml = renderToStaticMarkup(
+      React.createElement(VisualDataDashboard, {
+        serviceId: 'arc-cross-chain-gateway-flow-indexer',
+        data: { ...gatewayPayload, topSourceChains: [], flowDirection: 'BALANCED', window: { ...gatewayPayload.window, partialWindow: false } },
+        outputViewMode: 'visual',
+      }) as any
+    )
+    expect(emptyHtml).toContain('No Gateway attestation was observed on Arc L1 in this window.')
+    expect(emptyHtml).not.toContain('Partial Window')
+
+    const csv = buildReportCsv('arc-cross-chain-gateway-flow-indexer', gatewayPayload)
+    expect(csv).toContain('Gateway Source Chain,Ethereum Sepolia,Inflow USDC / Share %,2450 USDC (71.01%),Domain 0')
+    expect(csv).toContain('Gateway Source Chain,Base Sepolia,Inflow USDC / Share %,1000 USDC (28.99%),Domain 6')
+    expect(csv).toContain('Summary,Time Window,timeWindow,24h,')
+    expect(csv).toContain('Summary,Flow Direction,flowDirection,INFLOW,')
+    expect(csv).toContain('Window Coverage,Block Range,fromBlock -> toBlock,1950000 -> 2000000,50000 scanned blocks')
+    expect(csv).not.toContain('Metric,ageSeconds')
+    expect(csv).not.toContain('Metric,requestedWindowSeconds')
+
+    // Signed Gross Outflow & Net USDC Flow, Flow Data Quality star rating, role="progressbar", human duration
+    expect(html).toContain('-450.00 USDC')
+    expect(html).toContain('+3,000.00 USDC')
+    expect(html).toContain('Net USDC Flow')
+    expect(html).toContain('role="progressbar"')
+    expect(html).toContain('~6.9h')
+    expect(html).toContain('28.9%')
+    expect(html).toContain('Gateway flow quality rating:')
+    expect(html).toContain('role="status"')
+
+    // STALE report stamps real readAt/asOf (never issuedAt!), renders Stale Read warning strip,
+    // keeps withheld null KPIs as "—", preserves < 0.01 USDC precision, avoids Ethereum icon for Unknown domain,
+    // and aligns all Gateway risk diagnoses (no "CCTP" in NET_LIQUIDITY_OUTFLOW).
+    const staleOutflowMissingPayload = {
+      status: 'STALE',
+      timeWindow: '1h',
+      readAt: '2026-10-22T09:35:00.000Z',
+      ageSeconds: 1500,
+      grossInflowUsdc: 0.003,
+      grossOutflowUsdc: null,
+      netUsdcInflowUsdc: null,
+      transferCount: 1,
+      inflowTransferCount: 1,
+      outflowTransferCount: null,
+      whaleTransferCount: 0,
+      flowDirection: null,
+      topSourceChains: [{ chain: 'Unknown domain 15', domain: 15, inflowUsdc: 0.003, sharePct: 100 }],
+      window: {
+        fromBlock: 1_996_400,
+        toBlock: 2_000_000,
+        scannedBlocks: 3_600,
+        requestedSeconds: 3_600,
+        secondsPerBlock: 1,
+        coveredSeconds: 3_600,
+        partialWindow: false,
+      },
+      report: {
+        ...report,
+        kind: 'GATEWAY_FLOW',
+        serviceId: 'arc-cross-chain-gateway-flow-indexer',
+        issuedAt: '2026-10-22T10:00:00.000Z',
+        asOf: '2026-10-22T09:35:00.000Z',
+        riskRegister: [
+          {
+            id: 'OUTFLOW_SCAN_FAILED',
+            category: 'DATA_QUALITY',
+            severity: 'HIGH',
+            title: 'Outbound burn scan failed',
+            finding: 'Burn scan failed.',
+            evidence: { grossOutflowUsdc: null, netUsdcInflowUsdc: null },
+          },
+          {
+            id: 'GATEWAY_FLOW_STALE',
+            category: 'DATA_QUALITY',
+            severity: 'MEDIUM',
+            title: 'Stale replay',
+            finding: 'Stale replay.',
+            evidence: { ageSeconds: 1500, readAt: '2026-10-22T09:35:00.000Z' },
+          },
+          {
+            id: 'NET_LIQUIDITY_OUTFLOW',
+            category: 'MARKET_STRUCTURE',
+            severity: 'LOW',
+            title: 'Net USDC left Arc',
+            finding: 'Burns exceeded mints.',
+            evidence: { netUsdcInflowUsdc: -0.003 },
+          },
+          {
+            id: 'SINGLE_SOURCE_CONCENTRATION',
+            category: 'CONCENTRATION',
+            severity: 'LOW',
+            title: 'Concentration',
+            finding: '80% share.',
+            evidence: { sourceChain: 'Arc Testnet', sharePct: 80, sameDomain: true },
+          },
+        ],
+      },
+    }
+
+    const staleHtml = renderToStaticMarkup(
+      React.createElement(VisualDataDashboard, {
+        serviceId: 'arc-cross-chain-gateway-flow-indexer',
+        data: staleOutflowMissingPayload,
+        outputViewMode: 'visual',
+      }) as any
+    )
+
+    expect(staleHtml).toContain('2026-10-22 09:35:00 UTC')
+    expect(staleHtml).not.toContain('2026-10-22 10:00:00 UTC')
+    expect(staleHtml).toContain('Stale Read')
+    expect(staleHtml).toContain('0.0030 USDC')
+    expect(staleHtml).toContain('Gross Outflow')
+    expect(staleHtml).toContain('Net USDC Flow')
+    expect(staleHtml).toContain('>—<')
+    expect(staleHtml).toContain('Outbound Burn Scan Unavailable')
+    expect(staleHtml).toContain('Stale Replay Snapshot (1,500s old)')
+    expect(staleHtml).toContain('Net Liquidity Outflow (-0.0030 USDC)')
+    expect(staleHtml).toContain('Same-Domain Arc Concentration (80.0%)')
+    expect(staleHtml).not.toContain('Circle CCTP bridge transfers')
+    expect(staleHtml).toContain('aria-label="Unknown domain 15"')
+
+    const staleCsv = buildReportCsv('arc-cross-chain-gateway-flow-indexer', staleOutflowMissingPayload)
+    expect(staleCsv).toContain('Metric,grossOutflowUsdc,grossOutflowUsdc,unavailable,')
+    expect(staleCsv).toContain('Metric,netUsdcInflowUsdc,netUsdcInflowUsdc,unavailable,')
   })
 })

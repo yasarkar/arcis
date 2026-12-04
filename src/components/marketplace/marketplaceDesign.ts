@@ -306,9 +306,7 @@ const SERVICE_TOKEN_PRESETS: Record<string, string[]> = {
   'arc-deep-liquidity-slippage-optimizer': ['USDC', 'EURC', 'WETH', 'cirBTC'],
   'arc-cross-dex-arbitrage-sentinel': ['USDC', 'EURC', 'WETH', 'cirBTC'],
   'arc-gateway-fee-route-scout': ['USDC', 'EURC', 'WETH', 'cirBTC'],
-  'arc-yield-vault-analytics': ['USDC', 'EURC', 'WETH', 'cirBTC'],
   'arc-portfolio-risk-exposure': ['USDC', 'EURC', 'WETH', 'cirBTC'],
-  'arc-vault-yield-tax-report': ['USDC', 'EURC', 'WETH', 'cirBTC'],
   'arc-cross-chain-gateway-flow-indexer': ['USDC'],
 }
 
@@ -375,6 +373,12 @@ export function inferMetricAccentTone(
     metricKey === 'yieldApy'
   ) {
     return numericValue > 0 ? 'success' : null
+  }
+  if (metricKey === 'grossInflowUsdc') {
+    return numericValue > 0 ? 'success' : 'info'
+  }
+  if (metricKey === 'grossOutflowUsdc') {
+    return numericValue > 0 ? 'cancelled' : 'info'
   }
   if (metricKey === 'netUsdcInflowUsdc') {
     if (numericValue > 0) return 'success'
@@ -580,6 +584,129 @@ export function resolvePortfolioHealthRating(
       unpricedPenalty,
       partialReadPenalty,
       emptyPortfolioPenalty,
+    },
+  }
+}
+
+export interface GatewayFlowRatingBreakdown {
+  outflowScanPenalty: number
+  stalePenalty: number
+  partialWindowPenalty: number
+  concentrationPenalty: number
+  dormantPenalty: number
+}
+
+export interface GatewayFlowRating {
+  rating: number
+  maxRating: 5
+  reason: string
+  deductions: string[]
+  tooltip: string
+  breakdown: GatewayFlowRatingBreakdown
+}
+
+/**
+ * Deterministic 1.0–5.0 star data-quality & flow-completeness score for Cross-Chain Gateway
+ * Flow Monitor, computed strictly from measured read coverage, freshness, and flow findings.
+ */
+export function resolveGatewayFlowRating(
+  data: Record<string, any> | null | undefined,
+  riskRegister: Array<Record<string, any>> = []
+): GatewayFlowRating | null {
+  if (!data || typeof data !== 'object') return null
+
+  const statusUpper = typeof data.status === 'string' ? data.status.trim().toUpperCase() : ''
+  if (statusUpper === 'UNAVAILABLE' || statusUpper === 'EXAMPLE') return null
+
+  const hasRisk = (id: string) =>
+    riskRegister.some((entry) => String(entry?.id ?? '').toUpperCase() === id)
+
+  const outflowScanPenalty =
+    data.grossOutflowUsdc === null || hasRisk('OUTFLOW_SCAN_FAILED') ? 1.5 : 0
+  const stalePenalty = statusUpper === 'STALE' || hasRisk('GATEWAY_FLOW_STALE') ? 1.0 : 0
+
+  let partialWindowPenalty = 0
+  if (data.window?.partialWindow === true || hasRisk('WINDOW_COVERAGE_PARTIAL')) {
+    const reqSec =
+      typeof data.window?.requestedSeconds === 'number' && data.window.requestedSeconds > 0
+        ? data.window.requestedSeconds
+        : null
+    const covSec =
+      typeof data.window?.coveredSeconds === 'number' && Number.isFinite(data.window.coveredSeconds)
+        ? data.window.coveredSeconds
+        : null
+    const pct =
+      reqSec !== null && covSec !== null
+        ? Math.max(0, Math.min(100, (covSec / reqSec) * 100))
+        : typeof data.report?.coverage?.coveragePct === 'number'
+          ? data.report.coverage.coveragePct
+          : 50
+    if (pct < 50) partialWindowPenalty = 1.5
+    else if (pct < 90) partialWindowPenalty = 1.0
+    else partialWindowPenalty = 0.5
+  }
+
+  const concentrationPenalty = hasRisk('SINGLE_SOURCE_CONCENTRATION') ? 0.5 : 0
+  const dormantPenalty =
+    outflowScanPenalty === 0 &&
+    stalePenalty === 0 &&
+    partialWindowPenalty === 0 &&
+    hasRisk('NO_GATEWAY_ACTIVITY')
+      ? 0.5
+      : 0
+
+  const raw =
+    5.0 -
+    (outflowScanPenalty +
+      stalePenalty +
+      partialWindowPenalty +
+      concentrationPenalty +
+      dormantPenalty)
+  const rating = Math.round(Math.min(5, Math.max(1, raw)) * 2) / 2
+
+  const deductionEntries: Array<[number, string]> = [
+    [outflowScanPenalty, 'Outflow scan missing'],
+    [stalePenalty, 'Stale replay'],
+    [partialWindowPenalty, 'Partial coverage'],
+    [concentrationPenalty, 'Source concentration'],
+    [dormantPenalty, 'Dormant window'],
+  ]
+  const deductions = deductionEntries
+    .filter(([penalty]) => penalty > 0)
+    .map(([penalty, label]) => `${label} (-${penalty.toFixed(1)})`)
+
+  let reason: string
+  if (outflowScanPenalty > 0) {
+    reason = 'Outbound GatewayBurned scan failed, so gross outflow and net USDC flow are withheld.'
+  } else if (stalePenalty > 0) {
+    reason = 'Live refresh failed; figures replay the last verified on-chain snapshot within the stale window.'
+  } else if (partialWindowPenalty > 0) {
+    reason = 'Scanned blocks covered only part of the requested timeframe; totals reflect the covered span only.'
+  } else if (dormantPenalty > 0) {
+    reason = 'Both mint and burn scans succeeded with zero Gateway transfers observed in this window.'
+  } else if (concentrationPenalty > 0) {
+    reason = 'Complete mint and burn coverage verified; inflows were concentrated in one source domain.'
+  } else {
+    reason = 'Complete live Arc L1 mint and burn coverage with verified source-domain attribution.'
+  }
+
+  const tooltip =
+    deductions.length > 0
+      ? `${rating.toFixed(1)}/5 (${deductions.join(', ')}): ${reason}`
+      : `${rating.toFixed(1)}/5 — ${reason}`
+
+  return {
+    rating,
+    maxRating: 5,
+    reason,
+    deductions,
+    tooltip,
+    breakdown: {
+      outflowScanPenalty,
+      stalePenalty,
+      partialWindowPenalty,
+      concentrationPenalty,
+      dormantPenalty,
     },
   }
 }

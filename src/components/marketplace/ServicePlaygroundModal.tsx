@@ -72,6 +72,7 @@ import {
   isUserCanceledMessage,
   pickHighestSeverityEntry,
   resolveFailurePresentation,
+  resolveGatewayFlowRating,
   resolvePortfolioHealthRating,
   resolveRiskSeverityTone,
   resolveServiceStatusMeta,
@@ -230,26 +231,43 @@ function getHumanDiagnosis(entry: any): HumanDiagnosis {
     }
   }
 
+  const formatFlowAmount = (amount: number): string => {
+    const abs = Math.abs(amount)
+    if (abs === 0) return '0.00'
+    if (abs < 0.01) {
+      return abs.toLocaleString('en-US', { minimumFractionDigits: 4, maximumFractionDigits: 6 })
+    }
+    return abs.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+  }
+
   if (id === 'NET_LIQUIDITY_OUTFLOW') {
+    const rawNet = typeof evidence.netUsdcInflowUsdc === 'number' && Number.isFinite(evidence.netUsdcInflowUsdc)
+      ? evidence.netUsdcInflowUsdc
+      : null
+    const netLabel = rawNet !== null ? `-${formatFlowAmount(rawNet)} USDC` : 'net negative'
     return {
-      humanTitle: 'Net Liquidity Outflow',
-      problemText: 'Outbound cross-chain volume exceeded inbound volume during the observation period.',
-      riskText: 'Pool depth and DEX trade slippage may temporarily increase in the short term.',
-      solutionText: 'Inspect route slippage and bridge depth before submitting large block orders.',
-      actionLabel: 'Manage Gateway Transfers',
+      humanTitle: rawNet !== null ? `Net Liquidity Outflow (${netLabel})` : 'Net Liquidity Outflow',
+      problemText:
+        rawNet !== null
+          ? `Outbound Circle Gateway burns exceeded inbound mints by ${formatFlowAmount(rawNet)} USDC during the observation window.`
+          : 'Outbound Circle Gateway burns exceeded inbound mints during the observation window.',
+      riskText: 'Sustained net outflows reduce USDC settling onto Arc via Circle Gateway during the measured timeframe.',
+      solutionText: 'This network-wide measurement reports observed Gateway flow direction only; inspect local DEX quotes before submitting large swaps.',
+      actionLabel: 'Open Unified Balance',
       actionTab: 'unified',
     }
   }
 
   if (id === 'GATEWAY_NET_INFLOW') {
-    const netUsdc = typeof evidence.netUsdcInflowUsdc === 'number'
-      ? `+${evidence.netUsdcInflowUsdc.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-      : 'positive'
+    const rawNet = typeof evidence.netUsdcInflowUsdc === 'number' && Number.isFinite(evidence.netUsdcInflowUsdc)
+      ? evidence.netUsdcInflowUsdc
+      : null
+    const netUsdc = rawNet !== null ? `+${formatFlowAmount(rawNet)}` : 'positive'
     return {
-      humanTitle: `Net Liquidity Expansion (${netUsdc} USDC)`,
-      problemText: `Inbound cross-chain Gateway mints exceeded outbound burns by ${netUsdc} USDC during the observation window.`,
-      solutionText: 'On-chain DEX liquidity and pool depth are expanding. You can provide liquidity or execute trades on Arc.',
-      actionLabel: 'Manage Unified Balance',
+      humanTitle: `Net Gateway Inflow (${netUsdc} USDC)`,
+      problemText: `Inbound Circle Gateway mints exceeded outbound burns by ${netUsdc} USDC during the observation window.`,
+      solutionText: 'This observation quantifies net USDC minted onto Arc via Circle Gateway; it does not verify DEX pool depth or advise a trade.',
+      actionLabel: 'Open Unified Balance',
       actionTab: 'unified',
     }
   }
@@ -257,21 +275,82 @@ function getHumanDiagnosis(entry: any): HumanDiagnosis {
   if (id === 'NO_GATEWAY_ACTIVITY') {
     return {
       humanTitle: 'No Gateway Activity in Window',
-      problemText: 'No cross-chain mint or burn transactions occurred during the scanned block range.',
-      solutionText: 'Deposit or transfer USDC via Circle Gateway to establish unified cross-chain balance.',
-      actionLabel: 'Open Circle Gateway',
+      problemText: 'No Circle Gateway AttestationUsed or GatewayBurned event matched the scanned block range, so all totals are true zeros.',
+      solutionText: 'Widen the observation window (24h or 7d) or re-run after further block production.',
+      actionLabel: 'Open Unified Balance',
       actionTab: 'unified',
     }
   }
 
   if (id === 'SINGLE_SOURCE_CONCENTRATION') {
+    const chain = typeof evidence.sourceChain === 'string' && evidence.sourceChain ? evidence.sourceChain : 'a single source chain'
+    const sharePct =
+      typeof evidence.sharePct === 'number' && Number.isFinite(evidence.sharePct)
+        ? `${evidence.sharePct.toFixed(1)}%`
+        : '80% or more'
+    const isSameDomain = evidence.sameDomain === true
     return {
-      humanTitle: 'Single-Source Inflow Concentration',
-      problemText: 'Over 80% of inbound capital to Arc originated from a single source blockchain network.',
-      riskText: 'Network congestion or fee spikes on the origin network could bottleneck cross-chain liquidity inflows.',
-      solutionText: 'Diversify gateway deposit routes across secondary origin networks.',
-      actionLabel: 'Manage Gateway Deposits',
+      humanTitle: isSameDomain
+        ? `Same-Domain Arc Concentration (${sharePct})`
+        : `Single-Source Inflow Concentration (${chain} · ${sharePct})`,
+      problemText: isSameDomain
+        ? `${chain} same-domain settlements accounted for ${sharePct} of all USDC minted via Circle Gateway in this window.`
+        : `${chain} accounted for ${sharePct} of inbound Circle Gateway USDC mints onto Arc (threshold: 80% or more across >= 2 mints).`,
+      riskText: isSameDomain
+        ? 'Same-domain transfers reflect internal Arc Gateway settlement activity rather than fresh capital arriving from external chains.'
+        : 'High reliance on a single external origin chain means congestion or fee spikes on that network can slow inbound Gateway flows.',
+      solutionText: 'This is a network-wide observation for the selected timeframe only and not a routing recommendation.',
+      actionLabel: 'Open Unified Balance',
       actionTab: 'unified',
+    }
+  }
+
+  if (id === 'OUTFLOW_SCAN_FAILED') {
+    return {
+      humanTitle: 'Outbound Burn Scan Unavailable',
+      problemText: 'Inbound GatewayMinter mints were read, but the outbound GatewayWallet.GatewayBurned log scan failed.',
+      riskText: 'Gross outflow, net USDC flow, and flow direction are withheld (—) so failed burn reads are never presented as 0 USDC.',
+      solutionText: 'Re-run the query once Arc RPC and explorer indexing stabilize to verify net flow.',
+    }
+  }
+
+  if (id === 'WINDOW_COVERAGE_PARTIAL') {
+    const coveredSec = typeof evidence.coveredSeconds === 'number' ? evidence.coveredSeconds : null
+    const reqSec = typeof evidence.requestedSeconds === 'number' ? evidence.requestedSeconds : null
+    const gapBlocks = typeof evidence.gapBlocks === 'number' && evidence.gapBlocks > 0 ? evidence.gapBlocks : 0
+    const pct =
+      coveredSec !== null && reqSec !== null && reqSec > 0
+        ? `${Math.min(100, (coveredSec / reqSec) * 100).toFixed(1)}%`
+        : null
+    return {
+      humanTitle: pct ? `Partial Window Coverage (${pct})` : 'Partial Window Coverage',
+      problemText:
+        gapBlocks > 0
+          ? `The explorer index lagged behind the live RPC tail cap, leaving ${gapBlocks.toLocaleString('en-US')} unscanned blocks in the middle of the window.`
+          : String(entry?.finding || 'The scanned block range covered less than the full requested timeframe.'),
+      riskText: 'Reported inflow, outflow, and transfer counts reflect only the scanned portion and undercount the full requested window.',
+      solutionText: 'Use a shorter window (e.g., 1h) or re-run once the explorer index catches up for complete 100% coverage.',
+    }
+  }
+
+  if (id === 'GATEWAY_FLOW_STALE') {
+    const age = typeof evidence.ageSeconds === 'number' && Number.isFinite(evidence.ageSeconds)
+      ? `${evidence.ageSeconds.toLocaleString('en-US')}s`
+      : 'cached'
+    return {
+      humanTitle: `Stale Replay Snapshot (${age} old)`,
+      problemText: 'The live on-chain refresh failed, so this report replays the last successful verified read within the 30-minute replay window.',
+      riskText: 'Recent transfers submitted after the original read timestamp are not reflected in these figures.',
+      solutionText: 'Treat figures as historical and re-run once Arc RPC availability recovers.',
+    }
+  }
+
+  if (id === 'GATEWAY_FLOW_READ_FAILED') {
+    return {
+      humanTitle: 'Gateway Flow Scan Failed',
+      problemText: String(entry?.finding || 'The Arc L1 Gateway log read failed, so no inflow, outflow, or per-chain metric is published.'),
+      riskText: 'No cached or estimated figure is substituted once the stale replay window expires.',
+      solutionText: 'Retry once Arc L1 RPC endpoints respond normally.',
     }
   }
 
@@ -691,16 +770,28 @@ function getTechnicalExplanation(entry: any): string {
       return `This reward tracking rule inspects automated yield accrual and redeemable profit balances within Arc smart vaults. It confirms that the current position has generated positive surplus beyond the initial deposited principal. Accrued yield remains safely secured within the vault contract and is immediately available to redeem or compound.`
 
     case 'NET_LIQUIDITY_OUTFLOW':
-      return `This cross-chain gateway monitor measures flow differentials between incoming and outgoing Circle CCTP bridge transfers. It registered an observation window where total capital leaving Arc exceeded incoming liquidity transfers. Significant net outflows can temporarily alter local pool depth and increase execution slippage on decentralized exchanges.`
+      return `Measures exact micro-USDC differentials between Circle Gateway GatewayMinter.AttestationUsed (mints onto Arc) and GatewayWallet.GatewayBurned (burns off Arc). Direct CCTP v2 burns and CEX transfers are excluded. Triggered because total Gateway burns exceeded mints over the scanned block window.`
 
     case 'SINGLE_SOURCE_CONCENTRATION':
-      return `This gateway routing rule audits the origin network diversity of incoming cross-chain liquidity transfers to Arc. It was triggered because over 80% of recent inbound capital was routed from a single source blockchain rail. Heavy reliance on a single external chain introduces shared dependency on that specific network's confirmation times and gas fees.`
+      return `Audits origin-domain diversity across AttestationUsed.sourceDomain events. Triggered when a single source domain accounts for 80% or more of measured minted USDC across at least 2 mint transfers. Same-domain Arc settlements (domain 26) are distinguished from external chains.`
 
     case 'GATEWAY_NET_INFLOW':
-      return `This cross-chain monitor calculates net liquidity expansion by subtracting Gateway burned volume from attestation mints. A positive differential confirms organic capital accumulation on Arc L1.`
+      return `Computes exact signed net flow (AttestationUsed mints minus GatewayBurned burns, principal only) in micro-USDC BigInt units. A positive differential confirms net USDC settlement onto Arc via Circle Gateway during the scanned window without asserting DEX pool depth.`
 
     case 'NO_GATEWAY_ACTIVITY':
-      return `This telemetry probe audits GatewayMinter and GatewayWallet event logs across the target block window. Zero matched events indicates dormancy in the selected timeframe without implying RPC communication errors.`
+      return `Audits both GatewayMinter.AttestationUsed and GatewayWallet.GatewayBurned logs across the scanned range. Triggered only when both scans succeed and return zero transfers, distinguishing genuine dormancy from RPC failures.`
+
+    case 'OUTFLOW_SCAN_FAILED':
+      return `The GatewayWallet.GatewayBurned log query failed while GatewayMinter.AttestationUsed succeeded. To preserve fail-closed accounting, gross outflow, net flow, and flow direction are withheld as null instead of substituting 0.`
+
+    case 'WINDOW_COVERAGE_PARTIAL':
+      return `Compares actually scanned blocks (excluding any explorer-to-RPC lag gap) and verified block timestamps against the requested timeframe. Whenever coverage falls short due to RPC caps, explorer lag, page limits, or block-time drift, data quality is downgraded proportionally.`
+
+    case 'GATEWAY_FLOW_STALE':
+      return `When a live Arc L1 refresh fails, the service may replay the last complete on-chain snapshot for up to 30 minutes labelled STALE with its original read timestamp (asOf/readAt).`
+
+    case 'GATEWAY_FLOW_READ_FAILED':
+      return `Both the Arc L1 block-time probe and GatewayMinter log scan must succeed before any flow metric is published. Failed reads return UNAVAILABLE and void payment authorization.`
 
     case 'VAULT_ACTIVE_RESERVES':
       return `This automated surveillance audit inspects live accounting state from the Arc ERC-4626 USDC Yield Vault. It confirms that totalAssets() and totalSupply() are positive and reconcilable, establishing a deterministic share exchange rate. Findings are advisory-only reads derived directly from on-chain RPC calls.`
@@ -1085,14 +1176,25 @@ export function VisualDataDashboard({
       report?.kind === 'PORTFOLIO_EXPOSURE' ||
       (Array.isArray(data.holdings) && Array.isArray(data.chainExposure))
   )
+  const isGatewayFlowReport = Boolean(
+    serviceId === 'arc-cross-chain-gateway-flow-indexer' ||
+      report?.kind === 'GATEWAY_FLOW' ||
+      Array.isArray(data.topSourceChains) ||
+      (data.window && typeof data.window === 'object' && 'scannedBlocks' in data.window)
+  )
   const statusMeta = isPortfolioAuditReport
     ? rawStatusMeta
       ? { ...rawStatusMeta, heading: 'PORTFOLIO ANALYSIS REPORT' }
       : { tone: 'info' as const, heading: 'PORTFOLIO ANALYSIS REPORT', badgeLabel: 'Portfolio Audit' }
-    : rawStatusMeta
+    : isGatewayFlowReport && rawStatusMeta
+      ? { ...rawStatusMeta, heading: 'GATEWAY FLOW REPORT' }
+      : rawStatusMeta
   const statusTone = statusMeta ? getStatusToneStyle(statusMeta.tone) : null
   const portfolioHealthRating = isPortfolioAuditReport
     ? resolvePortfolioHealthRating(view, riskRegister)
+    : null
+  const gatewayFlowRating = isGatewayFlowReport
+    ? resolveGatewayFlowRating(view, riskRegister)
     : null
   const hasHighDataQualityIssue = riskRegister.some(
     (entry) =>
@@ -1100,6 +1202,36 @@ export function VisualDataDashboard({
       ['CRITICAL', 'HIGH'].includes(String(entry?.severity ?? '').toUpperCase())
   )
   const portfolioStatusUpper = status ? status.trim().toUpperCase() : ''
+  const gatewayOutflowUnavailable =
+    isGatewayFlowReport &&
+    portfolioStatusUpper !== 'UNAVAILABLE' &&
+    portfolioStatusUpper !== 'EXAMPLE' &&
+    data.grossOutflowUsdc === null
+  const gatewayPartialWindow = Boolean(isGatewayFlowReport && data.window?.partialWindow === true)
+  const gatewayWarningNotice = !isGatewayFlowReport
+    ? null
+    : portfolioStatusUpper === 'STALE'
+      ? {
+          tone: 'cancelled' as const,
+          label: 'Stale Read',
+          text: `Live refresh failed; showing last verified snapshot from ${typeof data.readAt === 'string' ? data.readAt : 'earlier'}${typeof data.ageSeconds === 'number' ? ` (${data.ageSeconds.toLocaleString('en-US')}s old)` : ''}.`,
+        }
+      : gatewayOutflowUnavailable
+        ? {
+            tone: 'error' as const,
+            label: 'Outflow Withheld',
+            text: 'Outbound GatewayBurned log scan failed — gross outflow, net USDC flow, and direction are withheld rather than assumed zero.',
+          }
+        : gatewayPartialWindow
+          ? {
+              tone: 'cancelled' as const,
+              label: 'Partial Window',
+              text:
+                typeof data.window?.gapBlocks === 'number' && data.window.gapBlocks > 0
+                  ? `Explorer lag left ${data.window.gapBlocks.toLocaleString('en-US')} unscanned blocks in this window; reported totals reflect the scanned span only.`
+                  : 'Scanned blocks cover less than the full requested timeframe; totals reflect the covered span only.',
+            }
+          : null
   const portfolioWarningNotice = !isPortfolioAuditReport
     ? null
     : portfolioStatusUpper === 'PARTIAL'
@@ -1115,6 +1247,7 @@ export function VisualDataDashboard({
             text: 'Snapshot data may be outdated; re-run for live on-chain state.',
           }
         : null
+  const activeWarningNotice = portfolioWarningNotice ?? gatewayWarningNotice
 
   const bestRoute: Record<string, any> | null =
     data.bestRoute && typeof data.bestRoute === 'object' && !Array.isArray(data.bestRoute)
@@ -1182,9 +1315,11 @@ export function VisualDataDashboard({
     tradeReserveExposurePct: { label: 'Reserve Exposure', unit: 'pct' },
     overallPriceImpactPct: { label: 'vs. Oracle Impact', unit: 'pct' },
     poolReserveUsdc: { label: 'Pool Reserve Depth', unit: 'usdc' },
-    grossInflowUsdc: { label: 'Gross Inflow', unit: 'usdc' },
-    grossOutflowUsdc: { label: 'Gross Outflow', unit: 'usdc' },
-    netUsdcInflowUsdc: { label: 'Net USDC Inflow', unit: 'usdc' },
+    grossInflowUsdc: { label: 'Gross Inflow', unit: 'usdc', smallCurrency: true },
+    grossOutflowUsdc: { label: 'Gross Outflow', unit: 'usdc', smallCurrency: true },
+    netUsdcInflowUsdc: { label: 'Net USDC Flow', unit: 'usdc', smallCurrency: true },
+    transferCount: { label: 'Transfers' },
+    whaleTransferCount: { label: 'Whale Transfers' },
   }
 
   const hasTradeExecutionSummary =
@@ -1209,6 +1344,15 @@ export function VisualDataDashboard({
   for (const [k, v] of Object.entries(view)) {
     if (typeof v === 'number' && Number.isFinite(v)) {
       if (k === 'readAt' || k === 'timestamp' || k === 'shareDecimals' || k === 'decimals' || k === 'gatewayBalanceUsdc') continue
+      if (
+        isGatewayFlowReport &&
+        (k === 'ageSeconds' ||
+          k === 'requestedWindowSeconds' ||
+          k === 'inflowTransferCount' ||
+          k === 'outflowTransferCount')
+      ) {
+        continue
+      }
       if (hasTradeExecutionSummary && TRADE_SUMMARY_HANDLED_KEYS.has(k)) continue
       const meta = knownMetrics[k] || { label: k.replace(/([A-Z])/g, ' $1').replace(/^./, (str) => str.toUpperCase()) }
       const inferredSymbol = inferMetricTokenSymbol(k)
@@ -1219,16 +1363,32 @@ export function VisualDataDashboard({
           : v.toLocaleString('en-US', { maximumFractionDigits: 4 })
       if (effectiveUnit === 'usd') {
         if (meta.smallCurrency && Math.abs(v) > 0 && Math.abs(v) < 0.01) {
-          formatted = `$${v.toLocaleString('en-US', { minimumFractionDigits: 4, maximumFractionDigits: 4 })}`
+          formatted = `$${v.toLocaleString('en-US', { minimumFractionDigits: 4, maximumFractionDigits: 6 })}`
         } else {
           formatted = `$${v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
         }
       } else if (effectiveUnit === 'usdc') {
-        const numericStr =
-          meta.smallCurrency && Math.abs(v) > 0 && Math.abs(v) < 0.01
-            ? v.toLocaleString('en-US', { minimumFractionDigits: 4, maximumFractionDigits: 4 })
-            : v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-        formatted = `${numericStr} USDC`
+        const displayVal = k === 'grossOutflowUsdc' && v > 0 ? -Math.abs(v) : v
+        const absVal = Math.abs(displayVal)
+        const absStr =
+          meta.smallCurrency && absVal > 0 && absVal < 0.01
+            ? absVal.toLocaleString('en-US', { minimumFractionDigits: 4, maximumFractionDigits: 6 })
+            : absVal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+        const signPrefix =
+          k === 'netUsdcInflowUsdc'
+            ? displayVal > 0
+              ? '+'
+              : displayVal < 0
+                ? '-'
+                : ''
+            : k === 'grossOutflowUsdc'
+              ? displayVal < 0
+                ? '-'
+                : ''
+              : displayVal < 0
+                ? '-'
+                : ''
+        formatted = `${signPrefix}${absStr} USDC`
       } else if (effectiveUnit === 'pct') {
         formatted = `${v.toFixed(2)}%`
       }
@@ -1242,6 +1402,42 @@ export function VisualDataDashboard({
         isCurrency: effectiveUnit === 'usd' || effectiveUnit === 'usdc',
         isPct: effectiveUnit === 'pct',
       })
+    }
+  }
+
+  // Preserve withheld Gateway Flow KPIs as explicit "—" placeholders rather than letting them vanish.
+  if (isGatewayFlowReport && portfolioStatusUpper !== 'UNAVAILABLE' && portfolioStatusUpper !== 'EXAMPLE') {
+    const gatewayKpiOrder = [
+      'grossInflowUsdc',
+      'grossOutflowUsdc',
+      'netUsdcInflowUsdc',
+      'transferCount',
+      'whaleTransferCount',
+    ] as const
+    const existingByKey = new Map(numericMetrics.map((m) => [m.key, m]))
+    const orderedGatewayMetrics: typeof numericMetrics = []
+    for (const key of gatewayKpiOrder) {
+      const existing = existingByKey.get(key)
+      if (existing) {
+        orderedGatewayMetrics.push(existing)
+      } else if (key in view && view[key] === null) {
+        const meta = knownMetrics[key]
+        orderedGatewayMetrics.push({
+          key,
+          label: meta.label,
+          value: '—',
+          rawValue: Number.NaN,
+          tokenSymbol: inferMetricTokenSymbol(key),
+          accentTone: 'cancelled',
+          isCurrency: meta.unit === 'usdc' || meta.unit === 'usd',
+          isPct: false,
+        })
+      }
+    }
+    if (orderedGatewayMetrics.length > 0) {
+      const extraMetrics = numericMetrics.filter((m) => !gatewayKpiOrder.includes(m.key as any))
+      numericMetrics.length = 0
+      numericMetrics.push(...orderedGatewayMetrics, ...extraMetrics)
     }
   }
 
@@ -1264,7 +1460,6 @@ export function VisualDataDashboard({
     (status === 'OPPORTUNITY_DETECTED' || status === 'SPREAD_BELOW_THRESHOLD') &&
     scannedPools.length > 0 &&
     Boolean(bestRoute)
-  const yieldOpportunities: any[] = Array.isArray(data.opportunities) ? data.opportunities : []
   const defiLpPositions: any[] = Array.isArray(data.lpPositions)
     ? data.lpPositions
     : Array.isArray(data.defiPositions?.lpPools)
@@ -1302,6 +1497,14 @@ export function VisualDataDashboard({
     data.executionSizing && typeof data.executionSizing === 'object' && !Array.isArray(data.executionSizing)
       ? (data.executionSizing as Record<string, any>)
       : null
+  const gatewaySourceChains: any[] | null = Array.isArray(data.topSourceChains)
+    ? data.topSourceChains
+    : null
+  const gatewayWindow: Record<string, any> | null =
+    data.window && typeof data.window === 'object' && !Array.isArray(data.window)
+      ? (data.window as Record<string, any>)
+      : null
+  const gatewayDirection = typeof data.flowDirection === 'string' ? data.flowDirection : null
   const recommendations: string[] = Array.isArray(view.recommendations) ? view.recommendations : []
 
   const [copiedAddress, setCopiedAddress] = useState(false)
@@ -1309,12 +1512,14 @@ export function VisualDataDashboard({
   const exportMenuRef = useRef<HTMLDivElement>(null)
 
   const reportUtcStamp = (() => {
+    // Prefer the underlying measurement timestamp (`asOf` / `readAt`) over envelope assembly time
+    // (`issuedAt`) so a STALE replay always stamps when the chain was actually read, never "now".
     const raw =
+      data?.report?.asOf ??
+      data?.readAt ??
       data?.generatedAt ??
       data?.report?.issuedAt ??
-      data?.report?.asOf ??
       data?.timestamp ??
-      data?.readAt ??
       generatedAt
     if (raw === null || raw === undefined || raw === '') return null
     const d = typeof raw === 'number' ? new Date(raw) : new Date(String(raw))
@@ -1543,13 +1748,23 @@ export function VisualDataDashboard({
                     ariaLabel={`Portfolio health rating: ${portfolioHealthRating.rating.toFixed(1)} out of ${portfolioHealthRating.maxRating} stars`}
                   />
                 )}
-                {!isPortfolioAuditReport && (
+                {gatewayFlowRating && (
+                  <ExecutionStarRating
+                    rating={gatewayFlowRating.rating}
+                    maxRating={gatewayFlowRating.maxRating}
+                    size={18}
+                    scoreTitle="Flow Data Quality"
+                    tooltip={gatewayFlowRating.tooltip}
+                    ariaLabel={`Gateway flow quality rating: ${gatewayFlowRating.rating.toFixed(1)} out of ${gatewayFlowRating.maxRating} stars`}
+                  />
+                )}
+                {!isPortfolioAuditReport && !isGatewayFlowReport && (
                   <StatusBadge tone={statusMeta.tone} label={statusMeta.badgeLabel} size="sm" />
                 )}
               </>
             )}
 
-            {!isPortfolioAuditReport && note && (
+            {!isPortfolioAuditReport && !isGatewayFlowReport && note && (
               <div className="relative group/note inline-flex">
                 <button
                   type="button"
@@ -1687,9 +1902,9 @@ export function VisualDataDashboard({
       ) : (
         <>
 
-          {/* Portfolio degraded/incomplete read notice — only shown when PARTIAL or STALE */}
-          {portfolioWarningNotice && (() => {
-            const warnTone = STATUS_TONES[portfolioWarningNotice.tone]
+          {/* Degraded/incomplete read notice — shown for Portfolio (PARTIAL/STALE) and Gateway Flow (STALE/Outflow Withheld/Partial Window) */}
+          {activeWarningNotice && (() => {
+            const warnTone = STATUS_TONES[activeWarningNotice.tone]
             return (
               <div
                 role="status"
@@ -1706,79 +1921,307 @@ export function VisualDataDashboard({
                     className="font-mono font-bold uppercase tracking-wider mr-2"
                     style={{ fontFamily: 'var(--fonts--space-mono)', color: warnTone.accent }}
                   >
-                    {portfolioWarningNotice.label}
+                    {activeWarningNotice.label}
                   </span>
-                  <span>{portfolioWarningNotice.text}</span>
+                  <span>{activeWarningNotice.text}</span>
                 </p>
               </div>
             )
           })()}
 
           {/* Headline Metric Cards Grid — Stitch Obsidian KPIs with Inline Coin Icons */}
-          {numericMetrics.length > 0 && (
-            <div
-              className={`grid gap-3.5 ${
-                numericMetrics.length === 1
-                  ? 'grid-cols-1'
-                  : numericMetrics.length === 2
-                    ? 'grid-cols-1 sm:grid-cols-2'
-                    : numericMetrics.length === 3
-                      ? 'grid-cols-1 sm:grid-cols-3'
-                      : 'grid-cols-2 sm:grid-cols-3 md:grid-cols-4'
-              }`}
-            >
-              {numericMetrics.map((m) => {
-                const accentStyle = m.accentTone ? getStatusToneStyle(m.accentTone) : null
-                return (
-                  <div
-                    key={m.key}
-                    className="relative p-4 rounded-2xl border transition-all duration-200 group overflow-hidden hover:border-[rgba(152,150,255,0.28)]"
-                    style={{
-                      backgroundColor: '#0f111a',
-                      borderColor: 'rgba(152, 150, 255, 0.16)',
-                    }}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span
-                        className="text-[10px] font-mono uppercase tracking-[1.4px] truncate inline-flex items-center gap-1.5"
-                        style={{
-                          fontFamily: 'var(--fonts--space-mono, monospace)',
-                          color: 'var(--secondary-colors--sky-sync)',
-                        }}
-                      >
-                        {accentStyle && (
-                          <span
-                            className="w-1.5 h-1.5 rounded-full shrink-0"
-                            style={{ backgroundColor: accentStyle.dot }}
-                            aria-hidden="true"
-                          />
-                        )}
-                        <span className="truncate">{m.label}</span>
-                      </span>
-                    </div>
-                    <div
-                      className="text-xl sm:text-2xl font-bold tabular-nums tracking-tight mt-2 inline-flex items-center gap-2 max-w-full"
+          {numericMetrics.length > 0 && (() => {
+            const renderMetricCard = (m: (typeof numericMetrics)[number]) => {
+              const accentStyle = m.accentTone ? getStatusToneStyle(m.accentTone) : null
+              const subCaption =
+                isGatewayFlowReport &&
+                m.key === 'transferCount' &&
+                typeof data.inflowTransferCount === 'number'
+                  ? data.outflowTransferCount !== null && typeof data.outflowTransferCount === 'number'
+                    ? `${data.inflowTransferCount.toLocaleString('en-US')} mint · ${data.outflowTransferCount.toLocaleString('en-US')} burn`
+                    : `${data.inflowTransferCount.toLocaleString('en-US')} mint · burn withheld`
+                  : isGatewayFlowReport && m.key === 'whaleTransferCount'
+                    ? 'Transfers >= 100,000 USDC'
+                    : null
+              return (
+                <div
+                  key={m.key}
+                  className="relative p-4 rounded-2xl border transition-all duration-200 group overflow-hidden hover:border-[rgba(152,150,255,0.28)]"
+                  style={{
+                    backgroundColor: '#0f111a',
+                    borderColor: 'rgba(152, 150, 255, 0.16)',
+                  }}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      className="text-[10px] font-mono uppercase tracking-[1.4px] truncate inline-flex items-center gap-1.5"
                       style={{
-                        fontFamily: 'var(--fonts--space-grotesk, sans-serif)',
-                        color: accentStyle ? accentStyle.fg : '#ffffff',
+                        fontFamily: 'var(--fonts--space-mono, monospace)',
+                        color: 'var(--secondary-colors--sky-sync)',
                       }}
                     >
-                      {m.tokenSymbol && (
-                        <span className="shrink-0 inline-flex items-center" title={m.tokenSymbol}>
-                          <PortfolioAssetIcon
-                            symbol={m.tokenSymbol}
-                            size={18}
-                            className="w-4.5 h-4.5 object-contain"
-                          />
-                        </span>
+                      {accentStyle && (
+                        <span
+                          className="w-1.5 h-1.5 rounded-full shrink-0"
+                          style={{ backgroundColor: accentStyle.dot }}
+                          aria-hidden="true"
+                        />
                       )}
-                      <span className="truncate">{m.value}</span>
-                    </div>
+                      <span className="truncate">{m.label}</span>
+                    </span>
                   </div>
-                )
-              })}
-            </div>
-          )}
+                  <div
+                    className="text-xl sm:text-2xl font-bold tabular-nums tracking-tight mt-2 inline-flex items-center gap-2 max-w-full"
+                    style={{
+                      fontFamily: 'var(--fonts--space-grotesk, sans-serif)',
+                      color: accentStyle ? accentStyle.fg : '#ffffff',
+                    }}
+                  >
+                    {m.tokenSymbol && (
+                      <span className="shrink-0 inline-flex items-center" title={m.tokenSymbol}>
+                        <PortfolioAssetIcon
+                          symbol={m.tokenSymbol}
+                          size={18}
+                          className="w-4.5 h-4.5 object-contain"
+                        />
+                      </span>
+                    )}
+                    <span className="truncate">{m.value}</span>
+                  </div>
+                  {subCaption && (
+                    <span
+                      className="block text-[10px] font-mono tabular-nums mt-1.5 truncate"
+                      style={{ fontFamily: 'var(--fonts--space-mono)', color: 'var(--fp-4)' }}
+                    >
+                      {subCaption}
+                    </span>
+                  )}
+                </div>
+              )
+            }
+
+            // Gateway Flow presents 5 KPIs: group 3 monetary flow figures on row 1 and 2 count
+            // cards on row 2 instead of an awkward 4+1 orphan grid.
+            if (isGatewayFlowReport && numericMetrics.length === 5) {
+              return (
+                <div className="space-y-3.5">
+                  <div className="grid gap-3.5 grid-cols-1 sm:grid-cols-3">
+                    {numericMetrics.slice(0, 3).map(renderMetricCard)}
+                  </div>
+                  <div className="grid gap-3.5 grid-cols-1 sm:grid-cols-2">
+                    {numericMetrics.slice(3, 5).map(renderMetricCard)}
+                  </div>
+                </div>
+              )
+            }
+
+            return (
+              <div
+                className={`grid gap-3.5 ${
+                  numericMetrics.length === 1
+                    ? 'grid-cols-1'
+                    : numericMetrics.length === 2
+                      ? 'grid-cols-1 sm:grid-cols-2'
+                      : numericMetrics.length === 3
+                        ? 'grid-cols-1 sm:grid-cols-3'
+                        : 'grid-cols-2 sm:grid-cols-3 md:grid-cols-4'
+                }`}
+              >
+                {numericMetrics.map(renderMetricCard)}
+              </div>
+            )
+          })()}
+
+          {/* Source Chain Breakdown & Window Coverage (Cross-Chain Gateway Flow Monitor) */}
+          {isGatewayFlowReport && (gatewaySourceChains !== null || data.topSourceChains === null || gatewayWindow !== null) && (() => {
+            const directionMeta =
+              gatewayDirection === 'INFLOW'
+                ? { tone: 'success' as const, label: 'Net Inflow' }
+                : gatewayDirection === 'OUTFLOW'
+                  ? { tone: 'cancelled' as const, label: 'Net Outflow' }
+                  : gatewayDirection === 'BALANCED'
+                    ? { tone: 'info' as const, label: 'Balanced' }
+                    : null
+            const windowLabel = typeof data.timeWindow === 'string'
+              ? `Window: ${data.timeWindow.toUpperCase()}`
+              : 'Cross-Chain Liquidity'
+            const formatDurationShort = (sec: number): string => {
+              if (sec >= 86_400) {
+                const days = sec / 86_400
+                return `${Number.isInteger(days) ? days : days.toFixed(1)}d`
+              }
+              if (sec >= 3_600) {
+                const hours = sec / 3_600
+                return `${Number.isInteger(hours) ? hours : hours.toFixed(1)}h`
+              }
+              if (sec >= 60) {
+                return `${Math.round(sec / 60)}m`
+              }
+              return `${sec}s`
+            }
+            const formatSourceInflow = (val: number): string => {
+              const abs = Math.abs(val)
+              if (abs > 0 && abs < 0.01) {
+                return `${val.toLocaleString('en-US', { minimumFractionDigits: 4, maximumFractionDigits: 6 })} USDC`
+              }
+              return `${val.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USDC`
+            }
+
+            return (
+              <div className="ai-section-card">
+                <SectionHeader
+                  title="Source Chain Breakdown"
+                  eyebrow={windowLabel}
+                  icon={Compass}
+                  tone={directionMeta?.tone ?? 'info'}
+                  count={gatewaySourceChains ? gatewaySourceChains.length : undefined}
+                  rightSlot={
+                    directionMeta ? (
+                      <StatusBadge tone={directionMeta.tone} label={directionMeta.label} size="xs" />
+                    ) : undefined
+                  }
+                />
+                <div className="p-4 space-y-3">
+                  {data.topSourceChains === null ? (
+                    <p
+                      className="text-xs font-mono"
+                      style={{ fontFamily: 'var(--fonts--space-mono)', color: 'var(--fp-3)' }}
+                    >
+                      Source-chain breakdown unavailable — the on-chain log read failed.
+                    </p>
+                  ) : gatewaySourceChains && gatewaySourceChains.length === 0 ? (
+                    <p
+                      className="text-xs font-mono"
+                      style={{ fontFamily: 'var(--fonts--space-mono)', color: 'var(--fp-3)' }}
+                    >
+                      No Gateway attestation was observed on Arc L1 in this window.
+                    </p>
+                  ) : gatewaySourceChains ? (
+                    <div className="space-y-2.5">
+                      {gatewaySourceChains.map((entry: any, idx: number) => {
+                        const chainName = typeof entry?.chain === 'string' ? entry.chain : `Domain ${entry?.domain ?? idx}`
+                        const inflowVal =
+                          typeof entry?.inflowUsdc === 'number' && Number.isFinite(entry.inflowUsdc)
+                            ? entry.inflowUsdc
+                            : null
+                        const sharePct =
+                          typeof entry?.sharePct === 'number' && Number.isFinite(entry.sharePct)
+                            ? entry.sharePct
+                            : null
+                        const clampedShare = sharePct !== null ? Math.max(0, Math.min(100, sharePct)) : null
+                        return (
+                          <div
+                            key={`${chainName}-${entry?.domain ?? idx}`}
+                            className="p-3 rounded-xl bg-white/[0.025] border border-white/[0.07] space-y-2"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <ChainPill chainKey={chainName} label={chainName} />
+                              <div className="flex items-center gap-3 text-xs font-mono tabular-nums">
+                                <span
+                                  className="inline-flex items-center gap-1.5 text-white font-semibold"
+                                  style={{ fontFamily: 'var(--fonts--space-grotesk)' }}
+                                >
+                                  <PortfolioAssetIcon symbol="USDC" size={13} className="w-3.5 h-3.5 object-contain shrink-0" />
+                                  <span>
+                                    {inflowVal !== null ? formatSourceInflow(inflowVal) : '—'}
+                                  </span>
+                                </span>
+                                <span
+                                  style={{
+                                    fontFamily: 'var(--fonts--space-mono)',
+                                    color: 'var(--secondary-colors--sky-sync)',
+                                  }}
+                                >
+                                  {sharePct !== null ? `${sharePct.toFixed(2)}%` : '—'}
+                                </span>
+                              </div>
+                            </div>
+                            {clampedShare !== null && (
+                              <div
+                                role="progressbar"
+                                aria-label={`${chainName} share of Gateway inflows`}
+                                aria-valuenow={Number(clampedShare.toFixed(2))}
+                                aria-valuemin={0}
+                                aria-valuemax={100}
+                                className="h-1.5 w-full rounded-full bg-white/[0.06] overflow-hidden"
+                              >
+                                <div
+                                  className="h-full rounded-full transition-all"
+                                  style={{
+                                    width: `${clampedShare}%`,
+                                    backgroundColor: 'var(--purple-1, #9896ff)',
+                                  }}
+                                />
+                              </div>
+                            )}
+                          </div>
+                        )
+                      })}
+                    </div>
+                  ) : null}
+
+                  {gatewayWindow && (() => {
+                    const covSec =
+                      typeof gatewayWindow.coveredSeconds === 'number' && Number.isFinite(gatewayWindow.coveredSeconds)
+                        ? gatewayWindow.coveredSeconds
+                        : null
+                    const reqSec =
+                      typeof gatewayWindow.requestedSeconds === 'number' && gatewayWindow.requestedSeconds > 0
+                        ? gatewayWindow.requestedSeconds
+                        : null
+                    const covPct =
+                      covSec !== null && reqSec !== null
+                        ? Math.min(100, (covSec / reqSec) * 100)
+                        : null
+                    const grade = typeof report?.dataQuality?.grade === 'string' ? report.dataQuality.grade : null
+                    return (
+                      <div
+                        className="pt-2.5 border-t border-white/[0.06] flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums"
+                        style={{ fontFamily: 'var(--fonts--space-mono)', color: 'var(--fp-3)' }}
+                      >
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                          {typeof gatewayWindow.fromBlock === 'number' && typeof gatewayWindow.toBlock === 'number' && (
+                            <span>
+                              Blocks:{' '}
+                              <strong className="text-white/90">
+                                #{gatewayWindow.fromBlock.toLocaleString('en-US')} → #{gatewayWindow.toBlock.toLocaleString('en-US')}
+                              </strong>
+                              {typeof gatewayWindow.scannedBlocks === 'number' && (
+                                <span className="ml-1" style={{ color: 'var(--fp-4)' }}>
+                                  ({gatewayWindow.scannedBlocks.toLocaleString('en-US')} blocks)
+                                </span>
+                              )}
+                            </span>
+                          )}
+                          {covSec !== null && reqSec !== null && (
+                            <span>
+                              Coverage:{' '}
+                              <strong className="text-white/90">
+                                ~{formatDurationShort(covSec)}
+                              </strong>
+                              <span style={{ color: 'var(--fp-4)' }}>
+                                {' '}/ {formatDurationShort(reqSec)}
+                                {covPct !== null ? ` (${covPct.toFixed(1)}%)` : ''}
+                              </span>
+                            </span>
+                          )}
+                          {grade && grade !== 'UNRATED' && (
+                            <span>
+                              Quality:{' '}
+                              <strong className="text-white/90">Grade {grade}</strong>
+                            </span>
+                          )}
+                        </div>
+                        {gatewayWindow.partialWindow === true && (
+                          <StatusBadge tone="cancelled" label="Partial Window" size="xs" />
+                        )}
+                      </div>
+                    )
+                  })()}
+                </div>
+              </div>
+            )
+          })()}
 
           {/* Route comparison & execution sizing (Smart Trade & Execution Advisor) */}
           {(routeComparison.length > 0 || executionSizing) && (
@@ -2037,130 +2480,6 @@ export function VisualDataDashboard({
                             {pool.netProfitUsdc} USDC ({pool.netProfitPct}%)
                           </span>
                         </span>
-                      </div>
-                    </div>
-                  )
-                })}
-              </div>
-            </div>
-          )}
-
-          {/* Yield & Pool Opportunities Table (Arc Yield & Pool Opportunity Finder) */}
-          {yieldOpportunities.length > 0 && (
-            <div className="ai-section-card">
-              <SectionHeader
-                title="Arc Yield & Pool Opportunities"
-                eyebrow="Live On-Chain State"
-                icon={TrendingUp}
-                tone="success"
-                count={yieldOpportunities.length}
-              />
-              <div className="p-3.5 space-y-2.5 max-h-84 overflow-y-auto">
-                {yieldOpportunities.map((op: any) => {
-                  const opSymbols =
-                    op.kind === 'vault' ? ['USDC'] : extractTokenSymbols(op.name, 2)
-                  const riskUpper = String(op.riskLevel || '').toUpperCase()
-                  const riskTone =
-                    riskUpper === 'HIGH'
-                      ? 'error'
-                      : riskUpper === 'MEDIUM'
-                        ? 'cancelled'
-                        : 'info'
-                  const cardTone = op.paused
-                    ? STATUS_TONES.cancelled
-                    : op.walletEligible
-                      ? STATUS_TONES.success
-                      : null
-
-                  return (
-                    <div
-                      key={op.id || op.name}
-                      className={`p-3.5 rounded-xl border flex flex-wrap items-center justify-between gap-3 transition-colors ${op.paused ? 'opacity-80' : ''
-                        }`}
-                      style={
-                        cardTone
-                          ? {
-                            backgroundColor: cardTone.bg,
-                            borderColor: cardTone.border,
-                          }
-                          : {
-                            backgroundColor: 'rgba(255, 255, 255, 0.02)',
-                            borderColor: 'rgba(255, 255, 255, 0.07)',
-                          }
-                      }
-                    >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <TokenPairIcons symbols={opSymbols.length > 0 ? opSymbols : ['USDC']} size={18} />
-                        <div className="min-w-0 space-y-1">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span
-                              className="text-sm font-bold text-white tracking-tight"
-                              style={{ fontFamily: 'var(--font-display, Outfit, sans-serif)' }}
-                            >
-                              {op.name}
-                            </span>
-                            <StatusBadge
-                              tone="info"
-                              label={op.kind === 'vault' ? 'ERC-4626 Vault' : 'AMM Pool'}
-                              size="xs"
-                              showIcon={false}
-                            />
-                            <StatusBadge
-                              tone={riskTone}
-                              label={`${op.riskLevel} Risk`}
-                              size="xs"
-                              showIcon={false}
-                            />
-                            {op.walletEligible && (
-                              <StatusBadge
-                                tone="success"
-                                label={`Wallet Match${Array.isArray(op.matchedTokens) && op.matchedTokens.length > 0
-                                    ? ` (${op.matchedTokens.join(', ')})`
-                                    : ''
-                                  }`}
-                                size="xs"
-                              />
-                            )}
-                            {op.paused && <StatusBadge tone="cancelled" label="Paused" size="xs" />}
-                          </div>
-                          <span className="text-[10px] font-mono text-white/50 block">
-                            IL: {op.impermanentLossRisk}
-                            {typeof op.feeTierPct === 'number' && op.feeTierPct > 0
-                              ? ` · Swap Fee: ${op.feeTierPct}%`
-                              : ''}
-                          </span>
-                        </div>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-4 text-[11px] font-mono tabular-nums">
-                        <span className="text-white/70">
-                          TVL:{' '}
-                          <strong
-                            className="text-white"
-                            style={{ fontFamily: 'var(--fonts--space-grotesk)' }}
-                          >
-                            {typeof op.tvlUsd === 'number'
-                              ? `$${op.tvlUsd.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-                              : '—'}
-                          </strong>
-                        </span>
-                        {op.kind === 'lp_pool' && (
-                          <span className="text-white/70">
-                            24h Vol:{' '}
-                            <strong
-                              className="text-white"
-                              style={{ fontFamily: 'var(--fonts--space-grotesk)' }}
-                            >
-                              {typeof op.volume24hUsd === 'number'
-                                ? `$${op.volume24hUsd.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-                                : '—'}
-                            </strong>
-                          </span>
-                        )}
-                        {typeof op.feeRunRateAnnualizedPct === 'number' && (
-                          <span className="font-bold" style={{ color: STATUS_TONES.success.fg }}>
-                            24h Fee Run-Rate: {op.feeRunRateAnnualizedPct.toFixed(2)}%
-                          </span>
-                        )}
                       </div>
                     </div>
                   )
@@ -3547,11 +3866,7 @@ export default function ServicePlaygroundModal({
     }
 
     setLiveTelemetry(
-      serviceTelemetryService.getOrCreateServiceTelemetry(
-        service.id,
-        service.sla.p95LatencyMs,
-        service.sla.successRate
-      )
+      serviceTelemetryService.getOrCreateServiceTelemetry(service.id)
     )
 
     const unsubscribe = serviceTelemetryService.subscribe((map) => {
@@ -3566,11 +3881,7 @@ export default function ServicePlaygroundModal({
   const telemetry: ServiceTelemetryData | null =
     liveTelemetry ??
     (service
-      ? serviceTelemetryService.getOrCreateServiceTelemetry(
-        service.id,
-        service.sla.p95LatencyMs,
-        service.sla.successRate
-      )
+      ? serviceTelemetryService.getOrCreateServiceTelemetry(service.id)
       : null)
 
   // Readiness signals
@@ -3903,6 +4214,7 @@ export default function ServicePlaygroundModal({
                     >
                       <div className="flex items-center justify-between gap-2">
                         <label
+                          id={`${fieldId}-label`}
                           htmlFor={param.type === 'select' || param.type === 'boolean' ? undefined : fieldId}
                           className="text-xs font-semibold text-white/95 block"
                           style={{ fontFamily: 'var(--font-app)' }}
@@ -3953,6 +4265,8 @@ export default function ServicePlaygroundModal({
 
                       {param.type === 'select' ? (
                         <MarketplaceSelect
+                          id={fieldId}
+                          ariaLabelledBy={`${fieldId}-label`}
                           value={String(currentValue)}
                           onChange={(val) => handleInputChange(param.name, val)}
                           options={(param.options || []).map((opt) => ({
@@ -3963,6 +4277,8 @@ export default function ServicePlaygroundModal({
                         />
                       ) : param.type === 'boolean' ? (
                         <MarketplaceSelect
+                          id={fieldId}
+                          ariaLabelledBy={`${fieldId}-label`}
                           value={currentValue === true ? 'true' : currentValue === false ? 'false' : String(param.defaultValue)}
                           onChange={(val) => handleInputChange(param.name, val === 'true')}
                           options={[

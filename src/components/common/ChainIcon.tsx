@@ -143,6 +143,11 @@ export const ChainIcon: React.FC<ChainIconProps> = ({
 }) => {
   const normalized = (chainKeyOrIconId || '').toLowerCase().trim()
 
+  // 0. Unknown / unrecognized domains must use the neutral generic fallback rather than Ethereum.
+  if (normalized.startsWith('unknown')) {
+    return <GenericChainFallbackIcon name={name || chainKeyOrIconId} size={size} className={className} />
+  }
+
   // 1. Morph Network custom icon
   if (normalized.includes('morph')) {
     return <MorphIcon size={size} className={className} />

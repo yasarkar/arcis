@@ -107,8 +107,6 @@ export default function RegisterServiceModal({
       provider: {
         name: `${providerAddr.substring(0, 6)}...${providerAddr.substring(providerAddr.length - 4)} (Community)`,
         address: providerAddr,
-        isVerified: false,
-        reputationScore: 90,
       },
       pricing: {
         model: 'per_call',
@@ -169,12 +167,7 @@ export default function RegisterServiceModal({
           result: 'Service executed successfully via Arcis x402 Nanopayments.',
         },
       },
-      sla: {
-        p95LatencyMs: 120,
-        uptimePct: 99.8,
-        successRate: 99.8,
-      },
-      healthcheckUrl: '/api/x402/health',
+      healthcheckUrl: `/api/x402/health/${newId}`,
       tags: tags.split(',').map((t) => t.trim()).filter(Boolean),
     }
 

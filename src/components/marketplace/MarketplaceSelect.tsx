@@ -21,6 +21,8 @@ export interface MarketplaceSelectProps {
   disabled?: boolean
   className?: string
   menuTitle?: string
+  id?: string
+  ariaLabelledBy?: string
 }
 
 export default function MarketplaceSelect({
@@ -31,11 +33,38 @@ export default function MarketplaceSelect({
   disabled = false,
   className = '',
   menuTitle,
+  id,
+  ariaLabelledBy,
 }: MarketplaceSelectProps) {
   const [isOpen, setIsOpen] = useState(false)
   const containerRef = useRef<HTMLDivElement>(null)
+  const triggerRef = useRef<HTMLButtonElement>(null)
 
   const selectedOption = options.find((opt) => opt.value === value)
+  const selectedIndex = options.findIndex((opt) => opt.value === value)
+
+  const handleTriggerKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (disabled || options.length === 0) return
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Home' || e.key === 'End') {
+      e.preventDefault()
+      if (!isOpen) {
+        setIsOpen(true)
+        return
+      }
+      let nextIdx = selectedIndex
+      if (e.key === 'ArrowDown') nextIdx = selectedIndex < options.length - 1 ? selectedIndex + 1 : 0
+      else if (e.key === 'ArrowUp') nextIdx = selectedIndex > 0 ? selectedIndex - 1 : options.length - 1
+      else if (e.key === 'Home') nextIdx = 0
+      else if (e.key === 'End') nextIdx = options.length - 1
+      if (nextIdx >= 0 && nextIdx < options.length && options[nextIdx].value !== value) {
+        soundService.play('pop')
+        onChange(options[nextIdx].value)
+      }
+    } else if (e.key === 'Escape' && isOpen) {
+      e.preventDefault()
+      setIsOpen(false)
+    }
+  }
 
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
@@ -68,6 +97,8 @@ export default function MarketplaceSelect({
   return (
     <div className={`relative ${isOpen ? 'z-50' : 'z-10'} ${className}`} ref={containerRef}>
       <button
+        ref={triggerRef}
+        id={id}
         type="button"
         disabled={disabled}
         onClick={() => {
@@ -75,8 +106,10 @@ export default function MarketplaceSelect({
           soundService.play('pop')
           setIsOpen((prev) => !prev)
         }}
+        onKeyDown={handleTriggerKeyDown}
         aria-haspopup="listbox"
         aria-expanded={isOpen}
+        aria-labelledby={ariaLabelledBy}
         className={`ai-focus-ring w-full px-3.5 py-2.5 rounded-xl border flex items-center justify-between text-xs transition-all duration-200 cursor-pointer select-none ${
           disabled
             ? 'opacity-50 cursor-not-allowed border-white/5 bg-white/[0.02] text-white/40'
