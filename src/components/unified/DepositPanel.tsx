@@ -49,6 +49,7 @@ import { useBroadcast } from '../BroadcastNotification'
 
 const DEPOSIT_TOKEN = 'USDC' as const
 const CROSS_CHAIN_ACTIVE_KEY = 'arcis_cross_chain_active'
+const LAST_DEPOSIT_CHAIN_KEY = 'arcis_last_deposit_chain'
 
 /** Deposit is EVM-only: Solana domains are handled by dedicated wallet flows. */
 const DEPOSIT_CHAIN_OPTIONS = GATEWAY_SUPPORTED_CHAINS.filter(
@@ -105,7 +106,15 @@ export default function DepositPanel({
   const { chainId } = useAccount()
   const { addBroadcast, updateBroadcast } = useBroadcast()
 
-  const [depositChain, setDepositChain] = useState(DEFAULT_DEPOSIT_CHAIN)
+  const [depositChain, setDepositChain] = useState(() => {
+    try {
+      const saved = sessionStorage.getItem(LAST_DEPOSIT_CHAIN_KEY)
+      if (saved && DEPOSIT_CHAIN_OPTIONS.includes(saved)) return saved
+    } catch {
+      // ignore storage access errors
+    }
+    return DEFAULT_DEPOSIT_CHAIN
+  })
   const [depositAmount, setDepositAmount] = useState('')
   const [depositing, setDepositing] = useState(false)
   const [isSwitchingNetwork, setIsSwitchingNetwork] = useState(false)
@@ -197,6 +206,14 @@ export default function DepositPanel({
       setDepositChain(resolved)
     }
   }, [walletDepositChains, depositChain])
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(LAST_DEPOSIT_CHAIN_KEY, depositChain)
+    } catch {
+      // ignore storage access errors
+    }
+  }, [depositChain])
 
   const targetChainDef = CHAIN_DEFS[depositChain]
   const isWrongDepositChain = Boolean(
@@ -662,7 +679,6 @@ export default function DepositPanel({
             >
               {sortedDepositChains.map((c) => {
                 const isSelected = depositChain === c
-                const iconId = CHAIN_META[c]?.iconId || 'ethereum'
                 const chainBalanceItem = walletBalances[c]
                 const chainUsdcBalance = chainBalanceItem?.usdc || '0.00'
                 const isChainLoading = !walletBalancesReady && (walletBalancesLoading || walletBalancesFetching)

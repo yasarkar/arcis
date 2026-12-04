@@ -1,25 +1,25 @@
+import { AlertTriangle, Check, Plus, RefreshCw, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useAccount } from 'wagmi'
-import { AlertTriangle, Check, Plus, RefreshCw, X } from 'lucide-react'
 
 import { useGatewayBalance } from '../hooks/useGatewayBalance'
 import { useWalletTestnetBalances } from '../hooks/useWalletTestnetBalances'
 import { UnifiedSuccessReceipt } from './fintech/UnifiedSuccessReceipt'
+import AssetDistributionList from './unified/AssetDistributionList'
 import DepositPanel, {
   type EvmConnectorLike,
-  type SendModularUserOpFn,
   type ExecuteUcwContractFn,
+  type SendModularUserOpFn,
 } from './unified/DepositPanel'
-import AssetDistributionList from './unified/AssetDistributionList'
 
-import { addTransaction } from '../utils/history'
+import UsdcIcon from '../assets/Token-Icon/USDC Token.svg'
+import { getChainIconId } from '../config/chainMeta'
+import { GATEWAY_SUPPORTED_CHAINS } from '../config/gatewayConfig'
+import { getExplorerTxUrl } from '../config/sendConfig'
 import { getOptimisticDelta, recordOptimisticDelta } from '../services/optimisticGatewayTracker'
 import { buildDepositHistoryEntry, formatDepositFee, type DepositOutcome } from '../utils/depositFlow'
 import { formatUsdcAmount } from '../utils/formatNumber'
-import { GATEWAY_SUPPORTED_CHAINS } from '../config/gatewayConfig'
-import { getExplorerTxUrl } from '../config/sendConfig'
-import { getChainIconId } from '../config/chainMeta'
-import UsdcIcon from '../assets/Token-Icon/USDC Token.svg'
+import { addTransaction } from '../utils/history'
 
 // ── Props ────────────────────────────────────────────────────────────────────
 interface UnifiedBalanceProps {
@@ -197,109 +197,106 @@ export default function UnifiedBalance({
         <div style={{ position: 'relative', zIndex: 1 }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 24, gap: 12, flexWrap: 'wrap' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              <span className="arc-eyebrow" style={{ fontSize: 18, color: 'var(--base-colors--white)', fontWeight: 600 }}>
+              <span className="arc-eyebrow" style={{ fontSize: 20, color: 'var(--base-colors--white)', fontWeight: 600 }}>
                 UNIFIED BALANCE
               </span>
-            {/* Honest pending disclosure: Circle's indexer needs 20–30s to surface a fresh
+              {/* Honest pending disclosure: Circle's indexer needs 20–30s to surface a fresh
                 Gateway deposit, so the total is optimistic and says so instead of silently
                 lagging behind the user's own transaction. */}
-            {walletAddress && pendingDelta > 0 && (
-              <span
-                className="ub-pending-badge"
-                title={`Circle Gateway is still indexing ${formatUsdcAmount(pendingDelta)} USDC. This usually takes 20–30 seconds.`}
-              >
-                +{formatUsdcAmount(pendingDelta)} USDC PENDING
-              </span>
+              {walletAddress && pendingDelta > 0 && (
+                <span className="ub-pending-badge">
+                  +{formatUsdcAmount(pendingDelta)} USDC PENDING
+                </span>
+              )}
+            </div>
+
+            {walletAddress && (
+              <div className="ub-quick-actions">
+                <button
+                  ref={depositTriggerRef}
+                  type="button"
+                  onClick={handleToggleDeposit}
+                  aria-expanded={showDeposit}
+                  aria-controls="ub-deposit-panel"
+                  className={`ub-action-btn ${showDeposit ? 'ub-action-btn-primary' : ''}`}
+                >
+                  {showDeposit ? <X size={13} aria-hidden="true" /> : <Plus size={13} aria-hidden="true" />}
+                  <span>{showDeposit ? 'Close' : 'Deposit'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleSyncAll}
+                  disabled={isSyncing}
+                  className="ub-action-btn"
+                  aria-label={syncSucceeded ? 'Balances synced' : 'Sync balances'}
+                  style={{
+                    opacity: isSyncing ? 0.6 : 1,
+                    cursor: isSyncing ? 'not-allowed' : 'pointer',
+                  }}
+                >
+                  {syncSucceeded ? (
+                    <Check size={13} style={{ color: 'var(--earned-green)' }} aria-hidden="true" />
+                  ) : (
+                    <RefreshCw size={13} className={`sync-icon ${isSyncing ? 'arcis-spin' : ''}`} aria-hidden="true" />
+                  )}
+                </button>
+              </div>
             )}
           </div>
 
-          {walletAddress && (
-            <div className="ub-quick-actions">
-              <button
-                ref={depositTriggerRef}
-                type="button"
-                onClick={handleToggleDeposit}
-                aria-expanded={showDeposit}
-                aria-controls="ub-deposit-panel"
-                className={`ub-action-btn ${showDeposit ? 'ub-action-btn-primary' : ''}`}
-              >
-                {showDeposit ? <X size={13} aria-hidden="true" /> : <Plus size={13} aria-hidden="true" />}
-                <span>{showDeposit ? 'Close' : 'Deposit'}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={handleSyncAll}
-                disabled={isSyncing}
-                className="ub-action-btn"
-                aria-label={syncSucceeded ? 'Balances synced' : 'Sync balances'}
-                style={{
-                  opacity: isSyncing ? 0.6 : 1,
-                  cursor: isSyncing ? 'not-allowed' : 'pointer',
-                }}
-              >
-                {syncSucceeded ? (
-                  <Check size={13} style={{ color: 'var(--earned-green)' }} aria-hidden="true" />
-                ) : (
-                  <RefreshCw size={13} className={`sync-icon ${isSyncing ? 'arcis-spin' : ''}`} aria-hidden="true" />
-                )}
-              </button>
-            </div>
-          )}
-        </div>
-
-        {/* Large Balance Display */}
-        <div style={{ marginBottom: 20 }}>
-          <div
-            className="arc-display-hero"
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 16,
-              fontSize: 'clamp(2.8rem, 6.5vw, 4.5rem)',
-              marginBottom: 8,
-              lineHeight: 1.05,
-              fontWeight: 450,
-            }}
-          >
-            {showBalanceSkeleton ? (
-              <span
-                className="ub-skeleton"
-                style={{ width: 'clamp(160px, 28vw, 260px)', height: '0.85em', borderRadius: 14 }}
-                role="status"
-                aria-label="Loading unified balance"
-              />
-            ) : (
-              <span style={{ fontVariantNumeric: 'tabular-nums' }}>{displayBalance}</span>
-            )}
+          {/* Large Balance Display */}
+          <div style={{ marginBottom: 20 }}>
             <div
+              className="arc-display-hero"
               style={{
-                display: 'inline-flex',
+                display: 'flex',
                 alignItems: 'center',
-                justifyContent: 'center',
-                background: 'rgba(255, 255, 255, 0.05)',
-                padding: '8px',
-                borderRadius: '50%',
-                border: '1px solid rgba(255, 255, 255, 0.1)',
-                boxShadow: '0 4px 20px rgba(39, 117, 202, 0.25)',
+                gap: 16,
+                fontSize: 'clamp(2.8rem, 6.5vw, 4.5rem)',
+                marginBottom: 8,
+                lineHeight: 1.05,
+                fontWeight: 450,
               }}
             >
-              <img
-                src={UsdcIcon}
-                alt="USDC"
+              {showBalanceSkeleton ? (
+                <span
+                  className="ub-skeleton"
+                  style={{ width: 'clamp(160px, 28vw, 260px)', height: '0.85em', borderRadius: 14 }}
+                  role="status"
+                  aria-label="Loading unified balance"
+                />
+              ) : (
+                <span style={{ fontVariantNumeric: 'tabular-nums' }}>{displayBalance}</span>
+              )}
+              <div
                 style={{
-                  height: '0.8em',
-                  width: 'auto',
-                  display: 'block',
-                  filter: 'drop-shadow(0 0 16px rgba(152, 150, 255, 0.4))',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  background: 'rgba(255, 255, 255, 0.05)',
+                  padding: '8px',
+                  borderRadius: '50%',
+                  border: '1px solid rgba(255, 255, 255, 0.1)',
+                  boxShadow: '0 4px 20px rgba(39, 117, 202, 0.25)',
                 }}
-              />
+              >
+                <img
+                  src={UsdcIcon}
+                  alt="USDC"
+                  style={{
+                    height: '0.8em',
+                    width: 'auto',
+                    display: 'block',
+                    filter: 'drop-shadow(0 0 16px rgba(152, 150, 255, 0.4))',
+                  }}
+                />
+              </div>
             </div>
+            <p style={{ margin: 0, fontSize: 14, color: 'var(--fp-3)', fontFamily: 'var(--font-app)', fontWeight: 400 }}>
+              Unified cross-chain USDC balance instantly spendable across {GATEWAY_SUPPORTED_CHAINS.length} networks via Circle Gateway.
+            </p>
           </div>
-          <p style={{ margin: 0, fontSize: 14, color: 'var(--fp-3)', fontFamily: 'var(--font-app)', fontWeight: 400 }}>
-            Unified cross-chain USDC balance instantly spendable across {GATEWAY_SUPPORTED_CHAINS.length} networks via Circle Gateway.
-          </p>
-        </div>
         </div>
       </div>
 
