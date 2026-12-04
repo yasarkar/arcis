@@ -55,12 +55,6 @@ export interface UnifiedSuccessReceiptProps {
 
   // Header & Controls
   title?: string
-  /**
-   * Optional second headline line rendered directly beneath `title` with the
-   * SAME headline styling, so a two-line pending state (e.g. "Bridge Pending" /
-   * "Destination Confirmation Required") reads as one main title instead of a
-   * long single line.
-   */
   titleSubline?: string
   subtitle?: string
   status?: ReceiptVisualStatus
@@ -111,7 +105,6 @@ export interface UnifiedSuccessReceiptProps {
 
   // Fees & Operational Metrics
   fee?: string
-  /** Platform fee for the chosen speed tier (e.g. Arcis) shown as its own row, separate from gas. */
   platformFee?: string
   gasFee?: string
   rate?: string
@@ -142,29 +135,11 @@ export interface UnifiedSuccessReceiptProps {
   failedPools?: string[]
   txCount?: number
   serviceSummary?: string
-
-  /** Verified on-chain network fee in USDC (gasUsed × effectiveGasPrice), pre-formatted. */
   actualGasUsdc?: string
-
-  // Real network fees read from the mined receipt (gasUsed × effectiveGasPrice).
-  /** Exact fee the network charged for the primary transaction, pre-formatted with its currency. */
   networkFee?: string
-  /**
-   * Verified gas fee the destination chain charged for the bridge mint,
-   * pre-formatted in that chain's native currency (e.g. ETH on Base, USDC on
-   * Arc), read from the mint transaction's receipt — bridge receipts only.
-   */
   destinationFee?: string
-  /**
-   * True when the source leg is an off-chain EIP-712 authorization (a Gateway
-   * burn intent): no transaction is submitted on the source chain, so there is
-   * no source gas to read from a receipt. Renders the source fee row as
-   * 0.00 (gasless) instead of hiding it.
-   */
   sourceFeeGasless?: boolean
-  /** Exact fee the network charged for a separate approval transaction, when one was needed. */
   approvalFee?: string
-  /** True when the gas was paid by a sponsorer (Circle Gas Station) instead of the user. */
   feeSponsored?: boolean
 }
 
@@ -202,8 +177,6 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
   isCrossChain = false,
 
   // Method & Recipient
-  method,
-  showMethod,
   mode,
   recipient,
   connectedAddress,
@@ -319,15 +292,15 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
       : type === 'swap'
         ? 'Swap Finalized!'
         : type === 'bridge'
-          ? status === 'pending' ? 'Source Burn Confirmed but Destination Mint Pending.' : 'Bridge Finalized!'
+          ? status === 'pending'
+            ? 'Source Burn Confirmed but Destination Mint Pending.'
+            : 'Bridge Finalized!'
           : type === 'deposit'
             ? 'Deposit Finalized!'
             : type === 'withdraw'
               ? 'LP Liquidity Removed'
               : type === 'claim'
-              ? 'All Fees Claimed Successfully'
-              : type === 'faucet'
-                ? 'Faucet Claim Completed Successfully'
+                ? 'All Fees Claimed Successfully'
                 : 'Service Call Finalized!')
 
   const defaultSubtitle =
@@ -349,9 +322,7 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
             : type === 'withdraw'
               ? 'LP shares burned and underlying tokens returned to your wallet'
               : type === 'claim'
-              ? 'Accrued pool fees and yield credited directly to your wallet'
-              : type === 'faucet'
-                ? 'Testnet funds successfully credited to your wallet'
+                ? 'Accrued pool fees and yield credited directly to your wallet'
                 : 'AI service executed and settled onchain')
 
   // Icons resolution
@@ -391,9 +362,7 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
             : type === 'withdraw'
               ? 'REMOVE LP AGAIN'
               : type === 'claim'
-              ? 'CHECK FEES AGAIN'
-              : type === 'faucet'
-                ? 'CLAIM AGAIN'
+                ? 'CHECK FEES AGAIN'
                 : 'CALL AGAIN')
 
   const ActionIcon =
@@ -407,14 +376,12 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
             ? Coins
             : Sparkles
 
-  // Source fee row: a real receipt-read gas value whenever one exists. A Gateway
-  // route has no source-side transaction at all (off-chain EIP-712 burn intent),
-  // so the row states 0.00 (gasless) with the reason instead of disappearing.
+  // Source fee row: a real receipt-read gas value whenever one exists. A Gateway route 
+  // has no source-side transaction at all, so the row states gasless with the reason instead of disappearing.
   const showSourceFeeRow = Boolean(networkFee) || (sourceFeeGasless && type === 'bridge')
   const sourceFeeLabel = type === 'bridge' ? 'Source Network Fee:' : 'Network Fee:'
 
-  // Cap Network Fee to at most 5 decimal places (UX precision requirement),
-  // and represent tiny sub-precision amounts as <0.00001 instead of rounding to 0.
+  // Represent tiny sub-precision amounts as <0.00001 instead of rounding to 0.
   const formattedNetworkFee = useMemo(() => {
     if (!networkFee) return networkFee
     return networkFee.replace(/(\d+)\.(\d{6,})/g, (_m, intPart, decPart) => {
@@ -463,19 +430,19 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
         {/* Status icon: pending must not use success coloring or checkmark. */}
         <div className="flex justify-center">
           <div className={status === 'pending'
-            ? `${isInline ? 'w-10 h-10' : 'w-20 h-20'} rounded-full bg-amber-500/15 border border-amber-500/35 flex items-center justify-center text-amber-300`
-            : `${isInline ? 'w-10 h-10 shadow-[0_0_12px_rgba(16,185,129,0.25)]' : 'w-20 h-20 shadow-[0_0_24px_rgba(16,185,129,0.25)]'} rounded-full bg-emerald-500/15 border border-emerald-500/35 flex items-center justify-center text-emerald-300`}>
+            ? `${isInline ? 'w-10 h-10' : 'w-30 h-30'} rounded-full bg-amber-500/15 border border-amber-500/35 flex items-center justify-center text-amber-300`
+            : `${isInline ? 'w-10 h-10 shadow-[0_0_12px_rgba(16,185,129,0.25)]' : 'w-30 h-30 shadow-[0_0_24px_rgba(16,185,129,0.25)]'} rounded-full bg-emerald-500/15 border border-emerald-500/35 flex items-center justify-center text-emerald-300`}>
             {status === 'pending' ? (
-              <Clock3 className={`${isInline ? 'w-5 h-5' : 'w-12 h-12'} text-amber-300`} />
+              <Clock3 className={`${isInline ? 'w-5 h-5' : 'w-20 h-20'} text-amber-300`} />
             ) : (
-              <CheckCircle2 className={`${isInline ? 'w-5 h-5' : 'w-12 h-12'} text-emerald-300 animate-pulse`} />
+              <CheckCircle2 className={`${isInline ? 'w-5 h-5' : 'w-20 h-20'} text-emerald-300 animate-pulse`} />
             )}
           </div>
         </div>
 
         {/* Title & Subtitle */}
         <div>
-          <h3 className={`${isInline ? 'text-xs sm:text-sm font-bold' : 'text-2xl sm:text-3xl font-bold'} text-white tracking-wide`}>
+          <h3 className={`${isInline ? 'text-md sm:text-md font-bold' : 'text-2xl sm:text-3xl font-bold'} text-white tracking-wide`}>
             {defaultTitle}
             {titleSubline && <span className={`block ${isInline ? 'text-[11px] font-medium mt-0.5' : 'text-sm sm:text-base font-medium mt-1'}`}>{titleSubline}</span>}
           </h3>
@@ -812,25 +779,7 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
                 </div>
               )}
             </>
-          ) : type === 'faucet' ? (
-            <>
-              {/* Faucet: Claimed Amount */}
-              <div className="flex items-center justify-between">
-                <div className={isInline ? 'text-[10px] text-slate-400 uppercase font-semibold' : 'text-xs sm:text-sm text-slate-400'}>Claimed Amount</div>
-                <div className="flex items-center gap-1.5">
-                  {resolvedTokenIcon && (
-                    <img
-                      src={resolvedTokenIcon}
-                      alt={tokenSymbol}
-                      className={`${isInline ? 'w-5 h-5' : 'w-5 h-5 sm:w-6 sm:h-6'} object-contain rounded-full`}
-                    />
-                  )}
-                  <span className={`font-bold ${isInline ? 'text-xs sm:text-sm' : 'text-base sm:text-lg'} text-emerald-400 tabular-nums`} title={amount ? String(amount) : undefined}>
-                    +{amount ? String(amount) : '0'} {tokenSymbol}
-                  </span>
-                </div>
-              </div>
-            </>
+     
           ) : (
             <>
               {/* Send: Sent Amount */}
@@ -880,14 +829,6 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
 
         {/* ── CARD 2: TRANSACTION METADATA & DETAILS ── */}
         <div className={`${isInline ? 'bg-slate-900/50 border border-slate-800/60 rounded-xl p-2.5 space-y-1.5 text-xs text-left' : 'bg-[#101323]/60 border border-white/[0.05] rounded-xl p-3 space-y-2.5 text-xs text-left'}`}>
-          {/* Method (e.g. x402 AI Service Settlement) */}
-          {method && (
-            <div className={`flex items-center justify-between ${isInline ? 'text-slate-400 text-[11px] font-medium pb-1 border-b border-slate-800/60' : 'text-slate-400 text-xs sm:text-[13px] pb-1.5 border-b border-white/[0.04]'}`}>
-              <span>Method:</span>
-              <span className={`text-slate-200 font-mono ${isInline ? 'text-[11px] font-semibold' : 'text-xs sm:text-[13px]'}`}>{method}</span>
-            </div>
-          )}
-
           {/* Network / Route */}
           <div className={`flex items-center justify-between ${isInline ? 'text-slate-400 text-[11px] font-medium' : 'text-slate-400 text-xs sm:text-[13px]'}`}>
             <span>{isMultiChain ? 'Route:' : 'Network:'}</span>
@@ -969,11 +910,6 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
             </div>
           )}
 
-          {/* Bridge receipts never render a protocol-fee row: Circle's CCTP fee is
-              already reflected in Net Received, and the Bridge Fee row was removed
-              from the receipt per product decision. A bridge receipt shows at most
-              Platform Fee, the source-chain Network Fee, and the verified
-              Destination Network Fee read from the destination mint. */}
           {/* Protocol Fee (non-bridge receipts only) */}
           {type !== 'bridge' && feeDisplay && (
             <div className={`flex items-center justify-between text-slate-400 ${isInline ? 'text-[11px] font-medium pt-1 border-t border-slate-800/60' : 'text-xs sm:text-[13px] pt-1.5 border-t border-white/[0.04]'}`}>
@@ -1011,10 +947,7 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
             </div>
           )}
 
-          {/* Platform fee — its own stacked row, matching every other receipt.
-              A Gateway Fast bridge never carries one: it is a route Circle and Arc
-              provide end to end, so the row is suppressed here no matter which
-              caller renders the receipt. */}
+          {/* Platform fee, its own stacked row, matching every other receipt.*/}
           {platformFee && !isGatewayBridge && (
             <div className={`flex items-center justify-between text-slate-400 ${isInline ? 'text-[11px] font-medium pt-1 border-t border-slate-800/60' : 'text-xs sm:text-[13px] pt-1.5 border-t border-white/[0.04]'}`}>
               <span>Platform Fee:</span>
@@ -1035,9 +968,8 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
             </div>
           )}
 
-          {/* Network fee — exact fee for receipt-verified sends; bridge receipts
-              carry the real gas paid on the source transaction (resolved from its
-              mined receipt), never an estimate. */}
+          {/* Network fee, exact fee for receipt-verified sends; bridge receipts
+              carry the real gas paid on the source transaction, never an estimate. */}
           {showSourceFeeRow ? (
             <div
               className={`text-slate-400 ${isInline ? 'text-[11px] font-medium pt-1 border-t border-slate-800/60' : 'text-xs sm:text-[13px] pt-1.5 border-t border-white/[0.04]'}`}
@@ -1058,7 +990,7 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
             </div>
           ) : null}
 
-          {/* Destination-chain fee — the real gas charged for the destination
+          {/* Destination-chain fee, the real gas charged for the destination
               mint, in the destination chain's native token, resolved from the
               mined mint receipt exactly like the source Network Fee. Shown only
               once the mint is verified; never an estimate. */}
@@ -1200,9 +1132,8 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
             <button
               type="button"
               onClick={onActionAgain}
-              className={`w-full ${
-                isInline ? 'py-2.5 px-3' : 'py-3.5 px-4'
-              } rounded-xl text-xs font-bold text-white transition-all duration-200 flex items-center justify-center gap-1.5 cursor-pointer shadow-lg hover:brightness-110 hover:scale-[1.01] active:scale-[0.98]`}
+              className={`w-full ${isInline ? 'py-2.5 px-3' : 'py-3.5 px-4'
+                } rounded-xl text-xs font-bold text-white transition-all duration-200 flex items-center justify-center gap-1.5 cursor-pointer shadow-lg hover:brightness-110 hover:scale-[1.01] active:scale-[0.98]`}
               style={{
                 fontFamily: 'var(--font-app)',
                 background: 'linear-gradient(135deg, #9896ff 0%, #7c3aed 100%)',
