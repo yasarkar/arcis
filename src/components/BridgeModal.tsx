@@ -1536,8 +1536,6 @@ export default function BridgeModal({
           netReceived === null
             ? '—'
             : `${formatFeeDecimals(netReceived)} ${selectedToken === 'ETH' ? 'WETH' : selectedToken}`,
-        highlight: true,
-        highlightColor: 'text-indigo-400',
       },
       {
         label: 'Source Network Fee',

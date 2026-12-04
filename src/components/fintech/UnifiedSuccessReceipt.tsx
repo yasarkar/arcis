@@ -404,12 +404,6 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
   const formattedApprovalFee = useMemo(() => formatCompactFee(approvalFee), [approvalFee])
 
   const sourceFeeValue = formattedNetworkFee ?? '0.00 USDC'
-  const sourceFeeTooltip = networkFee
-    ? type === 'bridge'
-      ? 'Actual gas paid for the source-chain bridge transaction, read from its mined receipt (gasUsed × effectiveGasPrice).'
-      : 'Exact fee charged by the network for this transaction, read from the mined receipt (gasUsed × effectiveGasPrice) — matches the block explorer.'
-    : 'Gateway Fast Transfer authorizes the source burn with an off-chain EIP-712 burn intent: your wallet never submits a source-chain transaction, so you pay no source gas. The mint gas actually paid on the destination chain is shown as the Destination Network Fee.'
-
   const formattedActualGasUsdc = useMemo(() => {
     if (actualGasUsdc == null) return null
     return String(actualGasUsdc).replace(/(\d+)\.(\d{7,})/g, (_m, intPart, decPart) => {
@@ -973,7 +967,6 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
           {showSourceFeeRow ? (
             <div
               className={`text-slate-400 ${isInline ? 'text-[11px] font-medium pt-1 border-t border-slate-800/60' : 'text-xs sm:text-[13px] pt-1.5 border-t border-white/[0.04]'}`}
-              title={sourceFeeTooltip}
             >
               <div className="flex items-center justify-between">
                 <span>{sourceFeeLabel}</span>

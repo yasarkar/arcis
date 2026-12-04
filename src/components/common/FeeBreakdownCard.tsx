@@ -9,8 +9,6 @@ export interface FeeBreakdownItem {
   label: string
   value: React.ReactNode
   tooltip?: string
-  highlight?: boolean
-  highlightColor?: string
   category?: 'gas' | 'protocol' | 'platform' | 'net' | 'time' | 'rate' | 'route' | 'other'
   badge?: string
 }
@@ -91,9 +89,7 @@ export const FeeBreakdownCard: React.FC<FeeBreakdownCardProps> = ({
             return (
               <div
                 key={idx}
-                className={`flex items-center justify-between py-1 text-slate-300 transition-colors relative hover:z-50 ${
-                  item.highlight ? 'text-slate-100 font-medium' : ''
-                }`}
+                className={`flex items-center justify-between py-1 text-slate-300 transition-colors relative hover:z-50`}
               >
                 {/* Left Label + Optional Tooltip Popover */}
                 <div className="flex items-center gap-1.5 min-w-0 relative">
@@ -115,22 +111,7 @@ export const FeeBreakdownCard: React.FC<FeeBreakdownCardProps> = ({
                 </div>
 
                 {/* Right Value */}
-                <div
-                  className={`font-mono text-right tabular-nums text-[13px] shrink-0 ${
-                    item.highlightColor
-                      ? `${item.highlightColor} font-semibold`
-                      : typeof item.value === 'string' && item.value.includes('Arcis Sponsored')
-                      ? 'text-indigo-400 font-semibold'
-                      : item.label.toLowerCase().includes('net received')
-                      ? 'text-emerald-400 font-semibold'
-                      : item.highlight
-                      ? 'text-emerald-400 font-semibold'
-                      : typeof item.value === 'string' &&
-                        (item.value.includes('Free') || item.value.includes('Sponsored'))
-                      ? 'text-emerald-400 font-medium'
-                      : 'text-slate-100 font-medium'
-                  }`}
-                >
+           <div      className={`font-mono text-right tabular-nums text-[13px]`}         >
                   {item.value}
                 </div>
               </div>
