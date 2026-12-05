@@ -1,3 +1,6 @@
+import { statSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { defineConfig, loadEnv, Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
@@ -79,7 +82,11 @@ function apiPlugin(): Plugin {
               pathname === '/.well-known/workflow/v1/flow' ||
               pathname === '/api/workflow-flow'
             ) {
-              const mod = await server.ssrLoadModule('/api/workflow-flow.ts')
+              // Load the pre-bundled Node ESM flow handler directly so Vite's browser
+              // `nodePolyfills` plugin does not rewrite Node built-ins to `path-browserify`.
+              const flowPath = resolve(process.cwd(), 'api/_workflow/flow.mjs')
+              const flowUrl = `${pathToFileURL(flowPath).href}?t=${statSync(flowPath).mtimeMs}`
+              const mod = await import(/* @vite-ignore */ flowUrl)
               const method = (req.method || 'POST').toUpperCase()
               if (method === 'POST') handler = mod.POST
               else if (method === 'GET') handler = mod.GET

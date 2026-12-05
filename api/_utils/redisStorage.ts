@@ -72,7 +72,7 @@ async function execRest(command: any[]): Promise<any> {
   if (!conf) return null
 
   const controller = new AbortController()
-  const timeoutId = setTimeout(() => controller.abort(), 4500)
+  const timeoutId = setTimeout(() => controller.abort(), 8000)
 
   try {
     const res = await fetch(conf.url, {
