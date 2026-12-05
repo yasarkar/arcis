@@ -9,7 +9,7 @@ import {
   Minus,
   Plus,
   RefreshCw,
-  SlidersHorizontal,
+  Settings,
   X,
 } from 'lucide-react'
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
@@ -73,7 +73,7 @@ export interface PoolActionModalProps {
   onExecute: (poolId: string, amount: string, mode: 'deposit' | 'withdraw') => Promise<void>
   onExecuteZap?: (poolId: string, inputToken: string, inputAmount: string, slippage: number) => Promise<void>
   onExecuteDual?: (poolId: string, amountA: string, amountB: string, slippage: number) => Promise<void>
-  onExecuteLpWithdraw?: (poolId: string, lpAmount: string, payoutMode: 'dual' | 'usdc', slippage: number) => Promise<void>
+  onExecuteLpWithdraw?: (poolId: string, withdrawUsd: string, payoutMode: 'dual' | 'usdc', slippage: number) => Promise<void>
   onExecuteSwap?: (poolId: string, tokenIn: string, tokenOut: string, amountIn: string, minOut?: string) => Promise<{ txHash: string; amountOut: string }>
   onExecuteCrossChainZap?: (poolId: string, sourceChainKey: string, amount: string, slippage: number) => Promise<void>
 }
@@ -426,7 +426,7 @@ export default function PoolActionModal({
         : pool.tokens[0]?.symbol || 'USDC'
 
   const depositLabel = activeMode === 'withdraw'
-    ? (isVault ? 'AMOUNT OF USDC TO REDEEM' : 'AMOUNT TO WITHDRAW (USD)')
+    ? (isVault ? 'AMOUNT OF USDC TO REDEEM' : 'AMOUNT TO WITHDRAW')
     : 'AMOUNT TO DEPOSIT'
 
   const numericBalanceStr = activeMode === 'deposit'
@@ -1057,7 +1057,7 @@ export default function PoolActionModal({
               zIndex: 10,
             }}
           >
-            <Tooltip content="Slippage & Pool Settings" position="bottom" align="end">
+            <Tooltip content="Slippage Settings" position="bottom" align="end">
               <button
                 onClick={() => setShowSettings((prev) => !prev)}
                 disabled={isProcessing}
@@ -1072,7 +1072,7 @@ export default function PoolActionModal({
                   transition: 'all 0.15s ease',
                 }}
               >
-                <SlidersHorizontal size={15} />
+                <Settings size={15} />
               </button>
             </Tooltip>
 

@@ -32,7 +32,41 @@ import { estimateSafeGas, requireDeployed } from './poolUtils'
 import { executeSwapInPool } from './poolSwapService'
 
 /**
+ * Resolves the LP shares (`uint256`, 18 decimals) to burn for an explicit USD withdrawal.
+ * Never infers raw LP share counts from the numeric input.
+ */
+export function resolveLpWithdrawShares(params: {
+  withdrawAmountUsd: number
+  userPos?: Pick<UserPoolPosition, 'stakedUsd' | 'priceUnavailable'>
+  userLpRaw: bigint
+}): bigint {
+  const { withdrawAmountUsd, userPos, userLpRaw } = params
+  const userStakedUsd = userPos?.stakedUsd || 0
+  if (!(withdrawAmountUsd > 0) || !Number.isFinite(withdrawAmountUsd)) {
+    throw new Error('Please enter a valid withdrawal amount greater than 0.')
+  }
+  if (userLpRaw <= 0n) {
+    throw new Error('No LP liquidity deposited in this pool')
+  }
+  if (userStakedUsd <= 0 || userPos?.priceUnavailable) {
+    // H3/O4 fix: missing or unverified price feed prevents an unintended full exit
+    throw new Error(
+      'Unable to value your LP position right now (price feed unverified). Please refresh once live pricing is available.'
+    )
+  }
+  if (userStakedUsd > 0 && withdrawAmountUsd >= userStakedUsd * 0.999) {
+    return userLpRaw
+  }
+  const lpToWithdraw = calculateLpClaimAmount(withdrawAmountUsd, userStakedUsd, userLpRaw)
+  if (lpToWithdraw === 0n) {
+    throw new Error('Withdrawal amount too small')
+  }
+  return lpToWithdraw > userLpRaw ? userLpRaw : lpToWithdraw
+}
+
+/**
  * Withdraw (vault redeem OR LP removeLiquidity)
+ * Expects `amountStr` explicitly in USD (for LP pools) or USDC (for the yield vault).
  */
 export async function executeWithdrawFromPool(
   ctx: PoolExecutionContext,
@@ -299,42 +333,13 @@ export async function executeWithdrawFromPool(
   }
 
   const userPos = userPoolPositions?.[poolId]
-  const userStakedUsd = userPos?.stakedUsd || 0
-  const userLpTokensFormatted = parseFloat(userPos?.lpTokenBalance || '0')
-  const withdrawAmountNum = parseFloat(amountStr) || 0
-  const withdrawAmountUsd = withdrawAmountNum
+  const withdrawAmountUsd = parseFloat(amountStr) || 0
 
-  let lpToWithdraw: bigint
-  if (userStakedUsd > 0 && withdrawAmountNum >= userStakedUsd * 0.999) {
-    lpToWithdraw = userLpRaw
-  } else if (userLpTokensFormatted > 0 && Math.abs(withdrawAmountNum - userLpTokensFormatted) <= userLpTokensFormatted * 0.001) {
-    lpToWithdraw = userLpRaw
-  } else {
-    let directLpRaw = 0n
-    try {
-      directLpRaw = parseUnits(withdrawAmountNum.toFixed(18), 18)
-    } catch (err) {
-      poolsLog.warn('Withdrawal amount could not be parsed as LP shares; falling back to a proportional claim', err)
-    }
-
-    if (directLpRaw > 0n && directLpRaw <= userLpRaw) {
-      lpToWithdraw = directLpRaw
-    } else if (userStakedUsd > 0 && withdrawAmountUsd >= userStakedUsd * 0.999) {
-      lpToWithdraw = userLpRaw
-    } else if (userStakedUsd <= 0 || userPos?.priceUnavailable) {
-      // H3/O4 fix: missing or unverified price feed prevents an unintended full exit
-      throw new Error(
-        'Unable to value your LP position right now (price feed unverified). Please specify your withdrawal percentage or LP token amount directly.'
-      )
-    } else {
-      lpToWithdraw = calculateLpClaimAmount(withdrawAmountNum, userStakedUsd, userLpRaw)
-      if (lpToWithdraw > userLpRaw) lpToWithdraw = userLpRaw
-    }
-  }
-
-  if (lpToWithdraw === 0n) {
-    throw new Error('Withdrawal amount too small')
-  }
+  const lpToWithdraw = resolveLpWithdrawShares({
+    withdrawAmountUsd,
+    userPos,
+    userLpRaw,
+  })
 
   const counterToken = pool.tokens[1]
   const counterTokenAddress = (counterToken?.address || (pool.id === 'usdc-weth-pool' || pool.id === 'eurc-weth-pool' || pool.id === 'cirbtc-weth-pool' ? POOL_CONTRACTS.WETH : (pool.id === 'usdc-cirbtc-pool' || pool.id === 'eurc-cirbtc-pool') ? POOL_CONTRACTS.cirBTC : POOL_CONTRACTS.EURC)) as `0x${string}`
@@ -368,6 +373,7 @@ export async function executeWithdrawFromPool(
 
   const applyLpOptimisticWithdraw = () => {
     if (withdrawAmountUsd <= 0) return
+    const remainingLpRaw = userLpRaw > lpToWithdraw ? userLpRaw - lpToWithdraw : 0n
     queryClient.setQueryData<Record<string, UserPoolPosition>>(
       ['userPoolPositions', targetAccount],
       (old: any) => {
@@ -382,7 +388,7 @@ export async function executeWithdrawFromPool(
             ...curr,
             stakedAmount: newStaked.toFixed(2),
             stakedUsd: newStaked,
-            lpTokenBalance: newStaked.toFixed(2),
+            lpTokenBalance: formatUnits(remainingLpRaw, 18),
           },
         }
       }
@@ -551,6 +557,7 @@ export async function executeWithdrawFromPool(
   }
   return {
     txHash,
+    lpBurned: formatUnits(lpToWithdraw, 18),
     autoSwapFailed,
     counterTokenSymbol: autoSwapCounterSymbol,
     counterAmount: autoSwapCounterAmount,

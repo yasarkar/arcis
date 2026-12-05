@@ -7,39 +7,37 @@ describe('ConcentratedLiquidityModal & Slippage Tolerance Design', () => {
     resolve(__dirname, '../ConcentratedLiquidityModal.tsx'),
     'utf-8'
   )
+  const actionModalSource = readFileSync(
+    resolve(__dirname, '../PoolActionModal.tsx'),
+    'utf-8'
+  )
   const panelSource = readFileSync(
     resolve(__dirname, '../actions/PoolSlippagePanel.tsx'),
     'utf-8'
   )
 
-  it('includes a Custom button in the Slippage Tolerance window of ConcentratedLiquidityModal', () => {
-    expect(modalSource).toContain('Custom')
-    expect(modalSource).toContain('handleSelectCustom')
-    expect(modalSource).toContain('selectedSlippageType === \'custom\'')
+  it('uses the shared PoolSlippagePanel and SlippagePreset state just like PoolActionModal', () => {
+    expect(modalSource).toContain('<PoolSlippagePanel')
+    expect(modalSource).toContain('SlippagePreset')
+    expect(modalSource).toContain('Slippage Settings')
+    expect(modalSource).toContain('<Settings')
+    expect(actionModalSource).toContain('<PoolSlippagePanel')
   })
 
-  it('applies linear-gradient(135deg, #9896ff 0%, #7c3aed 100%) to selected buttons in ConcentratedLiquidityModal', () => {
-    expect(modalSource).toContain('linear-gradient(135deg, #9896ff 0%, #7c3aed 100%)')
+  it('offers 25%, 50%, 75%, and Max quick deposit buttons for both tokens', () => {
+    expect(modalSource).toContain('[25, 50, 75, 100]')
+    expect(modalSource).toContain("pct === 100 ? 'Max' : `${pct}%`")
   })
 
-  it('renders custom input field when custom slippage is active with validation', () => {
-    expect(modalSource).toContain('handleCustomChange')
-    expect(modalSource).toContain('POOL_MAX_SLIPPAGE_BPS')
-    expect(modalSource).toContain('customSlippage')
-  })
-
-  it('provides click-outside dismissal for smooth modal UX', () => {
-    expect(modalSource).toContain('slippageDropdownRef')
-    expect(modalSource).toContain('handleClickOutside')
+  it('persists and clamps slippage via useWalletSettings and POOL_MAX_SLIPPAGE_BPS', () => {
+    expect(modalSource).toContain('useWalletSettings(walletAddress)')
+    expect(modalSource).toContain('POOL_MAX_SLIPPAGE_BPS / 100')
+    expect(modalSource).toContain('walletSettings.poolSlippageType')
   })
 
   it('applies linear-gradient(135deg, #9896ff 0%, #7c3aed 100%) to selected buttons in PoolSlippagePanel', () => {
     expect(panelSource).toContain('linear-gradient(135deg, #9896ff 0%, #7c3aed 100%)')
-  })
-
-  it('preserves 1.0 and 2.0 preset selection without erroneously activating custom mode', () => {
-    expect(modalSource).toContain("walletSettings.poolSlippageType === '1.0'")
-    expect(modalSource).toContain("val === 1 || val === 1.0")
-    expect(modalSource).not.toMatch(/const s = String\(walletSettings\.poolSlippage\);\s*if \(s === '0\.5' \|\| s === '1\.0' \|\| s === '2\.0'\)/)
+    expect(panelSource).toContain("selectedSlippageType === 'custom'")
+    expect(panelSource).toContain('Custom')
   })
 })

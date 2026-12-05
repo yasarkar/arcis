@@ -26,6 +26,7 @@ export interface UserPoolPosition {
 
 export interface PoolWithdrawResult {
   txHash: string
+  lpBurned?: string
   autoSwapFailed?: boolean
   counterTokenSymbol?: string
   counterAmount?: string

@@ -765,10 +765,10 @@ export default function PoolsTab({
     }
   }
 
-  // Phase 2: LP Withdraw Execution
+  // Phase 2: LP Withdraw Execution (amount is explicitly denominated in USD)
   const handleExecuteLpWithdraw = async (
     poolId: string,
-    lpAmount: string,
+    withdrawUsd: string,
     payoutMode: 'dual' | 'usdc',
     slippage: number
   ) => {
@@ -794,14 +794,13 @@ export default function PoolsTab({
 
     const notif = notifyPending(
       'Removing Liquidity...',
-      `Redeeming ${lpAmount} ${lpTokenSymbol} from ${poolName} (${payoutMode === 'usdc' ? '100% USDC' : 'Dual Payout'})`,
+      `Removing $${withdrawUsd} USD from ${poolName} (${payoutMode === 'usdc' ? '100% USDC' : 'Dual Payout'})`,
       {
         poolId,
         poolName,
         poolAction: 'withdraw',
-        lpAmount,
-        amount: lpAmount,
-        tokenSymbol: lpTokenSymbol,
+        amount: withdrawUsd,
+        tokenSymbol: 'USD',
         tokenIcon,
         poolApy,
         network: 'Arc_Testnet',
@@ -810,21 +809,21 @@ export default function PoolsTab({
     )
 
     try {
-      const result = await withdrawFromPool(poolId, lpAmount, payoutMode, provider, slippage)
+      const result = await withdrawFromPool(poolId, withdrawUsd, payoutMode, provider, slippage)
       
       if (result.autoSwapFailed) {
         notifySuccess(
           notif,
           'Liquidity Removed (Auto-Swap Incomplete)',
-          `Successfully redeemed ${lpAmount} ${lpTokenSymbol} from ${poolName}. Note: Auto-swap of ${result.counterTokenSymbol || 'counter token'} to USDC failed. Your tokens remain safely in your wallet.`,
+          `Successfully removed $${withdrawUsd} USD from ${poolName}. Note: Auto-swap of ${result.counterTokenSymbol || 'counter token'} to USDC failed. Your tokens remain safely in your wallet.`,
           result.txHash,
           {
             poolId,
             poolName,
             poolAction: 'withdraw',
-            lpAmount,
-            amount: lpAmount,
-            tokenSymbol: lpTokenSymbol,
+            lpAmount: result.lpBurned,
+            amount: withdrawUsd,
+            tokenSymbol: 'USD',
             tokenIcon,
             poolApy,
             network: 'Arc_Testnet',
@@ -834,15 +833,15 @@ export default function PoolsTab({
         notifySuccess(
           notif,
           'Liquidity Removed!',
-          `Successfully redeemed ${lpAmount} ${lpTokenSymbol} from ${poolName}`,
+          `Successfully removed $${withdrawUsd} USD from ${poolName}`,
           result.txHash,
           {
             poolId,
             poolName,
             poolAction: 'withdraw',
-            lpAmount,
-            amount: lpAmount,
-            tokenSymbol: lpTokenSymbol,
+            lpAmount: result.lpBurned,
+            amount: withdrawUsd,
+            tokenSymbol: 'USD',
             tokenIcon,
             poolApy,
             network: 'Arc_Testnet',
@@ -855,14 +854,15 @@ export default function PoolsTab({
           addTransaction({
             type: 'remove_liquidity',
             txHash: result.txHash,
-            amount: lpAmount,
-            tokenSymbol: lpTokenSymbol,
+            amount: withdrawUsd,
+            tokenSymbol: 'USD',
             sourceChain: 'Arc_Testnet',
             recipient: targetPool?.contractAddress || undefined,
             userAddress: walletAddress,
             status: 'success',
             poolId,
             poolName,
+            lpMinted: result.lpBurned,
           })
         } catch (err) {
           console.warn('[PoolsTab] Failed to add LP withdraw transaction to history:', err)
@@ -876,9 +876,8 @@ export default function PoolsTab({
         poolId,
         poolName,
         poolAction: 'withdraw',
-        lpAmount,
-        amount: lpAmount,
-        tokenSymbol: lpTokenSymbol,
+        amount: withdrawUsd,
+        tokenSymbol: 'USD',
         tokenIcon,
         network: 'Arc_Testnet',
       })

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react'
+import React, { useState, useEffect, useMemo } from 'react'
 import { createPortal } from 'react-dom'
 import { useBodyScrollLock } from '../../hooks/useBodyScrollLock'
 import {
@@ -10,15 +10,14 @@ import {
   ArrowRightLeft,
   Check,
   AlertCircle,
-  AlertTriangle,
-  Sliders,
+  Settings,
   Wallet,
 } from 'lucide-react'
 import UsdcIcon from '../../assets/Token-Icon/USDC Token.svg'
 import EurcIcon from '../../assets/Token-Icon/EURC Token.svg'
 import CirBtcIcon from '../../assets/Token-Icon/cirBTC Token.svg'
 import { WethIcon } from '../../config/tokenIcons'
-import { POOL_VERSION_V4, POOL_MAX_SLIPPAGE_BPS, POOL_MIN_SLIPPAGE_BPS, type PoolConfig } from '../../config/poolsConfig'
+import { POOL_VERSION_V4, POOL_MAX_SLIPPAGE_BPS, type PoolConfig } from '../../config/poolsConfig'
 import type { UserPoolPosition } from '../../hooks/usePoolsData'
 import { useLiveTokenPrices } from '../../hooks/useLiveTokenPrices'
 import {
@@ -28,6 +27,9 @@ import {
   generateLiquidityBars,
 } from '../../utils/clammMath'
 import { useWalletSettings } from '../../hooks/useWalletSettings'
+import type { SlippagePreset } from '../../types/walletSettings'
+import { Tooltip } from '../common/Tooltip'
+import { PoolSlippagePanel } from './actions'
 
 interface ConcentratedLiquidityModalProps {
   isOpen: boolean
@@ -216,105 +218,34 @@ export const ConcentratedLiquidityModal: React.FC<ConcentratedLiquidityModalProp
   // Wallet-scoped transaction settings (isolated per connected wallet)
   const { settings: walletSettings, updateSettings: updateWalletSettings } = useWalletSettings(walletAddress)
 
-  // Slippage tolerance & Custom settings
-  const [selectedSlippageType, setSelectedSlippageType] = useState<'0.5' | '1.0' | '2.0' | 'custom'>(() => {
-    if (walletSettings.poolSlippageType === 'custom') return 'custom'
-    if (walletSettings.poolSlippageType === '0.5' || walletSettings.poolSlippageType === '1.0' || walletSettings.poolSlippageType === '2.0') {
-      return walletSettings.poolSlippageType
-    }
-    const val = Number(walletSettings.poolSlippage)
-    if (val === 0.5) return '0.5'
-    if (val === 1 || val === 1.0) return '1.0'
-    if (val === 2 || val === 2.0) return '2.0'
-    return 'custom'
-  })
-  const [customSlippage, setCustomSlippage] = useState<string>(() => {
-    if (walletSettings.poolCustomSlippage) return walletSettings.poolCustomSlippage
-    const val = Number(walletSettings.poolSlippage)
-    if (![0.5, 1, 2].includes(val) && walletSettings.poolSlippage) {
-      return String(walletSettings.poolSlippage)
-    }
-    return ''
-  })
-  const [slippage, setSlippage] = useState<number>(walletSettings.poolSlippage || 0.5)
-  const [showSlippageModal, setShowSlippageModal] = useState<boolean>(false)
-  const slippageDropdownRef = useRef<HTMLDivElement>(null)
+  // Slippage & Settings (mirrors PoolActionModal)
+  const [slippage, setSlippage] = useState<number>(walletSettings.poolSlippage)
+  const [showSettings, setShowSettings] = useState<boolean>(false)
+  const [selectedSlippageType, setSelectedSlippageType] = useState<SlippagePreset>(
+    walletSettings.poolSlippageType
+  )
+  const [customSlippage, setCustomSlippage] = useState<string>(walletSettings.poolCustomSlippage || '')
 
-  // Sync slippage when connected wallet settings change
   useEffect(() => {
-    if (walletSettings.poolSlippageType === 'custom') {
-      setSelectedSlippageType('custom')
-      if (walletSettings.poolCustomSlippage) {
-        setCustomSlippage(walletSettings.poolCustomSlippage)
-      }
-    } else if (
-      walletSettings.poolSlippageType === '0.5' ||
-      walletSettings.poolSlippageType === '1.0' ||
-      walletSettings.poolSlippageType === '2.0'
-    ) {
-      setSelectedSlippageType(walletSettings.poolSlippageType)
-      setCustomSlippage('')
-    } else {
-      const val = Number(walletSettings.poolSlippage)
-      if (val === 0.5) {
-        setSelectedSlippageType('0.5')
-        setCustomSlippage('')
-      } else if (val === 1 || val === 1.0) {
-        setSelectedSlippageType('1.0')
-        setCustomSlippage('')
-      } else if (val === 2 || val === 2.0) {
-        setSelectedSlippageType('2.0')
-        setCustomSlippage('')
-      } else {
-        setSelectedSlippageType('custom')
-        setCustomSlippage(String(walletSettings.poolSlippage || ''))
-      }
-    }
-    setSlippage(walletSettings.poolSlippage || 0.5)
-  }, [walletSettings.poolSlippage, walletSettings.poolSlippageType, walletSettings.poolCustomSlippage])
+    setShowSettings(false)
+  }, [isOpen, pool?.id])
 
-  // Dismiss slippage dropdown when clicking outside
   useEffect(() => {
-    if (!showSlippageModal) return
-    const handleClickOutside = (e: MouseEvent) => {
-      if (slippageDropdownRef.current && !slippageDropdownRef.current.contains(e.target as Node)) {
-        setShowSlippageModal(false)
+    setSelectedSlippageType(walletSettings.poolSlippageType)
+    setCustomSlippage(walletSettings.poolCustomSlippage || '')
+    setSlippage(walletSettings.poolSlippage)
+  }, [walletSettings.poolSlippageType, walletSettings.poolCustomSlippage, walletSettings.poolSlippage])
+
+  useEffect(() => {
+    if (selectedSlippageType === 'custom') {
+      const parsed = parseFloat(customSlippage)
+      if (!isNaN(parsed) && parsed > 0) {
+        setSlippage(Math.min(parsed, POOL_MAX_SLIPPAGE_BPS / 100))
       }
-    }
-    document.addEventListener('mousedown', handleClickOutside)
-    return () => document.removeEventListener('mousedown', handleClickOutside)
-  }, [showSlippageModal])
-
-  const handleSelectPreset = (type: '0.5' | '1.0' | '2.0') => {
-    const num = parseFloat(type)
-    setSelectedSlippageType(type)
-    setSlippage(num)
-    setCustomSlippage('')
-    updateWalletSettings({ poolSlippage: num, poolSlippageType: type, poolCustomSlippage: '' })
-  }
-
-  const handleSelectCustom = () => {
-    setSelectedSlippageType('custom')
-    const parsed = parseFloat(customSlippage)
-    if (!isNaN(parsed) && parsed > 0) {
-      const clamped = Math.min(parsed, POOL_MAX_SLIPPAGE_BPS / 100)
-      setSlippage(clamped)
-      updateWalletSettings({ poolSlippage: clamped, poolSlippageType: 'custom', poolCustomSlippage: customSlippage })
     } else {
-      updateWalletSettings({ poolSlippageType: 'custom' })
+      setSlippage(parseFloat(selectedSlippageType))
     }
-  }
-
-  const handleCustomChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const val = e.target.value
-    setCustomSlippage(val)
-    const parsed = parseFloat(val)
-    if (!isNaN(parsed) && parsed > 0) {
-      const clamped = Math.min(parsed, POOL_MAX_SLIPPAGE_BPS / 100)
-      setSlippage(clamped)
-      updateWalletSettings({ poolSlippage: clamped, poolSlippageType: 'custom', poolCustomSlippage: val })
-    }
-  }
+  }, [selectedSlippageType, customSlippage])
 
   // Loading & submission state
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false)
@@ -596,15 +527,69 @@ export const ConcentratedLiquidityModal: React.FC<ConcentratedLiquidityModalProp
                 {formatDollar(modalFees, 2)}
               </p>
             </div>
-            <button
-              type="button"
-              onClick={onClose}
-              className="p-1.5 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] text-white/50 hover:text-white transition-colors cursor-pointer ml-2"
-            >
-              <X size={18} />
-            </button>
+            <div className="flex items-center gap-2 ml-2">
+              <Tooltip content="Slippage Settings" position="bottom" align="end">
+                <button
+                  onClick={() => setShowSettings((prev) => !prev)}
+                  disabled={isSubmitting}
+                  type="button"
+                  className="ub-action-btn"
+                  style={{
+                    padding: 8,
+                    borderRadius: '50%',
+                    background: showSettings ? 'rgba(152, 150, 255, 0.25)' : undefined,
+                    borderColor: showSettings ? 'rgba(152, 150, 255, 0.5)' : undefined,
+                    color: showSettings ? '#fff' : 'var(--fp-3)',
+                    transition: 'all 0.15s ease',
+                  }}
+                >
+                  <Settings size={15} />
+                </button>
+              </Tooltip>
+
+              <button
+                type="button"
+                onClick={onClose}
+                disabled={isSubmitting}
+                className="ub-action-btn"
+                style={{ padding: 8, borderRadius: '50%' }}
+              >
+                <X size={16} />
+              </button>
+            </div>
           </div>
         </div>
+
+        {/* Collapsible Slippage Settings Panel */}
+        {!depositSuccess && showSettings && (
+          <div className="px-6 pt-5 sm:px-7">
+            <PoolSlippagePanel
+              showSettings={showSettings}
+              slippage={slippage}
+              selectedSlippageType={selectedSlippageType}
+              customSlippage={customSlippage}
+              onSelectSlippageType={(type) => {
+                setSelectedSlippageType(type)
+                if (type !== 'custom') {
+                  setCustomSlippage('')
+                  const num = parseFloat(type)
+                  updateWalletSettings({ poolSlippageType: type, poolCustomSlippage: '', poolSlippage: num })
+                } else {
+                  updateWalletSettings({ poolSlippageType: 'custom' })
+                }
+              }}
+              onChangeCustomSlippage={(val) => {
+                const numVal = parseFloat(val)
+                const maxPercent = POOL_MAX_SLIPPAGE_BPS / 100
+                const finalVal = !isNaN(numVal) && numVal > maxPercent ? String(maxPercent) : val
+                setCustomSlippage(finalVal)
+                const parsedNum = parseFloat(finalVal)
+                const safeNum = !isNaN(parsedNum) && parsedNum > 0 ? Math.min(parsedNum, maxPercent) : 0.5
+                updateWalletSettings({ poolCustomSlippage: finalVal, poolSlippageType: 'custom', poolSlippage: safeNum })
+              }}
+            />
+          </div>
+        )}
 
         {depositSuccess ? (
           <div className="p-12 text-center space-y-4">
@@ -863,117 +848,9 @@ export const ConcentratedLiquidityModal: React.FC<ConcentratedLiquidityModalProp
             {/* RIGHT COLUMN: Add deposit amount                          */}
             {/* ────────────────────────────────────────────────────────── */}
             <div className="lg:col-span-5 flex flex-col justify-between space-y-4">
-              {/* Header with Slippage */}
+              {/* Header */}
               <div className="flex items-center justify-between">
                 <h3 className="text-base sm:text-lg font-bold text-white">Add deposit amount</h3>
-                <div className="relative">
-                  <button
-                    type="button"
-                    onClick={() => setShowSlippageModal(!showSlippageModal)}
-                    className={`flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-medium transition-all cursor-pointer border ${
-                      showSlippageModal
-                        ? 'bg-indigo-500/20 text-white border-indigo-500/40 shadow-sm'
-                        : 'bg-white/[0.05] hover:bg-white/[0.1] text-white/80 hover:text-white border-white/[0.06]'
-                    }`}
-                  >
-                    <Sliders size={12} className={showSlippageModal ? 'text-indigo-300' : 'text-white/60'} />
-                    <span className="font-mono">{slippage.toFixed(1)}%</span>
-                  </button>
-
-                  {/* Slippage Dropdown */}
-                  {showSlippageModal && (
-                    <div
-                      ref={slippageDropdownRef}
-                      className="absolute right-0 top-9 z-30 p-3 rounded-2xl bg-[#0f1223]/95 backdrop-blur-xl border border-white/10 shadow-[0_16px_40px_-8px_rgba(0,0,0,0.8),0_0_24px_rgba(152,150,255,0.15)] w-64 space-y-2.5 animate-in fade-in zoom-in-95 duration-150"
-                    >
-                      <div className="pb-1 border-b border-white/[0.06]">
-                        <p className="text-[10.5px] font-mono uppercase tracking-wider text-white/60 font-semibold">
-                          Slippage Tolerance
-                        </p>
-                      </div>
-
-                      <div className="grid grid-cols-4 gap-1.5">
-                        {(['0.5', '1.0', '2.0'] as const).map((s) => {
-                          const isSelected = selectedSlippageType === s
-                          return (
-                            <button
-                              key={s}
-                              type="button"
-                              onClick={() => handleSelectPreset(s)}
-                              className={`py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer text-center ${
-                                !isSelected
-                                  ? 'bg-white/[0.05] hover:bg-white/[0.1] text-white/70 hover:text-white border border-white/[0.08]'
-                                  : ''
-                              }`}
-                              style={
-                                isSelected
-                                  ? {
-                                      background: 'linear-gradient(135deg, #9896ff 0%, #7c3aed 100%)',
-                                      boxShadow: '0 4px 14px rgba(124, 58, 237, 0.35)',
-                                      border: '1px solid rgba(152, 150, 255, 0.6)',
-                                      color: '#ffffff',
-                                    }
-                                  : undefined
-                              }
-                            >
-                              {s}%
-                            </button>
-                          )
-                        })}
-
-                        <button
-                          type="button"
-                          onClick={handleSelectCustom}
-                          className={`py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer text-center ${
-                            selectedSlippageType !== 'custom'
-                              ? 'bg-white/[0.05] hover:bg-white/[0.1] text-white/70 hover:text-white border border-white/[0.08]'
-                              : ''
-                          }`}
-                          style={
-                            selectedSlippageType === 'custom'
-                              ? {
-                                  background: 'linear-gradient(135deg, #9896ff 0%, #7c3aed 100%)',
-                                  boxShadow: '0 4px 14px rgba(124, 58, 237, 0.35)',
-                                  border: '1px solid rgba(152, 150, 255, 0.6)',
-                                  color: '#ffffff',
-                                }
-                              : undefined
-                          }
-                        >
-                          Custom
-                        </button>
-                      </div>
-
-                      {selectedSlippageType === 'custom' && (
-                        <div className="space-y-1.5 pt-1 animate-in fade-in duration-150">
-                          <div className="relative">
-                            <input
-                              type="number"
-                              step="0.1"
-                              min={POOL_MIN_SLIPPAGE_BPS / 100}
-                              max={POOL_MAX_SLIPPAGE_BPS / 100}
-                              placeholder="e.g. 1.5"
-                              value={customSlippage}
-                              onChange={handleCustomChange}
-                              autoFocus
-                              className="w-full rounded-xl px-3 py-1.5 text-xs text-white placeholder-white/30 focus:outline-none transition-all pr-7 bg-white/[0.05] border border-indigo-500/40 focus:border-indigo-400 focus:ring-1 focus:ring-indigo-400/40 font-mono"
-                            />
-                            <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs font-semibold text-white/50">
-                              %
-                            </span>
-                          </div>
-
-                          {slippage > 1.5 && (
-                            <div className="flex items-center gap-1.5 text-[10.5px] text-amber-400 bg-amber-500/10 border border-amber-500/20 p-2 rounded-xl">
-                              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                              <span>High slippage may result in unfavorable execution.</span>
-                            </div>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
               </div>
 
               {/* ── Token B / Counter Deposit Input (WETH or cirBTC) ── */}
@@ -984,26 +861,22 @@ export const ConcentratedLiquidityModal: React.FC<ConcentratedLiquidityModalProp
                     <span className="font-mono">{userCounterBal.toFixed(counterPrecision)} {counterSymbol}</span>
                   </div>
                   <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => handleCounterPercent(50)}
-                      className="px-2 py-0.5 rounded-md bg-white/[0.06] hover:bg-white/[0.12] text-white/80 text-[10px] font-semibold transition-colors cursor-pointer"
-                    >
-                      50%
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleCounterPercent(100)}
-                      className="px-2 py-0.5 rounded-md bg-white/[0.06] hover:bg-white/[0.12] text-white/80 text-[10px] font-semibold transition-colors cursor-pointer"
-                    >
-                      Max
-                    </button>
+                    {[25, 50, 75, 100].map((pct) => (
+                      <button
+                        key={pct}
+                        type="button"
+                        onClick={() => handleCounterPercent(pct)}
+                        className="px-2 py-0.5 rounded-md bg-white/[0.06] hover:bg-white/[0.12] text-white/80 text-[10px] font-semibold transition-colors cursor-pointer"
+                      >
+                        {pct === 100 ? 'Max' : `${pct}%`}
+                      </button>
+                    ))}
                   </div>
                 </div>
 
                 <div className="flex items-center justify-between gap-3">
                   <div className="flex items-center gap-2 shrink-0">
-                    <div className={`w-7 h-7 rounded-full bg-[#141727] border ${accentBorderColor} p-1 flex items-center justify-center shadow-sm`}>
+                    <div className={`w-8 h-8 rounded-full bg-[#141727] border ${accentBorderColor} p-1 flex items-center justify-center shadow-sm`}>
                       <img src={counterIcon} alt={counterSymbol} className="w-full h-full object-contain" />
                     </div>
                     <span className="font-bold text-white text-base">{counterSymbol}</span>
@@ -1031,26 +904,22 @@ export const ConcentratedLiquidityModal: React.FC<ConcentratedLiquidityModalProp
                     <span className="font-mono">{userTokenABal.toFixed(tokenAPrecision)} {tokenASymbol}</span>
                   </div>
                   <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => handleTokenAPercent(50)}
-                      className="px-2 py-0.5 rounded-md bg-white/[0.06] hover:bg-white/[0.12] text-white/80 text-[10px] font-semibold transition-colors cursor-pointer"
-                    >
-                      50%
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleTokenAPercent(100)}
-                      className="px-2 py-0.5 rounded-md bg-white/[0.06] hover:bg-white/[0.12] text-white/80 text-[10px] font-semibold transition-colors cursor-pointer"
-                    >
-                      Max
-                    </button>
+                    {[25, 50, 75, 100].map((pct) => (
+                      <button
+                        key={pct}
+                        type="button"
+                        onClick={() => handleTokenAPercent(pct)}
+                        className="px-2 py-0.5 rounded-md bg-white/[0.06] hover:bg-white/[0.12] text-white/80 text-[10px] font-semibold transition-colors cursor-pointer"
+                      >
+                        {pct === 100 ? 'Max' : `${pct}%`}
+                      </button>
+                    ))}
                   </div>
                 </div>
 
                 <div className="flex items-center justify-between gap-3">
                   <div className="flex items-center gap-2 shrink-0">
-                    <div className={`w-7 h-7 rounded-full bg-[#141727] border ${isTokenACirBtc ? 'border-amber-500/40' : isTokenAWeth ? 'border-indigo-500/40' : isTokenAEurc ? 'border-blue-400/30' : 'border-sky-500/30'} p-1 flex items-center justify-center shadow-sm`}>
+                    <div className={`w-8 h-8 rounded-full bg-[#141727] border ${isTokenACirBtc ? 'border-amber-500/40' : isTokenAWeth ? 'border-indigo-500/40' : isTokenAEurc ? 'border-blue-400/30' : 'border-sky-500/30'} p-1 flex items-center justify-center shadow-sm`}>
                       <img src={tokenAIcon} alt={tokenASymbol} className="w-full h-full object-contain" />
                     </div>
                     <span className="font-bold text-white text-base">{tokenASymbol}</span>
