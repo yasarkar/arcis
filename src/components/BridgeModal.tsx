@@ -39,7 +39,7 @@ import {
 import { createViemAdapter } from '../services/sendService'
 import { formatDynamicAmount } from '../utils/formatNumber'
 import { normalizeAppError } from '../utils/errorNormalizer'
-import { buildBridgeReceipt, applyBridgeDelivery, resolveBridgeNetReceived } from '../utils/bridgeReceipt'
+import { buildBridgeReceipt, resolveBridgeNetReceived } from '../utils/bridgeReceipt'
 import {
   maxBridgeAmount,
   bridgeAmountForPercentage,
@@ -55,7 +55,6 @@ import {
   CHAIN_META,
   CHAIN_DEFS,
   getChainDisplayName,
-  getChainIconId,
   isBridgeSelectableChain,
   resolveCanonicalChainKey,
 } from '../config/bridgeConfig'
@@ -77,6 +76,12 @@ import {
 } from '../config/treasuryConfig'
 import { MIN_DIRECT_BRIDGE_AMOUNT, ESTIMATED_CCTP_BURN_GAS } from '../config/constants'
 import { formatFeeDecimals, CHAIN_NATIVE_MAP } from '../utils/tokenUtils'
+import {
+  USDC_ADDRESSES,
+  EURC_ADDRESSES,
+  CIRBTC_ADDRESSES,
+  WETH_ADDRESSES,
+} from '../config/gatewayConfig'
 import { addTransaction } from '../utils/history'
 import { Tooltip } from './common/Tooltip'
 import type { SupportedBridgeToken } from '../types/bridge'
@@ -115,7 +120,7 @@ interface BridgeModalProps {
   isInline?: boolean
   onClose: () => void
   connectedAddress: string
-  provider: any // Injected EIP-1193 provider
+  provider: any
   currentChainId: number
   authSource?: 'passkey' | 'ucw' | 'evm' | null
   initialSourceChain?: string
@@ -591,6 +596,59 @@ export default function BridgeModal({
     getEstimateAdapter,
   ])
 
+  const attachChainBalance = useCallback(
+    (chainKey: string, side: 'source' | 'destination') => {
+      const base = {
+        chain: chainKey,
+        name: getChainDisplayName(chainKey),
+      }
+      if (!connectedAddress) return base
+
+      if (bridgeMode === 'gateway' && selectedToken === 'USDC' && side === 'source') {
+        const gwItem = gatewayBalances.find((b) => b.chainKey === chainKey)
+        if (!gwItem || gwItem.status === 'loading') return base
+        return {
+          ...base,
+          balance: formatDynamicAmount(gwItem.balance, { maxDecimals: 4 }),
+          balanceSymbol: 'USDC',
+        }
+      }
+
+      const bal = walletBalances[chainKey]
+      if (!bal || bal.loading) return base
+
+      const nativeSym = CHAIN_NATIVE_MAP[chainKey]?.symbol || bal.nativeSymbol
+      let rawBal: string | undefined
+      let resolvedSymbol: string = selectedToken
+
+      if (selectedToken === 'USDC') {
+        rawBal = USDC_ADDRESSES[chainKey] || chainKey === 'Arc_Testnet' ? bal.usdc : undefined
+      } else if (selectedToken === 'EURC') {
+        rawBal = EURC_ADDRESSES[chainKey] ? bal.eurc : undefined
+      } else if (selectedToken === 'cirBTC') {
+        rawBal = CIRBTC_ADDRESSES[chainKey] ? bal.cirbtc : undefined
+      } else if (selectedToken === 'WETH') {
+        rawBal = WETH_ADDRESSES[chainKey] ? bal.weth : undefined
+      } else if (selectedToken === 'ETH') {
+        if (nativeSym === 'ETH') {
+          rawBal = bal.nativeAmount
+          resolvedSymbol = 'ETH'
+        } else if (WETH_ADDRESSES[chainKey]) {
+          rawBal = bal.weth
+          resolvedSymbol = 'WETH'
+        }
+      }
+
+      if (rawBal === undefined) return base
+      return {
+        ...base,
+        balance: formatDynamicAmount(rawBal, { maxDecimals: selectedToken === 'cirBTC' ? 5 : 4 }),
+        balanceSymbol: resolvedSymbol,
+      }
+    },
+    [connectedAddress, bridgeMode, selectedToken, gatewayBalances, walletBalances]
+  )
+
   const sourceChainsList = useMemo(() => {
     return getWalletSupportedChains({
       surface: 'bridge',
@@ -599,11 +657,8 @@ export default function BridgeModal({
       side: 'source',
       pairedChain: destChain,
       token: selectedToken,
-    }).map((c) => ({
-      chain: c,
-      name: getChainDisplayName(c),
-    }))
-  }, [authSource, bridgeMode, selectedToken, destChain])
+    }).map((c) => attachChainBalance(c, 'source'))
+  }, [authSource, bridgeMode, selectedToken, destChain, attachChainBalance])
 
   const destChainsList = useMemo(() => {
     return getWalletSupportedChains({
@@ -613,11 +668,8 @@ export default function BridgeModal({
       side: 'destination',
       pairedChain: sourceChain,
       token: selectedToken,
-    }).map((c) => ({
-      chain: c,
-      name: getChainDisplayName(c),
-    }))
-  }, [authSource, bridgeMode, selectedToken, sourceChain])
+    }).map((c) => attachChainBalance(c, 'destination'))
+  }, [authSource, bridgeMode, selectedToken, sourceChain, attachChainBalance])
 
   const handleSwapChains = () => {
     if (!walletSourceUniverse.includes(destChain) || !walletDestUniverse.includes(sourceChain)) {
