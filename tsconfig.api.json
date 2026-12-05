@@ -6,6 +6,6 @@
     "allowImportingTsExtensions": false,
     "noEmit": true
   },
-  "include": ["api/**/*.ts", "src/vite-env.d.ts"],
+  "include": ["api/**/*.ts", "workflows/**/*.ts", "src/vite-env.d.ts"],
   "exclude": ["**/__tests__/**", "**/*.test.ts"]
 }

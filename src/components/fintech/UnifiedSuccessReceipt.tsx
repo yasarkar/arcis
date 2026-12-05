@@ -55,9 +55,9 @@ export interface UnifiedSuccessReceiptProps {
 
   // Header & Controls
   title?: string
-  titleSubline?: string
   subtitle?: string
   status?: ReceiptVisualStatus
+  pendingStatusText?: string
   onActionAgain?: () => void
   actionButtonText?: string
   onClose?: () => void
@@ -146,9 +146,9 @@ export interface UnifiedSuccessReceiptProps {
 export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
   type,
   title,
-  titleSubline,
   subtitle,
   status = 'success',
+  pendingStatusText,
   onActionAgain,
   actionButtonText,
   onClose,
@@ -421,12 +421,12 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
         {/* Status icon: pending must not use success coloring or checkmark. */}
         <div className="flex justify-center">
           <div className={status === 'pending'
-            ? `${isInline ? 'w-14 h-14' : 'w-7 h-7'} rounded-full bg-amber-500/15 border border-amber-500/35 flex items-center justify-center text-amber-300`
-            : `${isInline ? 'w-20 h-20 shadow-[0_0_12px_rgba(16,185,129,0.25)]' : 'w-10 h-10 shadow-[0_0_24px_rgba(16,185,129,0.25)]'} rounded-full bg-emerald-500/15 border border-emerald-500/35 flex items-center justify-center text-emerald-300`}>
+            ? `${isInline ? 'w-20 h-20 shadow-[0_0_12px_rgba(99,102,241,0.25)]' : 'w-7 h-7 shadow-[0_0_24px_rgba(99,102,241,0.25)]'} rounded-full bg-indigo-500/15 border border-indigo-500/35 flex items-center justify-center text-indigo-300`
+            : `${isInline ? 'w-20 h-20 shadow-[0_0_12px_rgba(16,185,129,0.25)]' : 'w-7 h-7 shadow-[0_0_24px_rgba(16,185,129,0.25)]'} rounded-full bg-emerald-500/15 border border-emerald-500/35 flex items-center justify-center text-emerald-300`}>
             {status === 'pending' ? (
-              <Clock3 className={`${isInline ? 'w-14 h-14' : 'w-7 h-7'} text-amber-300`} />
+              <Clock3 className={`${isInline ? 'w-18 h-18' : 'w-7 h-7'} text-indigo-400`} />
             ) : (
-              <CheckCircle2 className={`${isInline ? 'w-14 h-14' : 'w-7 h-7'} text-emerald-300 animate-pulse`} />
+              <CheckCircle2 className={`${isInline ? 'w-18 h-18' : 'w-7 h-7'} text-emerald-300 animate-pulse`} />
             )}
           </div>
         </div>
@@ -435,7 +435,6 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
         <div>
           <h3 className={`${isInline ? 'text-md sm:text-md font-bold' : 'text-2xl sm:text-3xl font-bold'} text-white tracking-wide`}>
             {defaultTitle}
-            {titleSubline && <span className={`block ${isInline ? 'text-[11px] font-medium mt-0.5' : 'text-sm sm:text-base font-medium mt-1'}`}>{titleSubline}</span>}
           </h3>
           <p className={`${isInline ? 'text-[10px] text-slate-400 mt-0.5' : 'text-sm sm:text-base text-slate-300/85 mt-1.5'} leading-snug`}>{defaultSubtitle}</p>
         </div>
@@ -1125,9 +1124,9 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
       {(status === 'pending' || Boolean(onActionAgain) || (!isInline && Boolean(onClose))) && (
         <div className={isInline ? 'mt-3 space-y-1.5' : 'mt-5 pt-1 space-y-2'}>
           {status === 'pending' ? (
-            <div className={`w-full ${isInline ? 'py-2.5 px-3' : 'py-3.5 px-4'} rounded-xl text-xs font-bold text-amber-200 bg-amber-500/10 border border-amber-500/25 flex items-center justify-center gap-2`}>
+            <div className={`w-full ${isInline ? 'py-2.5 px-3' : 'py-3.5 px-4'} rounded-xl text-xs font-bold text-indigo-200 bg-indigo-500/10 border border-indigo-500/25 flex items-center justify-center gap-2`}>
               <Loader2 className={`${isInline ? 'w-3.5 h-3.5' : 'w-4 h-4'} animate-spin`} />
-              <span>Awaiting Destination Confirmation</span>
+              <span>{pendingStatusText || 'Awaiting Destination Confirmation'}</span>
             </div>
           ) : onActionAgain ? (
             <button

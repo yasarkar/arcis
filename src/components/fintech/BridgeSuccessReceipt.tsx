@@ -15,25 +15,16 @@ export interface BridgeSuccessReceiptProps {
   userAddress?: string
   mode: 'direct' | 'gateway'
   pending?: boolean
+  pendingStatusText?: string
   txHash?: string
   sourceTxHash?: string
   destTxHash?: string
   explorerUrl?: string
   sourceExplorerUrl?: string
   destExplorerUrl?: string
-  /**
-   * Flat Arcis platform fee — rendered as its own receipt row. Never rendered for
-   * Gateway Fast transfers, which carry no Arcis platform fee.
-   */
   platformFee?: string
-  /** Actual gas paid on the source transaction — rendered as the "Source Network Fee" receipt row. */
   networkFee?: string
-  /**
-   * True when the source leg is a gasless off-chain authorization (Gateway burn
-   * intent): the source row then reads 0.00 with the reason instead of vanishing.
-   */
   sourceFeeGasless?: boolean
-  /** Actual gas charged on the destination chain for the mint, in its native currency (ETH on Base, USDC on Arc). */
   destinationFee?: string
   netReceived?: string
   tokenSymbol?: string
@@ -57,6 +48,7 @@ export const BridgeSuccessReceipt: React.FC<BridgeSuccessReceiptProps> = ({
   userAddress,
   mode,
   pending = false,
+  pendingStatusText,
   txHash,
   sourceTxHash,
   destTxHash,
@@ -79,9 +71,9 @@ export const BridgeSuccessReceipt: React.FC<BridgeSuccessReceiptProps> = ({
     <UnifiedSuccessReceipt
       type="bridge"
       title={pending ? 'Bridge Pending' : undefined}
-      titleSubline={pending ? 'Destination Confirmation Required' : undefined}
       subtitle={pending ? 'The source transaction was submitted. Destination mint is not yet verified; no final delivery is claimed.' : undefined}
       status={pending ? 'pending' : 'success'}
+      pendingStatusText={pendingStatusText}
       amount={amount}
       tokenSymbol={tokenSymbol}
       tokenIcon={tokenIcon || (tokenSymbol ? TOKEN_ICON_MAP[tokenSymbol] : TOKEN_ICON_MAP.USDC)}

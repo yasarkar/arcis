@@ -17,9 +17,28 @@
     },
     "api/relayer.ts": {
       "maxDuration": 30
+    },
+    "api/bridge.ts": {
+      "maxDuration": 30
+    },
+    "api/workflow-flow.ts": {
+      "maxDuration": 60,
+      "experimentalTriggers": [
+        {
+          "type": "queue/v2beta",
+          "topic": "__wkf_workflow_*",
+          "consumer": "default",
+          "retryAfterSeconds": 5,
+          "initialDelaySeconds": 0
+        }
+      ]
     }
   },
   "rewrites": [
+    {
+      "source": "/.well-known/workflow/v1/flow",
+      "destination": "/api/workflow-flow"
+    },
     {
       "source": "/api/x402/(.*)",
       "destination": "/api/x402"

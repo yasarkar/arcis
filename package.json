@@ -8,8 +8,9 @@
   },
   "scripts": {
     "dev": "vite",
-    "typecheck": "tsc -b --pretty false && tsc -p tsconfig.api.json --pretty false",
-    "typecheck:api": "tsc -p tsconfig.api.json --pretty false",
+    "build:workflows": "node scripts/build-workflows.mjs",
+    "typecheck": "npm run build:workflows && tsc -b --pretty false && tsc -p tsconfig.api.json --pretty false",
+    "typecheck:api": "npm run build:workflows && tsc -p tsconfig.api.json --pretty false",
     "build": "vite build",
     "build:verified": "npm run typecheck && vite build && npm run budget",
     "budget": "node scripts/check-bundle-budget.mjs",
@@ -52,7 +53,8 @@
     "react-dom": "^19.0.0",
     "viem": "^2.55.10",
     "vite-plugin-node-polyfills": "^0.28.0",
-    "wagmi": "^3.7.5"
+    "wagmi": "^3.7.5",
+    "workflow": "^5.9.0"
   },
   "devDependencies": {
     "@resvg/resvg-js": "^2.6.2",

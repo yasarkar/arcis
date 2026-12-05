@@ -10,7 +10,7 @@ function apiPlugin(): Plugin {
     name: 'api-server-plugin',
     configureServer(server) {
       server.middlewares.use(async (req, res, next) => {
-        if (req.url && req.url.startsWith('/api/')) {
+        if (req.url && (req.url.startsWith('/api/') || req.url.startsWith('/.well-known/workflow/'))) {
           try {
             const currentEnv = loadEnv(server.config.mode || 'development', process.cwd(), '')
             Object.assign(process.env, currentEnv)
@@ -71,6 +71,20 @@ function apiPlugin(): Plugin {
               if (req.method === 'GET') handler = mod.GET
               else if (req.method === 'POST') handler = mod.POST
               else if (req.method === 'DELETE') handler = mod.DELETE
+            } else if (pathname === '/api/bridge') {
+              const mod = await server.ssrLoadModule('/api/bridge.ts')
+              if (req.method === 'GET') handler = mod.GET
+              else if (req.method === 'POST') handler = mod.POST
+            } else if (
+              pathname === '/.well-known/workflow/v1/flow' ||
+              pathname === '/api/workflow-flow'
+            ) {
+              const mod = await server.ssrLoadModule('/api/workflow-flow.ts')
+              const method = (req.method || 'POST').toUpperCase()
+              if (method === 'POST') handler = mod.POST
+              else if (method === 'GET') handler = mod.GET
+              else if (method === 'HEAD') handler = mod.HEAD
+              else if (method === 'OPTIONS') handler = mod.OPTIONS
             }
 
             if (handler) {
@@ -89,19 +103,41 @@ function apiPlugin(): Plugin {
                 socket?.encrypted ? 'https' : 'http'
               )
 
+              const abortCtrl = new AbortController()
+              res.on('close', () => {
+                if (!res.writableEnded) abortCtrl.abort()
+              })
+
               const webReq = new Request(fullUrl, {
                 method: req.method,
                 headers: reqHeaders,
+                signal: abortCtrl.signal,
                 body: ['POST', 'PUT', 'PATCH'].includes(req.method || '') && bodyStr ? bodyStr : undefined,
               })
 
               const response = await handler(webReq)
-              const resBody = await response.text()
-
               res.statusCode = response.status
               response.headers.forEach((val: string, key: string) => {
                 res.setHeader(key, val)
               })
+
+              const contentType = response.headers.get('content-type') || ''
+              if (contentType.includes('text/event-stream') && response.body) {
+                const reader = response.body.getReader()
+                try {
+                  while (true) {
+                    const { done, value } = await reader.read()
+                    if (done || res.writableEnded) break
+                    if (value) res.write(value)
+                  }
+                } finally {
+                  reader.releaseLock()
+                  if (!res.writableEnded) res.end()
+                }
+                return
+              }
+
+              const resBody = await response.text()
               res.end(resBody)
               return
             }

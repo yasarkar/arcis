@@ -110,6 +110,7 @@ import {
   pollDestinationDelivery,
   quoteDirectCctpFee,
   quoteUcwDirectBridgeFee,
+  syncPendingBridgeDeliveries,
 } from '../services/bridge'
 
 /** Scoped logger: bridge diagnostics must not be raw console output in production. */
@@ -436,6 +437,7 @@ export default function BridgeModal({
   const [isUnwrappingLegacy, setIsUnwrappingLegacy] = useState(false)
   const [successReceipt, setSuccessReceipt] = useState<any>(null)
   const [isBridgePending, setIsBridgePending] = useState(false)
+  const [pendingStageLabel, setPendingStageLabel] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [isCanceledError, setIsCanceledError] = useState(false)
 
@@ -459,6 +461,7 @@ export default function BridgeModal({
     setBridgePhase(null)
     setSuccessReceipt(null)
     setIsBridgePending(false)
+    setPendingStageLabel(null)
     setError(null)
     setIsCanceledError(false)
     setEstimatedFee(null)
@@ -484,11 +487,18 @@ export default function BridgeModal({
       setBridgePhase(null)
       setSuccessReceipt(null)
       setIsBridgePending(false)
+      setPendingStageLabel(null)
       setError(null)
       setIsCanceledError(false)
       setEstimatedFee(null)
     }
   }, [isOpen])
+
+  useEffect(() => {
+    if (isOpen && connectedAddress) {
+      void syncPendingBridgeDeliveries(connectedAddress)
+    }
+  }, [isOpen, connectedAddress])
 
   // Debounced fee estimation
   useEffect(() => {
@@ -1278,6 +1288,7 @@ export default function BridgeModal({
               setIsBridgePending,
               updateBroadcast,
               onSuccess,
+              onStageChange: (_stage, label) => setPendingStageLabel(label),
             })
           })
         }
@@ -1381,6 +1392,7 @@ export default function BridgeModal({
             setIsBridgePending,
             updateBroadcast,
             onSuccess,
+            onStageChange: (_stage, label) => setPendingStageLabel(label),
           })
         })
 
@@ -1737,6 +1749,7 @@ export default function BridgeModal({
           connectedAddress={connectedAddress}
           mode={successReceipt.mode}
           pending={isBridgePending}
+          pendingStatusText={pendingStageLabel || undefined}
           txHash={successReceipt.txHash}
           sourceTxHash={successReceipt.sourceTxHash}
           destTxHash={successReceipt.destTxHash}
@@ -1758,6 +1771,7 @@ export default function BridgeModal({
           onBridgeAgain={() => {
             setSuccessReceipt(null)
             setIsBridgePending(false)
+            setPendingStageLabel(null)
             setBridgePhase(null)
             setAmount('')
             setError(null)
