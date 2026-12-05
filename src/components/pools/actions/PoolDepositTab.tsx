@@ -359,7 +359,7 @@ export const PoolDepositTab: React.FC<PoolDepositTabProps> = ({
         /* Dual Token Deposit (Native Arc Only) */
         <div className="space-y-3 mb-4">
           <AssetInputPanel
-            label={`AMOUNT OF ${tokenASymbol} TO DEPOSIT`}
+            label={`AMOUNT TO DEPOSIT`}
             amount={amountA}
             onAmountChange={handleAmountAChange}
             placeholder={tokenASymbol === 'cirBTC' || tokenASymbol.toLowerCase().includes('btc') ? '0.0000' : tokenASymbol === 'WETH' ? '0.0000' : '0.00'}

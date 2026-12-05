@@ -1,13 +1,15 @@
 import React from 'react'
-import { TrendingUp, Layers, RefreshCw, Sparkles, Coins } from 'lucide-react'
+import { Info } from 'lucide-react'
 import type { PoolConfig } from '../../config/poolsConfig'
 import type { UserPoolPosition } from '../../hooks/usePoolsData'
+import type { PriceFeedStatus } from '../../services/tokenPriceService'
 import { Tooltip } from '../common/Tooltip'
 
 interface PoolsOverviewCardProps {
   totalTvlUsd: number
   pools?: (PoolConfig & { userPosition?: UserPoolPosition })[]
   totalPoolTxCount?: number
+  priceFeedStatus?: PriceFeedStatus
   userTotalDepositedUsd: number
   userTotalClaimableRewardsUsd: number
   dailyYieldGeneratedUsd: number
@@ -18,25 +20,67 @@ interface PoolsOverviewCardProps {
   timeframe?: '24H' | '7D' | '30D'
 }
 
+const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000'
+
+const isActiveLivePoolEntry = (pool: PoolConfig): boolean =>
+  pool.isLiveOnChain !== false &&
+  pool.executionMode !== 'preview' &&
+  !pool.paused &&
+  (!pool.contractAddress || pool.contractAddress !== ZERO_ADDRESS)
+
+function formatSnapshotAge(updatedAt?: number): string {
+  if (!updatedAt || !Number.isFinite(updatedAt)) return 'recently'
+  const diffMin = Math.max(0, Math.round((Date.now() - updatedAt) / 60_000))
+  if (diffMin < 1) return 'just now'
+  if (diffMin < 60) return `${diffMin}m ago`
+  const diffHr = Math.round(diffMin / 60)
+  return `${diffHr}h ago`
+}
+
+function getPriceSourceBadge(status?: PriceFeedStatus): { label: string; tooltip: string } | null {
+  if (!status || status.source === 'live_oracle') return null
+  if (status.source === 'redis_snapshot') {
+    const age = formatSnapshotAge(status.snapshotUpdatedAt)
+    return {
+      label: 'Cached Oracle',
+      tooltip: `Live price oracle is temporarily unavailable. Valuations use the last verified Redis snapshot (${age}).`,
+    }
+  }
+  if (status.source === 'onchain_spot') {
+    return {
+      label: 'On-Chain Spot',
+      tooltip: 'Live price oracle is unavailable. Valuations are estimated from live on-chain Arc USDC pool reserves.',
+    }
+  }
+  return {
+    label: 'Fallback Price',
+    tooltip: 'Live price oracle and pool spot reserves are unavailable. Valuations use static fallback prices.',
+  }
+}
+
 export const PoolsOverviewCard: React.FC<PoolsOverviewCardProps> = ({
   totalTvlUsd,
   pools = [],
   totalPoolTxCount,
+  priceFeedStatus,
   userTotalClaimableRewardsUsd,
 }) => {
-  // Aggregate live 24h volume from real active pools
-  const liveVolume24h = pools.reduce((acc, p) => acc + (p.volume24hUsd || 0), 0)
+  const priceSourceBadge = getPriceSourceBadge(priceFeedStatus)
+  const activeEntries = pools.filter(isActiveLivePoolEntry)
+
+  // Aggregate live 24h volume from active on-chain pools
+  const liveVolume24h = activeEntries.reduce((acc, p) => acc + (p.volume24hUsd || 0), 0)
   const displayVolume24h = liveVolume24h
 
-  // Derived 24h fees directly from real pools
-  const liveFees24h = pools.reduce((acc, p) => {
-    const feeTier = (p.feeTierPercent || 0.25) / 100
-    return acc + ((p.volume24hUsd || 0) * feeTier)
+  // Derived 24h fees from each active pool's on-chain swapFeeBps (via feeTierPercent)
+  const liveFees24h = activeEntries.reduce((acc, p) => {
+    const feeTier = typeof p.feeTierPercent === 'number' && p.feeTierPercent > 0 ? p.feeTierPercent / 100 : 0
+    return acc + (p.volume24hUsd || 0) * feeTier
   }, 0)
   const displayFees24h = liveFees24h
 
-  // Real active pools count with verified contracts
-  const poolCount = pools.length
+  // Active live AMM liquidity pools only (excludes vaults, paused, preview, and undeployed entries)
+  const poolCount = activeEntries.filter((p) => p.category !== 'vault').length
 
   // Real on-chain verified transaction counter across all Arc pools & vaults
   const txCount = typeof totalPoolTxCount === 'number' && totalPoolTxCount >= 0
@@ -44,7 +88,7 @@ export const PoolsOverviewCard: React.FC<PoolsOverviewCardProps> = ({
     : '0'
 
   // Format TVL display from on-chain state
-  const effectiveTvl = totalTvlUsd || pools.reduce((acc, p) => acc + (p.tvlUsd || 0), 0)
+  const effectiveTvl = totalTvlUsd || activeEntries.reduce((acc, p) => acc + (p.tvlUsd || 0), 0)
   const formatTvlString = (val: number): string => {
     if (val <= 0) return '$0.00'
     if (val >= 1_000_000) {
@@ -90,10 +134,26 @@ export const PoolsOverviewCard: React.FC<PoolsOverviewCardProps> = ({
       {/* ── Top Section: Title & Big TVL ── */}
       <div className="relative z-10 flex flex-col">
         {/* Title */}
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <h2 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
             Liquidity Pools
           </h2>
+          {priceSourceBadge && (
+            <Tooltip content={priceSourceBadge.tooltip} position="top" align="end">
+              <span
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium tracking-wide cursor-help shrink-0"
+                style={{
+                  fontFamily: 'var(--fonts--space-mono, monospace)',
+                  color: 'var(--purple-1)',
+                  background: 'rgba(152, 150, 255, 0.10)',
+                  border: '1px solid rgba(152, 150, 255, 0.25)',
+                }}
+              >
+                <Info size={11} />
+                <span>{priceSourceBadge.label}</span>
+              </span>
+            </Tooltip>
+          )}
         </div>
 
         {/* Subtitle / Label */}

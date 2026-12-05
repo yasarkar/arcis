@@ -30,8 +30,25 @@ export const DEFAULT_TOKEN_PRICES: TokenPriceMap = {
 
 const CACHE_KEY = 'arcis:token_prices:v1'
 const VERIFIED_CACHE_KEY = 'arcis:token_prices:verified:v1'
+const LAST_KNOWN_CACHE_KEY = 'arcis:token_prices:last_known:v1'
 const CACHE_TTL_SECONDS = 30
 const CACHE_TTL_MS = CACHE_TTL_SECONDS * 1000
+const LAST_KNOWN_TTL_SECONDS = 24 * 60 * 60
+const LAST_KNOWN_TTL_MS = LAST_KNOWN_TTL_SECONDS * 1000
+
+export type PriceSourceKind = 'live_oracle' | 'redis_snapshot' | 'onchain_spot' | 'static_fallback'
+
+export interface PriceFeedStatus {
+  source: PriceSourceKind
+  provider?: string
+  snapshotUpdatedAt?: number
+}
+
+interface LastKnownSnapshot {
+  prices: TokenPriceMap
+  updatedAt: number
+  provider?: string
+}
 
 let memoryCache: { prices: TokenPriceMap; timestamp: number } = {
   prices: { ...DEFAULT_TOKEN_PRICES },
@@ -43,20 +60,31 @@ let verifiedMemoryCache: { prices: TokenPriceMap; timestamp: number } = {
   timestamp: 0,
 }
 
+let lastKnownSnapshot: LastKnownSnapshot | null = null
 let hasVerifiedLivePrices = false
+let currentPriceFeedStatus: PriceFeedStatus = { source: 'static_fallback' }
 
 /**
- * Returns true if prices were successfully verified from live oracles (CoinGecko/Binance/Redis)
+ * Returns true if prices were successfully verified from live oracles (CoinGecko/DeFiLlama/Binance/Redis)
  */
 export function isLivePriceAvailable(): boolean {
   return hasVerifiedLivePrices
+}
+
+/**
+ * Returns the active price-feed source metadata so UI cards can disclose snapshot/fallback usage.
+ */
+export function getPriceFeedStatus(): PriceFeedStatus {
+  return { ...currentPriceFeedStatus }
 }
 
 /** Test-only helper to clear module-level price caches between deterministic outage tests. */
 export function resetTokenPriceCacheForTests(): void {
   memoryCache = { prices: { ...DEFAULT_TOKEN_PRICES }, timestamp: 0 }
   verifiedMemoryCache = { prices: {}, timestamp: 0 }
+  lastKnownSnapshot = null
   hasVerifiedLivePrices = false
+  currentPriceFeedStatus = { source: 'static_fallback' }
 }
 
 function parsePositivePrice(raw: unknown): number | null {
@@ -85,6 +113,10 @@ async function fetchVerifiedLivePricesFromUpstreams(now: number): Promise<TokenP
 
   const coingeckoUrl =
     'https://api.coingecko.com/api/v3/simple/price?ids=ethereum,bitcoin,euro-coin,usd-coin,polygon-ecosystem-token,avalanche-2,solana,sei-network,sonic-3&vs_currencies=usd'
+  const defillamaUrl =
+    'https://coins.llama.fi/prices/current/coingecko:usd-coin,coingecko:euro-coin,coingecko:ethereum,coingecko:bitcoin,coingecko:polygon-ecosystem-token,coingecko:avalanche-2,coingecko:solana,coingecko:sei-network,coingecko:sonic-3'
+
+  const providersUsed: string[] = []
 
   try {
     try {
@@ -134,6 +166,7 @@ async function fetchVerifiedLivePricesFromUpstreams(now: number): Promise<TokenP
         if (sol !== null) verified.SOL = sol
         if (sei !== null) verified.SEI = sei
         if (sonic !== null) verified.S = sonic
+        if (Object.keys(verified).length > 0) providersUsed.push('CoinGecko')
       } else {
         console.warn('[LivePriceOracle] ⚠️ CoinGecko returned non-OK status:', res.status)
       }
@@ -141,7 +174,47 @@ async function fetchVerifiedLivePricesFromUpstreams(now: number): Promise<TokenP
       console.warn('[LivePriceOracle] ⚠️ CoinGecko request failed or timed out:', cgErr)
     }
 
-    // Secondary fallback: Binance Public Ticker if CoinGecko returned no live prices.
+    // Secondary fallback: DeFiLlama Coins API (covers EURC, USDC, WETH, BTC without API key)
+    const missingCoreSymbol =
+      verified.USDC === undefined ||
+      verified.EURC === undefined ||
+      verified.WETH === undefined ||
+      verified.CIRBTC === undefined
+
+    if (missingCoreSymbol) {
+      try {
+        const llamaRes = await fetch(defillamaUrl, {
+          signal: controller.signal,
+          headers: { Accept: 'application/json' },
+        })
+        if (llamaRes.ok) {
+          const llamaData = await llamaRes.json()
+          const coins = llamaData?.coins || {}
+          let llamaAdded = false
+          const fill = (key: string, assign: (price: number) => void) => {
+            const p = parsePositivePrice(coins[key]?.price)
+            if (p !== null) {
+              assign(p)
+              llamaAdded = true
+            }
+          }
+          if (verified.USDC === undefined) fill('coingecko:usd-coin', (p) => { verified.USDC = p })
+          if (verified.EURC === undefined) fill('coingecko:euro-coin', (p) => { verified.EURC = p })
+          if (verified.WETH === undefined) fill('coingecko:ethereum', (p) => { verified.WETH = p; verified.ETH = p })
+          if (verified.CIRBTC === undefined) fill('coingecko:bitcoin', (p) => { verified.WBTC = p; verified.BTC = p; verified.CIRBTC = p })
+          if (verified.POL === undefined) fill('coingecko:polygon-ecosystem-token', (p) => { verified.POL = p; verified.MATIC = p })
+          if (verified.AVAX === undefined) fill('coingecko:avalanche-2', (p) => { verified.AVAX = p })
+          if (verified.SOL === undefined) fill('coingecko:solana', (p) => { verified.SOL = p })
+          if (verified.SEI === undefined) fill('coingecko:sei-network', (p) => { verified.SEI = p })
+          if (verified.S === undefined) fill('coingecko:sonic-3', (p) => { verified.S = p })
+          if (llamaAdded) providersUsed.push('DeFiLlama')
+        }
+      } catch (llamaErr) {
+        console.warn('[LivePriceOracle] ⚠️ DeFiLlama fallback request failed:', llamaErr)
+      }
+    }
+
+    // Tertiary fallback: Binance Public Ticker if still missing live prices.
     // Only symbols actually returned by Binance are marked verified (EURC/USDC stay unverified).
     if (Object.keys(verified).length === 0) {
       try {
@@ -176,6 +249,7 @@ async function fetchVerifiedLivePricesFromUpstreams(now: number): Promise<TokenP
         }
         if (sol !== null) verified.SOL = sol
         if (avax !== null) verified.AVAX = avax
+        if (Object.keys(verified).length > 0) providersUsed.push('Binance')
       } catch (binanceErr) {
         console.warn('[LivePriceOracle] ⚠️ Binance fallback request failed:', binanceErr)
       }
@@ -185,23 +259,29 @@ async function fetchVerifiedLivePricesFromUpstreams(now: number): Promise<TokenP
   }
 
   if (Object.keys(verified).length > 0) {
+    const providerLabel = providersUsed.join(' + ') || 'Live Oracle'
     hasVerifiedLivePrices = true
+    currentPriceFeedStatus = { source: 'live_oracle', provider: providerLabel }
     const livePrices: TokenPriceMap = {
       ...DEFAULT_TOKEN_PRICES,
       ...verified,
     }
     verifiedMemoryCache = { prices: verified, timestamp: now }
     memoryCache = { prices: livePrices, timestamp: now }
+    lastKnownSnapshot = { prices: verified, updatedAt: now, provider: providerLabel }
 
     console.log('[LivePriceOracle] ✅ Successfully resolved live token prices:', livePrices)
 
-    // Persist both verified-only and merged views to Redis asynchronously.
+    // Persist verified, merged, and timestamped 24h last-known-good views to Redis asynchronously.
     redisCache
       .set(VERIFIED_CACHE_KEY, verified, CACHE_TTL_SECONDS)
       .catch((err) => log.debug('Verified live token prices could not be cached in Redis; they remain in-memory.', err))
     redisCache
       .set(CACHE_KEY, livePrices, CACHE_TTL_SECONDS)
       .catch((err) => log.debug('Live token prices could not be cached in Redis; they remain in the in-memory cache.', err))
+    redisCache
+      .set(LAST_KNOWN_CACHE_KEY, lastKnownSnapshot, LAST_KNOWN_TTL_SECONDS)
+      .catch((err) => log.debug('Timestamped price snapshot could not be persisted to Redis.', err))
   }
 
   return verified
@@ -226,6 +306,7 @@ export async function getVerifiedLiveTokenPrices(): Promise<TokenPriceMap> {
     const clean = sanitizeVerifiedPriceMap(cached)
     if (Object.keys(clean).length > 0) {
       hasVerifiedLivePrices = true
+      currentPriceFeedStatus = { source: 'live_oracle', provider: 'Redis Live Cache' }
       verifiedMemoryCache = { prices: clean, timestamp: now }
       memoryCache = { prices: { ...DEFAULT_TOKEN_PRICES, ...clean }, timestamp: now }
       return { ...clean }
@@ -270,11 +351,12 @@ export async function getLiveTokenPrices(): Promise<TokenPriceMap> {
     return memoryCache.prices
   }
 
-  // 2. Redis Cache Check
+  // 2. Redis Cache Check (fresh 30s cache)
   try {
     const cached = await redisCache.get<TokenPriceMap>(CACHE_KEY)
     if (cached && typeof cached === 'object') {
       hasVerifiedLivePrices = true
+      currentPriceFeedStatus = { source: 'live_oracle', provider: 'Redis Live Cache' }
       memoryCache = {
         prices: { ...DEFAULT_TOKEN_PRICES, ...cached },
         timestamp: now,
@@ -285,17 +367,49 @@ export async function getLiveTokenPrices(): Promise<TokenPriceMap> {
     console.warn('[tokenPriceService] Redis cache lookup error:', err)
   }
 
-  // 3. Live Price Fetch (CoinGecko Simple Price with Binance fallback)
+  // 3. Live Price Fetch (CoinGecko -> DeFiLlama -> Binance)
   try {
     const verified = await fetchVerifiedLivePricesFromUpstreams(now)
     if (Object.keys(verified).length > 0) {
       return memoryCache.prices
     }
   } catch (err) {
-    console.warn('[tokenPriceService] Live price fetch failed, falling back to safe cache:', err)
+    console.warn('[tokenPriceService] Live price fetch failed, checking timestamped snapshot:', err)
   }
 
-  // 4. Return existing memory cache or default fallback
+  // 4. Timestamped Last-Known-Good Redis Snapshot (max 24h old; never treated as fresh verified live)
+  hasVerifiedLivePrices = false
+  try {
+    const storedSnapshot = await redisCache.get<LastKnownSnapshot>(LAST_KNOWN_CACHE_KEY)
+    const candidate = storedSnapshot && typeof storedSnapshot === 'object' ? storedSnapshot : lastKnownSnapshot
+    if (candidate && typeof candidate.updatedAt === 'number' && now - candidate.updatedAt <= LAST_KNOWN_TTL_MS) {
+      const clean = sanitizeVerifiedPriceMap(candidate.prices)
+      if (Object.keys(clean).length > 0) {
+        lastKnownSnapshot = { prices: clean, updatedAt: candidate.updatedAt, provider: candidate.provider }
+        currentPriceFeedStatus = {
+          source: 'redis_snapshot',
+          provider: candidate.provider,
+          snapshotUpdatedAt: candidate.updatedAt,
+        }
+        memoryCache = { prices: { ...DEFAULT_TOKEN_PRICES, ...clean }, timestamp: now }
+        return memoryCache.prices
+      }
+    }
+  } catch (err) {
+    console.warn('[tokenPriceService] Timestamped snapshot lookup error:', err)
+  }
+
+  // 5. Fallback to last in-memory snapshot or static defaults
+  if (lastKnownSnapshot && now - lastKnownSnapshot.updatedAt <= LAST_KNOWN_TTL_MS) {
+    currentPriceFeedStatus = {
+      source: 'redis_snapshot',
+      provider: lastKnownSnapshot.provider,
+      snapshotUpdatedAt: lastKnownSnapshot.updatedAt,
+    }
+    return { ...DEFAULT_TOKEN_PRICES, ...lastKnownSnapshot.prices }
+  }
+
+  currentPriceFeedStatus = { source: 'static_fallback' }
   return memoryCache.prices || DEFAULT_TOKEN_PRICES
 }
 

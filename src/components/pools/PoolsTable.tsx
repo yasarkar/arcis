@@ -45,8 +45,10 @@ export const PoolsTable: React.FC<PoolsTableProps> = ({
         valA = a.volume24hUsd || 0
         valB = b.volume24hUsd || 0
       } else if (sortField === 'fees') {
-        valA = (a.volume24hUsd || 0) * ((a.feeTierPercent || 0.25) / 100)
-        valB = (b.volume24hUsd || 0) * ((b.feeTierPercent || 0.25) / 100)
+        const rateA = typeof a.feeTierPercent === 'number' && a.feeTierPercent > 0 ? a.feeTierPercent / 100 : 0
+        const rateB = typeof b.feeTierPercent === 'number' && b.feeTierPercent > 0 ? b.feeTierPercent / 100 : 0
+        valA = (a.volume24hUsd || 0) * rateA
+        valB = (b.volume24hUsd || 0) * rateB
       } else if (sortField === 'apr') {
         valA = a.apy
         valB = b.apy

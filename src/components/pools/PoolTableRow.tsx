@@ -70,16 +70,17 @@ export const PoolTableRow: React.FC<PoolTableRowProps> = ({
     token2Icon = UsdcIcon
   }
 
-  // Format metrics directly from on-chain data
-  const formatDollar = (val: number): string => {
+  // Format liquidity: 2 decimals below $1,000 so small pools stay accurate, integer above
+  const formatLiquidity = (val: number): string => {
+    const decimals = val > 0 && val < 1000 ? 2 : 0
     return `$${val.toLocaleString('en-US', {
-      minimumFractionDigits: 0,
-      maximumFractionDigits: 0,
+      minimumFractionDigits: decimals,
+      maximumFractionDigits: decimals,
     })}`
   }
 
-  // Format fees with 2 decimal places to prevent sub-dollar fees (e.g. $0.27) from rounding to $0
-  const formatFees = (val: number): string => {
+  // Format volume & fees with 2 decimal places so values like $24.80 or $0.27 match the overview card
+  const formatUsdTwoDecimals = (val: number): string => {
     return `$${val.toLocaleString('en-US', {
       minimumFractionDigits: 2,
       maximumFractionDigits: 2,
@@ -89,7 +90,8 @@ export const PoolTableRow: React.FC<PoolTableRowProps> = ({
   // Real live values directly from contract / usePoolsData
   const displayLiquidity = pool.tvlUsd || 0
   const displayVolume = pool.volume24hUsd || 0
-  const displayFees = (pool.volume24hUsd || 0) * ((pool.feeTierPercent || 0.25) / 100)
+  const feeRate = typeof pool.feeTierPercent === 'number' && pool.feeTierPercent > 0 ? pool.feeTierPercent / 100 : 0
+  const displayFees = displayVolume * feeRate
 
   return (
     <tr
@@ -161,17 +163,17 @@ export const PoolTableRow: React.FC<PoolTableRowProps> = ({
 
       {/* ── 2. Liquidity Column ── */}
       <td className="py-4 sm:py-5 px-4 text-sm font-semibold text-white/90 tabular-nums">
-        {formatDollar(displayLiquidity)}
+        {formatLiquidity(displayLiquidity)}
       </td>
 
       {/* ── 3. 24h Volume Column ── */}
       <td className="py-4 sm:py-5 px-4 text-sm font-medium text-white/80 tabular-nums">
-        {formatDollar(displayVolume)}
+        {formatUsdTwoDecimals(displayVolume)}
       </td>
 
       {/* ── 4. 24h Fees Column ── */}
       <td className="py-4 sm:py-5 px-4 text-sm font-medium text-white/80 tabular-nums">
-        {formatFees(displayFees)}
+        {formatUsdTwoDecimals(displayFees)}
       </td>
 
       {/* ── 5. APR Column (Bold text matching screenshot) ── */}

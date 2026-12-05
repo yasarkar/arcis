@@ -14,10 +14,11 @@ import {
 } from '../../config/poolsConfig'
 import { getActiveSmartAccount, sendModularUserOperation } from '../modularWalletService'
 import { resilientReadContract, resilientWriteContract } from '../rpc'
+import { userPoolPositionsQueryKey } from '../../config/queryKeys'
 import { isUserCanceled } from '../../utils/errorUtils'
 import { addTransaction } from '../../utils/history'
 import { resolveUcwTxHash, ucwHashPendingMessage } from '../../utils/ucwTxHash'
-import { type PoolExecutionContext } from './poolTypes'
+import { type PoolExecutionContext, type UserPoolPosition } from './poolTypes'
 import { estimateSafeGas } from './poolUtils'
 
 /**
@@ -32,6 +33,7 @@ export async function executeClaimPoolRewards(
     authSource,
     executeUcwContract,
     publicClient,
+    queryClient,
     getWalletClient,
     waitForReceiptSafe,
     invalidatePoolCaches,
@@ -201,7 +203,26 @@ export async function executeClaimPoolRewards(
     }
   }
 
-  await invalidatePoolCaches()
+  if (targetAccount) {
+    queryClient?.setQueryData<Record<string, UserPoolPosition>>(
+      userPoolPositionsQueryKey(targetAccount),
+      (old) => {
+        if (!old || !old[poolId]) return old
+        return {
+          ...old,
+          [poolId]: {
+            ...old[poolId],
+            earnedRewards: '0.0000',
+            earnedUsd: 0,
+            earnedFeesUsd: 0,
+            lastUpdatedTimestamp: Date.now(),
+          },
+        }
+      }
+    )
+  }
+
+  void invalidatePoolCaches()
   return { amountClaimed, txHash }
 }
 

@@ -38,6 +38,7 @@ export interface PoolIndexerState {
   lastScannedBlock: number
   totalTxCount: number
   knownHashes: string[]
+  addressesKey?: string
   updatedAt: number
 }
 
@@ -49,25 +50,55 @@ let memoryIndexerState: PoolIndexerState = {
   updatedAt: 0,
 }
 
+// Short-lived optimistic tx hashes stay in memory only so reverted/unconfirmed txs never persist into knownHashes.
+const OPTIMISTIC_TX_TTL_MS = 2 * 60 * 1000
+const TX_HASH_RE = /^0x[a-fA-F0-9]{64}$/
+const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000'
+const optimisticTxHashes = new Map<string, number>()
+
 // In-memory cache for discovered contract creation blocks
 const birthBlockCache = new Map<string, bigint>()
 
-const REDIS_STATE_KEY = 'arcis:pools:tx_indexer:state'
-const STORAGE_STATE_KEY = 'arcis_pools_tx_indexer_state'
+const REDIS_STATE_KEY = 'arcis:pools:tx_indexer:state:v2'
+const STORAGE_STATE_KEY = 'arcis_pools_tx_indexer_state_v2'
 const MAX_LOG_CHUNK = 4000n
+// Cap sequential eth_getLogs chunks per run so cold catch-up never stalls RPC/UI; next poll resumes seamlessly.
+const MAX_CHUNKS_PER_RUN = 15
 
 function getActivePoolAddresses(): Address[] {
+  const candidates = [
+    POOL_CONTRACTS.STABLE_SWAP_POOL,
+    POOL_CONTRACTS.CONSTANT_PRODUCT_POOL,
+    POOL_CONTRACTS.WETH_POOL,
+    POOL_CONTRACTS.EURC_WETH_POOL,
+    POOL_CONTRACTS.EURC_CIRBTC_POOL,
+    POOL_CONTRACTS.CIRBTC_WETH_POOL,
+    POOL_CONTRACTS.YIELD_VAULT,
+  ]
+  const seen = new Set<string>()
   const addrs: Address[] = []
-  if (POOL_CONTRACTS.STABLE_SWAP_POOL && POOL_CONTRACTS.STABLE_SWAP_POOL.startsWith('0x')) {
-    addrs.push(POOL_CONTRACTS.STABLE_SWAP_POOL as Address)
-  }
-  if (POOL_CONTRACTS.CONSTANT_PRODUCT_POOL && POOL_CONTRACTS.CONSTANT_PRODUCT_POOL.startsWith('0x')) {
-    addrs.push(POOL_CONTRACTS.CONSTANT_PRODUCT_POOL as Address)
-  }
-  if (POOL_CONTRACTS.YIELD_VAULT && POOL_CONTRACTS.YIELD_VAULT.startsWith('0x')) {
-    addrs.push(POOL_CONTRACTS.YIELD_VAULT as Address)
+  for (const addr of candidates) {
+    if (!addr || !/^0x[a-fA-F0-9]{40}$/.test(addr) || addr === ZERO_ADDRESS) continue
+    const norm = addr.toLowerCase()
+    if (seen.has(norm)) continue
+    seen.add(norm)
+    addrs.push(addr as Address)
   }
   return addrs
+}
+
+function countOptimisticExtras(knownHashes: string[]): number {
+  const now = Date.now()
+  const known = new Set(knownHashes.map((h) => h.toLowerCase()))
+  let extras = 0
+  for (const [hash, recordedAt] of optimisticTxHashes.entries()) {
+    if (known.has(hash) || now - recordedAt > OPTIMISTIC_TX_TTL_MS) {
+      optimisticTxHashes.delete(hash)
+      continue
+    }
+    extras += 1
+  }
+  return extras
 }
 
 function loadLocalStorageState(): PoolIndexerState | null {
@@ -185,20 +216,19 @@ export async function discoverContractBirthBlock(client: PublicClient, address: 
 /**
  * Optimistically records a genuine pool transaction executed by the client
  * to immediately reflect in the UI before full block confirmation.
+ * Kept only in short-lived memory so reverted/unconfirmed hashes never persist.
  */
 export function recordOptimisticPoolTx(txHash?: string): void {
-  if (!txHash || !txHash.startsWith('0x')) return
+  if (!txHash || !TX_HASH_RE.test(txHash)) return
   const norm = txHash.toLowerCase()
-  if (!memoryIndexerState.knownHashes.includes(norm)) {
-    memoryIndexerState.knownHashes.push(norm)
-    memoryIndexerState.totalTxCount = memoryIndexerState.knownHashes.length
-    memoryIndexerState.updatedAt = Date.now()
-    saveLocalStorageState(memoryIndexerState)
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(
-        new CustomEvent('arcis:pool-tx-indexed', { detail: { total: memoryIndexerState.totalTxCount } })
-      )
-    }
+  const known = new Set(memoryIndexerState.knownHashes.map((h) => h.toLowerCase()))
+  if (known.has(norm)) return
+
+  const isNew = !optimisticTxHashes.has(norm)
+  optimisticTxHashes.set(norm, Date.now())
+  if (isNew && typeof window !== 'undefined') {
+    const total = memoryIndexerState.totalTxCount + countOptimisticExtras(memoryIndexerState.knownHashes)
+    window.dispatchEvent(new CustomEvent('arcis:pool-tx-indexed', { detail: { total } }))
   }
 }
 
@@ -207,15 +237,28 @@ export function recordOptimisticPoolTx(txHash?: string): void {
  * Returns the genuine, verified unique transaction count across all active liquidity pools & vaults.
  */
 export async function fetchTotalPoolTransactionCount(clientOverride?: PublicClient): Promise<number> {
+  const poolAddresses = getActivePoolAddresses()
+  const addressesKey = poolAddresses.map((a) => a.toLowerCase()).sort().join(',')
+
   // 1. Try restoring latest scan state from memory, Redis or LocalStorage
   if (typeof window !== 'undefined' && memoryIndexerState.totalTxCount === 0) {
     try {
       const cached = await redisCache.get<PoolIndexerState>(REDIS_STATE_KEY)
-      if (cached && typeof cached.totalTxCount === 'number' && cached.lastScannedBlock > 0) {
+      if (
+        cached &&
+        typeof cached.totalTxCount === 'number' &&
+        cached.lastScannedBlock > 0 &&
+        cached.addressesKey === addressesKey
+      ) {
         memoryIndexerState = cached
       } else {
         const local = loadLocalStorageState()
-        if (local && typeof local.totalTxCount === 'number' && local.lastScannedBlock > 0) {
+        if (
+          local &&
+          typeof local.totalTxCount === 'number' &&
+          local.lastScannedBlock > 0 &&
+          local.addressesKey === addressesKey
+        ) {
           memoryIndexerState = local
         }
       }
@@ -224,10 +267,19 @@ export async function fetchTotalPoolTransactionCount(clientOverride?: PublicClie
     }
   }
 
+  if (memoryIndexerState.addressesKey && memoryIndexerState.addressesKey !== addressesKey) {
+    memoryIndexerState = {
+      lastScannedBlock: 0,
+      totalTxCount: 0,
+      knownHashes: [],
+      addressesKey,
+      updatedAt: 0,
+    }
+  }
+
   const client = clientOverride || getArcPublicClient()
-  const poolAddresses = getActivePoolAddresses()
   if (poolAddresses.length === 0) {
-    return memoryIndexerState.totalTxCount
+    return memoryIndexerState.totalTxCount + countOptimisticExtras(memoryIndexerState.knownHashes)
   }
 
   // 2. Query chain tip block number
@@ -236,19 +288,19 @@ export async function fetchTotalPoolTransactionCount(clientOverride?: PublicClie
     currentBlock = await client.getBlockNumber()
   } catch (err) {
     console.warn('[poolEventsIndexer] Failed to query latest blockNumber:', err)
-    return memoryIndexerState.totalTxCount
+    return memoryIndexerState.totalTxCount + countOptimisticExtras(memoryIndexerState.knownHashes)
   }
 
-  // 3. Determine scan start block
+  // 3. Determine scan start block (earliest deployment across all active pool/vault contracts)
   let scanPointer: bigint
   if (memoryIndexerState.lastScannedBlock > 0) {
     scanPointer = BigInt(memoryIndexerState.lastScannedBlock) + 1n
   } else {
-    // Dynamic on-chain discovery of pool contract creation
     try {
-      const primaryPool = poolAddresses[0]
-      const earliestBirth = await discoverContractBirthBlock(client, primaryPool)
-      scanPointer = earliestBirth
+      const birthBlocks = await Promise.all(
+        poolAddresses.map((addr) => discoverContractBirthBlock(client, addr))
+      )
+      scanPointer = birthBlocks.reduce((min, b) => (b < min ? b : min), birthBlocks[0])
     } catch (birthErr) {
       console.warn('[poolEventsIndexer] Contract birth block discovery note:', birthErr)
       scanPointer = currentBlock > 100_000n ? currentBlock - 100_000n : 0n
@@ -257,14 +309,16 @@ export async function fetchTotalPoolTransactionCount(clientOverride?: PublicClie
 
   // If already up to date with chain tip, return immediately
   if (currentBlock < scanPointer) {
-    return memoryIndexerState.totalTxCount
+    return memoryIndexerState.totalTxCount + countOptimisticExtras(memoryIndexerState.knownHashes)
   }
 
-  // 4. Scan incremental block chunks (clamp to max 4,000 blocks per query to respect RPC limits)
+  // 4. Scan incremental block chunks (bounded per run to prevent RPC rate-limits and UI stalls)
   const knownSet = new Set<string>(memoryIndexerState.knownHashes.map((h) => h.toLowerCase()))
   let successfulUpTo = scanPointer > 0n ? scanPointer - 1n : 0n
+  let chunksScanned = 0
 
-  while (scanPointer <= currentBlock) {
+  while (scanPointer <= currentBlock && chunksScanned < MAX_CHUNKS_PER_RUN) {
+    chunksScanned += 1
     const chunkEnd =
       scanPointer + MAX_LOG_CHUNK - 1n > currentBlock ? currentBlock : scanPointer + MAX_LOG_CHUNK - 1n
 
@@ -294,11 +348,13 @@ export async function fetchTotalPoolTransactionCount(clientOverride?: PublicClie
     }
   }
 
-  // 5. Update and persist fresh live state
+  // 5. Update and persist fresh live state (verified on-chain hashes only)
+  const verifiedHashes = Array.from(knownSet)
   const updatedState: PoolIndexerState = {
     lastScannedBlock: Number(successfulUpTo),
     totalTxCount: knownSet.size,
-    knownHashes: Array.from(knownSet),
+    knownHashes: verifiedHashes,
+    addressesKey,
     updatedAt: Date.now(),
   }
 
@@ -313,5 +369,5 @@ export async function fetchTotalPoolTransactionCount(clientOverride?: PublicClie
     }
   }
 
-  return updatedState.totalTxCount
+  return updatedState.totalTxCount + countOptimisticExtras(verifiedHashes)
 }

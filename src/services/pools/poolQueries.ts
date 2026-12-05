@@ -61,9 +61,59 @@ export function getLastKnownPoolState(): Record<string, any> | undefined {
   return undefined
 }
 
+const PAUSED_ABI = [
+  {
+    name: 'paused',
+    type: 'function',
+    stateMutability: 'view',
+    inputs: [],
+    outputs: [{ name: '', type: 'bool' }],
+  },
+] as const
+
+async function readAmmPoolState(
+  publicClient: ReturnType<typeof getArcPublicClient>,
+  address: Address,
+  abi: Abi,
+  decimalsA: number,
+  decimalsB: number,
+  defaultFeeBps: bigint,
+  label: string
+): Promise<Record<string, any> | null> {
+  try {
+    const calls = [
+      ...AMM_POOL_STATE_READ_FNS.map((fn) => ({ address, abi, functionName: fn })),
+      { address, abi: PAUSED_ABI, functionName: 'paused' as const },
+    ]
+    const results = await resilientMulticall(publicClient, calls, { allowFailure: true })
+    const val = (idx: number, fallback: bigint = 0n) =>
+      results[idx]?.status === 'success' ? (results[idx].result as bigint) : fallback
+    const pausedIdx = AMM_POOL_STATE_READ_FNS.length
+    const paused = results[pausedIdx]?.status === 'success' ? Boolean(results[pausedIdx].result) : false
+
+    return {
+      reserveA: formatUnits(val(0), decimalsA),
+      reserveB: formatUnits(val(1), decimalsB),
+      totalLp: formatUnits(val(2), 18),
+      unclaimedFeeA: formatUnits(val(3), decimalsA),
+      unclaimedFeeB: formatUnits(val(4), decimalsB),
+      ...(POOL_VERSION_V4
+        ? { feeReserveA: formatUnits(val(5), decimalsA), feeReserveB: formatUnits(val(6), decimalsB) }
+        : { accumulatedFeeA: formatUnits(val(5), decimalsA), accumulatedFeeB: formatUnits(val(6), decimalsB) }),
+      swapFeeBps: Number(val(7, defaultFeeBps)),
+      volume24hA: formatUnits(val(8), decimalsA),
+      volume24hB: formatUnits(val(9), decimalsB),
+      paused,
+    }
+  } catch (err) {
+    console.warn(`[usePoolsData] ${label} multicall state read failed:`, err)
+    return null
+  }
+}
+
 /**
  * Public, wallet-independent on-chain pool state reader (StableSwap, ConstantProduct, YieldVault).
- * Queries reserves, total LP shares, and 24h volume metrics via multicall.
+ * Queries reserves, total LP shares, fee rates, pause status, and 24h volume metrics via multicall.
  */
 export async function fetchOnchainPoolState(): Promise<Record<string, any>> {
   const cacheKey = 'arcis:pools:state'
@@ -75,205 +125,35 @@ export async function fetchOnchainPoolState(): Promise<Record<string, any>> {
   const publicClient = getArcPublicClient()
   const state: Record<string, any> = {}
 
-  // StableSwapPool (USDC/EURC) via Multicall3
-  if (isDeployed(POOL_CONTRACTS.STABLE_SWAP_POOL)) {
-    try {
-      const fnNames = AMM_POOL_STATE_READ_FNS
+  const ammReads: Array<{
+    address: Address
+    abi: Abi
+    decimalsA: number
+    decimalsB: number
+    defaultFeeBps: bigint
+    label: string
+  }> = [
+    { address: POOL_CONTRACTS.STABLE_SWAP_POOL as Address, abi: STABLE_SWAP_ABI as unknown as Abi, decimalsA: 6, decimalsB: 6, defaultFeeBps: 12n, label: 'StableSwap' },
+    { address: POOL_CONTRACTS.CONSTANT_PRODUCT_POOL as Address, abi: CONSTANT_PRODUCT_ABI as unknown as Abi, decimalsA: 6, decimalsB: 8, defaultFeeBps: 25n, label: 'ConstantProduct' },
+    { address: POOL_CONTRACTS.WETH_POOL as Address, abi: CONSTANT_PRODUCT_ABI as unknown as Abi, decimalsA: 6, decimalsB: 18, defaultFeeBps: 30n, label: 'WETH ConstantProduct' },
+    { address: POOL_CONTRACTS.EURC_WETH_POOL as Address, abi: CONSTANT_PRODUCT_ABI as unknown as Abi, decimalsA: 6, decimalsB: 18, defaultFeeBps: 30n, label: 'EURC/WETH ConstantProduct' },
+    { address: POOL_CONTRACTS.EURC_CIRBTC_POOL as Address, abi: CONSTANT_PRODUCT_ABI as unknown as Abi, decimalsA: 6, decimalsB: 8, defaultFeeBps: 25n, label: 'EURC/cirBTC ConstantProduct' },
+    { address: POOL_CONTRACTS.CIRBTC_WETH_POOL as Address, abi: CONSTANT_PRODUCT_ABI as unknown as Abi, decimalsA: 8, decimalsB: 18, defaultFeeBps: 30n, label: 'cirBTC/WETH ConstantProduct' },
+  ]
 
-      const calls = fnNames.map((fn) => ({
-        address: POOL_CONTRACTS.STABLE_SWAP_POOL as Address,
-        abi: STABLE_SWAP_ABI,
-        functionName: fn,
-      }))
-
-      const results = await resilientMulticall(publicClient, calls, { allowFailure: true })
-      const val = (idx: number, fallback: bigint = 0n) =>
-        results[idx]?.status === 'success' ? (results[idx].result as bigint) : fallback
-
-      state[POOL_CONTRACTS.STABLE_SWAP_POOL] = {
-        reserveA: formatUnits(val(0), 6),
-        reserveB: formatUnits(val(1), 6),
-        totalLp: formatUnits(val(2), 18),
-        unclaimedFeeA: formatUnits(val(3), 6),
-        unclaimedFeeB: formatUnits(val(4), 6),
-        ...(POOL_VERSION_V4
-          ? { feeReserveA: formatUnits(val(5), 6), feeReserveB: formatUnits(val(6), 6) }
-          : { accumulatedFeeA: formatUnits(val(5), 6), accumulatedFeeB: formatUnits(val(6), 6) }),
-        swapFeeBps: Number(val(7, 12n)),
-        volume24hA: formatUnits(val(8), 6),
-        volume24hB: formatUnits(val(9), 6),
-      }
-    } catch (err) {
-      console.warn('[usePoolsData] StableSwap multicall state read failed:', err)
-    }
-  }
-
-  // ConstantProductPool (USDC/cirBTC) via Multicall3
-  const cpAddresses = [
-    POOL_CONTRACTS.CONSTANT_PRODUCT_POOL,
-  ].filter((addr, idx, arr) => isDeployed(addr) && arr.indexOf(addr) === idx)
-
-  for (const cpAddr of cpAddresses) {
-    try {
-      const fnNames = AMM_POOL_STATE_READ_FNS
-
-      const calls = fnNames.map((fn) => ({
-        address: cpAddr as Address,
-        abi: CONSTANT_PRODUCT_ABI,
-        functionName: fn,
-      }))
-
-      const results = await resilientMulticall(publicClient, calls, { allowFailure: true })
-      const val = (idx: number, fallback: bigint = 0n) =>
-        results[idx]?.status === 'success' ? (results[idx].result as bigint) : fallback
-
-      state[cpAddr] = {
-        reserveA: formatUnits(val(0), 6),
-        reserveB: formatUnits(val(1), 8),
-        totalLp: formatUnits(val(2), 18),
-        unclaimedFeeA: formatUnits(val(3), 6),
-        unclaimedFeeB: formatUnits(val(4), 8),
-        ...(POOL_VERSION_V4
-          ? { feeReserveA: formatUnits(val(5), 6), feeReserveB: formatUnits(val(6), 8) }
-          : { accumulatedFeeA: formatUnits(val(5), 6), accumulatedFeeB: formatUnits(val(6), 8) }),
-        swapFeeBps: Number(val(7, 25n)),
-        volume24hA: formatUnits(val(8), 6),
-        volume24hB: formatUnits(val(9), 8),
-      }
-    } catch (err) {
-      console.warn(`[usePoolsData] ConstantProduct multicall state read failed for ${cpAddr}:`, err)
-    }
-  }
-
-  // ConstantProductPool (USDC/WETH) via Multicall3
-  if (isDeployed(POOL_CONTRACTS.WETH_POOL)) {
-    try {
-      const fnNames = AMM_POOL_STATE_READ_FNS
-
-      const calls = fnNames.map((fn) => ({
-        address: POOL_CONTRACTS.WETH_POOL as Address,
-        abi: CONSTANT_PRODUCT_ABI,
-        functionName: fn,
-      }))
-
-      const results = await resilientMulticall(publicClient, calls, { allowFailure: true })
-      const val = (idx: number, fallback: bigint = 0n) =>
-        results[idx]?.status === 'success' ? (results[idx].result as bigint) : fallback
-
-      state[POOL_CONTRACTS.WETH_POOL] = {
-        reserveA: formatUnits(val(0), 6),
-        reserveB: formatUnits(val(1), 18),
-        totalLp: formatUnits(val(2), 18),
-        unclaimedFeeA: formatUnits(val(3), 6),
-        unclaimedFeeB: formatUnits(val(4), 18),
-        ...(POOL_VERSION_V4
-          ? { feeReserveA: formatUnits(val(5), 6), feeReserveB: formatUnits(val(6), 18) }
-          : { accumulatedFeeA: formatUnits(val(5), 6), accumulatedFeeB: formatUnits(val(6), 18) }),
-        swapFeeBps: Number(val(7, 30n)),
-        volume24hA: formatUnits(val(8), 6),
-        volume24hB: formatUnits(val(9), 18),
-      }
-    } catch (err) {
-      console.warn(`[usePoolsData] WETH ConstantProduct multicall state read failed:`, err)
-    }
-  }
-
-  // ConstantProductPool (EURC/WETH) via Multicall3
-  if (isDeployed(POOL_CONTRACTS.EURC_WETH_POOL)) {
-    try {
-      const fnNames = AMM_POOL_STATE_READ_FNS
-
-      const calls = fnNames.map((fn) => ({
-        address: POOL_CONTRACTS.EURC_WETH_POOL as Address,
-        abi: CONSTANT_PRODUCT_ABI,
-        functionName: fn,
-      }))
-
-      const results = await resilientMulticall(publicClient, calls, { allowFailure: true })
-      const val = (idx: number, fallback: bigint = 0n) =>
-        results[idx]?.status === 'success' ? (results[idx].result as bigint) : fallback
-
-      state[POOL_CONTRACTS.EURC_WETH_POOL] = {
-        reserveA: formatUnits(val(0), 6),
-        reserveB: formatUnits(val(1), 18),
-        totalLp: formatUnits(val(2), 18),
-        unclaimedFeeA: formatUnits(val(3), 6),
-        unclaimedFeeB: formatUnits(val(4), 18),
-        ...(POOL_VERSION_V4
-          ? { feeReserveA: formatUnits(val(5), 6), feeReserveB: formatUnits(val(6), 18) }
-          : { accumulatedFeeA: formatUnits(val(5), 6), accumulatedFeeB: formatUnits(val(6), 18) }),
-        swapFeeBps: Number(val(7, 30n)),
-        volume24hA: formatUnits(val(8), 6),
-        volume24hB: formatUnits(val(9), 18),
-      }
-    } catch (err) {
-      console.warn(`[usePoolsData] EURC/WETH ConstantProduct multicall state read failed:`, err)
-    }
-  }
-
-  // ConstantProductPool (EURC/cirBTC) via Multicall3
-  if (isDeployed(POOL_CONTRACTS.EURC_CIRBTC_POOL)) {
-    try {
-      const fnNames = AMM_POOL_STATE_READ_FNS
-
-      const calls = fnNames.map((fn) => ({
-        address: POOL_CONTRACTS.EURC_CIRBTC_POOL as Address,
-        abi: CONSTANT_PRODUCT_ABI,
-        functionName: fn,
-      }))
-
-      const results = await resilientMulticall(publicClient, calls, { allowFailure: true })
-      const val = (idx: number, fallback: bigint = 0n) =>
-        results[idx]?.status === 'success' ? (results[idx].result as bigint) : fallback
-
-      state[POOL_CONTRACTS.EURC_CIRBTC_POOL] = {
-        reserveA: formatUnits(val(0), 6),
-        reserveB: formatUnits(val(1), 8),
-        totalLp: formatUnits(val(2), 18),
-        unclaimedFeeA: formatUnits(val(3), 6),
-        unclaimedFeeB: formatUnits(val(4), 8),
-        ...(POOL_VERSION_V4
-          ? { feeReserveA: formatUnits(val(5), 6), feeReserveB: formatUnits(val(6), 8) }
-          : { accumulatedFeeA: formatUnits(val(5), 6), accumulatedFeeB: formatUnits(val(6), 8) }),
-        swapFeeBps: Number(val(7, 25n)),
-        volume24hA: formatUnits(val(8), 6),
-        volume24hB: formatUnits(val(9), 8),
-      }
-    } catch (err) {
-      console.warn(`[usePoolsData] EURC/cirBTC ConstantProduct multicall state read failed:`, err)
-    }
-  }
-
-  // ConstantProductPool (cirBTC/WETH) via Multicall3
-  if (isDeployed(POOL_CONTRACTS.CIRBTC_WETH_POOL)) {
-    try {
-      const fnNames = AMM_POOL_STATE_READ_FNS
-
-      const calls = fnNames.map((fn) => ({
-        address: POOL_CONTRACTS.CIRBTC_WETH_POOL as Address,
-        abi: CONSTANT_PRODUCT_ABI,
-        functionName: fn,
-      }))
-
-      const results = await resilientMulticall(publicClient, calls, { allowFailure: true })
-      const val = (idx: number, fallback: bigint = 0n) =>
-        results[idx]?.status === 'success' ? (results[idx].result as bigint) : fallback
-
-      state[POOL_CONTRACTS.CIRBTC_WETH_POOL] = {
-        reserveA: formatUnits(val(0), 8),
-        reserveB: formatUnits(val(1), 18),
-        totalLp: formatUnits(val(2), 18),
-        unclaimedFeeA: formatUnits(val(3), 8),
-        unclaimedFeeB: formatUnits(val(4), 18),
-        ...(POOL_VERSION_V4
-          ? { feeReserveA: formatUnits(val(5), 8), feeReserveB: formatUnits(val(6), 18) }
-          : { accumulatedFeeA: formatUnits(val(5), 8), accumulatedFeeB: formatUnits(val(6), 18) }),
-        swapFeeBps: Number(val(7, 30n)),
-        volume24hA: formatUnits(val(8), 8),
-        volume24hB: formatUnits(val(9), 18),
-      }
-    } catch (err) {
-      console.warn(`[usePoolsData] cirBTC/WETH ConstantProduct multicall state read failed:`, err)
+  for (const cfg of ammReads) {
+    if (!isDeployed(cfg.address)) continue
+    const poolState = await readAmmPoolState(
+      publicClient,
+      cfg.address,
+      cfg.abi,
+      cfg.decimalsA,
+      cfg.decimalsB,
+      cfg.defaultFeeBps,
+      cfg.label
+    )
+    if (poolState) {
+      state[cfg.address] = poolState
     }
   }
 
@@ -295,6 +175,7 @@ export async function fetchOnchainPoolState(): Promise<Record<string, any>> {
         { address: POOL_CONTRACTS.YIELD_VAULT as Address, abi: YIELD_VAULT_ABI, functionName: 'totalSupply' },
         { address: POOL_CONTRACTS.YIELD_VAULT as Address, abi: totalYieldAbi, functionName: 'totalYieldDistributed' },
         { address: POOL_CONTRACTS.YIELD_VAULT as Address, abi: YIELD_VAULT_ABI, functionName: 'decimals' },
+        { address: POOL_CONTRACTS.YIELD_VAULT as Address, abi: PAUSED_ABI, functionName: 'paused' },
       ]
 
       const results = await resilientMulticall(publicClient, calls, { allowFailure: true })
@@ -312,6 +193,7 @@ export async function fetchOnchainPoolState(): Promise<Record<string, any>> {
         totalYieldDistributed: formatUnits(val(2), 6),
         shareDecimals,
         volume24h: '0',
+        paused: results[4]?.status === 'success' ? Boolean(results[4].result) : false,
       }
     } catch (err) {
       console.warn('[usePoolsData] YieldVault multicall state read failed:', err)

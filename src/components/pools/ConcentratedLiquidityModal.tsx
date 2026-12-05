@@ -424,16 +424,17 @@ export const ConcentratedLiquidityModal: React.FC<ConcentratedLiquidityModalProp
     return counterVal + tokenAVal
   }, [counterAmount, tokenAAmount, counterPriceUsd, tokenAPriceUsd])
 
-  const formatDollar = (val: number): string => {
+  const formatDollar = (val: number, decimals: number = 0): string => {
     return `$${val.toLocaleString('en-US', {
-      minimumFractionDigits: 0,
-      maximumFractionDigits: 0,
+      minimumFractionDigits: decimals,
+      maximumFractionDigits: decimals,
     })}`
   }
 
   const modalLiquidity = pool?.tvlUsd || 0
   const modalVolume = pool?.volume24hUsd || 0
-  const modalFees = (pool?.volume24hUsd || 0) * ((pool?.feeTierPercent || (isWeth ? 0.30 : 0.25)) / 100)
+  const modalFeeRate = typeof pool?.feeTierPercent === 'number' && pool.feeTierPercent > 0 ? pool.feeTierPercent / 100 : 0
+  const modalFees = (pool?.volume24hUsd || 0) * modalFeeRate
 
   // Validation
   const hasEnteredAmount = parseFloat(counterAmount) > 0 || parseFloat(tokenAAmount) > 0
@@ -580,19 +581,19 @@ export const ConcentratedLiquidityModal: React.FC<ConcentratedLiquidityModalProp
             <div>
               <p className="text-[11px] text-[var(--fp-4)] font-medium">Liquidity</p>
               <p className="text-sm sm:text-base font-bold text-white tracking-tight">
-                {formatDollar(modalLiquidity)}
+                {formatDollar(modalLiquidity, modalLiquidity > 0 && modalLiquidity < 1000 ? 2 : 0)}
               </p>
             </div>
             <div>
               <p className="text-[11px] text-[var(--fp-4)] font-medium">Volume 24h</p>
               <p className="text-sm sm:text-base font-bold text-white tracking-tight">
-                {formatDollar(modalVolume)}
+                {formatDollar(modalVolume, 2)}
               </p>
             </div>
             <div>
               <p className="text-[11px] text-[var(--fp-4)] font-medium">Fees 24h</p>
               <p className="text-sm sm:text-base font-bold text-white tracking-tight">
-                {formatDollar(modalFees)}
+                {formatDollar(modalFees, 2)}
               </p>
             </div>
             <button

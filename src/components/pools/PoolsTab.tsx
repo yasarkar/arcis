@@ -63,6 +63,7 @@ export default function PoolsTab({
     isBalancesLoading,
     totalTvlUsd,
     totalPoolTxCount,
+    priceFeedStatus,
     userTotalDepositedUsd,
     userTotalClaimableRewardsUsd,
     dailyYieldGeneratedUsd,
@@ -1096,6 +1097,7 @@ export default function PoolsTab({
             totalTvlUsd={totalTvlUsd}
             pools={pools}
             totalPoolTxCount={totalPoolTxCount}
+            priceFeedStatus={priceFeedStatus}
             userTotalDepositedUsd={userTotalDepositedUsd}
             userTotalClaimableRewardsUsd={userTotalClaimableRewardsUsd}
             dailyYieldGeneratedUsd={dailyYieldGeneratedUsd}

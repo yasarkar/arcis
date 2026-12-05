@@ -28,7 +28,13 @@ import {
   resilientWaitForReceipt,
   resilientWriteContract,
 } from '../services/rpc'
-import { getCachedTokenPrice, isLivePriceAvailable } from '../services/tokenPriceService'
+import {
+  getCachedTokenPrice,
+  getPriceFeedStatus,
+  isLivePriceAvailable,
+  type PriceFeedStatus,
+  type TokenPriceMap,
+} from '../services/tokenPriceService'
 import { recordClientSwapVolume } from '../utils/poolVolumeUtils'
 import { fetchTotalPoolTransactionCount, recordOptimisticPoolTx } from '../services/poolEventsIndexer'
 import { useLiveTokenPrices } from './useLiveTokenPrices'
@@ -65,6 +71,86 @@ import {
   TOTAL_POOL_TX_COUNT_QUERY_KEY,
 } from '../config/queryKeys'
 
+/**
+ * Resolves consistent USD prices across all Arc pools and reports the active price source:
+ * 1. Verified live oracle (CoinGecko / DeFiLlama / Binance / fresh Redis)
+ * 2. Timestamped Redis last-known-good snapshot
+ * 3. Live on-chain USDC-paired AMM pool spot reserves
+ * 4. Central DEFAULT_TOKEN_PRICES fallback
+ */
+export function resolvePoolsPricing(
+  tokenPrices: TokenPriceMap | undefined,
+  onchainPoolState: Record<string, any> | undefined,
+  oracleStatus: PriceFeedStatus = getPriceFeedStatus()
+): {
+  btcPrice: number
+  eurcPrice: number
+  wethPrice: number
+  priceFeedStatus: PriceFeedStatus
+} {
+  const positive = (v: unknown): number | null => {
+    const n = typeof v === 'number' ? v : parseFloat(String(v ?? ''))
+    return Number.isFinite(n) && n > 0 ? n : null
+  }
+
+  const ss = onchainPoolState?.[POOL_CONTRACTS.STABLE_SWAP_POOL]
+  const ssA = positive(ss?.reserveA)
+  const ssB = positive(ss?.reserveB)
+  const rawSpotEurc = ssA && ssB ? ssA / ssB : null
+  const spotEurc = rawSpotEurc && rawSpotEurc >= 0.5 && rawSpotEurc <= 2.0 ? rawSpotEurc : null
+
+  const cp = onchainPoolState?.[POOL_CONTRACTS.CONSTANT_PRODUCT_POOL]
+  const cpA = positive(cp?.reserveA)
+  const cpB = positive(cp?.reserveB)
+  const spotBtc = cpA && cpB ? cpA / cpB : null
+
+  const weth = onchainPoolState?.[POOL_CONTRACTS.WETH_POOL]
+  const wethA = positive(weth?.reserveA)
+  const wethB = positive(weth?.reserveB)
+  const spotWeth = wethA && wethB ? wethA / wethB : null
+
+  const hasOracleOrSnapshot =
+    oracleStatus.source === 'live_oracle' || oracleStatus.source === 'redis_snapshot'
+
+  const oracleBtc = hasOracleOrSnapshot ? positive(tokenPrices?.CIRBTC) ?? positive(tokenPrices?.BTC) : null
+  const oracleEurc = hasOracleOrSnapshot ? positive(tokenPrices?.EURC) : null
+  const oracleWeth = hasOracleOrSnapshot ? positive(tokenPrices?.WETH) ?? positive(tokenPrices?.ETH) : null
+
+  let usedOnchainSpot = false
+  let usedStaticFallback = false
+
+  const pick = (oracleVal: number | null, spotVal: number | null, fallbackSym: string): number => {
+    if (oracleVal !== null) return oracleVal
+    if (spotVal !== null) {
+      usedOnchainSpot = true
+      return spotVal
+    }
+    usedStaticFallback = true
+    return getCachedTokenPrice(fallbackSym)
+  }
+
+  const btcPrice = pick(oracleBtc, spotBtc, 'BTC')
+  const eurcPrice = pick(oracleEurc, spotEurc, 'EURC')
+  const wethPrice = pick(oracleWeth, spotWeth, 'WETH')
+
+  let priceFeedStatus: PriceFeedStatus
+  if (oracleStatus.source === 'live_oracle' && !usedOnchainSpot && !usedStaticFallback) {
+    priceFeedStatus = { source: 'live_oracle', provider: oracleStatus.provider }
+  } else if (oracleStatus.source === 'redis_snapshot' && !usedStaticFallback) {
+    priceFeedStatus = {
+      source: 'redis_snapshot',
+      provider: oracleStatus.provider,
+      snapshotUpdatedAt: oracleStatus.snapshotUpdatedAt,
+    }
+  } else if (usedOnchainSpot) {
+    priceFeedStatus = { source: 'onchain_spot' }
+  } else {
+    priceFeedStatus = { source: 'static_fallback' }
+  }
+
+  return { btcPrice, eurcPrice, wethPrice, priceFeedStatus }
+}
+
 export function usePoolsData(
   walletAddress: string,
   provider?: unknown,
@@ -81,12 +167,11 @@ export function usePoolsData(
   const normalizedWalletAddress = normalizeWalletAddress(walletAddress)
   const isAddressValid = Boolean(normalizedWalletAddress && normalizedWalletAddress.startsWith('0x'))
 
-  // ── Live Market Prices (CoinGecko Simple Price API with Redis cache) ──────
+  // ── Live Market Prices (CoinGecko/DeFiLlama/Binance + Redis snapshot + On-chain spot) ──
   const { data: tokenPrices } = useLiveTokenPrices()
-
-  const liveBtcPrice = tokenPrices?.CIRBTC || tokenPrices?.BTC || getCachedTokenPrice('BTC')
-  const liveEurcPrice = tokenPrices?.EURC || getCachedTokenPrice('EURC')
-  const liveWethPrice = tokenPrices?.WETH || tokenPrices?.ETH || getCachedTokenPrice('WETH') || 2600
+  const oracleStatus = typeof getPriceFeedStatus === 'function'
+    ? getPriceFeedStatus()
+    : { source: isLivePriceAvailable() ? ('live_oracle' as const) : ('static_fallback' as const) }
 
   // Reactive trigger for 24h rolling swap volume updates across tabs and components
   const [volumeRevision, setVolumeRevision] = useState(0)
@@ -96,15 +181,22 @@ export function usePoolsData(
     const handleVolumeUpdate = () => {
       setVolumeRevision((prev) => prev + 1)
     }
+    const handlePoolTxIndexed = (event: Event) => {
+      setVolumeRevision((prev) => prev + 1)
+      const total = (event as CustomEvent<{ total?: number }>)?.detail?.total
+      if (typeof total === 'number' && Number.isFinite(total)) {
+        queryClient.setQueryData(TOTAL_POOL_TX_COUNT_QUERY_KEY, total)
+      }
+    }
     window.addEventListener('arcis:swap-volume-updated', handleVolumeUpdate)
-    window.addEventListener('arcis:pool-tx-indexed', handleVolumeUpdate)
+    window.addEventListener('arcis:pool-tx-indexed', handlePoolTxIndexed)
     window.addEventListener('storage', handleVolumeUpdate)
     return () => {
       window.removeEventListener('arcis:swap-volume-updated', handleVolumeUpdate)
-      window.removeEventListener('arcis:pool-tx-indexed', handleVolumeUpdate)
+      window.removeEventListener('arcis:pool-tx-indexed', handlePoolTxIndexed)
       window.removeEventListener('storage', handleVolumeUpdate)
     }
-  }, [])
+  }, [queryClient])
 
   // Public read client for Arc Testnet
   const publicClient = useMemo(() => {
@@ -149,6 +241,16 @@ export function usePoolsData(
     refetchInterval: () => (typeof document !== 'undefined' && document.hidden ? false : 45_000),
     gcTime: 1000 * 60 * 5,
   })
+
+  const {
+    btcPrice: liveBtcPrice,
+    eurcPrice: liveEurcPrice,
+    wethPrice: liveWethPrice,
+    priceFeedStatus,
+  } = useMemo(
+    () => resolvePoolsPricing(tokenPrices, onchainPoolState, oracleStatus),
+    [tokenPrices, onchainPoolState, oracleStatus.source, oracleStatus.snapshotUpdatedAt, oracleStatus.provider]
+  )
 
   // ── Real on-chain user pool positions ─────────────────────────────────────
   const {
@@ -199,6 +301,14 @@ export function usePoolsData(
       let exchangeRate = pool.exchangeRate || 1.0
       let reserves = pool.reserves ? { ...pool.reserves, tokenA: 0, tokenB: 0, ratioA: 50, ratioB: 50 } : undefined
       let totalLp = '0'
+      let feeTierPercent = pool.feeTierPercent
+      let paused = pool.paused
+      const resolveOnchainFeePct = (stateEntry: any, fallback: number): number =>
+        typeof stateEntry?.swapFeeBps === 'number' &&
+        Number.isFinite(stateEntry.swapFeeBps) &&
+        stateEntry.swapFeeBps >= 0
+          ? stateEntry.swapFeeBps / 100
+          : fallback
 
       if (pool.id === 'usdc-eurc-stable-pool') {
         const s = onchainPoolState?.[POOL_CONTRACTS.STABLE_SWAP_POOL]
@@ -206,7 +316,7 @@ export function usePoolsData(
         const resB = parseFloat(s?.reserveB || '0') || 0
         exchangeRate = liveEurcPrice
         const reserveUsd = resA + resB * liveEurcPrice
-        tvlUsd = reserveUsd < 1000 ? parseFloat(reserveUsd.toFixed(2)) : Math.floor(reserveUsd)
+        tvlUsd = parseFloat(reserveUsd.toFixed(2))
         const ratioA = reserveUsd > 0 ? Math.round((resA / reserveUsd) * 100) : 50
         const ratioB = reserveUsd > 0 ? Math.max(0, 100 - ratioA) : 50
         reserves = { tokenA: resA, tokenB: resB, ratioA, ratioB }
@@ -215,7 +325,9 @@ export function usePoolsData(
         clientVolumeUsd = 0
 
         const baseApr = 6.15
-        const feeTierPct = pool.feeTierPercent || 0.12
+        const feeTierPct = resolveOnchainFeePct(s, pool.feeTierPercent || 0.12)
+        feeTierPercent = feeTierPct
+        paused = typeof s?.paused === 'boolean' ? s.paused : pool.paused
         const dynamicFeeApr = tvlUsd > 0 && volume24hUsd > 0
           ? ((volume24hUsd * (feeTierPct / 100) * 365) / tvlUsd) * 100
           : 0
@@ -229,7 +341,7 @@ export function usePoolsData(
         const resB = parseFloat(s?.reserveB || '0') || 0
         exchangeRate = liveBtcPrice
         const reserveUsd = resA + resB * liveBtcPrice
-        tvlUsd = reserveUsd < 1000 ? parseFloat(reserveUsd.toFixed(2)) : Math.floor(reserveUsd)
+        tvlUsd = parseFloat(reserveUsd.toFixed(2))
         const ratioA = reserveUsd > 0 ? Math.round((resA / reserveUsd) * 100) : 50
         const ratioB = reserveUsd > 0 ? Math.max(0, 100 - ratioA) : 50
         reserves = { tokenA: resA, tokenB: resB, ratioA, ratioB }
@@ -238,7 +350,9 @@ export function usePoolsData(
         clientVolumeUsd = 0
 
         const baseApr = 12.80
-        const feeTierPct = pool.feeTierPercent || 0.25
+        const feeTierPct = resolveOnchainFeePct(s, pool.feeTierPercent || 0.25)
+        feeTierPercent = feeTierPct
+        paused = typeof s?.paused === 'boolean' ? s.paused : pool.paused
         const dynamicFeeApr = tvlUsd > 0 && volume24hUsd > 0
           ? ((volume24hUsd * (feeTierPct / 100) * 365) / tvlUsd) * 100
           : 0
@@ -252,7 +366,7 @@ export function usePoolsData(
         const resB = parseFloat(s?.reserveB || '0') || 0
         exchangeRate = liveWethPrice
         const reserveUsd = resA + resB * liveWethPrice
-        tvlUsd = reserveUsd < 1000 ? parseFloat(reserveUsd.toFixed(2)) : Math.floor(reserveUsd)
+        tvlUsd = parseFloat(reserveUsd.toFixed(2))
         const ratioA = reserveUsd > 0 ? Math.round((resA / reserveUsd) * 100) : 50
         const ratioB = reserveUsd > 0 ? Math.max(0, 100 - ratioA) : 50
         reserves = { tokenA: resA, tokenB: resB, ratioA, ratioB }
@@ -263,7 +377,9 @@ export function usePoolsData(
         clientVolumeUsd = 0
 
         const baseApr = 15.40
-        const feeTierPct = pool.feeTierPercent || 0.30
+        const feeTierPct = resolveOnchainFeePct(s, pool.feeTierPercent || 0.30)
+        feeTierPercent = feeTierPct
+        paused = typeof s?.paused === 'boolean' ? s.paused : pool.paused
         const dynamicFeeApr = tvlUsd > 0 && volume24hUsd > 0
           ? ((volume24hUsd * (feeTierPct / 100) * 365) / tvlUsd) * 100
           : 0
@@ -275,10 +391,10 @@ export function usePoolsData(
         const s = onchainPoolState?.[pool.contractAddress] || onchainPoolState?.[POOL_CONTRACTS.EURC_WETH_POOL]
         const resA = parseFloat(s?.reserveA || '0') || 0
         const resB = parseFloat(s?.reserveB || '0') || 0
-        const eurcPrice = liveEurcPrice || 1.08
+        const eurcPrice = liveEurcPrice
         exchangeRate = liveWethPrice / eurcPrice
         const reserveUsd = resA * eurcPrice + resB * liveWethPrice
-        tvlUsd = reserveUsd < 1000 ? parseFloat(reserveUsd.toFixed(2)) : Math.floor(reserveUsd)
+        tvlUsd = parseFloat(reserveUsd.toFixed(2))
         const ratioA = reserveUsd > 0 ? Math.round(((resA * eurcPrice) / reserveUsd) * 100) : 50
         const ratioB = reserveUsd > 0 ? Math.max(0, 100 - ratioA) : 50
         reserves = { tokenA: resA, tokenB: resB, ratioA, ratioB }
@@ -289,7 +405,9 @@ export function usePoolsData(
         clientVolumeUsd = 0
 
         const baseApr = 14.80
-        const feeTierPct = pool.feeTierPercent || 0.30
+        const feeTierPct = resolveOnchainFeePct(s, pool.feeTierPercent || 0.30)
+        feeTierPercent = feeTierPct
+        paused = typeof s?.paused === 'boolean' ? s.paused : pool.paused
         const dynamicFeeApr = tvlUsd > 0 && volume24hUsd > 0
           ? ((volume24hUsd * (feeTierPct / 100) * 365) / tvlUsd) * 100
           : 0
@@ -301,10 +419,10 @@ export function usePoolsData(
         const s = onchainPoolState?.[pool.contractAddress] || onchainPoolState?.[POOL_CONTRACTS.EURC_CIRBTC_POOL]
         const resA = parseFloat(s?.reserveA || '0') || 0
         const resB = parseFloat(s?.reserveB || '0') || 0
-        const eurcPrice = liveEurcPrice || 1.08
+        const eurcPrice = liveEurcPrice
         exchangeRate = liveBtcPrice / eurcPrice
         const reserveUsd = resA * eurcPrice + resB * liveBtcPrice
-        tvlUsd = reserveUsd < 1000 ? parseFloat(reserveUsd.toFixed(2)) : Math.floor(reserveUsd)
+        tvlUsd = parseFloat(reserveUsd.toFixed(2))
         const ratioA = reserveUsd > 0 ? Math.round(((resA * eurcPrice) / reserveUsd) * 100) : 50
         const ratioB = reserveUsd > 0 ? Math.max(0, 100 - ratioA) : 50
         reserves = { tokenA: resA, tokenB: resB, ratioA, ratioB }
@@ -315,7 +433,9 @@ export function usePoolsData(
         clientVolumeUsd = 0
 
         const baseApr = 13.50
-        const feeTierPct = pool.feeTierPercent || 0.25
+        const feeTierPct = resolveOnchainFeePct(s, pool.feeTierPercent || 0.25)
+        feeTierPercent = feeTierPct
+        paused = typeof s?.paused === 'boolean' ? s.paused : pool.paused
         const dynamicFeeApr = tvlUsd > 0 && volume24hUsd > 0
           ? ((volume24hUsd * (feeTierPct / 100) * 365) / tvlUsd) * 100
           : 0
@@ -327,11 +447,11 @@ export function usePoolsData(
         const s = onchainPoolState?.[pool.contractAddress] || onchainPoolState?.[POOL_CONTRACTS.CIRBTC_WETH_POOL]
         const resA = parseFloat(s?.reserveA || '0') || 0
         const resB = parseFloat(s?.reserveB || '0') || 0
-        const btcPrice = liveBtcPrice || 68000
-        const wethPrice = liveWethPrice || 2600
+        const btcPrice = liveBtcPrice
+        const wethPrice = liveWethPrice
         exchangeRate = btcPrice > 0 ? wethPrice / btcPrice : 0.0382
         const reserveUsd = resA * btcPrice + resB * wethPrice
-        tvlUsd = reserveUsd < 1000 ? parseFloat(reserveUsd.toFixed(2)) : Math.floor(reserveUsd)
+        tvlUsd = parseFloat(reserveUsd.toFixed(2))
         const ratioA = reserveUsd > 0 ? Math.round(((resA * btcPrice) / reserveUsd) * 100) : 50
         const ratioB = reserveUsd > 0 ? Math.max(0, 100 - ratioA) : 50
         reserves = { tokenA: resA, tokenB: resB, ratioA, ratioB }
@@ -342,7 +462,9 @@ export function usePoolsData(
         clientVolumeUsd = 0
 
         const baseApr = 18.40
-        const feeTierPct = pool.feeTierPercent || 0.30
+        const feeTierPct = resolveOnchainFeePct(s, pool.feeTierPercent || 0.30)
+        feeTierPercent = feeTierPct
+        paused = typeof s?.paused === 'boolean' ? s.paused : pool.paused
         const dynamicFeeApr = tvlUsd > 0 && volume24hUsd > 0
           ? ((volume24hUsd * (feeTierPct / 100) * 365) / tvlUsd) * 100
           : 0
@@ -352,9 +474,10 @@ export function usePoolsData(
 
       } else if (pool.id === 'usdc-yield-vault') {
         const s = onchainPoolState?.[POOL_CONTRACTS.YIELD_VAULT]
+        paused = typeof s?.paused === 'boolean' ? s.paused : pool.paused
         const assetsUsd = parseFloat(s?.totalAssets || '0') || 0
         const totalYield = parseFloat(s?.totalYieldDistributed || '0') || 0
-        tvlUsd = assetsUsd < 1000 ? parseFloat(assetsUsd.toFixed(2)) : Math.floor(assetsUsd)
+        tvlUsd = parseFloat(assetsUsd.toFixed(2))
         // Phase 0: a yield vault has no trading volume — deposits/withdrawals are not swaps.
         volume24hUsd = 0
         clientVolumeUsd = 0
@@ -389,6 +512,8 @@ export function usePoolsData(
         exchangeRate,
         reserves,
         totalLp,
+        feeTierPercent,
+        paused,
         userPosition,
       }
     })
@@ -518,25 +643,24 @@ export function usePoolsData(
     [getWalletClient, publicClient, waitForReceiptSafe, walletAddress, authSource, executeUcwContract]
   )
 
-  // ── Invalidate Caches Helper ──────────────────────────────────────────────
+  // ── Invalidate Caches Helper (non-blocking so confirmed txs settle UI immediately) ──
   const invalidatePoolCaches = useCallback(async () => {
-    try {
-      await redisCache.del('arcis:pools:state')
-    } catch (delErr) {
-      console.warn('[usePoolsData] Redis cache purge warning:', delErr)
-    }
-
-    await Promise.all([
-      queryClient.invalidateQueries({ queryKey: ['onchainPoolBalances'] }),
-      queryClient.invalidateQueries({ queryKey: ONCHAIN_POOL_STATE_QUERY_KEY }),
-      queryClient.invalidateQueries({ queryKey: ['userPoolPositions'] }),
-      queryClient.invalidateQueries({ queryKey: ['walletTestnetBalances'] }),
-      queryClient.invalidateQueries({ queryKey: LIVE_TOKEN_PRICES_QUERY_KEY }),
-      queryClient.invalidateQueries({ queryKey: ['gatewayBalances'] }),
-      queryClient.invalidateQueries({ queryKey: TOTAL_POOL_TX_COUNT_QUERY_KEY }),
-    ])
-
     setVolumeRevision((prev) => prev + 1)
+    void redisCache
+      .del('arcis:pools:state')
+      .catch((delErr) => {
+        console.warn('[usePoolsData] Redis cache purge warning:', delErr)
+      })
+      .finally(() => {
+        void Promise.all([
+          queryClient.invalidateQueries({ queryKey: ['onchainPoolBalances'] }),
+          queryClient.invalidateQueries({ queryKey: ONCHAIN_POOL_STATE_QUERY_KEY }),
+          queryClient.invalidateQueries({ queryKey: ['userPoolPositions'] }),
+          queryClient.invalidateQueries({ queryKey: ['walletTestnetBalances'] }),
+          queryClient.invalidateQueries({ queryKey: LIVE_TOKEN_PRICES_QUERY_KEY }),
+          queryClient.invalidateQueries({ queryKey: ['gatewayBalances'] }),
+        ]).catch(() => undefined)
+      })
   }, [queryClient])
 
   // Debounced cache invalidator
@@ -592,21 +716,27 @@ export function usePoolsData(
   // ── Delegated Pool Actions ────────────────────────────────────────────────
   const depositToPool = useCallback(
     async (poolId: string, amountStr: string, _provider?: unknown) => {
-      return executeDepositToPool(getExecutionContext(), poolId, amountStr)
+      const res = await executeDepositToPool(getExecutionContext(), poolId, amountStr)
+      if (res?.txHash) recordOptimisticPoolTx(res.txHash)
+      return res
     },
     [getExecutionContext]
   )
 
   const zapIn = useCallback(
     async (poolId: string, tokenInSymbol: string, inputAmountStr: string, slippage: number = 0.5) => {
-      return executeZapIn(getExecutionContext(), poolId, tokenInSymbol, inputAmountStr, slippage)
+      const res = await executeZapIn(getExecutionContext(), poolId, tokenInSymbol, inputAmountStr, slippage)
+      if (res?.txHash) recordOptimisticPoolTx(res.txHash)
+      return res
     },
     [getExecutionContext]
   )
 
   const depositDual = useCallback(
     async (poolId: string, amountAStr: string, amountBStr: string, slippage: number = 0.5) => {
-      return executeDepositDual(getExecutionContext(), poolId, amountAStr, amountBStr, slippage)
+      const res = await executeDepositDual(getExecutionContext(), poolId, amountAStr, amountBStr, slippage)
+      if (res?.txHash) recordOptimisticPoolTx(res.txHash)
+      return res
     },
     [getExecutionContext]
   )
@@ -620,7 +750,7 @@ export function usePoolsData(
       slippage: number = 0.5,
       skipCacheInvalidation: boolean = false
     ): Promise<PoolWithdrawResult> => {
-      return executeWithdrawFromPool(
+      const res = await executeWithdrawFromPool(
         getExecutionContext(),
         poolId,
         amountStr,
@@ -629,6 +759,8 @@ export function usePoolsData(
         slippage,
         skipCacheInvalidation
       )
+      if (res?.txHash) recordOptimisticPoolTx(res.txHash)
+      return res
     },
     [getExecutionContext]
   )
@@ -642,7 +774,7 @@ export function usePoolsData(
       minOutStr?: string,
       skipCacheInvalidation: boolean = false
     ) => {
-      return executeSwapInPool(
+      const res = await executeSwapInPool(
         getExecutionContext(),
         poolId,
         tokenIn,
@@ -651,19 +783,25 @@ export function usePoolsData(
         minOutStr,
         skipCacheInvalidation
       )
+      if (res?.txHash) recordOptimisticPoolTx(res.txHash)
+      return res
     },
     [getExecutionContext]
   )
 
   const claimPoolRewards = useCallback(
     async (poolId: string) => {
-      return executeClaimPoolRewards(getExecutionContext(), poolId)
+      const res = await executeClaimPoolRewards(getExecutionContext(), poolId)
+      if (res?.txHash) recordOptimisticPoolTx(res.txHash)
+      return res
     },
     [getExecutionContext]
   )
 
   const claimAllRewards = useCallback(async () => {
-    return executeClaimAllRewards(getExecutionContext())
+    const res = await executeClaimAllRewards(getExecutionContext())
+    res?.txHashes?.forEach((h) => recordOptimisticPoolTx(h))
+    return res
   }, [getExecutionContext])
 
   const refreshBalances = useCallback(async () => {
@@ -755,6 +893,7 @@ export function usePoolsData(
     isBalancesLoading,
     totalTvlUsd,
     totalPoolTxCount,
+    priceFeedStatus,
     userTotalDepositedUsd,
     userTotalClaimableRewardsUsd,
     dailyYieldGeneratedUsd,
