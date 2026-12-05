@@ -27,7 +27,6 @@
         {
           "type": "queue/v2beta",
           "topic": "__wkf_workflow_*",
-          "consumer": "default",
           "retryAfterSeconds": 5,
           "initialDelaySeconds": 0
         }
