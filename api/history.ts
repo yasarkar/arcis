@@ -107,6 +107,10 @@ export async function POST(req: Request) {
       tokenIn,
       tokenOut,
       isPrivate,
+      usdValueAtTx,
+      feeAmount,
+      feeSymbol,
+      feeUsdAtTx,
       memo,
       memoId,
       memoIndex,
@@ -116,6 +120,10 @@ export async function POST(req: Request) {
       poolShare,
       amountB,
       tokenB,
+      serviceId,
+      serviceName,
+      providerAddress,
+      latencyMs,
     } = body
 
     const cleanUser = userAddress ? String(userAddress).toLowerCase().trim() : undefined
@@ -151,6 +159,16 @@ export async function POST(req: Request) {
       tokenIn: tokenIn ? String(tokenIn) : undefined,
       tokenOut: tokenOut ? String(tokenOut) : undefined,
       isPrivate: Boolean(isPrivate),
+      usdValueAtTx:
+        typeof usdValueAtTx === 'number' && Number.isFinite(usdValueAtTx) && usdValueAtTx >= 0
+          ? usdValueAtTx
+          : undefined,
+      feeAmount: feeAmount !== undefined && feeAmount !== '' ? String(feeAmount) : undefined,
+      feeSymbol: feeSymbol ? String(feeSymbol) : undefined,
+      feeUsdAtTx:
+        typeof feeUsdAtTx === 'number' && Number.isFinite(feeUsdAtTx) && feeUsdAtTx >= 0
+          ? feeUsdAtTx
+          : undefined,
       memo: memo ? String(memo) : undefined,
       memoId: memoId ? String(memoId) : undefined,
       memoIndex: typeof memoIndex === 'number' ? memoIndex : undefined,
@@ -160,6 +178,10 @@ export async function POST(req: Request) {
       poolShare: typeof poolShare === 'number' ? poolShare : (poolShare ? Number(poolShare) : undefined),
       amountB: amountB ? String(amountB) : undefined,
       tokenB: tokenB ? String(tokenB) : undefined,
+      serviceId: serviceId ? String(serviceId) : undefined,
+      serviceName: serviceName ? String(serviceName) : undefined,
+      providerAddress: providerAddress ? String(providerAddress) : undefined,
+      latencyMs: typeof latencyMs === 'number' ? latencyMs : (latencyMs ? Number(latencyMs) : undefined),
     }
 
     const savedDriver = await upsertServerHistoryItem(newItem)

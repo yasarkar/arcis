@@ -59,6 +59,7 @@ describe('/api/history endpoint', () => {
       poolShare: 1.25,
       amountB: '95',
       tokenB: 'EURC',
+      usdValueAtTx: 202.6,
       status: 'success',
     }
 
@@ -94,6 +95,7 @@ describe('/api/history endpoint', () => {
     expect(savedTx.lpMinted).toBe('98.5')
     expect(savedTx.amountB).toBe('95')
     expect(savedTx.tokenB).toBe('EURC')
+    expect(savedTx.usdValueAtTx).toBe(202.6)
   })
 
   it('GET ensures strict wallet isolation for an unrelated wallet', async () => {

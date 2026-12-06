@@ -42,6 +42,14 @@ export interface ServerHistoryItem {
   // Privacy specific
   isPrivate?: boolean
 
+  // USD valuation snapshot captured at transaction time
+  usdValueAtTx?: number
+
+  // Network fee snapshot captured at transaction time
+  feeAmount?: string
+  feeSymbol?: string
+  feeUsdAtTx?: number
+
   // Arc Transaction Memo specific
   memo?: string
   memoId?: string
@@ -54,6 +62,12 @@ export interface ServerHistoryItem {
   poolShare?: number
   amountB?: string
   tokenB?: string
+
+  // AI Service specific
+  serviceId?: string
+  serviceName?: string
+  providerAddress?: string
+  latencyMs?: number
 }
 
 const memoryHistory: ServerHistoryItem[] = []

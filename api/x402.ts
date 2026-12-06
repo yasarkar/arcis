@@ -62,6 +62,7 @@ import { isX402PayoutConfigured, resolveX402TreasurySigner, sendProviderPayout }
 import { runReconcileSweep } from './_utils/x402Reconciler.js'
 import { reconcileSettlementByNonce } from './_utils/x402Settlement.js'
 import { readPlatformStats, recordPlatformCall, recordServiceHealthSample } from './_utils/x402Stats.js'
+import { upsertServerHistoryItem } from './_utils/historyStore.js'
 
 function getEnv(key: string): string {
   const localEnv = (typeof process !== 'undefined' && process.env) || {}
@@ -1212,6 +1213,30 @@ export async function POST(req: Request): Promise<Response> {
   serverUsedAuthorizationNonces.add(nonceIdentity)
   await kvSet(scopedReservationKey, `settlement_pending:${settlementRef}`, 30 * 24 * 60 * 60)
   const paymentReceipt: PaymentReceipt = { id: `rcpt_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`, idempotencyKey: `${manifest.id}:${payerAddress.toLowerCase()}:${resolvedNonce}`, payer: payerAddress, payTo: settlementRecipient, payerAddress, providerAddress: providerChecksum, serviceId: manifest.id, serviceVersion: manifest.version, amountUsdc: manifest.pricing.priceUsdc, authorizedMaxUsdc: manifest.pricing.priceUsdc, scheme: 'exact', network: X402_NETWORKS.CAIP2_ARC_TESTNET, authorizationSignature: signature, settlementRef, protocolFeeUsdc, providerEarnedUsdc, latencyMs: Math.round(performance.now() - startTime), status: 'settlement_pending', engineMode: 'gateway_batched', gasSponsored: false, createdAt: Date.now() }
+  try {
+    await upsertServerHistoryItem({
+      id: paymentReceipt.id,
+      type: 'ai_service',
+      txHash: settlementRef,
+      amount: String(manifest.pricing.priceUsdc),
+      tokenSymbol: 'USDC',
+      usdValueAtTx: Number(manifest.pricing.priceUsdc),
+      feeAmount: '0',
+      feeSymbol: 'USDC',
+      feeUsdAtTx: 0,
+      sourceChain: 'Arc_Testnet',
+      userAddress: payerAddress.toLowerCase(),
+      recipient: settlementRecipient.toLowerCase(),
+      timestamp: paymentReceipt.createdAt,
+      status: 'success',
+      serviceId: manifest.id,
+      serviceName: manifest.name,
+      providerAddress: providerChecksum,
+      latencyMs: paymentReceipt.latencyMs,
+    })
+  } catch (historyErr) {
+    console.warn('[x402-tollgate] Failed to persist AI service call to history:', historyErr)
+  }
   const executionReceipt: X402ExecutionReceipt = { statusCode: 200, success: true, data: serviceData, executionTimeMs: Math.round(performance.now() - startTime), costUsdc: manifest.pricing.priceUsdc, protocolFeeUsdc, providerEarnedUsdc, payment: paymentReceipt, actionablePayload, authProof: { signature, payerAddress, timestamp: Date.now() }, engineMode: 'gateway_batched', gasSponsored: false }
   return new Response(JSON.stringify(executionReceipt), { status: 200, headers: { 'Content-Type': 'application/json', 'PAYMENT-RESPONSE': Buffer.from(JSON.stringify(paymentReceipt)).toString('base64') } })
 }
