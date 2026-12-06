@@ -4,6 +4,12 @@
 // All persistent records are stored and fetched exclusively via Vercel KV / Redis (/api/history).
 // LocalStorage is completely eliminated for privacy, cross-device persistence, and strict per-wallet isolation.
 
+import {
+  getCachedTokenPriceMap,
+  normalizeTokenSymbol,
+  type TokenPriceMap,
+} from '../services/tokenPriceService'
+
 export interface HistoryItem {
   id: string
   type:
@@ -39,6 +45,14 @@ export interface HistoryItem {
 
   // Privacy specific
   isPrivate?: boolean
+
+  // USD valuation snapshot captured when the transaction was recorded
+  usdValueAtTx?: number
+
+  // Network fee snapshot captured when the transaction was recorded
+  feeAmount?: string
+  feeSymbol?: string
+  feeUsdAtTx?: number
 
   // Arc Transaction Memo specific
   memo?: string
@@ -279,6 +293,75 @@ export const prefetchHistory = (filterAddress?: string): Promise<HistoryItem[]> 
 }
 
 /**
+ * Computes the transaction-time USD value snapshot when a new row is recorded.
+ * Prefers deterministic USDC legs (for USDC transfers or swaps with a USDC side)
+ * and uses the latest cached live oracle price map for non-USDC assets.
+ */
+function snapshotUsdValueAtTx(
+  item: Omit<HistoryItem, 'id' | 'timestamp'>,
+  prices: TokenPriceMap = getCachedTokenPriceMap(),
+): number | undefined {
+  if (typeof item.usdValueAtTx === 'number' && Number.isFinite(item.usdValueAtTx) && item.usdValueAtTx >= 0) {
+    return item.usdValueAtTx
+  }
+
+  const legUsd = (rawAmount?: string, symbol?: string): number | null => {
+    const parsed = parseFloat(rawAmount || '')
+    if (!Number.isFinite(parsed) || parsed < 0) return null
+    const norm = normalizeTokenSymbol(symbol || '')
+    if (norm === 'USDC') return parsed
+    const unitPrice = norm ? prices[norm] : undefined
+    return typeof unitPrice === 'number' && Number.isFinite(unitPrice) && unitPrice > 0
+      ? parsed * unitPrice
+      : null
+  }
+
+  if (item.type === 'swap') {
+    if (normalizeTokenSymbol(item.tokenIn || '') === 'USDC') {
+      const inVal = legUsd(item.amountIn, 'USDC')
+      if (inVal !== null) return Number(inVal.toFixed(6))
+    }
+    if (normalizeTokenSymbol(item.tokenOut || '') === 'USDC') {
+      const outVal = legUsd(item.amountOut, 'USDC')
+      if (outVal !== null) return Number(outVal.toFixed(6))
+    }
+    const spent = legUsd(item.amountIn, item.tokenIn)
+    if (spent !== null) return Number(spent.toFixed(6))
+    const received = legUsd(item.amountOut, item.tokenOut)
+    if (received !== null) return Number(received.toFixed(6))
+  }
+
+  if (item.type === 'add_liquidity' && item.amountB && item.tokenB) {
+    const valA = legUsd(item.amount, item.tokenSymbol)
+    const valB = legUsd(item.amountB, item.tokenB)
+    if (valA !== null && valB !== null) return Number((valA + valB).toFixed(6))
+    if (valA !== null) return Number(valA.toFixed(6))
+    if (valB !== null) return Number(valB.toFixed(6))
+  }
+
+  const single = legUsd(item.amount, item.tokenSymbol)
+  return single !== null ? Number(single.toFixed(6)) : undefined
+}
+
+function snapshotFeeUsdAtTx(
+  item: Omit<HistoryItem, 'id' | 'timestamp'>,
+  prices: TokenPriceMap = getCachedTokenPriceMap(),
+): number | undefined {
+  if (typeof item.feeUsdAtTx === 'number' && Number.isFinite(item.feeUsdAtTx) && item.feeUsdAtTx >= 0) {
+    return item.feeUsdAtTx
+  }
+  if (item.feeAmount === undefined || item.feeAmount === '') return undefined
+  const parsed = parseFloat(item.feeAmount)
+  if (!Number.isFinite(parsed) || parsed < 0) return undefined
+  const norm = normalizeTokenSymbol(item.feeSymbol || 'USDC')
+  if (norm === 'USDC') return Number(parsed.toFixed(8))
+  const unitPrice = norm ? prices[norm] : undefined
+  return typeof unitPrice === 'number' && Number.isFinite(unitPrice) && unitPrice > 0
+    ? Number((parsed * unitPrice).toFixed(8))
+    : undefined
+}
+
+/**
  * Adds a new transaction record to Vercel KV database via /api/history.
  * Also updates in-memory cache for immediate UI responsiveness.
  */
@@ -287,11 +370,15 @@ export const addTransaction = (item: Omit<HistoryItem, 'id' | 'timestamp'>) => {
 
   const normUser = item.userAddress ? item.userAddress.toLowerCase().trim() : undefined
   const normRecipient = item.recipient ? item.recipient.toLowerCase().trim() : undefined
+  const usdValueAtTx = snapshotUsdValueAtTx(item)
+  const feeUsdAtTx = snapshotFeeUsdAtTx(item)
 
   const newTx: HistoryItem = {
     ...item,
     userAddress: normUser,
     recipient: normRecipient,
+    ...(usdValueAtTx !== undefined ? { usdValueAtTx } : {}),
+    ...(feeUsdAtTx !== undefined ? { feeUsdAtTx } : {}),
     id: Math.random().toString(36).substring(2, 9),
     timestamp: Date.now(),
   }

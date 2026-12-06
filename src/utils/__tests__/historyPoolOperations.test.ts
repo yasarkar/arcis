@@ -51,6 +51,7 @@ describe('Pool & AMM Transaction History Integration', () => {
     expect(entry?.lpMinted).toBe('99.45')
     expect(entry?.poolShare).toBe(1.25)
     expect(entry?.status).toBe('success')
+    expect(entry?.usdValueAtTx).toBe(100)
   })
 
   it('records dual-asset add_liquidity with both tokens preserved', () => {
