@@ -1,6 +1,15 @@
 import { describe, it, expect } from 'vitest'
 import type { HistoryItem } from '../../../utils/history'
-import { getItemRawAmount, getItemUsdcValue } from '../historyHelpers'
+import {
+  formatFeeUsdDisplay,
+  formatHistoricalUsdDisplay,
+  formatSwapRate,
+  formatUsdEquivalent,
+  getItemRawAmount,
+  getItemUsdcValue,
+  resolveHistoricalUsdValue,
+  shouldShowUsdEquivalent,
+} from '../historyHelpers'
 
 // P0-4: the amount filter compares USDC-equivalent values, so a 0.5 wETH row is
 // ~$1,250 and a 95 EURC leg is ~$102 — never "0.5" or "95" against USDC thresholds.
@@ -98,5 +107,80 @@ describe('getItemRawAmount', () => {
 
   it('falls back to the amount field', () => {
     expect(getItemRawAmount(item({ type: 'bridge', amount: '500' }))).toBe(500)
+  })
+})
+
+describe('USD subline and swap rate helpers', () => {
+  it('shows USD equivalent for non-USDC assets, non-USDC swaps, and dual LP deposits', () => {
+    expect(shouldShowUsdEquivalent(item({ tokenSymbol: 'USDC' }))).toBe(false)
+    expect(shouldShowUsdEquivalent(item({ tokenSymbol: 'wETH' }))).toBe(true)
+    expect(shouldShowUsdEquivalent(item({ type: 'add_liquidity', tokenSymbol: 'USDC', tokenB: 'EURC' }))).toBe(true)
+    expect(
+      shouldShowUsdEquivalent(item({ type: 'swap', tokenIn: 'USDC', tokenOut: 'wETH' }))
+    ).toBe(true)
+  })
+
+  it('formats USD equivalents cleanly', () => {
+    expect(formatUsdEquivalent(1250)).toBe('≈ $1,250.00')
+    expect(formatUsdEquivalent(0.005)).toBe('≈ <$0.01')
+    expect(formatUsdEquivalent(0)).toBeNull()
+    expect(formatUsdEquivalent(null)).toBeNull()
+  })
+
+  it('formats effective swap rates in a consistent base-asset orientation', () => {
+    expect(
+      formatSwapRate(
+        item({ type: 'swap', amountIn: '1', tokenIn: 'wETH', amountOut: '2450', tokenOut: 'USDC' })
+      )
+    ).toBe('1 wETH = 2,450 USDC')
+
+    expect(
+      formatSwapRate(
+        item({ type: 'swap', amountIn: '2450', tokenIn: 'USDC', amountOut: '1', tokenOut: 'wETH' })
+      )
+    ).toBe('1 wETH = 2,450 USDC')
+
+    expect(formatSwapRate(item({ type: 'send', amount: '10' }))).toBeNull()
+  })
+})
+
+describe('resolveHistoricalUsdValue & formatHistoricalUsdDisplay', () => {
+  it('prefers the recorded usdValueAtTx snapshot when present', () => {
+    const row = item({ type: 'send', amount: '0.5', tokenSymbol: 'wETH', usdValueAtTx: 1412.5 })
+    expect(resolveHistoricalUsdValue(row)).toEqual({ value: 1412.5, source: 'recorded' })
+    expect(formatHistoricalUsdDisplay(1412.5)).toBe('$1,412.50')
+  })
+
+  it('derives exact $1.00/USDC value for legacy USDC rows and swaps with a USDC leg', () => {
+    expect(resolveHistoricalUsdValue(item({ type: 'send', amount: '250', tokenSymbol: 'USDC' }))).toEqual({
+      value: 250,
+      source: 'usdc_leg',
+    })
+    expect(
+      resolveHistoricalUsdValue(
+        item({ type: 'swap', amountIn: '0.5', tokenIn: 'wETH', amountOut: '1320', tokenOut: 'USDC' }),
+      ),
+    ).toEqual({ value: 1320, source: 'usdc_leg' })
+  })
+
+  it('returns unavailable for legacy non-USDC rows without a recorded snapshot', () => {
+    expect(resolveHistoricalUsdValue(item({ type: 'send', amount: '0.5', tokenSymbol: 'wETH' }))).toEqual({
+      value: null,
+      source: 'unavailable',
+    })
+    expect(
+      resolveHistoricalUsdValue(
+        item({ type: 'swap', amountIn: '0.5', tokenIn: 'wETH', amountOut: '1200', tokenOut: 'EURC' }),
+      ),
+    ).toEqual({ value: null, source: 'unavailable' })
+    expect(formatHistoricalUsdDisplay(null)).toBe('N/A')
+    expect(formatHistoricalUsdDisplay(0.004)).toBe('<$0.01')
+  })
+
+  it('formats transaction fees with sub-cent precision for Quick Preview', () => {
+    expect(formatFeeUsdDisplay(0.007172)).toBe('$0.007172')
+    expect(formatFeeUsdDisplay(0)).toBe('$0.00')
+    expect(formatFeeUsdDisplay(0.25)).toBe('$0.25')
+    expect(formatFeeUsdDisplay(null)).toBeNull()
   })
 })

@@ -1,4 +1,5 @@
-import React from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { Info } from 'lucide-react'
 
 export type TooltipPosition = 'top' | 'bottom' | 'left' | 'right'
@@ -12,6 +13,7 @@ export interface TooltipProps {
   maxWidth?: number | string
   showArrow?: boolean
   disabled?: boolean
+  portal?: boolean
   className?: string
   contentClassName?: string
 }
@@ -24,9 +26,84 @@ export const Tooltip: React.FC<TooltipProps> = ({
   maxWidth = 260,
   showArrow = true,
   disabled = false,
+  portal = false,
   className = '',
   contentClassName = '',
 }) => {
+  const triggerRef = useRef<HTMLDivElement>(null)
+  const [portalOpen, setPortalOpen] = useState(false)
+  const [portalStyle, setPortalStyle] = useState<React.CSSProperties | null>(null)
+
+  const updatePortalPosition = useCallback(() => {
+    const el = triggerRef.current
+    if (!el || typeof window === 'undefined') return
+    const rect = el.getBoundingClientRect()
+    const rawZoom = typeof document !== 'undefined' ? window.getComputedStyle(document.body).zoom : '1'
+    const bodyZoom = rawZoom && rawZoom !== 'normal' ? parseFloat(rawZoom) || 1 : 1
+
+    const leftEdge = rect.left / bodyZoom
+    const rightEdge = rect.right / bodyZoom
+    const topEdge = rect.top / bodyZoom
+    const bottomEdge = rect.bottom / bodyZoom
+    const centerX = (rect.left + rect.width / 2) / bodyZoom
+    const centerY = (rect.top + rect.height / 2) / bodyZoom
+
+    let top = topEdge - 8
+    let left = centerX
+    let transform = 'translate(-50%, -100%)'
+
+    if (position === 'top') {
+      top = topEdge - 8
+      if (align === 'start') {
+        left = leftEdge
+        transform = 'translateY(-100%)'
+      } else if (align === 'end') {
+        left = rightEdge
+        transform = 'translate(-100%, -100%)'
+      }
+    } else if (position === 'bottom') {
+      top = bottomEdge + 8
+      if (align === 'start') {
+        left = leftEdge
+        transform = 'translateY(0)'
+      } else if (align === 'end') {
+        left = rightEdge
+        transform = 'translateX(-100%)'
+      } else {
+        left = centerX
+        transform = 'translateX(-50%)'
+      }
+    } else if (position === 'left') {
+      top = centerY
+      left = leftEdge - 8
+      transform = 'translate(-100%, -50%)'
+    } else if (position === 'right') {
+      top = centerY
+      left = rightEdge + 8
+      transform = 'translateY(-50%)'
+    }
+
+    setPortalStyle({
+      position: 'fixed',
+      top: `${top}px`,
+      left: `${left}px`,
+      transform,
+      zIndex: 9999999,
+    })
+  }, [align, position])
+
+  useEffect(() => {
+    if (!portal || !portalOpen || typeof window === 'undefined') return
+    updatePortalPosition()
+    const handleDismiss = () => setPortalOpen(false)
+    window.addEventListener('scroll', handleDismiss, true)
+    window.addEventListener('resize', handleDismiss)
+    return () => {
+      window.removeEventListener('scroll', handleDismiss, true)
+      window.removeEventListener('resize', handleDismiss)
+    }
+  }, [portal, portalOpen, updatePortalPosition])
+
   if (disabled || !content) {
     return <>{children}</>
   }
@@ -67,6 +144,46 @@ export const Tooltip: React.FC<TooltipProps> = ({
 
   const maxWidthStyle = typeof maxWidth === 'number' ? `${maxWidth}px` : maxWidth
 
+  if (portal) {
+    return (
+      <div
+        ref={triggerRef}
+        onMouseEnter={() => {
+          updatePortalPosition()
+          setPortalOpen(true)
+        }}
+        onMouseLeave={() => setPortalOpen(false)}
+        onFocus={() => {
+          updatePortalPosition()
+          setPortalOpen(true)
+        }}
+        onBlur={() => setPortalOpen(false)}
+        className={`relative inline-flex items-center ${className}`}
+      >
+        {children}
+        {portalOpen &&
+          portalStyle &&
+          typeof document !== 'undefined' &&
+          createPortal(
+            <div
+              role="tooltip"
+              style={{ ...portalStyle, maxWidth: maxWidthStyle }}
+              className={`pointer-events-none flex flex-col px-3 py-2 rounded-xl text-[12px] font-normal text-slate-100 bg-[#0c0f1e]/95 backdrop-blur-md border border-white/10 shadow-[0_8px_32px_rgba(0,0,0,0.6)] w-max leading-snug select-none animate-fade-in ${contentClassName}`}
+            >
+              {content}
+              {showArrow && (
+                <span
+                  style={{ zIndex: 10000000 }}
+                  className={`absolute border-4 border-transparent pointer-events-none ${arrowClasses}`}
+                />
+              )}
+            </div>,
+            document.body,
+          )}
+      </div>
+    )
+  }
+
   return (
     <div
       className={`relative group/tooltip inline-flex items-center hover:z-[9999999] group-hover/tooltip:z-[9999999] ${className}`}
@@ -99,6 +216,7 @@ export interface InfoTooltipProps {
   align?: TooltipAlign
   size?: number
   maxWidth?: number | string
+  portal?: boolean
   className?: string
   iconClassName?: string
 }
@@ -109,6 +227,7 @@ export const InfoTooltip: React.FC<InfoTooltipProps> = ({
   align = 'start',
   size = 14,
   maxWidth = 260,
+  portal = false,
   className = '',
   iconClassName = '',
 }) => {
@@ -118,6 +237,7 @@ export const InfoTooltip: React.FC<InfoTooltipProps> = ({
       position={position}
       align={align}
       maxWidth={maxWidth}
+      portal={portal}
       className={`shrink-0 ${className}`}
     >
       <Info

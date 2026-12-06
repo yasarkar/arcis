@@ -18,6 +18,17 @@ export function isDisplayableHistoryItem(item: HistoryItem, walletAddress: strin
   return !item.status || item.status === 'success'
 }
 
+/** x402 provider claims are settlement inflows, not paid calls. */
+export const isProviderClaimEntry = (
+  item: Pick<HistoryItem, 'type' | 'serviceId' | 'serviceName'>,
+): boolean =>
+  Boolean(
+    item.type === 'ai_service' &&
+      (item.serviceName?.toLowerCase().includes('claim') ||
+        item.serviceName?.toLowerCase().includes('settlement') ||
+        item.serviceId === 'provider_claim'),
+  )
+
 export const MONTH_NAMES = [
   'January', 'February', 'March', 'April', 'May', 'June',
   'July', 'August', 'September', 'October', 'November', 'December'
@@ -64,6 +75,10 @@ export const formatAddress = (addr?: string) => {
   if (addr.length < 12) return addr
   return `${addr.substring(0, 6)}...${addr.substring(addr.length - 4)}`
 }
+
+/** Indigo dashed-pill highlight shared between table cells and the Quick Preview popover on hover. */
+export const RECIPIENT_MATCH_HIGHLIGHT_CLASS =
+  'bg-indigo-300 text-indigo-950 border border-dashed border-indigo-500 shadow-[0_0_12px_rgba(99,102,241,0.45)] font-semibold'
 
 export const getExplorerLink = (hash: string, chainKey: string) => {
   return getExplorerTxUrl(chainKey, hash)
@@ -257,4 +272,215 @@ export const formatAmountDisplay = (val?: string) => {
   }
   if (num < 1) return parseFloat(num.toFixed(4)).toString()
   return parseFloat(num.toFixed(2)).toString()
+}
+
+const SUBSCRIPT_DIGITS = ['₀', '₁', '₂', '₃', '₄', '₅', '₆', '₇', '₈', '₉']
+
+function toSubscriptDigits(count: number): string {
+  return String(count)
+    .split('')
+    .map((digit) => SUBSCRIPT_DIGITS[Number(digit)] ?? digit)
+    .join('')
+}
+
+function expandTinyDecimalString(raw: string): string | null {
+  const trimmed = raw.trim().replace(/^[+-]/, '')
+  if (/^\d+(\.\d+)?$/.test(trimmed)) return trimmed
+  const sci = trimmed.match(/^(\d+)(?:\.(\d+))?[eE]([+-]?\d+)$/)
+  if (!sci) return null
+  const [, intPart, fracPart = '', expStr] = sci
+  const exp = Number(expStr)
+  if (!Number.isInteger(exp) || exp >= 0) return null
+  const digits = `${intPart}${fracPart}`.replace(/^0+/, '')
+  if (!digits) return '0'
+  const leadingZeros = Math.abs(exp) - intPart.length
+  if (leadingZeros < 0) return null
+  return `0.${'0'.repeat(leadingZeros)}${digits}`
+}
+
+/**
+ * Compact explorer display for tiny fractional amounts (`< 0.0001`), compressing
+ * 4+ leading decimal zeros into Unicode subscript counts (`0.0000059` → `0.0₅59`).
+ * Falls back to `formatAmountDisplay` for normal amounts and non-numeric inputs.
+ */
+export function formatSubscriptAmount(val?: string): string {
+  if (!val) return '0'
+  const raw = val.toString().trim()
+  if (!raw) return '0'
+
+  const expanded = expandTinyDecimalString(raw)
+  if (expanded) {
+    const match = expanded.match(/^0\.(0{4,})([1-9]\d*)/)
+    if (match) {
+      const zeroCount = match[1].length
+      const significant = match[2].slice(0, 4).replace(/0+$/, '')
+      const prefix = raw.startsWith('-') ? '-' : ''
+      return `${prefix}0.0${toSubscriptDigits(zeroCount)}${significant}`
+    }
+  }
+
+  return formatAmountDisplay(val)
+}
+
+/**
+ * Returns true when displaying a muted `≈ $X.XX` USD line adds clarity:
+ * non-USDC transfers/deposits, dual-asset LP deposits, or swaps involving a non-USDC leg.
+ */
+export function shouldShowUsdEquivalent(
+  item: Pick<HistoryItem, 'type' | 'tokenSymbol' | 'tokenIn' | 'tokenOut' | 'tokenB'>,
+): boolean {
+  if (item.type === 'add_liquidity' && Boolean(item.tokenB)) {
+    return true
+  }
+  if (item.type === 'swap') {
+    const legIn = normalizeTokenSymbol(item.tokenIn || item.tokenSymbol || '')
+    const legOut = normalizeTokenSymbol(item.tokenOut || '')
+    return Boolean((legIn && legIn !== 'USDC') || (legOut && legOut !== 'USDC'))
+  }
+  const symbol = normalizeTokenSymbol(item.tokenSymbol || '')
+  return Boolean(symbol && symbol !== 'USDC')
+}
+
+/** Formats a precomputed USDC-equivalent amount as a muted `≈ $X.XX` label. */
+export function formatUsdEquivalent(usdValue: number | null | undefined): string | null {
+  if (usdValue === null || usdValue === undefined || !Number.isFinite(usdValue) || usdValue <= 0) {
+    return null
+  }
+  if (usdValue < 0.01) return '≈ <$0.01'
+  return `≈ $${usdValue.toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`
+}
+
+export interface HistoricalUsdResolution {
+  value: number | null
+  source: 'recorded' | 'usdc_leg' | 'unavailable'
+}
+
+function parseNonNegativeAmount(raw?: string): number | null {
+  if (raw === undefined || raw === null || raw === '') return null
+  const val = parseFloat(raw)
+  return Number.isFinite(val) && val >= 0 ? val : null
+}
+
+/**
+ * Resolves the USD value of a history row *at transaction time*.
+ *
+ * 1. `recorded`: uses `item.usdValueAtTx` stamped when the transaction was created.
+ * 2. `usdc_leg`: derives exact $1.00/USDC value from a USDC amount or USDC swap leg
+ *    for legacy rows written before `usdValueAtTx` existed.
+ * 3. `unavailable`: returns `null` for legacy non-USDC rows without a recorded snapshot,
+ *    rather than misleadingly substituting today's live price.
+ */
+export function resolveHistoricalUsdValue(
+  item: Pick<
+    HistoryItem,
+    'type' | 'usdValueAtTx' | 'amount' | 'tokenSymbol' | 'amountIn' | 'tokenIn' | 'amountOut' | 'tokenOut' | 'amountB' | 'tokenB'
+  >,
+): HistoricalUsdResolution {
+  if (typeof item.usdValueAtTx === 'number' && Number.isFinite(item.usdValueAtTx) && item.usdValueAtTx >= 0) {
+    return { value: item.usdValueAtTx, source: 'recorded' }
+  }
+
+  if (item.type === 'swap') {
+    if (normalizeTokenSymbol(item.tokenIn || '') === 'USDC') {
+      const inVal = parseNonNegativeAmount(item.amountIn)
+      if (inVal !== null) return { value: inVal, source: 'usdc_leg' }
+    }
+    if (normalizeTokenSymbol(item.tokenOut || '') === 'USDC') {
+      const outVal = parseNonNegativeAmount(item.amountOut)
+      if (outVal !== null) return { value: outVal, source: 'usdc_leg' }
+    }
+    if (!item.amountIn && !item.amountOut && normalizeTokenSymbol(item.tokenSymbol || '') === 'USDC') {
+      const amtVal = parseNonNegativeAmount(item.amount)
+      if (amtVal !== null) return { value: amtVal, source: 'usdc_leg' }
+    }
+    return { value: null, source: 'unavailable' }
+  }
+
+  if (item.type === 'add_liquidity' && item.tokenB) {
+    if (
+      normalizeTokenSymbol(item.tokenSymbol || '') === 'USDC' &&
+      normalizeTokenSymbol(item.tokenB || '') === 'USDC'
+    ) {
+      const valA = parseNonNegativeAmount(item.amount)
+      const valB = parseNonNegativeAmount(item.amountB)
+      if (valA !== null && valB !== null) return { value: valA + valB, source: 'usdc_leg' }
+    }
+    return { value: null, source: 'unavailable' }
+  }
+
+  const effectiveSymbol =
+    item.type === 'ai_service' && !item.tokenSymbol ? 'USDC' : item.tokenSymbol || ''
+  if (normalizeTokenSymbol(effectiveSymbol) === 'USDC') {
+    const val = parseNonNegativeAmount(item.amount)
+    if (val !== null) return { value: val, source: 'usdc_leg' }
+  }
+
+  return { value: null, source: 'unavailable' }
+}
+
+/** Formats a tx-time USD value for the dedicated `VALUE` column (`$1,250.00`, `<$0.01`, or `N/A`). */
+export function formatHistoricalUsdDisplay(usdValue: number | null | undefined): string {
+  if (usdValue === null || usdValue === undefined || !Number.isFinite(usdValue) || usdValue < 0) {
+    return 'N/A'
+  }
+  if (usdValue === 0) return '$0.00'
+  if (usdValue < 0.01) return '<$0.01'
+  return `$${usdValue.toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`
+}
+
+/** Formats a sub-cent or standard gas fee USD equivalent cleanly (`$0.007172`, `$0.00`, `$0.12`). */
+export function formatFeeUsdDisplay(usdValue: number | null | undefined): string | null {
+  if (usdValue === null || usdValue === undefined || !Number.isFinite(usdValue) || usdValue < 0) {
+    return null
+  }
+  if (usdValue === 0) return '$0.00'
+  if (usdValue < 0.01) {
+    return `$${usdValue.toFixed(6).replace(/0+$/, '').replace(/\.$/, '')}`
+  }
+  return `$${usdValue.toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 4,
+  })}`
+}
+
+const STABLE_SYMBOLS = new Set(['USDC', 'EURC'])
+
+/**
+ * Formats the effective execution rate (`1 wETH = 2,450 USDC`) for a swap row
+ * when both `amountIn` and `amountOut` are positive decimals.
+ */
+export function formatSwapRate(
+  item: Pick<HistoryItem, 'type' | 'amountIn' | 'amountOut' | 'tokenIn' | 'tokenOut'>,
+): string | null {
+  if (item.type !== 'swap' || !item.tokenIn || !item.tokenOut) return null
+  const inVal = parseFloat(item.amountIn || '')
+  const outVal = parseFloat(item.amountOut || '')
+  if (!Number.isFinite(inVal) || !Number.isFinite(outVal) || inVal <= 0 || outVal <= 0) {
+    return null
+  }
+
+  const normIn = normalizeTokenSymbol(item.tokenIn)
+  const normOut = normalizeTokenSymbol(item.tokenOut)
+  const invertToQuoteVolatile = STABLE_SYMBOLS.has(normIn) && !STABLE_SYMBOLS.has(normOut)
+
+  const baseSymbol = invertToQuoteVolatile ? item.tokenOut : item.tokenIn
+  const quoteSymbol = invertToQuoteVolatile ? item.tokenIn : item.tokenOut
+  const ratio = invertToQuoteVolatile ? inVal / outVal : outVal / inVal
+
+  const formattedRatio =
+    ratio < 0.0001
+      ? formatSubscriptAmount(ratio.toFixed(10))
+      : ratio < 1
+      ? parseFloat(ratio.toFixed(4)).toString()
+      : ratio >= 100
+      ? ratio.toLocaleString('en-US', { maximumFractionDigits: 2 })
+      : parseFloat(ratio.toFixed(4)).toString()
+
+  return `1 ${baseSymbol} = ${formattedRatio} ${quoteSymbol}`
 }

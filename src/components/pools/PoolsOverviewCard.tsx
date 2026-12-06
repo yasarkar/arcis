@@ -1,5 +1,5 @@
 import React from 'react'
-import { Info } from 'lucide-react'
+import { Info, Layers } from 'lucide-react'
 import type { PoolConfig } from '../../config/poolsConfig'
 import type { UserPoolPosition } from '../../hooks/usePoolsData'
 import type { PriceFeedStatus } from '../../services/tokenPriceService'
@@ -135,9 +135,14 @@ export const PoolsOverviewCard: React.FC<PoolsOverviewCardProps> = ({
       <div className="relative z-10 flex flex-col">
         {/* Title */}
         <div className="flex items-center justify-between gap-2">
-          <h2 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
-            Liquidity Pools
-          </h2>
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-xl flex items-center justify-center bg-white/[0.04] border border-white/[0.08] text-[var(--purple-1)] shadow-inner shrink-0">
+              <Layers className="w-5 h-5" aria-hidden="true" />
+            </div>
+            <h2 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
+              Liquidity Pools
+            </h2>
+          </div>
           {priceSourceBadge && (
             <Tooltip content={priceSourceBadge.tooltip} position="top" align="end">
               <span

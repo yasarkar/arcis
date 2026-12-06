@@ -143,4 +143,18 @@ describe('writeHistoryUrlState', () => {
     vi.stubGlobal('window', undefined)
     expect(() => writeHistoryUrlState(DEFAULT_HISTORY_URL_STATE)).not.toThrow()
   })
+
+  it('round-trips USD value bounds via vmin and vmax params', () => {
+    const params = buildHistorySearchParams({ ...DEFAULT_HISTORY_URL_STATE, vmin: 100, vmax: 500 })
+    expect(params.get('vmin')).toBe('100')
+    expect(params.get('vmax')).toBe('500')
+
+    const parsed = readHistoryUrlState(`?${params.toString()}`)
+    expect(parsed.vmin).toBe(100)
+    expect(parsed.vmax).toBe(500)
+
+    const invalid = readHistoryUrlState('?vmin=abc&vmax=Infinity')
+    expect(invalid.vmin).toBeUndefined()
+    expect(invalid.vmax).toBeUndefined()
+  })
 })

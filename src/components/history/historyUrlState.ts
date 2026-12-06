@@ -16,6 +16,8 @@ export interface HistoryUrlState {
   to?: number
   min?: number
   max?: number
+  vmin?: number
+  vmax?: number
   recipient: string
   sortField: HistorySortField
   sortDirection: HistorySortDirection
@@ -53,7 +55,7 @@ const SORT_FIELDS: readonly HistorySortField[] = ['time', 'amount', 'type', 'net
 const SORT_DIRECTIONS: readonly HistorySortDirection[] = ['asc', 'desc']
 
 /** Every query key this module reads or writes. */
-const URL_KEYS = ['type', 'network', 'q', 'from', 'to', 'min', 'max', 'recipient', 'sort', 'dir', 'page', 'tx'] as const
+const URL_KEYS = ['type', 'network', 'q', 'from', 'to', 'min', 'max', 'vmin', 'vmax', 'recipient', 'sort', 'dir', 'page', 'tx'] as const
 
 const TX_HASH_PATTERN = /^0x[a-fA-F0-9]{64}$/
 
@@ -97,6 +99,8 @@ function parseSortDirection(raw: string | null): HistorySortDirection {
 export function readHistoryUrlState(search?: string): HistoryUrlState {
   const params = toSearchParams(search)
   const tx = params.get('tx')
+  const vmin = parseFiniteNumber(params.get('vmin'))
+  const vmax = parseFiniteNumber(params.get('vmax'))
 
   return {
     type: parseFilterType(params.get('type')),
@@ -106,6 +110,8 @@ export function readHistoryUrlState(search?: string): HistoryUrlState {
     to: parseFiniteNumber(params.get('to')),
     min: parseFiniteNumber(params.get('min')),
     max: parseFiniteNumber(params.get('max')),
+    ...(vmin !== undefined ? { vmin } : {}),
+    ...(vmax !== undefined ? { vmax } : {}),
     recipient: params.get('recipient') ?? '',
     sortField: parseSortField(params.get('sort')),
     sortDirection: parseSortDirection(params.get('dir')),
@@ -129,6 +135,8 @@ export function buildHistorySearchParams(state: HistoryUrlState, base?: URLSearc
   if (Number.isFinite(state.to)) params.set('to', String(state.to))
   if (Number.isFinite(state.min)) params.set('min', String(state.min))
   if (Number.isFinite(state.max)) params.set('max', String(state.max))
+  if (Number.isFinite(state.vmin)) params.set('vmin', String(state.vmin))
+  if (Number.isFinite(state.vmax)) params.set('vmax', String(state.vmax))
   if (state.recipient.trim()) params.set('recipient', state.recipient.trim())
   if (state.sortField !== DEFAULT_HISTORY_URL_STATE.sortField) params.set('sort', state.sortField)
   if (state.sortDirection !== DEFAULT_HISTORY_URL_STATE.sortDirection) params.set('dir', state.sortDirection)

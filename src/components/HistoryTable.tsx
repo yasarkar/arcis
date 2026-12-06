@@ -41,11 +41,13 @@ import {
   getItemRawAmount,
   getItemUsdcValue,
   isDisplayableHistoryItem,
+  resolveHistoricalUsdValue,
   getRelativeTime,
   readHistoryUrlState,
   writeHistoryUrlState,
   downloadHistory,
   HistoryCard,
+  HistoryQuickPreviewPopover,
   HistoryEmptyState,
   type HistoryExportFormat,
 } from './history'
@@ -98,7 +100,42 @@ export default function HistoryTable({ walletAddress }: HistoryTableProps = {}) 
   // P1-6: without a debounce every keystroke re-filters the whole table.
   const [debouncedSearchTerm, setDebouncedSearchTerm] = useState(initialUrlState.q)
   const [hoveredRecipient, setHoveredRecipient] = useState<string | null>(null)
-  const [timeFormat, setTimeFormat] = useState<'relative' | 'utc'>('relative')
+  const timeFormat = 'relative' as const
+  const [copiedId, setCopiedId] = useState<string | null>(null)
+  const copyTimerRef = useRef<number | null>(null)
+  const [previewState, setPreviewState] = useState<{ item: HistoryItem; anchorEl: HTMLElement } | null>(null)
+
+  const handleTogglePreview = useCallback((item: HistoryItem, anchorEl: HTMLElement) => {
+    setPreviewState((prev) => (prev?.item.id === item.id ? null : { item, anchorEl }))
+  }, [])
+
+  const handleClosePreview = useCallback(() => {
+    setPreviewState(null)
+  }, [])
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current)
+      }
+    }
+  }, [])
+
+  const handleCopy = useCallback(async (value: string, copyKey: string) => {
+    if (!value) return
+    try {
+      await navigator.clipboard?.writeText(value)
+      setCopiedId(copyKey)
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current)
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopiedId((current) => (current === copyKey ? null : current))
+      }, 2000)
+    } catch {
+      // Clipboard API unavailable (non-secure context or denied permission)
+    }
+  }, [])
 
   // Live prices convert EURC / wETH / cirBTC rows into USDC-equivalent values for
   // the amount filter and amount sort. `DEFAULT_TOKEN_PRICES` covers the first paint.
@@ -173,6 +210,21 @@ export default function HistoryTable({ walletAddress }: HistoryTableProps = {}) 
       : null
   )
 
+  // USD Value filter modal states
+  const [showValueFilter, setShowValueFilter] = useState(false)
+  const [valuePreset, setValuePreset] = useState<string | null>(null)
+  const [minValue, setMinValue] = useState(
+    initialUrlState.vmin !== undefined ? String(initialUrlState.vmin) : ''
+  )
+  const [maxValue, setMaxValue] = useState(
+    initialUrlState.vmax !== undefined ? String(initialUrlState.vmax) : ''
+  )
+  const [activeValueFilter, setActiveValueFilter] = useState<{ min?: number; max?: number } | null>(
+    initialUrlState.vmin !== undefined || initialUrlState.vmax !== undefined
+      ? { min: initialUrlState.vmin, max: initialUrlState.vmax }
+      : null
+  )
+
   // Recipient filter modal states
   const [showRecipientFilter, setShowRecipientFilter] = useState(false)
   const [recipientSearch, setRecipientSearch] = useState(initialUrlState.recipient)
@@ -193,15 +245,20 @@ export default function HistoryTable({ walletAddress }: HistoryTableProps = {}) 
     setToDate('')
     setMinAmount('')
     setMaxAmount('')
+    setMinValue('')
+    setMaxValue('')
     setRecipientSearch('')
     setActiveTimeFilter(null)
     setActiveAmountFilter(null)
+    setActiveValueFilter(null)
     setActiveRecipientFilter(null)
     setTimePreset(null)
     setAmountPreset(null)
+    setValuePreset(null)
     setShowNetworkFilter(false)
     setShowTimeFilter(false)
     setShowAmountFilter(false)
+    setShowValueFilter(false)
     setShowTypeFilter(false)
     setShowRecipientFilter(false)
     setActiveNetworkFilter('all')
@@ -237,6 +294,8 @@ export default function HistoryTable({ walletAddress }: HistoryTableProps = {}) 
     to: activeTimeFilter?.to,
     min: activeAmountFilter?.min,
     max: activeAmountFilter?.max,
+    vmin: activeValueFilter?.min,
+    vmax: activeValueFilter?.max,
     recipient: activeRecipientFilter || '',
     sortField,
     sortDirection,
@@ -249,6 +308,8 @@ export default function HistoryTable({ walletAddress }: HistoryTableProps = {}) 
     to: activeTimeFilter?.to,
     min: activeAmountFilter?.min,
     max: activeAmountFilter?.max,
+    vmin: activeValueFilter?.min,
+    vmax: activeValueFilter?.max,
     recipient: activeRecipientFilter || '',
     sortField,
     sortDirection,
@@ -268,6 +329,8 @@ export default function HistoryTable({ walletAddress }: HistoryTableProps = {}) 
         next.to !== prev.to ||
         next.min !== prev.min ||
         next.max !== prev.max ||
+        next.vmin !== prev.vmin ||
+        next.vmax !== prev.vmax ||
         next.recipient !== prev.recipient ||
         next.sortField !== prev.sortField ||
         next.sortDirection !== prev.sortDirection
@@ -291,6 +354,12 @@ export default function HistoryTable({ walletAddress }: HistoryTableProps = {}) 
       setMinAmount(next.min !== undefined ? String(next.min) : '')
       setMaxAmount(next.max !== undefined ? String(next.max) : '')
       setAmountPreset(null)
+      setActiveValueFilter(
+        next.vmin !== undefined || next.vmax !== undefined ? { min: next.vmin, max: next.vmax } : null
+      )
+      setMinValue(next.vmin !== undefined ? String(next.vmin) : '')
+      setMaxValue(next.vmax !== undefined ? String(next.vmax) : '')
+      setValuePreset(null)
       setActiveRecipientFilter(next.recipient || null)
       setRecipientSearch(next.recipient)
       setSortState({ sortField: next.sortField, sortDirection: next.sortDirection })
@@ -312,6 +381,8 @@ export default function HistoryTable({ walletAddress }: HistoryTableProps = {}) 
         to: activeTimeFilter?.to,
         min: activeAmountFilter?.min,
         max: activeAmountFilter?.max,
+        vmin: activeValueFilter?.min,
+        vmax: activeValueFilter?.max,
         recipient: activeRecipientFilter || '',
         sortField,
         sortDirection,
@@ -326,6 +397,7 @@ export default function HistoryTable({ walletAddress }: HistoryTableProps = {}) 
     debouncedSearchTerm,
     activeTimeFilter,
     activeAmountFilter,
+    activeValueFilter,
     activeRecipientFilter,
     sortField,
     sortDirection,
@@ -349,19 +421,18 @@ export default function HistoryTable({ walletAddress }: HistoryTableProps = {}) 
       return
     }
     setCurrentPage(1)
-  }, [debouncedSearchTerm, filter, activeAmountFilter, activeTimeFilter, activeRecipientFilter, sortField, sortDirection])
+  }, [debouncedSearchTerm, filter, activeAmountFilter, activeValueFilter, activeTimeFilter, activeRecipientFilter, sortField, sortDirection])
 
   // ── Freshness (P1-2) ─────────────────────────────────────────────────────────
   // "Just now" must age on its own; re-render once a minute while relative time is shown.
   const [, setClockTick] = useState(0)
   useEffect(() => {
-    if (timeFormat !== 'relative') return
     const interval = setInterval(() => {
       if (typeof document !== 'undefined' && document.hidden) return
       setClockTick((tick) => tick + 1)
     }, 60_000)
     return () => clearInterval(interval)
-  }, [timeFormat])
+  }, [])
 
   // `?tx=` deep link: open that transaction's receipt once the row is available.
   useEffect(() => {
@@ -413,6 +484,7 @@ export default function HistoryTable({ walletAddress }: HistoryTableProps = {}) 
         setShowNetworkFilter(false)
         setShowTimeFilter(false)
         setShowAmountFilter(false)
+        setShowValueFilter(false)
         setShowTypeFilter(false)
         setShowRecipientFilter(false)
         setActivePickerTarget(null)
@@ -504,6 +576,45 @@ export default function HistoryTable({ walletAddress }: HistoryTableProps = {}) 
     setShowAmountFilter(false)
   }
 
+  const handleValuePresetSelect = (presetId: string) => {
+    setValuePreset(presetId)
+    if (presetId === '1-100') {
+      setMinValue('1')
+      setMaxValue('100')
+    } else if (presetId === '100-500') {
+      setMinValue('100')
+      setMaxValue('500')
+    } else if (presetId === '500-1000') {
+      setMinValue('500')
+      setMaxValue('1000')
+    } else if (presetId === '>1000') {
+      setMinValue('1000')
+      setMaxValue('')
+    }
+  }
+
+  const handleApplyValueFilter = () => {
+    const minVal = minValue !== '' ? parseFloat(minValue) : undefined
+    const maxVal = maxValue !== '' ? parseFloat(maxValue) : undefined
+    if ((minVal !== undefined && !isNaN(minVal)) || (maxVal !== undefined && !isNaN(maxVal))) {
+      setActiveValueFilter({
+        min: minVal !== undefined && !isNaN(minVal) ? minVal : undefined,
+        max: maxVal !== undefined && !isNaN(maxVal) ? maxVal : undefined,
+      })
+    } else {
+      setActiveValueFilter(null)
+    }
+    setShowValueFilter(false)
+  }
+
+  const handleResetValueFilter = () => {
+    setMinValue('')
+    setMaxValue('')
+    setValuePreset(null)
+    setActiveValueFilter(null)
+    setShowValueFilter(false)
+  }
+
   const handleApplyRecipientFilter = () => {
     if (recipientSearch.trim()) {
       setActiveRecipientFilter(recipientSearch.trim())
@@ -524,6 +635,7 @@ export default function HistoryTable({ walletAddress }: HistoryTableProps = {}) 
     setFilter('all')
     setActiveNetworkFilter('all')
     handleResetAmountFilter()
+    handleResetValueFilter()
     handleResetTimeFilter()
     handleResetRecipientFilter()
   }, [])
@@ -533,6 +645,7 @@ export default function HistoryTable({ walletAddress }: HistoryTableProps = {}) 
     filter !== 'all' ||
     activeNetworkFilter !== 'all' ||
     activeAmountFilter ||
+    activeValueFilter ||
     activeTimeFilter ||
     activeRecipientFilter
   )
@@ -551,6 +664,21 @@ export default function HistoryTable({ walletAddress }: HistoryTableProps = {}) 
     }
     return null
   }, [activeAmountFilter])
+
+  const valueLabel = useMemo(() => {
+    if (!activeValueFilter) return null
+    const { min, max } = activeValueFilter
+    if (min !== undefined && max !== undefined) {
+      return `$${min} - $${max}`
+    }
+    if (min !== undefined) {
+      return `≥ $${min}`
+    }
+    if (max !== undefined) {
+      return `≤ $${max}`
+    }
+    return null
+  }, [activeValueFilter])
 
   const timeLabel = useMemo(() => {
     if (!activeTimeFilter) return null
@@ -666,6 +794,13 @@ export default function HistoryTable({ walletAddress }: HistoryTableProps = {}) 
         }
       }
 
+      if (activeValueFilter) {
+        const txUsd = resolveHistoricalUsdValue(item).value
+        if (txUsd === null) return false
+        if (activeValueFilter.min !== undefined && !isNaN(activeValueFilter.min) && txUsd < activeValueFilter.min) return false
+        if (activeValueFilter.max !== undefined && !isNaN(activeValueFilter.max) && txUsd > activeValueFilter.max) return false
+      }
+
       if (activeRecipientFilter) {
         const rFilter = activeRecipientFilter.toLowerCase()
         const matchesRecipient = item.recipient?.toLowerCase().includes(rFilter)
@@ -683,6 +818,7 @@ export default function HistoryTable({ walletAddress }: HistoryTableProps = {}) 
     debouncedSearchTerm,
     activeTimeFilter,
     activeAmountFilter,
+    activeValueFilter,
     activeRecipientFilter,
     priceMap,
   ])
@@ -850,10 +986,11 @@ export default function HistoryTable({ walletAddress }: HistoryTableProps = {}) 
     return found?.name || formatChain(activeNetworkFilter) || activeNetworkFilter
   }, [activeNetworkFilter, availableNetworks])
 
-  // Amount sorting uses the same USDC-equivalent scale as the amount filter, so the
-  // column and the filter can never disagree. Unpriced rows fall back to raw units.
+  // Amount sorting prefers recorded tx-time USD value, then USDC-equivalent live value,
+  // falling back to raw token units when unpriced.
   const getComparableAmount = useCallback(
-    (item: HistoryItem): number => getItemUsdcValue(item, priceMap) ?? getItemRawAmount(item),
+    (item: HistoryItem): number =>
+      resolveHistoricalUsdValue(item).value ?? getItemUsdcValue(item, priceMap) ?? getItemRawAmount(item),
     [priceMap]
   )
 
@@ -954,7 +1091,7 @@ export default function HistoryTable({ walletAddress }: HistoryTableProps = {}) 
 
   return (
     <div
-      className="w-full max-w-6xl mx-auto ub-asset-card arc-animate-reveal relative overflow-hidden"
+      className="w-full max-w-[1440px] mx-auto ub-asset-card arc-animate-reveal relative overflow-hidden"
       style={{
         padding: '32px 36px',
         borderRadius: '28px',
@@ -963,14 +1100,9 @@ export default function HistoryTable({ walletAddress }: HistoryTableProps = {}) 
     >
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-6 pb-4 border-b border-white/[0.08]">
-        <div className="flex items-center gap-3">
-          <div
-            className="w-9 h-9 rounded-xl flex items-center justify-center"
-            style={{
-              color: 'var(--purple-1)',
-            }}
-          >
-            <Clock className="w-5 h-5" />
+        <div className="flex items-center gap-2.5">
+          <div className="w-8 h-8 rounded-xl flex items-center justify-center bg-white/[0.04] border border-white/[0.08] text-[var(--purple-1)] shadow-inner shrink-0">
+            <Clock className="w-5 h-5" aria-hidden="true" />
           </div>
           <div>
             <span className="arc-eyebrow" style={{ fontSize: 16, color: '#ffffff', fontWeight: 600, letterSpacing: '2px' }}>
@@ -1312,6 +1444,20 @@ export default function HistoryTable({ walletAddress }: HistoryTableProps = {}) 
             </span>
           )}
 
+          {activeValueFilter && valueLabel && (
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-[rgba(99,102,241,0.12)] border border-[rgba(99,102,241,0.3)] text-indigo-200 transition-colors shadow-sm">
+              <span>Value: <strong className="text-white font-semibold">{valueLabel}</strong></span>
+              <button
+                type="button"
+                onClick={handleResetValueFilter}
+                aria-label="Remove USD value filter"
+                className="w-3.5 h-3.5 rounded-full hover:bg-white/20 flex items-center justify-center text-slate-400 hover:text-white transition-colors cursor-pointer"
+              >
+                <X className="w-2.5 h-2.5" />
+              </button>
+            </span>
+          )}
+
           {activeTimeFilter && timeLabel && (
             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-[rgba(99,102,241,0.12)] border border-[rgba(99,102,241,0.3)] text-indigo-200 transition-colors shadow-sm">
               <span>Time: <strong className="text-white font-semibold">{timeLabel}</strong></span>
@@ -1432,6 +1578,8 @@ export default function HistoryTable({ walletAddress }: HistoryTableProps = {}) 
                   item={item}
                   globalPrivate={globalPrivate}
                   settings={settings}
+                  copiedId={copiedId}
+                  handleCopy={handleCopy}
                   hoveredRecipient={hoveredRecipient}
                   setHoveredRecipient={setHoveredRecipient}
                   timeFormat={timeFormat}
@@ -1443,7 +1591,7 @@ export default function HistoryTable({ walletAddress }: HistoryTableProps = {}) 
         </div>
 
         <div className="hidden sm:block overflow-x-auto">
-          <table className="w-full table-fixed text-center border-collapse">
+          <table className="w-full table-fixed text-left border-collapse">
             <HistoryTableHeader
               showNetworkFilter={showNetworkFilter}
               setShowNetworkFilter={setShowNetworkFilter}
@@ -1466,6 +1614,18 @@ export default function HistoryTable({ walletAddress }: HistoryTableProps = {}) 
               handleAmountPresetSelect={handleAmountPresetSelect}
               handleApplyAmountFilter={handleApplyAmountFilter}
               handleResetAmountFilter={handleResetAmountFilter}
+              showValueFilter={showValueFilter}
+              setShowValueFilter={setShowValueFilter}
+              activeValueFilter={activeValueFilter}
+              valuePreset={valuePreset}
+              setValuePreset={setValuePreset}
+              minValue={minValue}
+              setMinValue={setMinValue}
+              maxValue={maxValue}
+              setMaxValue={setMaxValue}
+              handleValuePresetSelect={handleValuePresetSelect}
+              handleApplyValueFilter={handleApplyValueFilter}
+              handleResetValueFilter={handleResetValueFilter}
               showRecipientFilter={showRecipientFilter}
               setShowRecipientFilter={setShowRecipientFilter}
               activeRecipientFilter={activeRecipientFilter}
@@ -1473,8 +1633,6 @@ export default function HistoryTable({ walletAddress }: HistoryTableProps = {}) 
               setRecipientSearch={setRecipientSearch}
               handleApplyRecipientFilter={handleApplyRecipientFilter}
               handleResetRecipientFilter={handleResetRecipientFilter}
-              timeFormat={timeFormat}
-              setTimeFormat={setTimeFormat}
               showTimeFilter={showTimeFilter}
               setShowTimeFilter={setShowTimeFilter}
               activeTimeFilter={activeTimeFilter}
@@ -1500,31 +1658,37 @@ export default function HistoryTable({ walletAddress }: HistoryTableProps = {}) 
                 <>
                   {Array.from({ length: 5 }).map((_, idx) => (
                     <tr key={`history-skeleton-${idx}`} className="h-[52px] animate-pulse">
-                      <td className="w-[18%] px-3 py-3 text-center">
-                        <div className="flex items-center justify-center gap-2">
+                      <td className="w-[4%] px-2 py-3 text-center">
+                        <div className="w-6 h-6 bg-white/[0.06] rounded-xl mx-auto" />
+                      </td>
+                      <td className="w-[15%] px-3 py-3 text-left">
+                        <div className="flex items-center justify-start gap-2">
                           <div className="h-4 w-24 bg-white/[0.08] rounded-md" />
                           <div className="h-4 w-4 bg-white/[0.04] rounded-md" />
                         </div>
                       </td>
                       {/* Network Skeleton */}
-                      <td className="w-[13%] px-3 py-3 text-center">
+                      <td className="w-[10%] px-2 py-3 text-center">
                         <div className="w-10 h-10 bg-white/[0.08] rounded-xl mx-auto" />
                       </td>
                       {/* Type Skeleton */}
-                      <td className="w-[16%] px-3 py-3 text-center">
-                        <div className="flex items-center justify-center gap-2">
+                      <td className="w-[16%] px-2 py-3 text-left">
+                        <div className="flex items-center justify-start gap-2">
                           <div className="w-7 h-7 rounded-xl bg-white/[0.08]" />
                           <div className="h-4 w-12 bg-white/[0.08] rounded-md" />
                         </div>
                       </td>
-                      <td className="w-[20%] px-3 py-3.5 text-center">
-                        <div className="h-4 w-20 bg-white/[0.08] rounded-md mx-auto" />
+                      <td className="w-[16%] px-3 py-3.5 text-right">
+                        <div className="h-4 w-20 bg-white/[0.08] rounded-md ml-auto" />
                       </td>
-                      <td className="w-[17%] px-3 py-3.5 text-center">
-                        <div className="h-4 w-24 bg-white/[0.08] rounded-md mx-auto" />
+                      <td className="w-[11%] px-3 py-3.5 text-right">
+                        <div className="h-4 w-14 bg-white/[0.08] rounded-md ml-auto" />
                       </td>
-                      <td className="w-[16%] px-3 py-3.5 text-center">
-                        <div className="flex items-center justify-center gap-1.5">
+                      <td className="w-[14%] px-3 py-3.5 text-left">
+                        <div className="h-4 w-24 bg-white/[0.08] rounded-md" />
+                      </td>
+                      <td className="w-[14%] px-3 py-3.5 text-right">
+                        <div className="flex items-center justify-end gap-1.5">
                           <div className="w-3.5 h-3.5 rounded-full bg-white/[0.06]" />
                           <div className="h-4 w-14 bg-white/[0.08] rounded-md" />
                         </div>
@@ -1542,17 +1706,21 @@ export default function HistoryTable({ walletAddress }: HistoryTableProps = {}) 
                     item={item}
                     globalPrivate={globalPrivate}
                     settings={settings}
+                    copiedId={copiedId}
+                    handleCopy={handleCopy}
                     hoveredRecipient={hoveredRecipient}
                     setHoveredRecipient={setHoveredRecipient}
                     timeFormat={timeFormat}
                     onSelectReceipt={openReceipt}
+                    onPreview={handleTogglePreview}
+                    isPreviewOpen={!isReceiptModalOpen && previewState?.item.id === item.id}
                   />
                 ))}
 
               {/* Empty State when no transactions exist and not loading */}
               {!isLoading && filteredHistory.length === 0 && (
                 <tr>
-                  <td colSpan={6} className="px-5 py-20 text-center">
+                  <td colSpan={8} className="px-5 py-20 text-center">
                     <HistoryEmptyState
                       activeWalletAddress={activeWalletAddress}
                       historyLength={settledHistoryCount}
@@ -1572,7 +1740,7 @@ export default function HistoryTable({ walletAddress }: HistoryTableProps = {}) 
                 paginatedHistory.length < 5 &&
                 Array.from({ length: 5 - paginatedHistory.length }).map((_, idx) => (
                   <tr key={`filler-${idx}`} className="h-[52px]">
-                    <td colSpan={6} className="px-5 py-3.5">
+                    <td colSpan={8} className="px-5 py-3.5">
                       &nbsp;
                     </td>
                   </tr>
@@ -1595,6 +1763,21 @@ export default function HistoryTable({ walletAddress }: HistoryTableProps = {}) 
           />
         )}
       </div>
+
+      {/* Non-blocking Quick Preview Popover (desktop Eye button) */}
+      <HistoryQuickPreviewPopover
+        item={!isReceiptModalOpen ? (previewState?.item ?? null) : null}
+        anchorEl={previewState?.anchorEl ?? null}
+        globalPrivate={globalPrivate}
+        maskSymbol={settings.maskSymbol}
+        hoveredRecipient={hoveredRecipient}
+        setHoveredRecipient={setHoveredRecipient}
+        onClose={handleClosePreview}
+        onOpenFullReceipt={(previewed) => {
+          setPreviewState(null)
+          openReceipt(previewed)
+        }}
+      />
 
       {/* Interactive Digital Receipt & Invoice Modal */}
       <ReceiptModal

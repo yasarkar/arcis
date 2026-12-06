@@ -12,11 +12,13 @@ import {
   Coins,
   Bot,
   Hash,
+  DollarSign,
   Search,
   Calendar,
   ArrowUpDown,
   ArrowUp,
   ArrowDown,
+  HelpCircle,
 } from 'lucide-react'
 import { Tooltip } from '../common/Tooltip'
 import { CustomCalendarPicker } from './CustomCalendarPicker'
@@ -65,6 +67,19 @@ export interface HistoryTableHeaderProps {
   handleApplyAmountFilter: () => void
   handleResetAmountFilter: () => void
 
+  showValueFilter: boolean
+  setShowValueFilter: React.Dispatch<React.SetStateAction<boolean>>
+  activeValueFilter: { min?: number; max?: number } | null
+  valuePreset: string | null
+  setValuePreset: (p: string | null) => void
+  minValue: string
+  setMinValue: (v: string) => void
+  maxValue: string
+  setMaxValue: (v: string) => void
+  handleValuePresetSelect: (presetId: string) => void
+  handleApplyValueFilter: () => void
+  handleResetValueFilter: () => void
+
   showRecipientFilter: boolean
   setShowRecipientFilter: React.Dispatch<React.SetStateAction<boolean>>
   activeRecipientFilter: string | null
@@ -73,8 +88,6 @@ export interface HistoryTableHeaderProps {
   handleApplyRecipientFilter: () => void
   handleResetRecipientFilter: () => void
 
-  timeFormat: 'relative' | 'utc'
-  setTimeFormat: React.Dispatch<React.SetStateAction<'relative' | 'utc'>>
   showTimeFilter: boolean
   setShowTimeFilter: React.Dispatch<React.SetStateAction<boolean>>
   activeTimeFilter: { from?: number; to?: number } | null
@@ -152,6 +165,18 @@ export function HistoryTableHeader({
   handleAmountPresetSelect,
   handleApplyAmountFilter,
   handleResetAmountFilter,
+  showValueFilter,
+  setShowValueFilter,
+  activeValueFilter,
+  valuePreset,
+  setValuePreset,
+  minValue,
+  setMinValue,
+  maxValue,
+  setMaxValue,
+  handleValuePresetSelect,
+  handleApplyValueFilter,
+  handleResetValueFilter,
   showRecipientFilter,
   setShowRecipientFilter,
   activeRecipientFilter,
@@ -159,8 +184,6 @@ export function HistoryTableHeader({
   setRecipientSearch,
   handleApplyRecipientFilter,
   handleResetRecipientFilter,
-  timeFormat,
-  setTimeFormat,
   showTimeFilter,
   setShowTimeFilter,
   activeTimeFilter,
@@ -183,6 +206,7 @@ export function HistoryTableHeader({
   const networkFilterRef = usePopoverA11y(showNetworkFilter, () => setShowNetworkFilter(false))
   const typeFilterRef = usePopoverA11y(showTypeFilter, () => setShowTypeFilter(false))
   const amountFilterRef = usePopoverA11y(showAmountFilter, () => setShowAmountFilter(false))
+  const valueFilterRef = usePopoverA11y(showValueFilter, () => setShowValueFilter(false))
   const recipientFilterRef = usePopoverA11y(showRecipientFilter, () => setShowRecipientFilter(false))
   const timeFilterRef = usePopoverA11y(showTimeFilter, () => setShowTimeFilter(false))
 
@@ -195,8 +219,18 @@ export function HistoryTableHeader({
           fontFamily: 'var(--font-app)',
         }}
       >
-        <th scope="col" className="w-[18%] px-3 py-3.5 text-center">
+        <th scope="col" aria-label="Quick preview" className="w-[4%] px-2 py-3.5 text-center">
           <div className="flex items-center justify-center">
+            <Tooltip content="Quick Preview" position="top" portal>
+              <span className="inline-flex items-center justify-center text-slate-400 hover:text-slate-200 transition-colors cursor-help">
+                <HelpCircle className="w-3.5 h-3.5" aria-hidden="true" />
+              </span>
+            </Tooltip>
+          </div>
+        </th>
+
+        <th scope="col" className="w-[15%] px-3 py-3.5 text-left">
+          <div className="flex items-center justify-start">
             <span>TX HASH</span>
           </div>
         </th>
@@ -205,7 +239,7 @@ export function HistoryTableHeader({
         <th
           scope="col"
           aria-sort={getAriaSort('network', sortField, sortDirection)}
-          className="w-[13%] px-3 py-3.5 text-center relative filter-popover-container select-none hover:bg-white/[0.04] transition-colors group/col"
+          className="w-[10%] px-2 py-3.5 text-center relative filter-popover-container select-none hover:bg-white/[0.04] transition-colors group/col"
         >
           <div className="flex items-center justify-center gap-1.5">
             <button
@@ -231,6 +265,7 @@ export function HistoryTableHeader({
                 setShowNetworkFilter((prev) => !prev)
                 setShowTypeFilter(false)
                 setShowAmountFilter(false)
+                setShowValueFilter(false)
                 setShowRecipientFilter(false)
                 setShowTimeFilter(false)
                 setActivePickerTarget(null)
@@ -341,9 +376,9 @@ export function HistoryTableHeader({
         <th
           scope="col"
           aria-sort={getAriaSort('type', sortField, sortDirection)}
-          className="w-[16%] px-3 py-3.5 text-center relative filter-popover-container select-none hover:bg-white/[0.04] transition-colors group/col"
+          className="w-[16%] px-2 py-3.5 text-left relative filter-popover-container select-none hover:bg-white/[0.04] transition-colors group/col"
         >
-          <div className="flex items-center justify-center gap-1.5">
+          <div className="flex items-center justify-start gap-1.5">
             <button
               type="button"
               onClick={() => onSort('type')}
@@ -367,6 +402,7 @@ export function HistoryTableHeader({
                 setShowTypeFilter((prev) => !prev)
                 setShowNetworkFilter(false)
                 setShowAmountFilter(false)
+                setShowValueFilter(false)
                 setShowRecipientFilter(false)
                 setShowTimeFilter(false)
                 setActivePickerTarget(null)
@@ -467,9 +503,9 @@ export function HistoryTableHeader({
         <th
           scope="col"
           aria-sort={getAriaSort('amount', sortField, sortDirection)}
-          className="w-[20%] px-3 py-3.5 text-center relative filter-popover-container select-none hover:bg-white/[0.04] transition-colors group/col"
+          className="w-[16%] px-3 py-3.5 text-right relative filter-popover-container select-none hover:bg-white/[0.04] transition-colors group/col"
         >
-          <div className="flex items-center justify-center gap-1.5">
+          <div className="flex items-center justify-end gap-1.5">
             <button
               type="button"
               onClick={() => onSort('amount')}
@@ -493,6 +529,7 @@ export function HistoryTableHeader({
                 setShowAmountFilter((prev) => !prev)
                 setShowNetworkFilter(false)
                 setShowTypeFilter(false)
+                setShowValueFilter(false)
                 setShowRecipientFilter(false)
                 setShowTimeFilter(false)
                 setActivePickerTarget(null)
@@ -540,11 +577,6 @@ export function HistoryTableHeader({
                   <X className="w-3.5 h-3.5" />
                 </button>
               </div>
-
-              <p className="text-[10px] leading-snug text-slate-400">
-                Ranges are USDC-equivalent values at live prices — EURC, wETH and cirBTC rows are converted,
-                never compared in their own units.
-              </p>
 
               {/* Presets */}
               <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none">
@@ -638,9 +670,169 @@ export function HistoryTableHeader({
           )}
         </th>
 
+        {/* VALUE Column Header with Filter Icon & Popover Modal */}
+        <th scope="col" className="w-[11%] px-3 py-3.5 text-right relative filter-popover-container select-none">
+          <div className="flex items-center justify-end gap-1.5">
+            <span>VALUE</span>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation()
+                setShowValueFilter((prev) => !prev)
+                setShowNetworkFilter(false)
+                setShowTypeFilter(false)
+                setShowAmountFilter(false)
+                setShowRecipientFilter(false)
+                setShowTimeFilter(false)
+                setActivePickerTarget(null)
+              }}
+              className={`w-6 h-6 rounded-full flex items-center justify-center transition-all cursor-pointer ${
+                activeValueFilter
+                  ? 'text-white bg-[rgba(152,150,255,0.25)] border border-[rgba(152,150,255,0.45)] shadow-sm'
+                  : 'text-slate-400 hover:text-white bg-white/[0.04] hover:bg-white/[0.1] border border-white/[0.06]'
+              }`}
+              title="Filter by USD Value"
+              aria-label="Filter by USD Value"
+              aria-haspopup="dialog"
+              aria-expanded={showValueFilter}
+              aria-controls="history-value-filter"
+            >
+              <Filter className="w-3 h-3" />
+            </button>
+          </div>
+
+          {/* Value Filter Popover Modal */}
+          {showValueFilter && (
+            <div
+              ref={valueFilterRef}
+              id="history-value-filter"
+              role="dialog"
+              aria-label="USD value filter"
+              tabIndex={-1}
+              onClick={(e) => e.stopPropagation()}
+              className="absolute left-1/2 -translate-x-1/2 top-full mt-2 z-50 w-80 rounded-2xl p-4 shadow-2xl space-y-3.5 text-left font-sans normal-case tracking-normal backdrop-blur-2xl focus:outline-none"
+              style={{
+                background: 'rgba(15, 18, 32, 0.98)',
+                border: '1px solid rgba(152, 150, 255, 0.25)',
+                boxShadow: '0 24px 48px -8px rgba(0, 0, 0, 0.7)',
+                fontFamily: 'var(--font-app)',
+              }}
+            >
+              <div className="flex items-center justify-between pb-2 border-b border-white/[0.08]">
+                <span className="font-bold text-white text-sm">Value Range</span>
+                <button
+                  type="button"
+                  onClick={() => setShowValueFilter(false)}
+                  aria-label="Close value filter"
+                  className="w-6 h-6 rounded-full flex items-center justify-center text-slate-400 hover:text-white bg-white/[0.04] hover:bg-white/[0.1] border border-white/[0.06] cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              {/* Quick Presets */}
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none">
+                {[
+                  { id: '1-100', label: '1 - 100' },
+                  { id: '100-500', label: '100 - 500' },
+                  { id: '500-1000', label: '500 - 1K' },
+                  { id: '>1000', label: '> 1K' },
+                ].map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => handleValuePresetSelect(p.id)}
+                    aria-pressed={valuePreset === p.id}
+                    className={`px-3 py-1.5 rounded-full text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
+                      valuePreset === p.id
+                        ? 'bg-[rgba(152,150,255,0.25)] text-white border border-[rgba(152,150,255,0.45)] shadow-sm'
+                        : 'text-slate-400 hover:text-white bg-white/[0.04] border border-white/[0.06]'
+                    }`}
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+
+              {/* Stacked Min / Max Inputs */}
+              <div className="space-y-2">
+                <div
+                  className="relative flex items-center rounded-2xl px-3.5 py-2.5 transition-all"
+                  style={{
+                    background: 'rgba(11, 13, 24, 0.75)',
+                    border: '1px solid rgba(255, 255, 255, 0.1)',
+                  }}
+                >
+                  <DollarSign className="w-4 h-4 text-slate-400 mr-2 shrink-0 pointer-events-none" />
+                  <input
+                    type="number"
+                    step="any"
+                    min="0"
+                    value={minValue}
+                    onChange={(e) => {
+                      setMinValue(e.target.value)
+                      setValuePreset(null)
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') handleApplyValueFilter()
+                    }}
+                    placeholder="Min "
+                    aria-label="Minimum"
+                    className="w-full bg-transparent text-xs text-white placeholder-slate-500 focus:outline-none font-mono"
+                  />
+                </div>
+
+                <div
+                  className="relative flex items-center rounded-2xl px-3.5 py-2.5 transition-all"
+                  style={{
+                    background: 'rgba(11, 13, 24, 0.75)',
+                    border: '1px solid rgba(255, 255, 255, 0.1)',
+                  }}
+                >
+                  <DollarSign className="w-4 h-4 text-slate-400 mr-2 shrink-0 pointer-events-none" />
+                  <input
+                    type="number"
+                    step="any"
+                    min="0"
+                    value={maxValue}
+                    onChange={(e) => {
+                      setMaxValue(e.target.value)
+                      setValuePreset(null)
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') handleApplyValueFilter()
+                    }}
+                    placeholder="Max"
+                    aria-label="Maximum"
+                    className="w-full bg-transparent text-xs text-white placeholder-slate-500 focus:outline-none font-mono"
+                  />
+                </div>
+              </div>
+
+              {/* Actions */}
+              <div className="flex items-center justify-between pt-2 border-t border-white/[0.08]">
+                <button
+                  type="button"
+                  onClick={handleResetValueFilter}
+                  className="ub-action-btn rounded-full px-4 py-1 text-xs font-semibold"
+                >
+                  Reset
+                </button>
+                <button
+                  type="button"
+                  onClick={handleApplyValueFilter}
+                  className="ub-action-btn ub-action-btn-primary rounded-full px-4 py-1 text-xs font-semibold"
+                >
+                  Filter
+                </button>
+              </div>
+            </div>
+          )}
+        </th>
+
         {/* RECIPIENT Column Header with Filter Icon & Popover Modal */}
-        <th scope="col" className="w-[17%] px-3 py-3.5 text-center relative filter-popover-container">
-          <div className="flex items-center justify-center gap-1.5">
+        <th scope="col" className="w-[14%] px-3 py-3.5 text-left relative filter-popover-container">
+          <div className="flex items-center justify-start gap-1.5">
             <span>RECIPIENT</span>
             <button
               type="button"
@@ -650,6 +842,7 @@ export function HistoryTableHeader({
                 setShowNetworkFilter(false)
                 setShowTypeFilter(false)
                 setShowAmountFilter(false)
+                setShowValueFilter(false)
                 setShowTimeFilter(false)
                 setActivePickerTarget(null)
               }}
@@ -753,13 +946,13 @@ export function HistoryTableHeader({
           )}
         </th>
 
-        {/* TIME / UTC TIME Column Header with Sort & Filter */}
+        {/* TIME Column Header with Sort & Filter */}
         <th
           scope="col"
           aria-sort={getAriaSort('time', sortField, sortDirection)}
-          className="w-[16%] px-3 py-3.5 text-center relative filter-popover-container select-none hover:bg-white/[0.04] transition-colors group/col"
+          className="w-[14%] px-3 py-3.5 text-right relative filter-popover-container select-none hover:bg-white/[0.04] transition-colors group/col"
         >
-          <div className="flex items-center justify-center gap-1.5">
+          <div className="flex items-center justify-end gap-1.5">
             <button
               type="button"
               onClick={() => onSort('time')}
@@ -773,7 +966,7 @@ export function HistoryTableHeader({
                 direction={sortDirection}
                 label="Time"
               >
-                {timeFormat === 'utc' ? 'UTC TIME' : 'TIME'}
+                TIME
               </SortableHeaderTitle>
             </button>
 
@@ -786,6 +979,7 @@ export function HistoryTableHeader({
                 setShowNetworkFilter(false)
                 setShowTypeFilter(false)
                 setShowAmountFilter(false)
+                setShowValueFilter(false)
                 setShowRecipientFilter(false)
                 setActivePickerTarget(null)
               }}
@@ -822,17 +1016,7 @@ export function HistoryTableHeader({
               }}
             >
               <div className="flex items-center justify-between pb-2 border-b border-white/[0.08]">
-                <div className="flex items-center gap-2">
-                  <span className="font-bold text-white text-sm">Time</span>
-                  <button
-                    type="button"
-                    onClick={() => setTimeFormat((prev) => (prev === 'relative' ? 'utc' : 'relative'))}
-                    aria-label="Toggle time format"
-                    className="px-2 py-0.5 rounded-full text-[10px] font-mono font-medium text-[var(--purple-1)] bg-[rgba(152,150,255,0.15)] hover:bg-[rgba(152,150,255,0.25)] border border-[rgba(152,150,255,0.3)] transition-colors cursor-pointer"
-                  >
-                    Format: {timeFormat === 'utc' ? 'UTC' : 'Relative'}
-                  </button>
-                </div>
+                <span className="font-bold text-white text-sm">Time</span>
                 <button
                   type="button"
                   onClick={() => setShowTimeFilter(false)}
@@ -844,7 +1028,7 @@ export function HistoryTableHeader({
               </div>
 
               {/* Presets */}
-              <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none">
+              <div className="flex items-center gap-1 overflow-x-auto pb-1 scrollbar-none">
                 {[
                   { id: '1h', label: 'Last 1H' },
                   { id: '24h', label: 'Last 24H' },
@@ -856,7 +1040,7 @@ export function HistoryTableHeader({
                     type="button"
                     onClick={() => handleTimePresetSelect(p.id)}
                     aria-pressed={timePreset === p.id}
-                    className={`px-3 py-1.5 rounded-full text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
+                    className={`px-2.5 py-1.5 rounded-full text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
                       timePreset === p.id
                         ? 'bg-[rgba(152,150,255,0.25)] text-white border border-[rgba(152,150,255,0.45)] shadow-sm'
                         : 'text-slate-400 hover:text-white bg-white/[0.04] border border-white/[0.06]'

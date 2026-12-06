@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { formatAmountDisplay, formatAmountExact } from '../historyHelpers'
+import { formatAmountDisplay, formatAmountExact, formatSubscriptAmount } from '../historyHelpers'
 
 // P2-4: the table shows a compact, rounded amount; hovering reveals the exact
 // stored value and the receipt renders it unrounded. No digit may be lost.
@@ -47,5 +47,20 @@ describe('formatAmountDisplay', () => {
     expect(formatAmountDisplay('0')).toBe('0')
     expect(formatAmountDisplay('abc')).toBe('abc')
     expect(formatAmountDisplay('')).toBe('0')
+  })
+})
+
+describe('formatSubscriptAmount', () => {
+  it('compresses 4+ leading fractional zeros into Unicode subscripts', () => {
+    expect(formatSubscriptAmount('0.0000059')).toBe('0.0₅59')
+    expect(formatSubscriptAmount('0.0000001234')).toBe('0.0₆1234')
+    expect(formatSubscriptAmount('0.00005')).toBe('0.0₄5')
+    expect(formatSubscriptAmount('5.9e-6')).toBe('0.0₅59')
+  })
+
+  it('falls back to compact display when fewer than 4 leading zeros exist', () => {
+    expect(formatSubscriptAmount('0.0001')).toBe('0.0001')
+    expect(formatSubscriptAmount('12.3456')).toBe('12.35')
+    expect(formatSubscriptAmount('0')).toBe('0')
   })
 })
