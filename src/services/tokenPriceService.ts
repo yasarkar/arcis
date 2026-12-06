@@ -422,6 +422,14 @@ export function getCachedTokenPrice(symbol: string): number {
 }
 
 /**
+ * Synchronous snapshot of the latest in-memory token price map (with static
+ * fallbacks for symbols not yet fetched). Used when stamping `usdValueAtTx`.
+ */
+export function getCachedTokenPriceMap(): TokenPriceMap {
+  return { ...DEFAULT_TOKEN_PRICES, ...memoryCache.prices }
+}
+
+/**
  * Strict price getter: returns a verified positive USD price or null when the token has no
  * known price at all (instead of silently pretending every token is worth $1).
  */

@@ -7,6 +7,8 @@ import {
   withdrawProviderEarningsApi,
 } from '../x402PaymentEngine'
 import { executeX402Call } from '../x402Client'
+import * as paymentOrchestrator from '../x402/paymentOrchestrator'
+import { addTransaction } from '../../utils/history'
 import type { x402Service } from '../../types/marketplace'
 
 // Mock RPC & modular wallet on-chain services
@@ -217,6 +219,65 @@ describe('x402PaymentEngine & x402Client Unit Tests', () => {
       expect(result.error).toMatch(/no trusted payment settlement/i)
       expect(rejectingProvider.request.mock.calls.map(([request]) => request.method)).not.toContain('eth_signTypedData_v4')
       expect(rejectingProvider.request.mock.calls.map(([request]) => request.method)).not.toContain('eth_sendTransaction')
+      expect(addTransaction).not.toHaveBeenCalled()
+    })
+
+    it('records a successful paid call as an ai_service history entry', async () => {
+      vi.mocked(addTransaction).mockClear()
+      const spy = vi.spyOn(paymentOrchestrator, 'executePaidCall').mockResolvedValueOnce({
+        statusCode: 200,
+        success: true,
+        costUsdc: 0.005,
+        executionTimeMs: 420,
+        data: { status: 'OK' },
+        payment: {
+          id: 'rcpt_test_1',
+          idempotencyKey: 'test-arb-service:0x9999:1',
+          payer: '0x9999999999999999999999999999999999999999',
+          payTo: mockService.provider.address as `0x${string}`,
+          payerAddress: '0x9999999999999999999999999999999999999999',
+          providerAddress: mockService.provider.address as `0x${string}`,
+          serviceId: mockService.id,
+          serviceVersion: mockService.version,
+          amountUsdc: 0.005,
+          authorizedMaxUsdc: 0.005,
+          scheme: 'exact',
+          network: 'eip155:5042002',
+          authorizationSignature: '0xsig_test',
+          settlementRef: 'gw_ref_abc123',
+          protocolFeeUsdc: 0.000025,
+          providerEarnedUsdc: 0.004975,
+          latencyMs: 420,
+          status: 'settlement_pending',
+          engineMode: 'gateway_batched',
+          gasSponsored: false,
+          createdAt: Date.now(),
+        },
+      })
+
+      const result = await executeX402Call(
+        mockService,
+        { pair: 'USDC/EURC', tradeSizeUsdc: 10000 },
+        '0x9999999999999999999999999999999999999999'
+      )
+
+      expect(result.success).toBe(true)
+      expect(addTransaction).toHaveBeenCalledTimes(1)
+      expect(addTransaction).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'ai_service',
+          txHash: 'gw_ref_abc123',
+          amount: '0.005',
+          tokenSymbol: 'USDC',
+          sourceChain: 'Arc_Testnet',
+          userAddress: '0x9999999999999999999999999999999999999999',
+          recipient: mockService.provider.address,
+          status: 'success',
+          serviceId: mockService.id,
+          serviceName: mockService.name,
+        })
+      )
+      spy.mockRestore()
     })
   })
 

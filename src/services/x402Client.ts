@@ -5,6 +5,7 @@ import { arcTestnet } from '../config/arcChain'
 import { serviceTelemetryService } from './serviceTelemetryService'
 import { notifyPlatformCallRecorded } from './platformStatsClient'
 import { summarizeX402Failure } from '../utils/x402FailureDiagnosis'
+import { addTransaction } from '../utils/history'
 
 // Session Key & Budget state stored in memory / localStorage
 const SESSION_BUDGET_KEY = 'arcis_x402_session_budget'
@@ -165,6 +166,32 @@ export async function executeX402Call(
       latencyMs: res.executionTimeMs,
       outcome: 'accepted',
     })
+
+    const resolvedTxHash = res.txHash || res.payment?.batchTxHash || res.payment?.settlementRef
+    const payer = payerAddress || res.authProof?.payerAddress || res.payment?.payerAddress
+    if (res.costUsdc > 0 && resolvedTxHash && payer) {
+      try {
+        addTransaction({
+          type: 'ai_service',
+          txHash: resolvedTxHash,
+          amount: String(res.costUsdc),
+          tokenSymbol: 'USDC',
+          sourceChain: 'Arc_Testnet',
+          userAddress: payer,
+          recipient: res.payment?.payTo || service.provider.address,
+          status: 'success',
+          serviceId: service.id,
+          serviceName: service.name,
+          providerAddress: service.provider.address,
+          latencyMs: res.executionTimeMs,
+          feeAmount: '0',
+          feeSymbol: 'USDC',
+          feeUsdAtTx: 0,
+        })
+      } catch (err) {
+        console.warn('[x402Client] Failed to record AI service call in history:', err)
+      }
+    }
   } else if ((res as any).status === 'voided' || Boolean(res.diagnostics)) {
     notifyPlatformCallRecorded({
       serviceId: service.id,
