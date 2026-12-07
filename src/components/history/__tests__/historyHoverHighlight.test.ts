@@ -52,6 +52,8 @@ describe('History hover highlight', () => {
       }),
     )
     expect(poolHtml).toContain(RECIPIENT_MATCH_HIGHLIGHT_CLASS)
+    expect(poolHtml).toContain('Arcis:')
+    expect(poolHtml).toContain('USDC / EURC')
 
     const aiHtml = renderToStaticMarkup(
       React.createElement(HistoryRecipient, {
@@ -68,6 +70,8 @@ describe('History hover highlight', () => {
       }),
     )
     expect(aiHtml).toContain(RECIPIENT_MATCH_HIGHLIGHT_CLASS)
+    expect(aiHtml).toContain('Arcis:')
+    expect(aiHtml).toContain('x402 Weather')
   })
 
   it('does not apply highlight when hoveredRecipient does not match', () => {

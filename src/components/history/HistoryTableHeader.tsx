@@ -15,9 +15,7 @@ import {
   DollarSign,
   Search,
   Calendar,
-  ArrowUpDown,
-  ArrowUp,
-  ArrowDown,
+  Clock,
   HelpCircle,
 } from 'lucide-react'
 import { Tooltip } from '../common/Tooltip'
@@ -26,7 +24,7 @@ import { ChainIcon } from '../common/ChainIcon'
 import { getAriaSort, getSortButtonLabel } from './headerA11y'
 import { usePopoverA11y } from './usePopoverA11y'
 
-export type HistorySortField = 'time' | 'amount' | 'type' | 'network'
+export type HistorySortField = 'time' | 'amount' | 'value'
 export type HistorySortDirection = 'asc' | 'desc'
 
 export type HistoryFilterType =
@@ -106,40 +104,32 @@ export interface HistoryTableHeaderProps {
   sortField: HistorySortField
   sortDirection: HistorySortDirection
   onSort: (field: HistorySortField) => void
+
+  timeFormat: 'relative' | 'utc'
+  onToggleTimeFormat: () => void
 }
 
 function SortableHeaderTitle({
   field,
   currentField,
-  direction,
   label,
   children,
 }: {
   field: HistorySortField
   currentField: HistorySortField
-  direction: HistorySortDirection
   label: string
   children?: React.ReactNode
 }) {
   const isActive = currentField === field
   return (
-    <div
+    <span
       aria-hidden="true"
-      className="inline-flex items-center gap-1.5 text-xs font-semibold select-none transition-colors"
+      className={`inline-flex items-center text-[11px] uppercase tracking-[0.08em] select-none transition-colors ${
+        isActive ? 'text-white font-bold' : 'text-slate-400 font-semibold group-hover/col:text-white'
+      }`}
     >
-      <span className={isActive ? 'text-white font-bold' : 'text-slate-400 group-hover/col:text-white transition-colors'}>
-        {children || label}
-      </span>
-      {isActive ? (
-        direction === 'desc' ? (
-          <ArrowDown className="w-3.5 h-3.5 text-[var(--purple-1)] shrink-0 transition-transform duration-150" />
-        ) : (
-          <ArrowUp className="w-3.5 h-3.5 text-[var(--purple-1)] shrink-0 transition-transform duration-150" />
-        )
-      ) : (
-        <ArrowUpDown className="w-3.5 h-3.5 text-slate-600 group-hover/col:text-slate-300 opacity-60 group-hover/col:opacity-100 shrink-0 transition-all" />
-      )}
-    </div>
+      {children || label}
+    </span>
   )
 }
 
@@ -201,6 +191,8 @@ export function HistoryTableHeader({
   sortField,
   sortDirection,
   onSort,
+  timeFormat,
+  onToggleTimeFormat,
 }: HistoryTableHeaderProps) {
   // Each popover owns its focus handoff, Escape handling and Tab trap.
   const networkFilterRef = usePopoverA11y(showNetworkFilter, () => setShowNetworkFilter(false))
@@ -213,13 +205,13 @@ export function HistoryTableHeader({
   return (
     <thead>
       <tr
-        className="border-b border-white/[0.08] text-xs font-semibold text-slate-400"
+        className="border-b border-white/[0.08] text-[11px] uppercase tracking-[0.08em] font-semibold text-slate-400"
         style={{
           background: 'rgba(255, 255, 255, 0.02)',
           fontFamily: 'var(--font-app)',
         }}
       >
-        <th scope="col" aria-label="Quick preview" className="w-[4%] px-2 py-3.5 text-center">
+        <th scope="col" aria-label="Quick preview" className="px-1.5 py-3 text-center">
           <div className="flex items-center justify-center">
             <Tooltip content="Quick Preview" position="top" portal>
               <span className="inline-flex items-center justify-center text-slate-400 hover:text-slate-200 transition-colors cursor-help">
@@ -229,35 +221,19 @@ export function HistoryTableHeader({
           </div>
         </th>
 
-        <th scope="col" className="w-[15%] px-3 py-3.5 text-left">
+        <th scope="col" className="px-2.5 py-3 text-left whitespace-nowrap">
           <div className="flex items-center justify-start">
             <span>TX HASH</span>
           </div>
         </th>
 
-        {/* NETWORK Column Header with Sort & Filter */}
+        {/* NETWORK Column Header with Filter */}
         <th
           scope="col"
-          aria-sort={getAriaSort('network', sortField, sortDirection)}
-          className="w-[10%] px-2 py-3.5 text-center relative filter-popover-container select-none hover:bg-white/[0.04] transition-colors group/col"
+          className="px-2 py-3 text-center relative filter-popover-container select-none"
         >
           <div className="flex items-center justify-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => onSort('network')}
-              title="Sort by Network"
-              aria-label={getSortButtonLabel('Network', 'network', sortField, sortDirection)}
-              className="inline-flex items-center rounded-md cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--purple-1)]"
-            >
-              <SortableHeaderTitle
-                field="network"
-                currentField={sortField}
-                direction={sortDirection}
-                label="Network"
-              >
-                NETWORK
-              </SortableHeaderTitle>
-            </button>
+            <span>NETWORK</span>
             <button
               type="button"
               onClick={(e) => {
@@ -372,29 +348,13 @@ export function HistoryTableHeader({
           )}
         </th>
 
-        {/* TYPE Column Header with Sort & Filter */}
+        {/* ACTION Column Header with Filter */}
         <th
           scope="col"
-          aria-sort={getAriaSort('type', sortField, sortDirection)}
-          className="w-[16%] px-2 py-3.5 text-left relative filter-popover-container select-none hover:bg-white/[0.04] transition-colors group/col"
+          className="px-2 py-3 text-left relative filter-popover-container select-none"
         >
           <div className="flex items-center justify-start gap-1.5">
-            <button
-              type="button"
-              onClick={() => onSort('type')}
-              title="Sort by Type"
-              aria-label={getSortButtonLabel('Type', 'type', sortField, sortDirection)}
-              className="inline-flex items-center rounded-md cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--purple-1)]"
-            >
-              <SortableHeaderTitle
-                field="type"
-                currentField={sortField}
-                direction={sortDirection}
-                label="Type"
-              >
-                TYPE
-              </SortableHeaderTitle>
-            </button>
+            <span>ACTION</span>
             <button
               type="button"
               onClick={(e) => {
@@ -412,8 +372,8 @@ export function HistoryTableHeader({
                   ? 'text-white bg-[rgba(152,150,255,0.25)] border border-[rgba(152,150,255,0.45)] shadow-sm'
                   : 'text-slate-400 hover:text-white bg-white/[0.04] hover:bg-white/[0.1] border border-white/[0.06]'
               }`}
-              title="Filter by Type"
-              aria-label="Filter by Type"
+              title="Filter by Action"
+              aria-label="Filter by Action"
               aria-haspopup="dialog"
               aria-expanded={showTypeFilter}
               aria-controls="history-type-filter"
@@ -422,13 +382,13 @@ export function HistoryTableHeader({
             </button>
           </div>
 
-          {/* Type Filter Popover Modal */}
+          {/* Action Filter Popover Modal */}
           {showTypeFilter && (
             <div
               ref={typeFilterRef}
               id="history-type-filter"
               role="dialog"
-              aria-label="Transaction type filter"
+              aria-label="Action filter"
               tabIndex={-1}
               onClick={(e) => e.stopPropagation()}
               className="absolute left-1/2 -translate-x-1/2 top-full mt-2 z-50 w-[380px] sm:w-[440px] max-w-[calc(100vw-32px)] rounded-2xl p-4 shadow-2xl space-y-3.5 text-left font-sans normal-case tracking-normal backdrop-blur-2xl focus:outline-none"
@@ -441,7 +401,7 @@ export function HistoryTableHeader({
             >
               <div className="flex items-center justify-between pb-2 border-b border-white/[0.08]">
                 <div className="flex items-center gap-2">
-                  <span className="font-bold text-white text-sm">Transaction Type</span>
+                  <span className="font-bold text-white text-sm">Action</span>
                   {filter !== 'all' && (
                     <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[rgba(152,150,255,0.2)] text-[var(--purple-1)] border border-[rgba(152,150,255,0.3)]">
                       Filtered
@@ -468,8 +428,8 @@ export function HistoryTableHeader({
                   { id: 'deposit', label: 'Gateway Deposit', icon: ArrowDownToLine },
                   { id: 'ai_service', label: 'x402 AI Services', icon: Bot },
                   { id: 'pool', label: 'All Pool Actions', icon: Layers },
-                  { id: 'add_liquidity', label: 'Add Liquidity', icon: PlusCircle },
-                  { id: 'remove_liquidity', label: 'Remove Liquidity', icon: MinusCircle },
+                  { id: 'add_liquidity', label: 'Add LP', icon: PlusCircle },
+                  { id: 'remove_liquidity', label: 'Remove LP', icon: MinusCircle },
                   { id: 'harvest', label: 'Yield Harvest', icon: Coins },
                 ].map((t) => {
                   const Icon = t.icon
@@ -503,9 +463,9 @@ export function HistoryTableHeader({
         <th
           scope="col"
           aria-sort={getAriaSort('amount', sortField, sortDirection)}
-          className="w-[16%] px-3 py-3.5 text-right relative filter-popover-container select-none hover:bg-white/[0.04] transition-colors group/col"
+          className="px-2.5 py-3 text-left relative filter-popover-container select-none hover:bg-white/[0.04] transition-colors group/col"
         >
-          <div className="flex items-center justify-end gap-1.5">
+          <div className="flex items-center justify-start gap-1.5">
             <button
               type="button"
               onClick={() => onSort('amount')}
@@ -513,12 +473,7 @@ export function HistoryTableHeader({
               aria-label={getSortButtonLabel('Amount', 'amount', sortField, sortDirection)}
               className="inline-flex items-center rounded-md cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--purple-1)]"
             >
-              <SortableHeaderTitle
-                field="amount"
-                currentField={sortField}
-                direction={sortDirection}
-                label="Amount"
-              >
+              <SortableHeaderTitle field="amount" currentField={sortField} label="Amount">
                 AMOUNT
               </SortableHeaderTitle>
             </button>
@@ -670,10 +625,24 @@ export function HistoryTableHeader({
           )}
         </th>
 
-        {/* VALUE Column Header with Filter Icon & Popover Modal */}
-        <th scope="col" className="w-[11%] px-3 py-3.5 text-right relative filter-popover-container select-none">
-          <div className="flex items-center justify-end gap-1.5">
-            <span>VALUE</span>
+        {/* VALUE (USD) Column Header with Sort & Filter */}
+        <th
+          scope="col"
+          aria-sort={getAriaSort('value', sortField, sortDirection)}
+          className="px-2.5 py-3 text-left relative filter-popover-container select-none hover:bg-white/[0.04] transition-colors group/col whitespace-nowrap"
+        >
+          <div className="flex items-center justify-start gap-1.5">
+            <button
+              type="button"
+              onClick={() => onSort('value')}
+              title="Sort by Value (USD)"
+              aria-label={getSortButtonLabel('Value (USD)', 'value', sortField, sortDirection)}
+              className="inline-flex items-center rounded-md cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--purple-1)]"
+            >
+              <SortableHeaderTitle field="value" currentField={sortField} label="Value (USD)">
+                VALUE (USD)
+              </SortableHeaderTitle>
+            </button>
             <button
               type="button"
               onClick={(e) => {
@@ -831,7 +800,7 @@ export function HistoryTableHeader({
         </th>
 
         {/* RECIPIENT Column Header with Filter Icon & Popover Modal */}
-        <th scope="col" className="w-[14%] px-3 py-3.5 text-left relative filter-popover-container">
+        <th scope="col" className="px-2.5 py-3 text-left relative filter-popover-container select-none">
           <div className="flex items-center justify-start gap-1.5">
             <span>RECIPIENT</span>
             <button
@@ -950,9 +919,9 @@ export function HistoryTableHeader({
         <th
           scope="col"
           aria-sort={getAriaSort('time', sortField, sortDirection)}
-          className="w-[14%] px-3 py-3.5 text-right relative filter-popover-container select-none hover:bg-white/[0.04] transition-colors group/col"
+          className="px-2.5 py-3 text-left relative filter-popover-container select-none hover:bg-white/[0.04] transition-colors group/col"
         >
-          <div className="flex items-center justify-end gap-1.5">
+          <div className="flex items-center justify-start gap-1.5">
             <button
               type="button"
               onClick={() => onSort('time')}
@@ -960,14 +929,32 @@ export function HistoryTableHeader({
               aria-label={getSortButtonLabel('Time', 'time', sortField, sortDirection)}
               className="inline-flex items-center rounded-md cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--purple-1)]"
             >
-              <SortableHeaderTitle
-                field="time"
-                currentField={sortField}
-                direction={sortDirection}
-                label="Time"
-              >
+              <SortableHeaderTitle field="time" currentField={sortField} label="Time">
                 TIME
               </SortableHeaderTitle>
+            </button>
+
+            {/* Time Format Toggle (Clock -> (UTC)) */}
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation()
+                onToggleTimeFormat()
+              }}
+              aria-pressed={timeFormat === 'utc'}
+              aria-label={
+                timeFormat === 'utc'
+                  ? 'Time format: UTC. Switch to relative time'
+                  : 'Time format: relative. Switch to UTC'
+              }
+              title={timeFormat === 'utc' ? 'Switch to relative time' : 'Switch to UTC timestamp'}
+              className={
+                timeFormat === 'utc'
+                  ? 'inline-flex items-center rounded-md text-[11px] uppercase tracking-[0.08em] font-semibold text-slate-300 hover:text-white transition-colors cursor-pointer select-none focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--purple-1)]'
+                  : 'w-6 h-6 rounded-full flex items-center justify-center transition-all cursor-pointer text-slate-400 hover:text-white bg-white/[0.04] hover:bg-white/[0.1] border border-white/[0.06]'
+              }
+            >
+              {timeFormat === 'utc' ? '(UTC)' : <Clock className="w-3 h-3" />}
             </button>
 
             {/* Filter button */}

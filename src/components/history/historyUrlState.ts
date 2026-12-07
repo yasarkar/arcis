@@ -51,7 +51,7 @@ const FILTER_TYPES: readonly HistoryFilterType[] = [
   'memo',
 ]
 
-const SORT_FIELDS: readonly HistorySortField[] = ['time', 'amount', 'type', 'network']
+const SORT_FIELDS: readonly HistorySortField[] = ['time', 'amount', 'value']
 const SORT_DIRECTIONS: readonly HistorySortDirection[] = ['asc', 'desc']
 
 /** Every query key this module reads or writes. */

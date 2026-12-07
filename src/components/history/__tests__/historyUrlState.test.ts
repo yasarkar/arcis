@@ -69,6 +69,12 @@ describe('readHistoryUrlState', () => {
     expect(readHistoryUrlState(`?tx=${'zz'.repeat(32)}`).tx).toBeNull()
   })
 
+  it('accepts sort=value in query params', () => {
+    const parsed = readHistoryUrlState('?sort=value&dir=asc')
+    expect(parsed.sortField).toBe('value')
+    expect(parsed.sortDirection).toBe('asc')
+  })
+
   it('trims surrounding whitespace from free-text filters when writing', () => {
     const params = buildHistorySearchParams({ ...DEFAULT_HISTORY_URL_STATE, q: '  0xdead  ', recipient: ' 0xbeef ' })
     expect(params.get('q')).toBe('0xdead')

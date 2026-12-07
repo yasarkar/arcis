@@ -2,6 +2,7 @@ import { getExplorerTxUrl, getExplorerAddressUrl } from '../../config/sendConfig
 import { getChainDisplayName } from '../../config/chainMeta'
 import type { HistoryItem } from '../../utils/history'
 import { normalizeTokenSymbol, type TokenPriceMap } from '../../services/tokenPriceService'
+import type { HistorySortDirection, HistorySortField } from './HistoryTableHeader'
 
 /**
  * True when a stored record is one this view can show: the active wallet's own,
@@ -483,4 +484,40 @@ export function formatSwapRate(
       : parseFloat(ratio.toFixed(4)).toString()
 
   return `1 ${baseSymbol} = ${formattedRatio} ${quoteSymbol}`
+}
+
+/**
+ * Sorts history rows by the selected column (`time`, `amount`, `value`),
+ * keeping `null` (`N/A`) USD values at the bottom and using timestamp as the tie-breaker.
+ */
+export function sortHistoryItems(
+  items: readonly HistoryItem[],
+  sortField: HistorySortField,
+  sortDirection: HistorySortDirection,
+  getComparableAmount: (item: HistoryItem) => number = getItemRawAmount
+): HistoryItem[] {
+  const list = [...items]
+  list.sort((a, b) => {
+    if (sortField === 'amount') {
+      const amtA = getComparableAmount(a)
+      const amtB = getComparableAmount(b)
+      if (amtA !== amtB) {
+        return sortDirection === 'asc' ? amtA - amtB : amtB - amtA
+      }
+    } else if (sortField === 'value') {
+      const valA = resolveHistoricalUsdValue(a).value
+      const valB = resolveHistoricalUsdValue(b).value
+      if (valA !== null && valB !== null) {
+        if (valA !== valB) {
+          return sortDirection === 'asc' ? valA - valB : valB - valA
+        }
+      } else if (valA !== null || valB !== null) {
+        return valA === null ? 1 : -1
+      }
+    }
+    const tsA = a.timestamp || 0
+    const tsB = b.timestamp || 0
+    return sortDirection === 'asc' ? tsA - tsB : tsB - tsA
+  })
+  return list
 }

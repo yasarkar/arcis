@@ -42,9 +42,9 @@ export function HistoryTableRow({
   const tooltipTime = timeFormat === 'utc' ? getRelativeTime(item.timestamp) : formatUtcTime(item.timestamp)
 
   return (
-    <tr className="relative hover:z-30 hover:bg-white/[0.04] transition-colors group h-[52px]">
+    <tr className="relative hover:z-30 hover:bg-white/[0.035] transition-colors group h-[50px]">
       {/* Quick Preview */}
-      <td className="w-[4%] px-2 py-2 text-center">
+      <td className="px-1.5 py-2 text-center">
         <div className="flex items-center justify-center">
           <HistoryPreviewButton
             item={item}
@@ -55,7 +55,7 @@ export function HistoryTableRow({
       </td>
 
       {/* Tx Hash */}
-      <td className="w-[15%] px-3 py-2 text-left">
+      <td className="px-2.5 py-2 text-left">
         <div className="flex items-center justify-start">
           <HistoryHashActions
             item={item}
@@ -68,34 +68,34 @@ export function HistoryTableRow({
       </td>
 
       {/* Network */}
-      <td className="w-[10%] px-2 py-2 text-center">
+      <td className="px-2 py-2 text-center">
         <div className="flex items-center justify-center">
           <HistoryChainIcons item={item} />
         </div>
       </td>
 
       {/* Type */}
-      <td className="w-[16%] px-2 py-2 text-left">
+      <td className="px-2 py-2 text-left">
         <div className="flex items-center justify-start min-w-0">
           <HistoryTypeBadge item={item} globalPrivate={globalPrivate} />
         </div>
       </td>
 
       {/* Amount / Detail */}
-      <td className="w-[16%] px-3 py-2 text-right">
-        <div className="flex items-center justify-end min-w-0">
+      <td className="px-2.5 py-2 text-left">
+        <div className="flex items-center justify-start min-w-0">
           <HistoryAmount
             item={item}
             globalPrivate={globalPrivate}
             maskSymbol={settings.maskSymbol}
-            align="right"
+            align="left"
           />
         </div>
       </td>
 
       {/* Value (tx-time USD) */}
-      <td className="w-[11%] px-3 py-2 text-right">
-        <div className="flex items-center justify-end">
+      <td className="px-2.5 py-2 text-left">
+        <div className="flex items-center justify-start">
           <HistoryUsdValue
             item={item}
             globalPrivate={globalPrivate}
@@ -105,7 +105,7 @@ export function HistoryTableRow({
       </td>
 
       {/* Recipient */}
-      <td className="w-[14%] px-3 py-2 text-left">
+      <td className="px-2.5 py-2 text-left">
         <div className="flex items-center justify-start min-w-0">
           <HistoryRecipient
             item={item}
@@ -119,10 +119,10 @@ export function HistoryTableRow({
       </td>
 
       {/* Time */}
-      <td className="w-[14%] px-3 py-2 text-slate-400 text-right relative hover:z-30" style={{ fontFamily: 'var(--font-app)' }}>
-        <div className="flex items-center justify-end select-none">
+      <td className="px-2.5 py-2 text-slate-400 text-left relative hover:z-30" style={{ fontFamily: 'var(--font-app)' }}>
+        <div className="flex items-center justify-start select-none">
           <Tooltip content={tooltipTime} position="top" align="end" portal>
-            <span className="inline-flex items-center gap-1.5 cursor-default tabular-nums">
+            <span className="inline-flex items-center gap-1.5 cursor-default tabular-nums whitespace-nowrap">
               <Clock className="w-3.5 h-3.5 text-slate-500 shrink-0" />
               <span className="text-slate-400 text-xs">
                 {timeFormat === 'utc' ? formatUtcTime(item.timestamp) : getRelativeTime(item.timestamp)}

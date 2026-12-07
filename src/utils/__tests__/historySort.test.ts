@@ -1,57 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import type { HistoryItem } from '../history'
-
-// Test sort logic
-function sortHistoryItems(
-  items: HistoryItem[],
-  sortField: 'time' | 'amount' | 'type' | 'network',
-  sortDirection: 'asc' | 'desc'
-): HistoryItem[] {
-  const getAmountNum = (item: HistoryItem): number => {
-    if (item.type === 'swap') {
-      const valIn = item.amountIn ? parseFloat(item.amountIn) : 0
-      const valOut = item.amountOut ? parseFloat(item.amountOut) : 0
-      if (!isNaN(valIn) && valIn > 0) return valIn
-      if (!isNaN(valOut) && valOut > 0) return valOut
-    }
-    if (item.type === 'add_liquidity' && item.amountB) {
-      const a = parseFloat(item.amount || '0')
-      const b = parseFloat(item.amountB || '0')
-      return (isNaN(a) ? 0 : a) + (isNaN(b) ? 0 : b)
-    }
-    const val = parseFloat(item.amount || '0')
-    return isNaN(val) ? 0 : val
-  }
-
-  const list = [...items]
-  list.sort((a, b) => {
-    if (sortField === 'amount') {
-      const amtA = getAmountNum(a)
-      const amtB = getAmountNum(b)
-      if (amtA !== amtB) {
-        return sortDirection === 'asc' ? amtA - amtB : amtB - amtA
-      }
-    } else if (sortField === 'type') {
-      const typeA = (a.type || '').toLowerCase()
-      const typeB = (b.type || '').toLowerCase()
-      const cmp = typeA.localeCompare(typeB)
-      if (cmp !== 0) {
-        return sortDirection === 'asc' ? cmp : -cmp
-      }
-    } else if (sortField === 'network') {
-      const netA = (a.destChain || a.sourceChain || 'Arc_Testnet').toLowerCase()
-      const netB = (b.destChain || b.sourceChain || 'Arc_Testnet').toLowerCase()
-      const cmp = netA.localeCompare(netB)
-      if (cmp !== 0) {
-        return sortDirection === 'asc' ? cmp : -cmp
-      }
-    }
-    const tsA = a.timestamp || 0
-    const tsB = b.timestamp || 0
-    return sortDirection === 'asc' ? tsA - tsB : tsB - tsA
-  })
-  return list
-}
+import { sortHistoryItems } from '../../components/history/historyHelpers'
 
 describe('history sorting logic', () => {
   const mockItems: HistoryItem[] = [
@@ -110,13 +59,21 @@ describe('history sorting logic', () => {
     expect(sorted.map((i) => i.id)).toEqual(['3', '1', '2']) // 500, 1000, 2000
   })
 
-  it('sorts by type ascending (alphabetical)', () => {
-    const sorted = sortHistoryItems(mockItems, 'type', 'asc')
-    expect(sorted.map((i) => i.type)).toEqual(['bridge', 'send', 'swap'])
-  })
-
-  it('sorts by network ascending (alphabetical)', () => {
-    const sorted = sortHistoryItems(mockItems, 'network', 'asc')
-    expect(sorted.map((i) => i.id)).toEqual(['3', '1', '2']) // Arc_Testnet (ts: 500), Arc_Testnet (ts: 1000), Base_Sepolia
+  it('sorts by USD value while keeping N/A (null) rows at the bottom', () => {
+    const itemsWithUsd: HistoryItem[] = [
+      { ...mockItems[0], id: 'na-row', amount: '1', tokenSymbol: 'wETH', usdValueAtTx: undefined },
+      { ...mockItems[0], id: 'low-usd', amount: '25', tokenSymbol: 'USDC' },
+      { ...mockItems[0], id: 'high-usd', amount: '10', tokenSymbol: 'wETH', usdValueAtTx: 2500 },
+    ]
+    expect(sortHistoryItems(itemsWithUsd, 'value', 'desc').map((i) => i.id)).toEqual([
+      'high-usd',
+      'low-usd',
+      'na-row',
+    ])
+    expect(sortHistoryItems(itemsWithUsd, 'value', 'asc').map((i) => i.id)).toEqual([
+      'low-usd',
+      'high-usd',
+      'na-row',
+    ])
   })
 })

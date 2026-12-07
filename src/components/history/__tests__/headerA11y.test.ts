@@ -9,13 +9,13 @@ describe('getAriaSort', () => {
 
   it('marks every inactive sortable column as none', () => {
     expect(getAriaSort('amount', 'time', 'asc')).toBe('none')
-    expect(getAriaSort('network', 'time', 'desc')).toBe('none')
+    expect(getAriaSort('value', 'time', 'desc')).toBe('none')
   })
 })
 
 describe('getSortButtonLabel', () => {
   it('announces the action for an inactive column', () => {
-    expect(getSortButtonLabel('Network', 'network', 'time', 'desc')).toBe('Sort by Network')
+    expect(getSortButtonLabel('Value (USD)', 'value', 'time', 'desc')).toBe('Sort by Value (USD)')
   })
 
   it('announces the current direction for the active column', () => {

@@ -10,7 +10,6 @@ import {
   Coins,
   Copy,
   Check,
-  CheckCircle2,
   Eye,
 } from 'lucide-react'
 import type { CSSProperties } from 'react'
@@ -20,6 +19,7 @@ import type { TokenPriceMap } from '../../services/tokenPriceService'
 import { Tooltip } from '../common/Tooltip'
 import { ChainIcon } from '../common/ChainIcon'
 import { RenderTokenIcon } from './HistoryTokenIcon'
+import arcisMark from '../../assets/Arc-Icon.svg'
 import {
   formatAddress,
   formatChain,
@@ -69,94 +69,57 @@ export function HistoryAmount({
   const amountClass = 'font-bold text-white font-[var(--fonts--space-grotesk)] tabular-nums flex items-center gap-1.5'
   const usdValue = priceMap && shouldShowUsdEquivalent(item) ? getItemUsdcValue(item, priceMap) : null
   const usdText = formatUsdEquivalent(usdValue)
+  const absRaw = (val?: string) => (val ? val.toString().trim().replace(/^[+-]/, '') : val)
+
+  const renderSingleAmount = (raw?: string, symbol?: string, colorClass?: string) => {
+    const unsigned = absRaw(raw)
+    return (
+      <span className={colorClass ? `${amountClass} ${colorClass}` : amountClass}>
+        <span title={formatAmountExact(unsigned)}>{formatSubscriptAmount(unsigned)}</span>
+        <RenderTokenIcon symbol={symbol} />
+      </span>
+    )
+  }
 
   const primaryAmount = (() => {
-    switch (item.type) {
-      case 'send':
-        return (
-          <span className={amountClass}>
-            <span title={formatAmountExact(item.amount)}>{formatSubscriptAmount(item.amount)}</span>
-            <RenderTokenIcon symbol={item.tokenSymbol} />
-          </span>
-        )
-      case 'swap':
-        if (item.amountIn && item.amountOut) {
-          return (
-            <span className={amountClass}>
-              <span title={formatAmountExact(item.amountIn)}>{formatSubscriptAmount(item.amountIn)}</span>
-              <RenderTokenIcon symbol={item.tokenIn} />
-              <span className="text-[var(--secondary-colors--sky-sync)] text-[10px]">{'→'}</span>
-              <span title={formatAmountExact(item.amountOut)}>{formatSubscriptAmount(item.amountOut)}</span>
-              <RenderTokenIcon symbol={item.tokenOut} />
-            </span>
-          )
-        }
-        return (
-          <span className={amountClass}>
-            <span title={formatAmountExact(item.amount)}>{formatSubscriptAmount(item.amount)}</span>
-            <RenderTokenIcon symbol={item.tokenSymbol} />
-          </span>
-        )
-      case 'bridge':
-      case 'deposit':
-        return (
-          <span className={amountClass}>
-            <span title={formatAmountExact(item.amount)}>{formatSubscriptAmount(item.amount)}</span>
-            <RenderTokenIcon symbol={item.tokenSymbol} />
-          </span>
-        )
-      case 'ai_service': {
-        const isClaim = isProviderClaimEntry(item)
-        return (
-          <span className={`${amountClass} ${isClaim ? 'text-emerald-400' : 'text-white'}`}>
-            <span title={formatAmountExact(item.amount)}>
-              {isClaim ? '+' : ''}
-              {formatSubscriptAmount(item.amount)}
-            </span>
-            <RenderTokenIcon symbol={item.tokenSymbol || 'USDC'} />
-          </span>
-        )
-      }
-      case 'add_liquidity':
-        if (item.amountB && item.tokenB) {
-          return (
-            <span className="font-bold text-white font-[var(--fonts--space-grotesk)] tabular-nums flex items-center gap-1">
-              <span title={formatAmountExact(item.amount)}>+{formatSubscriptAmount(item.amount)}</span>
-              <RenderTokenIcon symbol={item.tokenSymbol} />
-              <span className="text-slate-400 font-normal text-[11px]">+</span>
-              <span title={formatAmountExact(item.amountB)}>{formatSubscriptAmount(item.amountB)}</span>
-              <RenderTokenIcon symbol={item.tokenB} />
-            </span>
-          )
-        }
-        return (
-          <span className={amountClass}>
-            <span title={formatAmountExact(item.amount)}>+{formatSubscriptAmount(item.amount)}</span>
-            <RenderTokenIcon symbol={item.tokenSymbol} />
-          </span>
-        )
-      case 'remove_liquidity':
-        return (
-          <span className={amountClass}>
-            <span title={formatAmountExact(item.amount)}>-{formatSubscriptAmount(item.amount)}</span>
-            <RenderTokenIcon symbol={item.tokenSymbol} />
-          </span>
-        )
-      case 'harvest':
-        return (
-          <span className={amountClass}>
-            <span title={formatAmountExact(item.amount)}>+{formatSubscriptAmount(item.amount)}</span>
-            <RenderTokenIcon symbol={item.tokenSymbol || 'USDC'} />
-          </span>
-        )
-      default:
-        return (
-          <span className={amountClass}>
-            <span title={formatAmountExact(item.amount)}>{formatSubscriptAmount(item.amount)}</span>
-            <RenderTokenIcon symbol={item.tokenSymbol} />
-          </span>
-        )
+    if (item.type === 'swap' && item.amountIn && item.amountOut) {
+      const amountIn = absRaw(item.amountIn)
+      const amountOut = absRaw(item.amountOut)
+      return (
+        <span className={amountClass}>
+          <span title={formatAmountExact(amountIn)}>{formatSubscriptAmount(amountIn)}</span>
+          <RenderTokenIcon symbol={item.tokenIn} />
+          <span className="text-[var(--secondary-colors--sky-sync)] text-[10px]">{'→'}</span>
+          <span title={formatAmountExact(amountOut)}>{formatSubscriptAmount(amountOut)}</span>
+          <RenderTokenIcon symbol={item.tokenOut} />
+        </span>
+      )
     }
+
+    if (item.type === 'add_liquidity' && item.amountB && item.tokenB) {
+      const amountA = absRaw(item.amount)
+      const amountB = absRaw(item.amountB)
+      return (
+        <span className="font-bold text-white font-[var(--fonts--space-grotesk)] tabular-nums flex items-center gap-1">
+          <span title={formatAmountExact(amountA)}>{formatSubscriptAmount(amountA)}</span>
+          <RenderTokenIcon symbol={item.tokenSymbol} />
+          <span className="text-slate-400 font-normal text-[11px]">/</span>
+          <span title={formatAmountExact(amountB)}>{formatSubscriptAmount(amountB)}</span>
+          <RenderTokenIcon symbol={item.tokenB} />
+        </span>
+      )
+    }
+
+    if (item.type === 'ai_service') {
+      const isClaim = isProviderClaimEntry(item)
+      return renderSingleAmount(item.amount, item.tokenSymbol || 'USDC', isClaim ? 'text-emerald-400' : undefined)
+    }
+
+    if (item.type === 'harvest') {
+      return renderSingleAmount(item.amount, item.tokenSymbol || 'USDC')
+    }
+
+    return renderSingleAmount(item.amount, item.tokenSymbol)
   })()
 
   if (!usdText) {
@@ -272,7 +235,9 @@ export function HistoryTypeBadge({
   const claim = isProviderClaimEntry(item)
   const iconClass = size === 'sm' ? 'w-3 h-3' : 'w-3.5 h-3.5'
   const boxClass = size === 'sm' ? 'w-6 h-6 rounded-lg' : 'w-7 h-7 rounded-xl'
-  const hasMemo = Boolean(showMemoBadge && !(globalPrivate || item.isPrivate) && item.memo?.trim())
+  const hasMemo = Boolean(
+    showMemoBadge && item.type !== 'send' && !(globalPrivate || item.isPrivate) && item.memo?.trim()
+  )
 
   const label =
     item.type === 'ai_service'
@@ -280,9 +245,9 @@ export function HistoryTypeBadge({
         ? 'Provider Claim'
         : 'x402 AI'
       : item.type === 'add_liquidity'
-      ? 'Add Liquidity'
+      ? 'Add LP'
       : item.type === 'remove_liquidity'
-      ? 'Remove Liquidity'
+      ? 'Remove LP'
       : item.type === 'harvest'
       ? 'Harvest'
       : item.type
@@ -335,15 +300,12 @@ export interface HistoryChainIconsProps {
   item: HistoryItem
 }
 
-/** Source chain, or both ends of a bridge (with dual-hash status cue), as an icon pill. */
+/** Source chain, or both ends of a bridge, as an icon pill. */
 export function HistoryChainIcons({ item }: HistoryChainIconsProps) {
   const chainKey = historyDisplayChain(item)
 
   if (item.type === 'bridge' && item.destChain) {
-    const hasDestHash = Boolean(item.destTxHash)
-    const bridgeTooltip = hasDestHash
-      ? `${formatChain(item.sourceChain || 'Arc_Testnet')} → ${formatChain(item.destChain)} (Settled · Dual-hash)`
-      : `${formatChain(item.sourceChain || 'Arc_Testnet')} → ${formatChain(item.destChain)}`
+    const bridgeTooltip = `${formatChain(item.sourceChain || 'Arc_Testnet')} → ${formatChain(item.destChain)}`
     return (
       <Tooltip content={bridgeTooltip} position="top" portal>
         <div className="inline-flex items-center gap-1.5 px-2 py-1.5 rounded-xl bg-white/[0.04] border border-white/[0.08] group-hover:border-white/20 group-hover:bg-white/[0.08] transition-all shadow-sm">
@@ -354,13 +316,6 @@ export function HistoryChainIcons({ item }: HistoryChainIconsProps) {
           />
           <span className="text-[var(--secondary-colors--sky-sync)] font-bold text-xs leading-none">→</span>
           <ChainIcon chainKeyOrIconId={item.destChain} size={22} className="w-[22px] h-[22px] rounded-full object-contain shrink-0" />
-          {hasDestHash && (
-            <CheckCircle2
-              className="w-3 h-3 shrink-0"
-              style={{ color: 'var(--earned-green)' }}
-              aria-label="Destination hash confirmed"
-            />
-          )}
         </div>
       </Tooltip>
     )
@@ -368,11 +323,11 @@ export function HistoryChainIcons({ item }: HistoryChainIconsProps) {
 
   return (
     <Tooltip content={formatChain(chainKey)} position="top" portal>
-      <div className="inline-flex items-center justify-center w-10 h-10 rounded-xl bg-white/[0.04] border border-white/[0.08] group-hover:border-white/20 group-hover:bg-white/[0.08] transition-all shadow-sm">
+      <div className="inline-flex items-center justify-center w-9 h-9 rounded-xl bg-white/[0.04] border border-white/[0.08] group-hover:border-white/20 group-hover:bg-white/[0.08] transition-all shadow-sm">
         <ChainIcon
           chainKeyOrIconId={chainKey}
-          size={26}
-          className="w-[26px] h-[26px] rounded-full object-contain shrink-0"
+          size={22}
+          className="w-[22px] h-[22px] rounded-full object-contain shrink-0"
         />
       </div>
     </Tooltip>
@@ -411,6 +366,20 @@ function InlineCopyButton({
     >
       {isCopied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
     </button>
+  )
+}
+
+function ArcisBrandPrefix({ isMatch = false }: { isMatch?: boolean }) {
+  return (
+    <span
+      className={`inline-flex items-center gap-1 shrink-0 font-semibold ${
+        isMatch ? 'text-indigo-950' : 'text-white/90'
+      }`}
+      style={{ fontFamily: 'var(--font-app)' }}
+    >
+      <img src={arcisMark} alt="" aria-hidden="true" className="w-3.5 h-3.5 object-contain shrink-0" />
+      <span>Arcis:</span>
+    </span>
   )
 }
 
@@ -455,25 +424,17 @@ export function HistoryRecipient({
           rel="noopener noreferrer"
           onMouseEnter={() => setHoveredRecipient(hoverKey)}
           onMouseLeave={() => setHoveredRecipient(null)}
-          className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md font-mono text-xs transition-all duration-150 group/recip cursor-pointer truncate max-w-full ${
+          className={`inline-flex items-center gap-1.5 py-0.5 rounded-md font-mono text-xs transition-all duration-150 group/recip cursor-pointer min-w-0 max-w-full ${
             isMatch
-              ? RECIPIENT_MATCH_HIGHLIGHT_CLASS
-              : 'text-slate-300 hover:text-white hover:bg-white/[0.08] hover:border-white/20 border border-transparent'
+              ? `px-1.5 -mx-1.5 ${RECIPIENT_MATCH_HIGHLIGHT_CLASS}`
+              : 'text-slate-300 hover:text-white hover:underline decoration-white/30 underline-offset-4'
           }`}
         >
-          <span className={`truncate max-w-[130px] font-sans font-medium ${isMatch ? 'text-indigo-950' : 'text-slate-200'}`}>
+          <ArcisBrandPrefix isMatch={isMatch} />
+          <span className={`truncate font-sans font-medium ${isMatch ? 'text-indigo-950' : 'text-slate-200'}`}>
             {item.poolName}
           </span>
         </a>
-        {item.recipient && (
-          <InlineCopyButton
-            value={item.recipient}
-            copyKey={`${item.id}:recipient`}
-            copiedId={copiedId}
-            handleCopy={handleCopy}
-            label="Copy pool address"
-          />
-        )}
       </div>
     )
   }
@@ -486,12 +447,13 @@ export function HistoryRecipient({
       <span
         onMouseEnter={() => setHoveredRecipient(hoverKey)}
         onMouseLeave={() => setHoveredRecipient(null)}
-        className={`inline-flex items-center px-2 py-0.5 rounded-md truncate max-w-[150px] font-sans font-medium text-xs transition-all duration-150 ${
-          isMatch ? RECIPIENT_MATCH_HIGHLIGHT_CLASS : 'border border-transparent'
+        className={`inline-flex items-center gap-1.5 py-0.5 rounded-md min-w-0 max-w-full font-sans font-medium text-xs transition-all duration-150 ${
+          isMatch ? `px-1.5 -mx-1.5 ${RECIPIENT_MATCH_HIGHLIGHT_CLASS}` : ''
         }`}
         style={isMatch ? undefined : { color: isClaim ? 'var(--earned-green)' : 'var(--purple-1)' }}
       >
-        {item.serviceName}
+        <ArcisBrandPrefix isMatch={isMatch} />
+        <span className="truncate">{item.serviceName}</span>
       </span>
     )
   }
@@ -528,10 +490,10 @@ export function HistoryRecipient({
         rel="noopener noreferrer"
         onMouseEnter={() => setHoveredRecipient(normRecipient)}
         onMouseLeave={() => setHoveredRecipient(null)}
-        className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md font-mono text-xs transition-all duration-150 select-none group/recip cursor-pointer ${
+        className={`inline-flex items-center gap-1.5 py-0.5 rounded-md font-mono text-xs transition-all duration-150 select-none group/recip cursor-pointer ${
           isMatch
-            ? RECIPIENT_MATCH_HIGHLIGHT_CLASS
-            : 'text-slate-300 hover:text-white hover:bg-white/[0.08] hover:border-white/20 border border-transparent'
+            ? `px-1.5 -mx-1.5 ${RECIPIENT_MATCH_HIGHLIGHT_CLASS}`
+            : 'text-slate-300 hover:text-white hover:underline decoration-white/30 underline-offset-4'
         }`}
       >
         <span>{formatAddress(item.recipient)}</span>
@@ -603,12 +565,12 @@ export function HistoryHashActions({
   const hideCopy = Boolean(globalPrivate || item.isPrivate)
 
   return (
-    <div className="flex items-center gap-1 font-mono">
+    <div className="inline-flex items-center gap-1 font-mono whitespace-nowrap">
       <a
         href={getExplorerLink(txHash, chainKey)}
         target="_blank"
         rel="noopener noreferrer"
-        className="inline-flex items-center gap-1 text-slate-200 hover:text-white font-medium transition-all group/tx select-none cursor-pointer"
+        className="inline-flex items-center text-slate-200 hover:text-white hover:underline decoration-white/30 underline-offset-4 font-medium transition-all group/tx select-none cursor-pointer"
       >
         <span className="group-hover/tx:text-white">{formatAddress(txHash)}</span>
       </a>

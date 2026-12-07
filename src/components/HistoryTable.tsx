@@ -42,6 +42,7 @@ import {
   getItemUsdcValue,
   isDisplayableHistoryItem,
   resolveHistoricalUsdValue,
+  sortHistoryItems,
   getRelativeTime,
   readHistoryUrlState,
   writeHistoryUrlState,
@@ -60,8 +61,8 @@ const TYPE_FILTER_LABELS: Record<HistoryFilterType, string> = {
   deposit: 'Gateway Deposit',
   ai_service: 'x402 AI Services',
   pool: 'All Pool Actions',
-  add_liquidity: 'Add Liquidity',
-  remove_liquidity: 'Remove Liquidity',
+  add_liquidity: 'Add LP',
+  remove_liquidity: 'Remove LP',
   harvest: 'Yield Harvest',
   memo: 'Memos',
 }
@@ -100,7 +101,10 @@ export default function HistoryTable({ walletAddress }: HistoryTableProps = {}) 
   // P1-6: without a debounce every keystroke re-filters the whole table.
   const [debouncedSearchTerm, setDebouncedSearchTerm] = useState(initialUrlState.q)
   const [hoveredRecipient, setHoveredRecipient] = useState<string | null>(null)
-  const timeFormat = 'relative' as const
+  const [timeFormat, setTimeFormat] = useState<'relative' | 'utc'>('relative')
+  const handleToggleTimeFormat = useCallback(() => {
+    setTimeFormat((prev) => (prev === 'relative' ? 'utc' : 'relative'))
+  }, [])
   const [copiedId, setCopiedId] = useState<string | null>(null)
   const copyTimerRef = useRef<number | null>(null)
   const [previewState, setPreviewState] = useState<{ item: HistoryItem; anchorEl: HTMLElement } | null>(null)
@@ -165,8 +169,6 @@ export default function HistoryTable({ walletAddress }: HistoryTableProps = {}) 
           ? prev.sortDirection === 'desc'
             ? 'asc'
             : 'desc'
-          : field === 'type' || field === 'network'
-          ? 'asc'
           : 'desc',
     }))
   }, [])
@@ -995,37 +997,10 @@ export default function HistoryTable({ walletAddress }: HistoryTableProps = {}) 
   )
 
   // Sort filtered history by selected column and direction
-  const sortedHistory = useMemo(() => {
-    const list = [...filteredHistory]
-    list.sort((a, b) => {
-      if (sortField === 'amount') {
-        const amtA = getComparableAmount(a)
-        const amtB = getComparableAmount(b)
-        if (amtA !== amtB) {
-          return sortDirection === 'asc' ? amtA - amtB : amtB - amtA
-        }
-      } else if (sortField === 'type') {
-        const typeA = (a.type || '').toLowerCase()
-        const typeB = (b.type || '').toLowerCase()
-        const cmp = typeA.localeCompare(typeB)
-        if (cmp !== 0) {
-          return sortDirection === 'asc' ? cmp : -cmp
-        }
-      } else if (sortField === 'network') {
-        const netA = (a.destChain || a.sourceChain || 'Arc_Testnet').toLowerCase()
-        const netB = (b.destChain || b.sourceChain || 'Arc_Testnet').toLowerCase()
-        const cmp = netA.localeCompare(netB)
-        if (cmp !== 0) {
-          return sortDirection === 'asc' ? cmp : -cmp
-        }
-      }
-      // Primary/Fallback: timestamp
-      const tsA = a.timestamp || 0
-      const tsB = b.timestamp || 0
-      return sortDirection === 'asc' ? tsA - tsB : tsB - tsA
-    })
-    return list
-  }, [filteredHistory, sortField, sortDirection, getComparableAmount])
+  const sortedHistory = useMemo(
+    () => sortHistoryItems(filteredHistory, sortField, sortDirection, getComparableAmount),
+    [filteredHistory, sortField, sortDirection, getComparableAmount]
+  )
 
   // Pagination calculation (Max 10 rows per page)
   const totalPages = Math.ceil(sortedHistory.length / pageSize) || 1
@@ -1091,15 +1066,14 @@ export default function HistoryTable({ walletAddress }: HistoryTableProps = {}) 
 
   return (
     <div
-      className="w-full max-w-[1440px] mx-auto ub-asset-card arc-animate-reveal relative overflow-hidden"
+      className="w-full max-w-[1248px] mx-auto ub-asset-card arc-animate-reveal relative overflow-hidden p-4 sm:p-6 lg:px-7 lg:py-6"
       style={{
-        padding: '32px 36px',
         borderRadius: '28px',
         boxShadow: '0 0 0 1px rgba(255, 255, 255, 0.08), 0 24px 64px -12px rgba(0, 0, 0, 0.6)',
       }}
     >
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-6 pb-4 border-b border-white/[0.08]">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5 pb-4 border-b border-white/[0.08]">
         <div className="flex items-center gap-2.5">
           <div className="w-8 h-8 rounded-xl flex items-center justify-center bg-white/[0.04] border border-white/[0.08] text-[var(--purple-1)] shadow-inner shrink-0">
             <Clock className="w-5 h-5" aria-hidden="true" />
@@ -1199,7 +1173,7 @@ export default function HistoryTable({ walletAddress }: HistoryTableProps = {}) 
 
       {/* 4-Card Mini KPI Summary Bar */}
       <div
-        className="grid grid-cols-2 history-kpi-grid gap-3.5 mb-6 transition-all duration-500 ease-out"
+        className="grid grid-cols-2 history-kpi-grid gap-3 mb-5 transition-all duration-500 ease-out"
         style={kpiGridColumnsStyle}
       >
         {/* Card 1: Total Activity */}
@@ -1366,7 +1340,7 @@ export default function HistoryTable({ walletAddress }: HistoryTableProps = {}) 
       </div>
 
       {/* Search Bar */}
-      <div className={hasActiveFilters ? 'mb-3' : 'mb-6'}>
+      <div className={hasActiveFilters ? 'mb-3' : 'mb-5'}>
         <div className="relative w-full flex items-center">
           <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none z-10" />
           <input
@@ -1404,7 +1378,7 @@ export default function HistoryTable({ walletAddress }: HistoryTableProps = {}) 
 
           {filter !== 'all' && (
             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-[rgba(99,102,241,0.12)] border border-[rgba(99,102,241,0.3)] text-indigo-200 transition-colors shadow-sm">
-              <span>Type: <strong className="text-white font-semibold">{TYPE_FILTER_LABELS[filter] || filter}</strong></span>
+              <span>Action: <strong className="text-white font-semibold">{TYPE_FILTER_LABELS[filter] || filter}</strong></span>
               <button
                 type="button"
                 onClick={() => setFilter('all')}
@@ -1591,7 +1565,20 @@ export default function HistoryTable({ walletAddress }: HistoryTableProps = {}) 
         </div>
 
         <div className="hidden sm:block overflow-x-auto">
-          <table className="w-full table-fixed text-left border-collapse">
+          <table className="w-full min-w-[1176px] table-fixed text-left border-collapse">
+            <colgroup>
+              <col className="w-[40px]" />
+              {/* TX HASH sized to widest display: 13-char mono hash + copy + receipt + px-2.5 */}
+              <col className="w-[172px]" />
+              <col className="w-[132px]" />
+              {/* TYPE sized to widest label ("PROVIDER CLAIM") + icon box + px-2 */}
+              <col className="w-[158px]" />
+              <col />
+              <col className="w-[134px]" />
+              <col className="w-[188px]" />
+              {/* TIME sized for full UTC timestamps ("16:15:35 May 20, 2026") so toggling never shifts columns */}
+              <col className="w-[178px]" />
+            </colgroup>
             <HistoryTableHeader
               showNetworkFilter={showNetworkFilter}
               setShowNetworkFilter={setShowNetworkFilter}
@@ -1650,45 +1637,48 @@ export default function HistoryTable({ walletAddress }: HistoryTableProps = {}) 
               sortField={sortField}
               sortDirection={sortDirection}
               onSort={handleSort}
+              timeFormat={timeFormat}
+              onToggleTimeFormat={handleToggleTimeFormat}
             />
 
-            <tbody className="divide-y divide-white/[0.04] text-xs">
+            <tbody className="divide-y divide-white/[0.05] text-xs">
               {/* Skeleton Loading Rows during initial fetch / prefetch resolution */}
               {isLoading && (
                 <>
                   {Array.from({ length: 5 }).map((_, idx) => (
-                    <tr key={`history-skeleton-${idx}`} className="h-[52px] animate-pulse">
-                      <td className="w-[4%] px-2 py-3 text-center">
+                    <tr key={`history-skeleton-${idx}`} className="h-[50px] animate-pulse">
+                      <td className="px-1.5 py-2 text-center">
                         <div className="w-6 h-6 bg-white/[0.06] rounded-xl mx-auto" />
                       </td>
-                      <td className="w-[15%] px-3 py-3 text-left">
-                        <div className="flex items-center justify-start gap-2">
+                      <td className="px-2.5 py-2 text-left">
+                        <div className="flex items-center justify-start gap-1.5">
                           <div className="h-4 w-24 bg-white/[0.08] rounded-md" />
+                          <div className="h-4 w-4 bg-white/[0.04] rounded-md" />
                           <div className="h-4 w-4 bg-white/[0.04] rounded-md" />
                         </div>
                       </td>
                       {/* Network Skeleton */}
-                      <td className="w-[10%] px-2 py-3 text-center">
-                        <div className="w-10 h-10 bg-white/[0.08] rounded-xl mx-auto" />
+                      <td className="px-2 py-2 text-center">
+                        <div className="w-9 h-9 bg-white/[0.08] rounded-xl mx-auto" />
                       </td>
                       {/* Type Skeleton */}
-                      <td className="w-[16%] px-2 py-3 text-left">
+                      <td className="px-2 py-2 text-left">
                         <div className="flex items-center justify-start gap-2">
                           <div className="w-7 h-7 rounded-xl bg-white/[0.08]" />
-                          <div className="h-4 w-12 bg-white/[0.08] rounded-md" />
+                          <div className="h-4 w-16 bg-white/[0.08] rounded-md" />
                         </div>
                       </td>
-                      <td className="w-[16%] px-3 py-3.5 text-right">
-                        <div className="h-4 w-20 bg-white/[0.08] rounded-md ml-auto" />
+                      <td className="px-2.5 py-2 text-left">
+                        <div className="h-4 w-20 bg-white/[0.08] rounded-md" />
                       </td>
-                      <td className="w-[11%] px-3 py-3.5 text-right">
-                        <div className="h-4 w-14 bg-white/[0.08] rounded-md ml-auto" />
+                      <td className="px-2.5 py-2 text-left">
+                        <div className="h-4 w-14 bg-white/[0.08] rounded-md" />
                       </td>
-                      <td className="w-[14%] px-3 py-3.5 text-left">
+                      <td className="px-2.5 py-2 text-left">
                         <div className="h-4 w-24 bg-white/[0.08] rounded-md" />
                       </td>
-                      <td className="w-[14%] px-3 py-3.5 text-right">
-                        <div className="flex items-center justify-end gap-1.5">
+                      <td className="px-2.5 py-2 text-left">
+                        <div className="flex items-center justify-start gap-1.5">
                           <div className="w-3.5 h-3.5 rounded-full bg-white/[0.06]" />
                           <div className="h-4 w-14 bg-white/[0.08] rounded-md" />
                         </div>
@@ -1739,8 +1729,8 @@ export default function HistoryTable({ walletAddress }: HistoryTableProps = {}) 
                 paginatedHistory.length > 0 &&
                 paginatedHistory.length < 5 &&
                 Array.from({ length: 5 - paginatedHistory.length }).map((_, idx) => (
-                  <tr key={`filler-${idx}`} className="h-[52px]">
-                    <td colSpan={8} className="px-5 py-3.5">
+                  <tr key={`filler-${idx}`} className="h-[50px]">
+                    <td colSpan={8} className="px-4 py-2.5">
                       &nbsp;
                     </td>
                   </tr>
