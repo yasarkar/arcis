@@ -2,6 +2,7 @@
 // Injective & Cosmos Browser Wallet Adapter Service for Keplr, Leap, and Cosmostation
 
 import type { InjectiveWalletProvider } from '../types/multiChainWallet'
+import { INJECTIVE_COSMOS_CONFIG } from '../config/networks/networkRegistry'
 
 import {
   INJECTIVE_STORAGE_KEYS,
@@ -19,15 +20,15 @@ export {
   clearStoredInjectiveWallet,
 }
 
-export const INJECTIVE_TESTNET_CHAIN_ID = 'injective-888'
-export const INJECTIVE_MAINNET_CHAIN_ID = 'injective-1'
+export const INJECTIVE_TESTNET_CHAIN_ID = INJECTIVE_COSMOS_CONFIG.testnet.chainId
+export const INJECTIVE_MAINNET_CHAIN_ID = INJECTIVE_COSMOS_CONFIG.mainnet.chainId
 
 // Injective Testnet chain configuration for Keplr experimentalSuggestChain
 export const INJECTIVE_TESTNET_CHAIN_INFO = {
   chainId: INJECTIVE_TESTNET_CHAIN_ID,
   chainName: 'Injective Testnet',
-  rpc: 'https://testnet.sentry.tm.injective.network:443',
-  rest: 'https://testnet.sentry.lcd.injective.network:443',
+  rpc: INJECTIVE_COSMOS_CONFIG.testnet.rpc,
+  rest: INJECTIVE_COSMOS_CONFIG.testnet.rest,
   bip44: {
     coinType: 60,
   },
@@ -48,7 +49,7 @@ export const INJECTIVE_TESTNET_CHAIN_INFO = {
     },
     {
       coinDenom: 'USDC',
-      coinMinimalDenom: 'peggy0x87aB3B4C8661e07D6372361211B96ed4Dc36B1B5',
+      coinMinimalDenom: INJECTIVE_COSMOS_CONFIG.testnet.usdcDenom,
       coinDecimals: 6,
     },
   ],

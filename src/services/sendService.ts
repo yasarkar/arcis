@@ -2,7 +2,8 @@ import { AppKit, Blockchain } from '@circle-fin/app-kit'
 import { createViemAdapterFromProvider, createViemAdapterFromPrivateKey } from '@circle-fin/adapter-viem-v2'
 import { createPublicClient, createWalletClient, defineChain, http, erc20Abi, formatUnits } from 'viem'
 import type { SendParams } from '@circle-fin/app-kit'
-import { arcTestnet, ARC_METADATA, IS_TESTNET } from '../config/arcChain'
+import { arcTestnet, ARC_METADATA, ARC_TESTNET_TOKENS, IS_TESTNET } from '../config/arcChain'
+import { getNetworkRpcUrls, MAINNET_NETWORKS, TESTNET_NETWORKS } from '../config/networks/networkRegistry'
 import { CHAIN_DEFS } from '../config/chainMeta'
 import { getResilientPublicClient, resilientReadContract } from './rpc'
 import { setSpendingCeiling } from './spendingCeilingService'
@@ -51,7 +52,8 @@ export function resolveViemChainAndRpc(chain: any): { viemChain: any; rpcUrl: st
       const rpc =
         def.rpcUrls?.default?.http?.[0] ||
         chain?.rpcEndpoints?.[0] ||
-        'https://rpc.ankr.com/eth'
+        getNetworkRpcUrls(IS_TESTNET ? 'Ethereum_Sepolia' : 'Ethereum')[0] ||
+        ARC_METADATA.rpcHttpUrl
       return {
         viemChain: def,
         rpcUrl: rpc,
@@ -60,13 +62,15 @@ export function resolveViemChainAndRpc(chain: any): { viemChain: any; rpcUrl: st
   }
 
   // 3. Fallback: construct a valid Viem Chain via defineChain
+  const fallbackNet = IS_TESTNET ? TESTNET_NETWORKS.Ethereum_Sepolia : MAINNET_NETWORKS.Ethereum
   const rpc =
     chain?.rpcEndpoints?.[0] ||
     chain?.rpcUrls?.default?.http?.[0] ||
-    'https://rpc.ankr.com/eth'
+    getNetworkRpcUrls(fallbackNet.key)[0] ||
+    ARC_METADATA.rpcHttpUrl
   const fallbackViemChain = defineChain({
-    id: chainId || 1,
-    name: chainName || 'EVM Chain',
+    id: chainId || fallbackNet.chainId,
+    name: chainName || fallbackNet.name,
     nativeCurrency: chain?.nativeCurrency || {
       name: 'Ether',
       symbol: 'ETH',
@@ -279,7 +283,7 @@ export function patchViemAdapterAllowanceCeiling(adapter: any): any {
               params?.token ||
               params?.chain?.usdcAddress ||
               ctx?.chain?.usdcAddress ||
-              (chainId === 5042002 || chainId === 0x4cef52 ? ('0x3600000000000000000000000000000000000000' as `0x${string}`) : undefined) ||
+              (chainId === arcTestnet.id ? ARC_TESTNET_TOKENS.USDC : undefined) ||
               USDC_ADDRESSES[chainKey] ||
               USDC_ADDRESSES[normalizedKey] ||
               (viemChain?.name ? USDC_ADDRESSES[viemChain.name] : undefined) ||

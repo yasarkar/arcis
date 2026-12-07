@@ -26,8 +26,8 @@
 import { AppKit } from '@circle-fin/app-kit'
 import { createAdapterFromProvider } from '@circle-fin/adapter-viem-v2'
 import { fetchCCTPXFeeQuote } from '@circle-fin/provider-cctpx'
-import { erc20Abi, formatUnits, parseUnits, type Address, type Hex } from 'viem'
-import { IS_TESTNET } from '../config/networks/networkRegistry'
+import { erc20Abi, formatUnits, parseUnits, zeroAddress, type Address, type Hex } from 'viem'
+import { ACTIVE_CIRCLE_IRIS_URL } from '../config/networks/networkRegistry'
 import {
   CCTPX_ELIGIBLE_CHAINS,
   NON_USDC_TOKEN_DEPLOYMENTS,
@@ -167,15 +167,10 @@ export interface UcwCctpxDeps {
   approvalPollIntervalMs?: number
 }
 
-export const CCTPX_IRIS_BASE = IS_TESTNET
-  ? 'https://iris-api-sandbox.circle.com'
-  : 'https://iris-api.circle.com'
+export const CCTPX_IRIS_BASE = ACTIVE_CIRCLE_IRIS_URL
 
 /** Circle's minimum finality threshold per speed tier (SDK `MIN_FINALITY_THRESHOLD`). */
 const MIN_FINALITY_THRESHOLD = { FAST: 1000, SLOW: 2000 } as const
-
-/** `address(0)` = the quote is denominated in the chain's native currency. */
-const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000'
 
 const EVM_ADDRESS = /^0x[0-9a-fA-F]{40}$/
 const BYTES32 = /^0x[0-9a-fA-F]{64}$/
@@ -428,7 +423,7 @@ export async function quoteUcwCctpxRelayerFee(
   if (!DECIMAL_AMOUNT.test(quote.feeTotalAmount)) {
     throw new Error('Circle returned an unusable CCTP-X fee quote.')
   }
-  if (quote.feeToken.toLowerCase() !== ZERO_ADDRESS) {
+  if (quote.feeToken.toLowerCase() !== zeroAddress) {
     // An ERC-20-denominated fee needs its own allowance and its own unit; the
     // execution path refuses it, so do not quote a number the UI would mislabel.
     throw new Error('Circle quoted this CCTP-X transfer in an ERC-20 fee token.')
@@ -552,7 +547,7 @@ export async function planUcwCctpxTransfer(
       'Circle’s CCTP-X fee quote expired before it could be signed, so nothing was sent — retry to get a fresh quote.'
     )
   }
-  if (quote.feeToken.toLowerCase() !== ZERO_ADDRESS) {
+  if (quote.feeToken.toLowerCase() !== zeroAddress) {
     throw new Error(
       'This CCTP-X quote is denominated in an ERC-20 fee token, which would need its own allowance before the transfer. That path is not implemented, so nothing was sent.'
     )

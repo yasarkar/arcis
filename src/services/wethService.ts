@@ -5,7 +5,11 @@
 
 import { parseEther, encodeFunctionData, type Hex } from 'viem'
 import { WETH_ADDRESSES } from '../config/gatewayConfig'
-import { TESTNET_NETWORKS, MAINNET_NETWORKS } from '../config/networks/networkRegistry'
+import {
+  TESTNET_NETWORKS,
+  MAINNET_NETWORKS,
+  LEGACY_TOKEN_ADDRESSES,
+} from '../config/networks/networkRegistry'
 import { getResilientPublicClient } from './rpc'
 
 export const WETH_ABI = [
@@ -56,7 +60,7 @@ export function canAutoWrapEth(chainKey: string): boolean {
   return Boolean(isNativeEth && hasWeth)
 }
 
-export const LEGACY_SEPOLIA_WETH = '0x7b79995e5f793A07Bc00c21412e50Ecae098E7f9' as const
+export const LEGACY_SEPOLIA_WETH = LEGACY_TOKEN_ADDRESSES.sepoliaWeth
 
 export interface WrapEthParams {
   provider: any

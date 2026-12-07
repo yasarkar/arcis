@@ -1,5 +1,6 @@
 // Solana Browser Wallet Adapter Service for Phantom, Solflare, Backpack, and OKX
 import type { SolanaWalletProvider } from '../types/multiChainWallet'
+import { TESTNET_NETWORKS } from '../config/networks/networkRegistry'
 export type { SolanaWalletProvider }
 
 import {
@@ -117,9 +118,9 @@ export async function disconnectSolanaWallet(providerType: SolanaWalletProvider 
   }
 }
 
-// ── Solana Web3.js RPC & Balance Integration ──────────────────────────────
-export const SOLANA_DEVNET_RPC = 'https://api.devnet.solana.com'
-export const SOLANA_DEVNET_USDC_MINT = '4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU'
+// ── Solana Web3.js RPC & Balance Integration (from Master Network Registry) ─
+export const SOLANA_DEVNET_RPC = TESTNET_NETWORKS.Solana_Devnet.rpcUrls.primary
+export const SOLANA_DEVNET_USDC_MINT = TESTNET_NETWORKS.Solana_Devnet.tokens.USDC as string
 
 export interface SolanaBalances {
   sol: string

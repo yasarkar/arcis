@@ -12,6 +12,7 @@ import {
   formatUnits,
   http,
   parseUnits,
+  zeroAddress,
   type Address,
   type Hex,
 } from 'viem'
@@ -38,7 +39,12 @@ import {
   normalizeMatrixToken,
   type NonUsdcBridgeToken,
 } from '../src/config/bridgeRouteMatrix.js'
-import { getNetwork, IS_TESTNET } from '../src/config/networks/networkRegistry.js'
+import {
+  ACTIVE_CIRCLE_IRIS_URL,
+  CCTP_CONTRACTS,
+  getNetwork,
+  IS_TESTNET,
+} from '../src/config/networks/networkRegistry.js'
 import { getExplorerTxUrl } from '../src/config/sendConfig.js'
 
 export interface BridgeDeliveryWorkflowInput {
@@ -64,11 +70,6 @@ export interface BridgeDeliveryProbeResult {
   destFee?: string
 }
 
-const CCTP_TOKEN_MESSENGER_TESTNET: Address = '0x8FE6B999Dc680CcFDD5Bf7EB0974218be2542DAA'
-const CCTP_TOKEN_MESSENGER_MAINNET: Address = '0x28b5a0e9C621a5BadaA536219b3a228C8168cf5d'
-const CCTP_MESSAGE_TRANSMITTER_TESTNET: Address = '0xE737e5cEBEEBa77EFE34D4aa090756590b1CE275'
-const CCTP_MESSAGE_TRANSMITTER_MAINNET: Address = '0x818fca6485888d447a16E6a26cfB4f61f744e27f'
-const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000'
 const INITIAL_LOOKBACK_BLOCKS = 2000n
 const MAX_LOGS_WINDOW_BLOCKS = 999n
 
@@ -201,7 +202,7 @@ async function verifyGatewayReceipt(
         if (decoded.eventName !== 'Transfer') continue
         const args = decoded.args as { from: Address; to: Address; value: bigint }
         if (
-          args.from.toLowerCase() === ZERO_ADDRESS &&
+          args.from.toLowerCase() === zeroAddress &&
           args.to.toLowerCase() === recipient.toLowerCase()
         ) {
           mintedUnits = args.value
@@ -246,7 +247,7 @@ async function verifyCctpReceipt(
     const net = getNetwork(destChain)
     const isTestnet = net ? net.testnet : IS_TESTNET
     const tokenMessenger = (
-      isTestnet ? CCTP_TOKEN_MESSENGER_TESTNET : CCTP_TOKEN_MESSENGER_MAINNET
+      isTestnet ? CCTP_CONTRACTS.testnet.tokenMessenger : CCTP_CONTRACTS.mainnet.tokenMessenger
     ).toLowerCase()
 
     // 1. Prefer TokenMessengerV2 MintAndWithdraw (standard CCTP v2 USDC/EURC)
@@ -530,9 +531,7 @@ export async function probeBridgeDeliveryStep(
     record.burnTxHash &&
     /^0x[0-9a-fA-F]{64}$/.test(record.burnTxHash)
   ) {
-    const irisBase = IS_TESTNET
-      ? 'https://iris-api-sandbox.circle.com/v2/messages'
-      : 'https://iris-api.circle.com/v2/messages'
+    const irisBase = `${ACTIVE_CIRCLE_IRIS_URL}/v2/messages`
 
     try {
       const irisRes = await fetch(
@@ -595,8 +594,8 @@ export async function probeBridgeDeliveryStep(
               const destNet = getNetwork(record.destChain)
               const isTestnet = destNet ? destNet.testnet : IS_TESTNET
               const transmitter = isTestnet
-                ? CCTP_MESSAGE_TRANSMITTER_TESTNET
-                : CCTP_MESSAGE_TRANSMITTER_MAINNET
+                ? CCTP_CONTRACTS.testnet.messageTransmitter
+                : CCTP_CONTRACTS.mainnet.messageTransmitter
 
               const logs = await destClient.getLogs({
                 address: transmitter,

@@ -21,7 +21,8 @@ import {
   type GetBalanceParameters,
   type TransactionReceipt,
 } from 'viem'
-import { arcTestnet, arcActiveChain} from '../../config/arcChain.js'
+import { arcTestnet, arcActiveChain } from '../../config/arcChain.js'
+import { getNetworkRpcUrls, IS_TESTNET } from '../../config/networks/networkRegistry.js'
 import { CHAIN_DEFS } from '../../config/chainMeta.js'
 import {
   TESTNET_RPC_FALLBACKS,
@@ -202,7 +203,7 @@ export function resolveChainAndFallbacks(chainInput: any): {
       if (key.toLowerCase().replace(/[\s_-]+/g, '') === cleanKey) {
         const fallbacks = TESTNET_RPC_FALLBACKS[key]?.urls ||
           chainDef?.rpcUrls?.default?.http ||
-          ['https://rpc.ankr.com/eth']
+          getNetworkRpcUrls(IS_TESTNET ? 'Ethereum_Sepolia' : 'Ethereum')
         return {
           chain: chainDef,
           rpcUrls: fallbacks,
@@ -229,7 +230,7 @@ export function resolveChainAndFallbacks(chainInput: any): {
     const defaultUrls: string[] =
       chainInput.rpcUrls?.default?.http ||
       chainInput.rpcUrls?.public?.http ||
-      ['https://rpc.ankr.com/eth']
+      getNetworkRpcUrls(IS_TESTNET ? 'Ethereum_Sepolia' : 'Ethereum')
 
     return {
       chain: chainInput,

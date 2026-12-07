@@ -3,6 +3,7 @@
 // Measures physical network latency, Arc Testnet RPC round-trip times,
 // and records real execution success rates with rolling-window averages.
 
+import { ARC_METADATA } from '../config/arcChain'
 import { ACTIVE_ARC_RPCS } from './rpc/rpcConfig'
 import type { x402Service } from '../types/marketplace'
 
@@ -162,7 +163,7 @@ class ServiceTelemetryService {
     let probeTarget: 'endpoint' | 'rpc' = 'endpoint'
 
     try {
-      const primaryRpc = ACTIVE_ARC_RPCS[0] || 'https://rpc.testnet.arc.network'
+      const primaryRpc = ACTIVE_ARC_RPCS[0] || ARC_METADATA.rpcHttpUrl
 
       // Case 1: Internal Tollgate route (e.g. /api/x402/:id)
       if (endpoint.startsWith('/')) {

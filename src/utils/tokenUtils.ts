@@ -1,38 +1,33 @@
+import { ALL_NETWORKS } from '../config/networks/networkRegistry.js'
+
 export interface NativeTokenInfo {
   symbol: string
   name: string
   decimals: number
 }
 
+/** Native gas token metadata derived from the Master Network Registry */
 export const CHAIN_NATIVE_MAP: Record<string, NativeTokenInfo> = {
-  Ethereum_Sepolia: { symbol: 'ETH', name: 'Sepolia Ether', decimals: 18 },
-  Base_Sepolia: { symbol: 'ETH', name: 'Base Sepolia Ether', decimals: 18 },
-  Arbitrum_Sepolia: { symbol: 'ETH', name: 'Arbitrum Sepolia Ether', decimals: 18 },
-  Optimism_Sepolia: { symbol: 'ETH', name: 'Optimism Sepolia Ether', decimals: 18 },
-  Linea_Sepolia: { symbol: 'ETH', name: 'Linea Sepolia Ether', decimals: 18 },
-  Unichain_Sepolia: { symbol: 'ETH', name: 'Unichain Sepolia Ether', decimals: 18 },
-  Ink_Testnet: { symbol: 'ETH', name: 'Ink Testnet Ether', decimals: 18 },
-  World_Chain_Sepolia: { symbol: 'ETH', name: 'World Chain Sepolia Ether', decimals: 18 },
-  Plume_Testnet: { symbol: 'ETH', name: 'Plume Testnet Ether', decimals: 18 },
-  Codex_Testnet: { symbol: 'ETH', name: 'Codex Testnet Ether', decimals: 18 },
-  Edge_Testnet: { symbol: 'ETH', name: 'Edge Testnet Ether', decimals: 18 },
-  Morph_Testnet: { symbol: 'ETH', name: 'Morph Testnet Ether', decimals: 18 },
-  
-  Avalanche_Fuji: { symbol: 'AVAX', name: 'Avalanche Fuji AVAX', decimals: 18 },
-  Polygon_Amoy_Testnet: { symbol: 'POL', name: 'Amoy POL', decimals: 18 },
-  Solana_Devnet: { symbol: 'SOL', name: 'Solana Devnet SOL', decimals: 9 },
-  Sonic_Testnet: { symbol: 'S', name: 'Sonic Testnet Token', decimals: 18 },
-  Sei_Testnet: { symbol: 'SEI', name: 'Sei Testnet Token', decimals: 6 },
-  Cronos_Testnet: { symbol: 'CRO', name: 'Cronos Testnet Token', decimals: 18 },
-  XDC_Apothem: { symbol: 'XDC', name: 'XDC Apothem Token', decimals: 18 },
-  Monad_Testnet: { symbol: 'MON', name: 'Monad Testnet Token', decimals: 18 },
-  Injective_Testnet: { symbol: 'INJ', name: 'Injective Testnet Token', decimals: 18 },
-  X_Layer_Testnet: { symbol: 'OKB', name: 'X Layer OKB', decimals: 18 },
-  OKB_Testnet: { symbol: 'OKB', name: 'X Layer OKB', decimals: 18 },
-  Plasma_Testnet: { symbol: 'XPL', name: 'Plasma Testnet Token', decimals: 18 },
-  Arc_Testnet: { symbol: 'USDC', name: 'Arc Testnet USDC', decimals: 18 },
-  HyperEVM_Testnet: { symbol: 'HYPE', name: 'HyperEVM Testnet', decimals: 18 },
-  Pharos_Testnet: { symbol: 'PHRS', name: 'Pharos Atlantic PHRS', decimals: 18 }
+  ...Object.fromEntries(
+    Object.entries(ALL_NETWORKS).map(([key, net]) => [
+      key,
+      {
+        symbol: net.nativeCurrency.symbol,
+        name: net.nativeCurrency.name,
+        decimals: net.nativeCurrency.decimals,
+      },
+    ])
+  ),
+  // Legacy alias for X Layer Testnet
+  ...(ALL_NETWORKS.X_Layer_Testnet
+    ? {
+        OKB_Testnet: {
+          symbol: ALL_NETWORKS.X_Layer_Testnet.nativeCurrency.symbol,
+          name: ALL_NETWORKS.X_Layer_Testnet.nativeCurrency.name,
+          decimals: ALL_NETWORKS.X_Layer_Testnet.nativeCurrency.decimals,
+        },
+      }
+    : {}),
 }
 
 // Returns the symbol to be shown in the UI based on the chain name and token.

@@ -4,34 +4,23 @@
 // Shared by the Send flow (normalizeCircleBlockchain) and the Bridge/Gateway
 // flows (mapChainKeyToCircleBlockchain).
 
+import { ALL_NETWORKS } from '../config/networks/networkRegistry.js'
+
 /**
- * Explicit chainKey → Circle TokenBlockchain map for the chains Circle UCW
- * supports. Unknown chains MUST fail closed: guessing a substitute chain (e.g.
- * collapsing any "*_Sepolia" into ETH-SEPOLIA, or falling back to ARC-TESTNET)
- * risks signing the transfer on the wrong blockchain and losing funds.
+ * Explicit chainKey → Circle TokenBlockchain map derived from Master Network
+ * Registry (`adapters.circleWallets` + `circleBlockchain`). Unknown chains MUST
+ * fail closed: guessing a substitute chain risks signing on the wrong network.
  */
 export const CIRCLE_UCW_BLOCKCHAIN_MAP: Record<string, string> = {
-  Arc_Testnet: 'ARC-TESTNET',
-  Arc: 'ARC',
-  Base_Sepolia: 'BASE-SEPOLIA',
-  Base: 'BASE',
-  Ethereum_Sepolia: 'ETH-SEPOLIA',
-  Ethereum: 'ETH',
-  Arbitrum_Sepolia: 'ARB-SEPOLIA',
-  Arbitrum: 'ARB',
-  Optimism_Sepolia: 'OP-SEPOLIA',
-  Optimism: 'OP',
-  Avalanche_Fuji: 'AVAX-FUJI',
-  Avalanche: 'AVAX',
-  Polygon_Amoy_Testnet: 'MATIC-AMOY',
-  Polygon_Amoy: 'MATIC-AMOY',
-  Polygon: 'MATIC',
-  Unichain_Sepolia: 'UNI-SEPOLIA',
+  ...Object.fromEntries(
+    Object.entries(ALL_NETWORKS)
+      .filter(([, net]) => Boolean(net.adapters?.circleWallets && net.circleBlockchain))
+      .map(([key, net]) => [key, net.circleBlockchain!])
+  ),
+  // Legacy alias & mainnet identifiers not yet in MAINNET_NETWORKS
+  Polygon_Amoy: ALL_NETWORKS.Polygon_Amoy_Testnet?.circleBlockchain || 'MATIC-AMOY',
   Unichain: 'UNI',
-  Monad_Testnet: 'MONAD-TESTNET',
   Monad: 'MONAD',
-  Solana_Devnet: 'SOL-DEVNET',
-  Solana: 'SOL',
 }
 
 /** Whether Circle UCW can execute transfers on the given app chain. */

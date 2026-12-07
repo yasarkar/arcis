@@ -4,8 +4,8 @@
 // into the Vercel serverless bundle.
 
 import { fetchCCTPXFeeQuote } from '@circle-fin/provider-cctpx'
-import { formatUnits, parseUnits } from 'viem'
-import { IS_TESTNET } from '../../config/arcChain.js'
+import { formatUnits, parseUnits, zeroAddress } from 'viem'
+import { ACTIVE_CIRCLE_IRIS_URL } from '../../config/networks/networkRegistry.js'
 import {
   CCTPX_ELIGIBLE_CHAINS,
   NON_USDC_TOKEN_DEPLOYMENTS,
@@ -14,11 +14,8 @@ import {
   type NonUsdcBridgeToken,
 } from '../../config/bridgeRouteMatrix.js'
 
-const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000'
 const DECIMAL_AMOUNT = /^\d+(\.\d+)?$/
-const CCTPX_IRIS_BASE = IS_TESTNET
-  ? 'https://iris-api-sandbox.circle.com'
-  : 'https://iris-api.circle.com'
+const CCTPX_IRIS_BASE = ACTIVE_CIRCLE_IRIS_URL
 
 export interface CctpxFeeQuoteResult {
   feeAmount: string
@@ -70,7 +67,7 @@ export async function quoteCctpxRelayerFee(params: {
   if (!DECIMAL_AMOUNT.test(feeTotalAmount)) {
     throw new Error('Circle returned an unusable CCTP-X fee quote.')
   }
-  if (feeToken.toLowerCase() !== ZERO_ADDRESS) {
+  if (feeToken.toLowerCase() !== zeroAddress) {
     throw new Error('Circle quoted this CCTP-X transfer in an ERC-20 fee token.')
   }
 

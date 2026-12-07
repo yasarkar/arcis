@@ -7,8 +7,13 @@ import {
   type Address,
   type Hex,
 } from 'viem'
-import { IS_TESTNET } from '../config/networks/networkRegistry.js'
-import { getNetwork } from '../config/networks/networkRegistry.js'
+import {
+  ACTIVE_CIRCLE_IRIS_URL,
+  CCTP_CONTRACTS,
+  getNetwork,
+  IS_TESTNET,
+  TESTNET_NETWORKS,
+} from '../config/networks/networkRegistry.js'
 import { getResilientPublicClient, resilientReadContract, resilientWaitForReceipt } from './rpc/index.js'
 import {
   GATEWAY_DOMAINS,
@@ -68,24 +73,15 @@ export function getBridgeTokenDecimals(tokenSymbol?: string): number {
   return deployment?.decimals ?? 6
 }
 
-// ── Deterministic CCTP V2 Contract Addresses ─────────────────────────────────
-// Circle deploys TokenMessengerV2 and MessageTransmitterV2 at deterministic addresses
-// across EVM testnets and mainnets via CREATE2.
+// ── Deterministic CCTP V2 Contract Addresses (from Master Network Registry) ──
 export const ARC_USDC_ADDRESS: Address =
-  '0x3600000000000000000000000000000000000000'
+  TESTNET_NETWORKS.Arc_Testnet.tokens.USDC as Address
 
-// One TokenMessengerV2 address per environment: Circle deploys it at the same
-// deterministic (CREATE2) address on every EVM testnet, Arc included — so there
-// is deliberately no separate Arc constant to drift out of sync.
-export const CCTP_TOKEN_MESSENGER_TESTNET: Address =
-  '0x8FE6B999Dc680CcFDD5Bf7EB0974218be2542DAA'
-export const CCTP_TOKEN_MESSENGER_MAINNET: Address =
-  '0x28b5a0e9C621a5BadaA536219b3a228C8168cf5d'
+export const CCTP_TOKEN_MESSENGER_TESTNET: Address = CCTP_CONTRACTS.testnet.tokenMessenger
+export const CCTP_TOKEN_MESSENGER_MAINNET: Address = CCTP_CONTRACTS.mainnet.tokenMessenger
 
-export const CCTP_MESSAGE_TRANSMITTER_TESTNET: Address =
-  '0xE737e5cEBEEBa77EFE34D4aa090756590b1CE275'
-export const CCTP_MESSAGE_TRANSMITTER_MAINNET: Address =
-  '0x818fca6485888d447a16E6a26cfB4f61f744e27f'
+export const CCTP_MESSAGE_TRANSMITTER_TESTNET: Address = CCTP_CONTRACTS.testnet.messageTransmitter
+export const CCTP_MESSAGE_TRANSMITTER_MAINNET: Address = CCTP_CONTRACTS.mainnet.messageTransmitter
 
 export const CCTP_MESSAGE_RECEIVED_ABI = [
   {
@@ -286,9 +282,7 @@ function parseSubunitAmount(value: unknown): bigint | null {
 }
 
 /** Circle Iris V2 REST base — the fee and message endpoints live under /v2. */
-export const CCTP_IRIS_V2_BASE = IS_TESTNET
-  ? 'https://iris-api-sandbox.circle.com'
-  : 'https://iris-api.circle.com'
+export const CCTP_IRIS_V2_BASE = ACTIVE_CIRCLE_IRIS_URL
 
 /**
  * Reads Circle's live Fast Transfer fee for a route (in basis points) from
@@ -967,9 +961,7 @@ export async function pollCctpDestinationTx(
     return { status: 'unsupported_chain' }
   }
 
-  const irisBase = IS_TESTNET
-    ? 'https://iris-api-sandbox.circle.com/v2/messages'
-    : 'https://iris-api.circle.com/v2/messages'
+  const irisBase = `${ACTIVE_CIRCLE_IRIS_URL}/v2/messages`
 
   const decimals = getBridgeTokenDecimals(tokenSymbol)
   const cleanRecipient = recipientAddress.toLowerCase() as Address
