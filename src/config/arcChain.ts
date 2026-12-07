@@ -10,12 +10,14 @@ import {
   arcMainnet,
   TESTNET_NETWORKS,
   MAINNET_NETWORKS,
+  CIRCLE_ENDPOINTS,
 } from './networks/networkRegistry.js'
 
 export { APP_ENV, IS_TESTNET, arcTestnet, arcMainnet }
 
 /** Active Arc chain definition according to environment */
 export const arcActiveChain = IS_TESTNET ? arcTestnet : arcMainnet
+const activeArcNetwork = IS_TESTNET ? TESTNET_NETWORKS.Arc_Testnet : MAINNET_NETWORKS.Arc
 
 /** Token addresses for Arc Testnet */
 export const ARC_TESTNET_TOKENS = {
@@ -38,10 +40,10 @@ export const ARC_TOKENS = IS_TESTNET ? ARC_TESTNET_TOKENS : ARC_MAINNET_TOKENS
 
 /** Arc network metadata for UI and telemetry */
 export const ARC_METADATA = {
-  cctpDomain: 26,
-  faucetUrl: 'https://faucet.circle.com',
-  rpcHttpUrl: arcActiveChain.rpcUrls.default.http[0],
-  rpcWsUrl: arcActiveChain.rpcUrls.default.webSocket?.[0] || (IS_TESTNET ? 'wss://rpc.testnet.arc.network' : 'wss://rpc.arc.io'),
-  explorerUrl: arcActiveChain.blockExplorers?.default.url || 'https://testnet.arcscan.app',
+  cctpDomain: activeArcNetwork?.cctpDomain ?? 26,
+  faucetUrl: CIRCLE_ENDPOINTS.faucet.webUrl,
+  rpcHttpUrl: activeArcNetwork?.rpcUrls.primary || arcActiveChain.rpcUrls.default.http[0],
+  rpcWsUrl: activeArcNetwork?.rpcUrls.ws || arcActiveChain.rpcUrls.default.webSocket?.[0] || '',
+  explorerUrl: activeArcNetwork?.blockExplorers.url || arcActiveChain.blockExplorers?.default.url || '',
   isTestnet: IS_TESTNET,
 }

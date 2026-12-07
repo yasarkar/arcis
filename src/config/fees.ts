@@ -5,6 +5,7 @@
 // - Arc L1 Native USDC Gas Calculations & Dynamic Options
 // - Module Protocol Fee Rates (Send, Swap, Bridge) & Circle AppKit Revenue Sharing
 import { parseGwei } from 'viem'
+import { ACTIVE_ARC_KEY, getExplorerAddressUrl } from './networks/networkRegistry.js'
 
 // ─────────────────────────────────────────────────────────────
 // 0. ENVIRONMENT ACCESS
@@ -38,7 +39,7 @@ export const TREASURY_ADDRESSES = {
 // Backwards-compatible default (EVM)
 export const TREASURY_ADDRESS = TREASURY_ADDRESSES.evm
 
-export const TREASURY_EXPLORER_URL = `https://testnet.arcscan.app/address/${TREASURY_ADDRESS}`
+export const TREASURY_EXPLORER_URL = getExplorerAddressUrl(ACTIVE_ARC_KEY, TREASURY_ADDRESS || '')
 
 /**
  * Resolves the appropriate treasury recipient address based on the source blockchain.
@@ -114,24 +115,9 @@ export function getBridgeFeeRecipient(chainKeyOrName?: string): string {
 /**
  * Returns the block explorer URL for the treasury address on a given chain.
  */
-export function getTreasuryExplorerUrl(chainKey: string = 'Arc_Testnet'): string {
-  const chainLower = chainKey.toLowerCase()
-  if (chainLower.includes('solana')) {
-    return `https://explorer.solana.com/address/${TREASURY_ADDRESSES.solana}?cluster=devnet`
-  }
-  if (chainLower.includes('injective')) {
-    return `https://testnet.explorer.injective.network/account/${TREASURY_ADDRESSES.injective}`
-  }
-  if (chainLower.includes('arc')) {
-    return `https://testnet.arcscan.app/address/${TREASURY_ADDRESSES.evm}`
-  }
-  if (chainLower.includes('base')) {
-    return `https://sepolia.basescan.org/address/${TREASURY_ADDRESSES.evm}`
-  }
-  if (chainLower.includes('eth') || chainLower.includes('sepolia')) {
-    return `https://sepolia.etherscan.io/address/${TREASURY_ADDRESSES.evm}`
-  }
-  return `https://testnet.arcscan.app/address/${TREASURY_ADDRESSES.evm}`
+export function getTreasuryExplorerUrl(chainKey: string = ACTIVE_ARC_KEY): string {
+  const address = getTreasuryRecipientAddress(chainKey)
+  return getExplorerAddressUrl(chainKey, address || '')
 }
 
 /**

@@ -5,7 +5,7 @@
 // - Native Currency & Token Decimals (Arc 18 gas, ETH 18, SOL 9, USDC 6, cirBTC 8)
 // - Token Contracts (USDC, EURC, cirBTC) & CCTP Domains
 // - UI Visual Metadata (Web3 Icons, Brand Colors, Gradients)
-import { defineChain, type Chain } from 'viem'
+import { defineChain, fallback, http, type Chain, type Transport } from 'viem'
 import {
   arbitrum,
   arbitrumSepolia,
@@ -34,6 +34,7 @@ const envSetting = (
 
 export const APP_ENV: 'testnet' | 'mainnet' = envSetting === 'mainnet' ? 'mainnet' : 'testnet'
 export const IS_TESTNET = APP_ENV === 'testnet'
+export const ACTIVE_ARC_KEY = IS_TESTNET ? 'Arc_Testnet' : 'Arc'
 
 // Environment-based RPC override for Arc
 const customArcRpc = (
@@ -41,6 +42,84 @@ const customArcRpc = (
   (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_ARC_RPC_URL) ||
   ''
 ).trim()
+
+// ─────────────────────────────────────────────────────────────
+// 1B. CIRCLE PROTOCOL ENDPOINTS, DETERMINISTIC CONTRACTS & SHARED CONSTANTS
+// ─────────────────────────────────────────────────────────────
+
+export const CIRCLE_ENDPOINTS = {
+  iris: {
+    testnet: 'https://iris-api-sandbox.circle.com',
+    mainnet: 'https://iris-api.circle.com',
+  },
+  gateway: {
+    testnet: 'https://gateway-api-testnet.circle.com',
+    mainnet: 'https://gateway-api.circle.com',
+  },
+  faucet: {
+    dripsApi: 'https://api.circle.com/v1/faucet/drips',
+    webUrl: 'https://faucet.circle.com',
+  },
+} as const
+
+export const ACTIVE_CIRCLE_IRIS_URL: string = IS_TESTNET
+  ? CIRCLE_ENDPOINTS.iris.testnet
+  : CIRCLE_ENDPOINTS.iris.mainnet
+
+/** Circle CCTP V2 deterministic CREATE2 contract addresses across EVM chains */
+export const CCTP_CONTRACTS = {
+  testnet: {
+    tokenMessenger: '0x8FE6B999Dc680CcFDD5Bf7EB0974218be2542DAA' as `0x${string}`,
+    messageTransmitter: '0xE737e5cEBEEBa77EFE34D4aa090756590b1CE275' as `0x${string}`,
+  },
+  mainnet: {
+    tokenMessenger: '0x28b5a0e9C621a5BadaA536219b3a228C8168cf5d' as `0x${string}`,
+    messageTransmitter: '0x818fca6485888d447a16E6a26cfB4f61f744e27f' as `0x${string}`,
+  },
+} as const
+
+/** Circle Gateway deterministic CREATE2 contract addresses across EVM chains */
+export const GATEWAY_CONTRACTS = {
+  testnet: {
+    gatewayWallet: '0x0077777d7EBA4688BDeF3E311b846F25870A19B9' as `0x${string}`,
+    gatewayMinter: '0x0022222ABE238Cc2C7Bb1f21003F0a260052475B' as `0x${string}`,
+  },
+  mainnet: {
+    gatewayWallet: '0x77777777Dcc4d5A8B6E418Fd04D8997ef11000eE' as `0x${string}`,
+    gatewayMinter: '0x2222222d7164433c4C09B0b0D809a9b52C04C205' as `0x${string}`,
+  },
+} as const
+
+/** Legacy token deployments kept out of active send/bridge dropdowns */
+export const LEGACY_TOKEN_ADDRESSES = {
+  sepoliaWeth: '0x7b79995e5f793A07Bc00c21412e50Ecae098E7f9' as `0x${string}`,
+} as const
+
+/** Canonical testnet chains supported by Circle's Faucet Drips API */
+export const CIRCLE_FAUCET_CHAIN_KEYS = [
+  'Arc_Testnet',
+  'Base_Sepolia',
+  'Ethereum_Sepolia',
+  'Arbitrum_Sepolia',
+  'Optimism_Sepolia',
+  'Polygon_Amoy_Testnet',
+  'Avalanche_Fuji',
+  'Unichain_Sepolia',
+  'Solana_Devnet',
+] as const
+
+/** Injective Cosmos/Tendermint layer config for Keplr (distinct from Injective EVM JSON-RPC) */
+export const INJECTIVE_COSMOS_CONFIG = {
+  testnet: {
+    chainId: 'injective-888',
+    rpc: 'https://testnet.sentry.tm.injective.network:443',
+    rest: 'https://testnet.sentry.lcd.injective.network:443',
+    usdcDenom: 'peggy0x87aB3B4C8661e07D6372361211B96ed4Dc36B1B5',
+  },
+  mainnet: {
+    chainId: 'injective-1',
+  },
+} as const
 
 // ─────────────────────────────────────────────────────────────
 // 2. CUSTOM VIEM CHAIN DEFINITIONS (Pure Viem, no Wagmi/RainbowKit)
@@ -560,10 +639,7 @@ export const TESTNET_NETWORKS: Record<string, NetworkConfig> = {
       WETH: '0x2c4047028a72803939b6fb674D01bC059B5C4961',
     },
     tokenDecimals: { USDC: 6, EURC: 6, cirBTC: 8, WETH: 18 },
-    gatewayContracts: {
-      gatewayWallet: '0x0077777d7EBA4688BDeF3E311b846F25870A19B9',
-      gatewayMinter: '0x0022222ABE238Cc2C7Bb1f21003F0a260052475B',
-    },
+    gatewayContracts: GATEWAY_CONTRACTS.testnet,
     ui: {
       iconId: 'arc',
       name: 'Arc Testnet',
@@ -1740,10 +1816,7 @@ export const MAINNET_NETWORKS: Record<string, NetworkConfig> = {
       WETH: '0x128cC466B61f542da60c70e3aA11c10e19B84EDB',
     },
     tokenDecimals: { USDC: 6, EURC: 6, cirBTC: 8, WETH: 18 },
-    gatewayContracts: {
-      gatewayWallet: '0x77777777Dcc4d5A8B6E418Fd04D8997ef11000eE',
-      gatewayMinter: '0x2222222d7164433c4C09B0b0D809a9b52C04C205',
-    },
+    gatewayContracts: GATEWAY_CONTRACTS.mainnet,
     ui: {
       iconId: 'arc',
       name: 'Arc',
@@ -2096,6 +2169,18 @@ export function getNetwork(chainKey?: string): NetworkConfig | undefined {
   return undefined
 }
 
+/** Retrieve full network configuration by Circle blockchain identifier (e.g. 'ARC-TESTNET', 'BASE-SEPOLIA') */
+export function getNetworkByCircleBlockchain(code?: string): NetworkConfig | undefined {
+  if (!code) return undefined
+  const target = code.trim().toUpperCase()
+  for (const net of Object.values(ALL_NETWORKS)) {
+    if (net.circleBlockchain?.toUpperCase() === target) {
+      return net
+    }
+  }
+  return undefined
+}
+
 /** Retrieve full network configuration by numeric EVM Chain ID */
 export function getNetworkByChainId(chainId?: number): NetworkConfig | undefined {
   if (!chainId) return undefined
@@ -2238,6 +2323,132 @@ export function getNetworkAdapters(chainKey?: string): NetworkAdapters | undefin
 export function getNetworkShortName(chainKey?: string): string {
   const net = getNetwork(chainKey)
   return net?.shortName || net?.name || chainKey || ''
+}
+
+/** Build a Viem HTTP transport with automatic multi-RPC failover from the registry */
+export function createNetworkTransport(
+  chainKey: string = ACTIVE_ARC_KEY,
+  options?: { timeout?: number; retryCount?: number }
+): Transport {
+  const urls = getNetworkRpcUrls(chainKey)
+  const effectiveUrls =
+    urls.length > 0
+      ? urls
+      : [
+          getNetwork(chainKey)?.viemChain?.rpcUrls?.default?.http?.[0] ||
+            arcActiveChain.rpcUrls.default.http[0],
+        ]
+  const httpOptions =
+    options?.timeout !== undefined || options?.retryCount !== undefined
+      ? {
+          ...(options.timeout !== undefined ? { timeout: options.timeout } : {}),
+          ...(options.retryCount !== undefined ? { retryCount: options.retryCount } : {}),
+        }
+      : undefined
+  const transports = effectiveUrls.map((url) => http(url, httpOptions))
+  return transports.length > 1 ? fallback(transports) : transports[0]
+}
+
+function resolveNetworkFuzzy(chainKeyOrName?: string): NetworkConfig | undefined {
+  if (!chainKeyOrName) return ACTIVE_NETWORKS[ACTIVE_ARC_KEY]
+  const trimmed = chainKeyOrName.trim()
+  if (ACTIVE_NETWORKS[trimmed]) return ACTIVE_NETWORKS[trimmed]
+
+  // Check active environment exact key/name/circleBlockchain first so short names
+  // like "solana" or "base" in testnet mode do not resolve to mainnet explorers.
+  const clean = trimmed.toLowerCase().replace(/[\s_-]+/g, '')
+  const upper = trimmed.toUpperCase()
+  for (const [key, net] of Object.entries(ACTIVE_NETWORKS)) {
+    if (
+      key.toLowerCase().replace(/[\s_-]+/g, '') === clean ||
+      net.name.toLowerCase().replace(/[\s_-]+/g, '') === clean ||
+      net.circleBlockchain?.toUpperCase() === upper
+    ) {
+      return net
+    }
+  }
+
+  const norm = trimmed.toLowerCase().replace(/_/g, '-')
+  const rules: Array<[RegExp, string]> = [
+    [/\barc\b|arc-testnet|arcscan/, IS_TESTNET ? 'Arc_Testnet' : 'Arc'],
+    [/\bbase\b|basescan/, IS_TESTNET ? 'Base_Sepolia' : 'Base'],
+    [/\barbitrum\b|\barb\b|arbiscan/, IS_TESTNET ? 'Arbitrum_Sepolia' : 'Arbitrum'],
+    [/\boptimism\b|\bop-sepolia\b|\bop\b/, IS_TESTNET ? 'Optimism_Sepolia' : 'Optimism'],
+    [/\bpolygon\b|\bamoy\b|\bmatic\b/, IS_TESTNET ? 'Polygon_Amoy_Testnet' : 'Polygon'],
+    [/\bavalanche\b|\bfuji\b|\bavax\b/, IS_TESTNET ? 'Avalanche_Fuji' : 'Avalanche'],
+    [/\bsolana\b|\bsol\b/, IS_TESTNET ? 'Solana_Devnet' : 'Solana'],
+    [/\binjective\b|\binj\b/, 'Injective_Testnet'],
+    [/\bmonad\b/, 'Monad_Testnet'],
+    [/\bhyper(?:evm)?\b/, 'HyperEVM_Testnet'],
+    [/\bsei\b|seitrace/, 'Sei_Testnet'],
+    [/\bink\b/, 'Ink_Testnet'],
+    [/\bplume\b/, 'Plume_Testnet'],
+    [/\bsonic\b/, 'Sonic_Testnet'],
+    [/\bunichain\b|\buni-sepolia\b/, 'Unichain_Sepolia'],
+    [/\bworld(?:chain)?\b/, 'World_Chain_Sepolia'],
+    [/\blinea\b/, 'Linea_Sepolia'],
+    [/\bxdc\b|\bapothem\b/, 'XDC_Apothem'],
+    [/\bcodex\b/, 'Codex_Testnet'],
+    [/\bcronos\b/, 'Cronos_Testnet'],
+    [/\bedge(?:less)?\b/, 'Edge_Testnet'],
+    [/\bmorph\b/, 'Morph_Testnet'],
+    [/\bpharos\b/, 'Pharos_Testnet'],
+    [/\bplasma\b/, 'Plasma_Testnet'],
+    [/\bxlayer\b|\bx-layer\b|\bokb\b/, 'X_Layer_Testnet'],
+    [/\bsepolia\b|\bethereum\b|\bether\b|\beth\b/, IS_TESTNET ? 'Ethereum_Sepolia' : 'Ethereum'],
+  ]
+  for (const [re, key] of rules) {
+    if (re.test(norm)) {
+      return ALL_NETWORKS[key]
+    }
+  }
+  return getNetwork(trimmed) || getNetworkByCircleBlockchain(trimmed)
+}
+
+/** Resolves any chain key, display name, or Circle ID to its canonical registry key */
+export function resolveNetworkKey(chainKeyOrName?: string): string {
+  return resolveNetworkFuzzy(chainKeyOrName)?.key || ACTIVE_ARC_KEY
+}
+
+function getDefaultExplorerBaseUrl(): string {
+  return (
+    arcActiveChain.blockExplorers?.default.url ||
+    TESTNET_NETWORKS.Arc_Testnet.blockExplorers.url
+  )
+}
+
+function formatExplorerUrl(baseUrl: string, pathSegment: string): string {
+  const [originAndPath, query] = baseUrl.split('?')
+  const cleanBase = originAndPath.replace(/\/+$/, '')
+  return query ? `${cleanBase}${pathSegment}?${query}` : `${cleanBase}${pathSegment}`
+}
+
+/** Resolves the transaction link on the appropriate block explorer for any chain. */
+export function getExplorerTxUrl(chainKeyOrName?: string, txHash?: string): string {
+  if (!txHash) return '#'
+  const net = resolveNetworkFuzzy(chainKeyOrName)
+  const baseUrl = net?.blockExplorers?.url || getDefaultExplorerBaseUrl()
+  const segment = net?.key.toLowerCase().includes('injective')
+    ? `/transaction/${txHash}`
+    : `/tx/${txHash}`
+  return formatExplorerUrl(baseUrl, segment)
+}
+
+/** Resolves the address link on the appropriate block explorer for any chain. */
+export function getExplorerAddressUrl(chainKeyOrName?: string, address?: string): string {
+  if (!address) return '#'
+  const net = resolveNetworkFuzzy(chainKeyOrName)
+  const baseUrl = net?.blockExplorers?.url || getDefaultExplorerBaseUrl()
+  const segment = net?.key.toLowerCase().includes('injective')
+    ? `/account/${address}`
+    : `/address/${address}`
+  return formatExplorerUrl(baseUrl, segment)
+}
+
+/** Returns the human-readable block explorer name (e.g. ArcScan, Basescan, Arbiscan). */
+export function getExplorerName(chainKeyOrName?: string): string {
+  const net = resolveNetworkFuzzy(chainKeyOrName)
+  return net?.blockExplorers?.name || arcActiveChain.blockExplorers?.default.name || 'ArcScan'
 }
 
 // ─────────────────────────────────────────────────────────────

@@ -8,29 +8,22 @@ import {
   TESTNET_NETWORKS,
   MAINNET_NETWORKS,
   ACTIVE_NETWORKS,
+  CIRCLE_ENDPOINTS,
+  GATEWAY_CONTRACTS as REGISTRY_GATEWAY_CONTRACTS,
   getNetworksByCapability,
   type NetworkConfig,
 } from './networks/networkRegistry.js'
 
 // ── Gateway REST API ─────────────────────────────────────────────────────────
 export const GATEWAY_API = {
-  testnet: 'https://gateway-api-testnet.circle.com/v1',
-  mainnet: 'https://gateway-api.circle.com/v1',
+  testnet: `${CIRCLE_ENDPOINTS.gateway.testnet}/v1`,
+  mainnet: `${CIRCLE_ENDPOINTS.gateway.mainnet}/v1`,
 } as const
 
 export const ACTIVE_GATEWAY_API = IS_TESTNET ? GATEWAY_API.testnet : GATEWAY_API.mainnet
 
 // ── Gateway Contract Addresses (Testnet & Mainnet) ──────────────────────────
-export const GATEWAY_CONTRACTS = {
-  testnet: {
-    gatewayWallet: '0x0077777d7EBA4688BDeF3E311b846F25870A19B9' as `0x${string}`,
-    gatewayMinter: '0x0022222ABE238Cc2C7Bb1f21003F0a260052475B' as `0x${string}`,
-  },
-  mainnet: {
-    gatewayWallet: '0x77777777Dcc4d5A8B6E418Fd04D8997ef11000eE' as `0x${string}`,
-    gatewayMinter: '0x2222222d7164433c4C09B0b0D809a9b52C04C205' as `0x${string}`,
-  },
-} as const
+export const GATEWAY_CONTRACTS = REGISTRY_GATEWAY_CONTRACTS
 
 export const ACTIVE_GATEWAY_CONTRACTS = IS_TESTNET ? GATEWAY_CONTRACTS.testnet : GATEWAY_CONTRACTS.mainnet
 

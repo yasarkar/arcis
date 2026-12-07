@@ -5,6 +5,7 @@ import {
   ALL_NETWORKS,
   getNetwork,
   getNetworkByChainId,
+  getNetworkByCircleBlockchain,
   getNetworksByCapability,
   supportsCapability,
   getNetworksByAdapter,
@@ -12,7 +13,18 @@ import {
   getNetworkAdapters,
   getNetworkShortName,
   getNetworkCapabilities,
+  getExplorerTxUrl,
+  getExplorerAddressUrl,
+  getExplorerName,
+  resolveNetworkKey,
+  createNetworkTransport,
+  CIRCLE_ENDPOINTS,
+  CCTP_CONTRACTS,
+  GATEWAY_CONTRACTS,
+  CIRCLE_FAUCET_CHAIN_KEYS,
 } from '../networkRegistry'
+import { SUPPORTED_SEND_CHAINS } from '../../sendConfig'
+import { X402_NETWORKS } from '../../x402/schemes'
 
 describe('Centralized Master Network Registry', () => {
   describe('Data Integrity & Schema Completeness', () => {
@@ -254,6 +266,71 @@ describe('Centralized Master Network Registry', () => {
       expect(getNetworkShortName(undefined)).toBe('')
       expect(getNetworkCapabilities(undefined)).toBeUndefined()
       expect(getNetworkAdapters(undefined)).toBeUndefined()
+    })
+
+    it('resolves networks by Circle blockchain identifier', () => {
+      expect(getNetworkByCircleBlockchain('ARC-TESTNET')?.key).toBe('Arc_Testnet')
+      expect(getNetworkByCircleBlockchain('base-sepolia')?.key).toBe('Base_Sepolia')
+      expect(getNetworkByCircleBlockchain('MATIC-AMOY')?.tokens.USDC).toBe(
+        TESTNET_NETWORKS.Polygon_Amoy_Testnet.tokens.USDC
+      )
+      expect(getNetworkByCircleBlockchain('UNKNOWN')).toBeUndefined()
+    })
+
+    it('formats explorer tx and address URLs cleanly across EVM, Solana, Sei, and Injective', () => {
+      expect(getExplorerTxUrl('Arc_Testnet', '0xabc')).toBe('https://testnet.arcscan.app/tx/0xabc')
+      expect(getExplorerTxUrl('op-sepolia', '0xabc')).toBe(
+        'https://sepolia-optimism.etherscan.io/tx/0xabc'
+      )
+      // Preserves query params instead of appending `/tx/...` after `?cluster=devnet`
+      expect(getExplorerTxUrl('Solana_Devnet', 'sig123')).toBe(
+        'https://explorer.solana.com/tx/sig123?cluster=devnet'
+      )
+      expect(getExplorerAddressUrl('solana', 'SolAddr')).toBe(
+        'https://explorer.solana.com/address/SolAddr?cluster=devnet'
+      )
+      expect(getExplorerTxUrl('Sei_Testnet', '0xsei')).toBe(
+        'https://seitrace.com/tx/0xsei?chain=atlantic-2'
+      )
+      expect(getExplorerTxUrl('Injective_Testnet', '0xinj')).toBe(
+        'https://testnet.explorer.injective.network/transaction/0xinj'
+      )
+      expect(getExplorerAddressUrl('injective', 'inj1abc')).toBe(
+        'https://testnet.explorer.injective.network/account/inj1abc'
+      )
+      expect(getExplorerName('Arc_Testnet')).toBe('ArcScan')
+      expect(getExplorerTxUrl('Arc_Testnet', '')).toBe('#')
+    })
+
+    it('exposes single-source Circle contracts, endpoints, faucet keys, and aligned CAIP-2 IDs', () => {
+      expect(CCTP_CONTRACTS.testnet.tokenMessenger).toMatch(/^0x[a-fA-F0-9]{40}$/)
+      expect(GATEWAY_CONTRACTS.testnet.gatewayWallet).toBe(
+        TESTNET_NETWORKS.Arc_Testnet.gatewayContracts?.gatewayWallet
+      )
+      expect(CIRCLE_ENDPOINTS.iris.testnet).toBe('https://iris-api-sandbox.circle.com')
+      expect(CIRCLE_FAUCET_CHAIN_KEYS.length).toBe(9)
+      expect(X402_NETWORKS.CAIP2_ARC_TESTNET).toBe('eip155:5042002')
+      expect(X402_NETWORKS.CAIP2_ARC_MAINNET).toBe('eip155:5042001')
+      expect(typeof createNetworkTransport('Arc_Testnet')).toBe('function')
+    })
+
+    it('resolves newer testnet shorthands and avoids word-boundary false positives', () => {
+      expect(resolveNetworkKey('codex')).toBe('Codex_Testnet')
+      expect(resolveNetworkKey('cronos')).toBe('Cronos_Testnet')
+      expect(resolveNetworkKey('morph')).toBe('Morph_Testnet')
+      expect(resolveNetworkKey('pharos')).toBe('Pharos_Testnet')
+      expect(resolveNetworkKey('plasma')).toBe('Plasma_Testnet')
+      expect(resolveNetworkKey('xlayer')).toBe('X_Layer_Testnet')
+      // Substring false positives must not misroute to Ink or Base
+      expect(resolveNetworkKey('chainlink')).toBe('Arc_Testnet')
+      expect(resolveNetworkKey('coinbase')).toBe('Arc_Testnet')
+    })
+
+    it('formats SUPPORTED_SEND_CHAINS explorer templates without breaking query strings', () => {
+      const sol = SUPPORTED_SEND_CHAINS.find((c) => c.chain === 'Solana_Devnet')
+      const sei = SUPPORTED_SEND_CHAINS.find((c) => c.chain === 'Sei_Testnet')
+      expect(sol?.explorerUrl).toBe('https://explorer.solana.com/tx/{hash}?cluster=devnet')
+      expect(sei?.explorerUrl).toBe('https://seitrace.com/tx/{hash}?chain=atlantic-2')
     })
   })
 })

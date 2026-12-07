@@ -2,14 +2,13 @@
 // Frontend Pure Wagmi Configuration (Zero RainbowKit Dependency)
 // Consumes Viem chain definitions from src/config/networks/networkRegistry.ts
 
-import { createConfig, http } from 'wagmi'
+import { createConfig } from 'wagmi'
 import { injected, coinbaseWallet, walletConnect } from 'wagmi/connectors'
 import type { Config } from 'wagmi'
 import {
   ACTIVE_NETWORKS,
-  IS_TESTNET,
   arcTestnet,
-  arcMainnet,
+  createNetworkTransport,
   hyperEVMTestnet,
   seiTestnet,
   sonicTestnet,
@@ -65,14 +64,15 @@ export const walletConnectProjectId = resolvedWc.projectId
 export const isWalletConnectConfigured = resolvedWc.isConfigured
 
 // Extract supported EVM chains for the active network environment (excluding non-EVM like Solana)
-const evmChains = Object.values(ACTIVE_NETWORKS)
-  .filter((net) => !net.ui.isSolana)
-  .map((net) => net.viemChain)
+const evmNetworks = Object.values(ACTIVE_NETWORKS).filter((net) => !net.ui.isSolana)
+const evmChains = evmNetworks.map((net) => net.viemChain)
 
 const targetChains = (evmChains.length > 0 ? evmChains : [arcTestnet]) as any
 
 const transports = Object.fromEntries(
-  targetChains.map((chain: any) => [chain.id, http()])
+  evmNetworks.length > 0
+    ? evmNetworks.map((net) => [net.viemChain.id, createNetworkTransport(net.key)])
+    : [[arcTestnet.id, createNetworkTransport()]]
 )
 
 function makeConfig(connectors: any[]): Config {

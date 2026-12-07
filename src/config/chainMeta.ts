@@ -12,6 +12,7 @@ import {
   supportsAdapter,
   getNetworkAdapters,
   getNetworkShortName,
+  resolveNetworkKey,
   type NetworkConfig,
   type NetworkCapabilities,
   type NetworkAdapters,
@@ -120,46 +121,10 @@ export function isKnownChain(chainKey?: string): boolean {
 
 // ── Canonical Chain Key Resolver (SDK Bridge & Gateway) ────────────────────
 export function resolveCanonicalChainKey(chainNameOrKey?: string): string {
-  if (!chainNameOrKey) return 'Arc_Testnet'
+  if (!chainNameOrKey) return resolveNetworkKey()
   const trimmed = chainNameOrKey.trim()
   if (CHAIN_META[trimmed]) return trimmed
-
-  const lower = trimmed.toLowerCase()
-  const clean = lower.replace(/[\s_-]+/g, '')
-
-  for (const k of Object.keys(CHAIN_META)) {
-    if (clean === k.toLowerCase().replace(/[\s_-]+/g, '')) return k
-    if (CHAIN_META[k].name && clean === CHAIN_META[k].name.toLowerCase().replace(/[\s_-]+/g, '')) return k
-  }
-
-  if (clean.includes('arc')) return 'Arc_Testnet'
-  if (clean.includes('arbitrum') || clean.includes('arb')) return 'Arbitrum_Sepolia'
-  if (clean.includes('base')) return 'Base_Sepolia'
-  if (clean.includes('optimism') || clean.includes('op')) return 'Optimism_Sepolia'
-  if (clean.includes('polygon') || clean.includes('amoy')) return 'Polygon_Amoy_Testnet'
-  if (clean.includes('avalanche') || clean.includes('fuji') || clean.includes('avax')) return 'Avalanche_Fuji'
-  if (clean.includes('hyper')) return 'HyperEVM_Testnet'
-  if (clean.includes('sei')) return 'Sei_Testnet'
-  if (clean.includes('solana') || clean.includes('sol')) return 'Solana_Devnet'
-  if (clean.includes('sonic')) return 'Sonic_Testnet'
-  if (clean.includes('unichain')) return 'Unichain_Sepolia'
-  if (clean.includes('world')) return 'World_Chain_Sepolia'
-  if (clean.includes('injective')) return 'Injective_Testnet'
-  if (clean.includes('ink')) return 'Ink_Testnet'
-  if (clean.includes('linea')) return 'Linea_Sepolia'
-  if (clean.includes('monad')) return 'Monad_Testnet'
-  if (clean.includes('plume')) return 'Plume_Testnet'
-  if (clean.includes('xdc') || clean.includes('apothem')) return 'XDC_Apothem'
-  if (clean.includes('codex')) return 'Codex_Testnet'
-  if (clean.includes('cronos')) return 'Cronos_Testnet'
-  if (clean.includes('edge')) return 'Edge_Testnet'
-  if (clean.includes('morph')) return 'Morph_Testnet'
-  if (clean.includes('pharos')) return 'Pharos_Testnet'
-  if (clean.includes('plasma')) return 'Plasma_Testnet'
-  if (clean.includes('xlayer') || clean.includes('x_layer')) return 'X_Layer_Testnet'
-  if (clean.includes('sepolia') || clean.includes('ether') || clean.includes('eth')) return 'Ethereum_Sepolia'
-
-  return 'Arc_Testnet'
+  return resolveNetworkKey(trimmed)
 }
 
 export {
@@ -171,6 +136,7 @@ export {
   supportsAdapter,
   getNetworkAdapters,
   getNetworkShortName,
+  resolveNetworkKey,
   type NetworkConfig,
   type NetworkCapabilities,
   type NetworkAdapters,
