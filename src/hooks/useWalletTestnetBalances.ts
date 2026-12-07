@@ -7,7 +7,7 @@ import { useCallback, useMemo } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { erc20Abi, formatUnits, type Chain } from 'viem'
 import { USDC_ADDRESSES, EURC_ADDRESSES, CIRBTC_ADDRESSES, WETH_ADDRESSES, GATEWAY_CHAIN_NAMES } from '../config/gatewayConfig.js'
-import { TESTNET_NETWORKS } from '../config/networks/networkRegistry.js'
+import { LEGACY_TOKEN_ADDRESSES, TESTNET_NETWORKS } from '../config/networks/networkRegistry.js'
 import {
   getResilientPublicClient,
   resilientGetBalance,
@@ -164,7 +164,7 @@ export async function fetchWalletTestnetBalancesData(
       // P14: the Sepolia legacy-WETH check rides in the same Multicall3 batch
       // (allowFailure) instead of a standalone readContract — one less RPC per
       // sweep. It keeps try/catch-ignore semantics via the failure-tolerant slot.
-      const LEGACY_WETH_ADDRESS = '0x7b79995e5f793A07Bc00c21412e50Ecae098E7f9' as const
+      const LEGACY_WETH_ADDRESS = LEGACY_TOKEN_ADDRESSES.sepoliaWeth
       const includeLegacyWeth = chainKey === 'Ethereum_Sepolia'
       const batchedContracts = requestedTokens.map((token) => ({
         address: tokenAddresses[token] as `0x${string}`,

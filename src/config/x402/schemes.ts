@@ -1,7 +1,10 @@
 // src/config/x402/schemes.ts
 // EIP-3009 and Circle Gateway Nanopayments scheme definitions
 
-import { arcTestnet, ARC_TESTNET_TOKENS } from '../arcChain.js'
+import { arcTestnet, arcMainnet, ARC_TESTNET_TOKENS } from '../arcChain.js'
+import { GATEWAY_CONTRACTS, TESTNET_NETWORKS } from '../networks/networkRegistry.js'
+
+export { GATEWAY_CONTRACTS }
 
 export const X402_SCHEMES = {
   EXACT: 'exact',
@@ -10,21 +13,10 @@ export const X402_SCHEMES = {
 export const X402_NETWORKS = {
   ARC_TESTNET: 'arcTestnet',
   BASE_SEPOLIA: 'baseSepolia',
-  // CAIP-2 standard identifiers
-  CAIP2_ARC_TESTNET: 'eip155:5042002',
-  CAIP2_ARC_MAINNET: 'eip155:5042',
-  CAIP2_BASE_SEPOLIA: 'eip155:84532',
-} as const
-
-export const GATEWAY_CONTRACTS = {
-  testnet: {
-    gatewayWallet: '0x0077777d7EBA4688BDeF3E311b846F25870A19B9' as const,
-    gatewayMinter: '0x0022222ABE238Cc2C7Bb1f21003F0a260052475B' as const,
-  },
-  mainnet: {
-    gatewayWallet: '0x77777777Dcc4d5A8B6E418Fd04D8997ef11000eE' as const,
-    gatewayMinter: '0x2222222d7164433c4C09B0b0D809a9b52C04C205' as const,
-  },
+  // CAIP-2 standard identifiers derived from Master Network Registry
+  CAIP2_ARC_TESTNET: `eip155:${arcTestnet.id}`,
+  CAIP2_ARC_MAINNET: `eip155:${arcMainnet.id}`,
+  CAIP2_BASE_SEPOLIA: `eip155:${TESTNET_NETWORKS.Base_Sepolia.chainId}`,
 } as const
 
 export const CIRCLE_BATCHING_METADATA = {

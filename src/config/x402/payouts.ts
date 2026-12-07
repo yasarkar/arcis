@@ -8,22 +8,23 @@
 // Everything else is reported as "unverified" by scripts/audit-x402-payouts.ts for the operator to
 // confirm — this module never invents an address or silently substitutes one.
 
+import { zeroAddress } from 'viem'
 import { ARC_TESTNET_TOKENS } from '../arcChain.js'
-import { GATEWAY_CONTRACTS } from './schemes.js'
+import { GATEWAY_CONTRACTS, TESTNET_NETWORKS } from '../networks/networkRegistry.js'
 
 export interface PayoutAudit {
   usable: boolean
   reason?: string
 }
 
-const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000'
+const SEPOLIA_USDC = String(TESTNET_NETWORKS.Ethereum_Sepolia.tokens.USDC || '').toLowerCase()
 
 /**
  * Addresses that can never be a provider payout wallet, keyed by lowercase address.
  * `reason` is shown to operators and in the readiness panel, never to a payer as a payment error.
  */
 const UNUSABLE_PAYOUT_ADDRESSES: Record<string, string> = {
-  [ZERO_ADDRESS]: 'zero address',
+  [zeroAddress]: 'zero address',
   // Token contracts: an ERC-20 transfer to the token itself is accepted by the token and stuck.
   [ARC_TESTNET_TOKENS.USDC.toLowerCase()]: 'Arc Testnet USDC token contract',
   [ARC_TESTNET_TOKENS.EURC.toLowerCase()]: 'Arc Testnet EURC token contract',
@@ -33,7 +34,7 @@ const UNUSABLE_PAYOUT_ADDRESSES: Record<string, string> = {
   [GATEWAY_CONTRACTS.testnet.gatewayWallet.toLowerCase()]: 'Circle Gateway Wallet contract',
   [GATEWAY_CONTRACTS.testnet.gatewayMinter.toLowerCase()]: 'Circle Gateway Minter contract',
   // Sepolia USDC token contract. Present because one official manifest shipped with it as payTo.
-  '0x1c7d4b196cb0c7b01d743fbc6116a902379c7238': 'Ethereum Sepolia USDC token contract',
+  [SEPOLIA_USDC]: 'Ethereum Sepolia USDC token contract',
   // Widely used in documentation examples; no key is known to exist for it.
   '0x71c7656ec7ab88b098defb751b7401b5f6d8976f': 'documentation placeholder address',
 }

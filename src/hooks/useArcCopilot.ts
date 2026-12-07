@@ -1210,7 +1210,7 @@ Autonomous marketplace connecting AI agents and users with pay-per-call HTTP 402
 Click <strong>Connect Wallet</strong> in the top navigation. Supported wallets include browser injected EOAs (MetaMask, Rabby, Coinbase Wallet, Rainbow) as well as <strong>Circle User-Controlled Wallets (UCW)</strong> using email OTP or social passkey.
 
 2. <strong>Switch to Arc Testnet:</strong>
-Your wallet will automatically prompt you to connect to <strong>Arc Testnet</strong> (Chain ID: <code>5042002</code>, RPC: <code>https://rpc.testnet.arc.network</code>).
+Your wallet will automatically prompt you to connect to <strong>${arcTestnet.name}</strong> (Chain ID: <code>${arcTestnet.id}</code>, RPC: <code>${ARC_METADATA.rpcHttpUrl}</code>).
 
 3. <strong>Get Testnet USDC:</strong>
 Click <strong>Faucet</strong> in the top header to claim free testnet USDC. Because Arc L1 uses USDC as its native gas currency, your testnet USDC serves as both your trading capital and your transaction gas fee token (~$0.005 per swap).
