@@ -28,6 +28,7 @@ import type { UcwTypedDataChallenge } from '../../services/ucwChallengeSigner'
 import type { x402Service } from '../../types/marketplace'
 import type { ProviderLedger } from '../../types/x402'
 import { addTransaction } from '../../utils/history'
+import { ACTIVE_ARC_KEY, getExplorerTxUrl } from '../../config/networks/networkRegistry'
 
 interface ProviderHubModalProps {
   isOpen: boolean
@@ -338,7 +339,7 @@ export default function ProviderHubModal({
                 </div>
                 {claimedTxHash ? (
                   <a
-                    href={`https://testnet.arcscan.app/tx/${claimedTxHash}`}
+                    href={getExplorerTxUrl(ACTIVE_ARC_KEY, claimedTxHash)}
                     target="_blank"
                     rel="noreferrer"
                     className="underline text-[var(--earned-green)] hover:text-white font-mono text-[10px]"

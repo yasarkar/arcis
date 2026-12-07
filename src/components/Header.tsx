@@ -23,7 +23,7 @@ import { PinnedNetworkIcon } from './common/PinnedIcons'
 import customLogo from '../assets/Arcis-Icon.svg'
 import walletIcon from '../assets/Wallet-Icon.svg'
 import circleTokenIcon from '../assets/Token-Icon/CIRCLE Token.svg'
-import { arcTestnet } from '../config/arcChain'
+import { ARC_METADATA, arcTestnet } from '../config/arcChain'
 import { getExplorerAddressUrl } from '../config/sendConfig'
 import { useMultiChainWallet } from '../hooks/useMultiChainWallet'
 import { prefetchHistory } from '../utils/history'
@@ -284,7 +284,7 @@ function Header({
             </button>
 
             <a
-              href={arcTestnet.blockExplorers?.default?.url || 'https://testnet.arcscan.app'}
+              href={ARC_METADATA.explorerUrl}
               target="_blank"
               rel="noopener noreferrer"
               className="hidden md:flex ub-action-btn shrink-0 items-center justify-center gap-1.5 px-2.5 3xl:px-3 py-1.5"
@@ -531,7 +531,7 @@ function Header({
               </button>
 
               <a
-                href={`https://explorer.solana.com/address/${solana.address}?cluster=devnet`}
+                href={getExplorerAddressUrl('Solana_Devnet', solana.address)}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="text-slate-400 hover:text-purple-300 p-0.5 transition"
@@ -578,7 +578,7 @@ function Header({
               </button>
 
               <a
-                href={`https://testnet.explorer.injective.network/account/${injective.address}`}
+                href={getExplorerAddressUrl('Injective_Testnet', injective.address)}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="text-slate-400 hover:text-blue-300 p-0.5 transition"

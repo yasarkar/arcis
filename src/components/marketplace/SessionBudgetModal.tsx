@@ -23,6 +23,7 @@ import { createPortal } from 'react-dom'
 import { createWalletClient, custom, encodeFunctionData, parseUnits, type Address } from 'viem'
 import { ensureNetwork } from '../../services/chainSwitchService'
 import { arcTestnet } from '../../config/arcChain'
+import { ACTIVE_ARC_KEY, getExplorerAddressUrl } from '../../config/networks/networkRegistry'
 import { ERC20_ABI, POOL_CONTRACTS } from '../../config/poolsConfig'
 import { useBodyScrollLock } from '../../hooks/useBodyScrollLock'
 import { getStoredMscaAddress, sendModularUserOperation } from '../../services/modularWalletService'
@@ -907,7 +908,7 @@ export default function SessionBudgetModal({
                     {copiedKey ? <Check className="w-3.5 h-3.5 text-[var(--earned-green)]" /> : <Copy className="w-3.5 h-3.5" />}
                   </button>
                   <a
-                    href={`https://testnet.arcscan.app/address/${config.sessionPublicKey}`}
+                    href={getExplorerAddressUrl(ACTIVE_ARC_KEY, config.sessionPublicKey)}
                     target="_blank"
                     rel="noreferrer"
                     className="p-1.5 rounded-lg text-white/60 hover:text-[var(--secondary-colors--sky-sync)] hover:bg-white/10 transition"

@@ -8,7 +8,7 @@ import {
   ArrowRight
 } from 'lucide-react'
 import customLogo from '../assets/Arcis-Icon.svg'
-import { arcTestnet } from '../config/arcChain'
+import { ARC_METADATA } from '../config/arcChain'
 import { logger } from '../utils/logger'
 
 /** Scoped logger: a swallowed localStorage failure must still be visible in diagnostics. */
@@ -165,7 +165,7 @@ function Footer({ onNavigate, onOpenFaucet }: FooterProps) {
             <ul className="flex flex-col gap-2 text-sm text-slate-400">
               <li>
                 <a
-                  href={arcTestnet.blockExplorers?.default?.url || 'https://testnet.arcscan.app'}
+                  href={ARC_METADATA.explorerUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="hover:text-white transition-colors inline-flex items-center gap-1"
@@ -185,7 +185,7 @@ function Footer({ onNavigate, onOpenFaucet }: FooterProps) {
               </li>
               <li>
                 <a
-                  href="https://faucet.circle.com"
+                  href={ARC_METADATA.faucetUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="hover:text-white transition-colors inline-flex items-center gap-1"

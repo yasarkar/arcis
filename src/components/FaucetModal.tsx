@@ -21,6 +21,7 @@ import UsdcIcon from '../assets/Token-Icon/USDC Token.svg'
 import EurcIcon from '../assets/Token-Icon/EURC Token.svg'
 import { getChainIconId } from '../config/chainMeta'
 import { ARC_METADATA } from '../config/arcChain'
+import { CIRCLE_FAUCET_CHAIN_KEYS, TESTNET_NETWORKS } from '../config/networks/networkRegistry'
 
 interface FaucetModalProps {
   isOpen: boolean
@@ -94,72 +95,20 @@ interface FaucetNetwork {
   isSolana?: boolean
 }
 
-const SUPPORTED_FAUCET_NETWORKS: FaucetNetwork[] = [
-  {
-    id: 'arc-testnet',
-    name: 'Arc Testnet',
-    blockchainCode: 'ARC-TESTNET',
-    iconId: 'arc',
-    nativeSymbol: 'USDC',
-  },
-  {
-    id: 'base-sepolia',
-    name: 'Base Sepolia',
-    blockchainCode: 'BASE-SEPOLIA',
-    iconId: 'base-sepolia',
-    nativeSymbol: 'ETH',
-  },
-  {
-    id: 'eth-sepolia',
-    name: 'Ethereum Sepolia',
-    blockchainCode: 'ETH-SEPOLIA',
-    iconId: 'ethereum',
-    nativeSymbol: 'ETH',
-  },
-  {
-    id: 'arb-sepolia',
-    name: 'Arbitrum Sepolia',
-    blockchainCode: 'ARB-SEPOLIA',
-    iconId: 'arbitrum-sepolia',
-    nativeSymbol: 'ETH',
-  },
-  {
-    id: 'op-sepolia',
-    name: 'Optimism Sepolia',
-    blockchainCode: 'OP-SEPOLIA',
-    iconId: 'optimism-sepolia',
-    nativeSymbol: 'ETH',
-  },
-  {
-    id: 'matic-amoy',
-    name: 'Polygon PoS Amoy',
-    blockchainCode: 'MATIC-AMOY',
-    iconId: 'polygon-amoy',
-    nativeSymbol: 'POL',
-  },
-  {
-    id: 'avax-fuji',
-    name: 'Avalanche Fuji',
-    blockchainCode: 'AVAX-FUJI',
-    iconId: 'avalanche-fuji',
-    nativeSymbol: 'AVAX',
-  },
-  {
-    id: 'uni-sepolia',
-    name: 'Unichain Sepolia',
-    blockchainCode: 'UNI-SEPOLIA',
-    iconId: 'unichain',
-    nativeSymbol: 'ETH',
-  },
-  {
-    id: 'sol-devnet',
-    name: 'Solana Devnet',
-    blockchainCode: 'SOL-DEVNET',
-    iconId: 'solana',
-    nativeSymbol: 'SOL',
-    isSolana: true,
-  },
-]
+const SUPPORTED_FAUCET_NETWORKS: FaucetNetwork[] = CIRCLE_FAUCET_CHAIN_KEYS.flatMap((key) => {
+  const net = TESTNET_NETWORKS[key]
+  if (!net?.circleBlockchain) return []
+  return [
+    {
+      id: net.circleBlockchain.toLowerCase(),
+      name: net.name,
+      blockchainCode: net.circleBlockchain,
+      iconId: net.ui.iconId,
+      nativeSymbol: net.nativeCurrency.symbol,
+      ...(net.ui.isSolana ? { isSolana: true } : {}),
+    },
+  ]
+})
 
 const isValidEvmAddress = (addr: string): boolean => {
   if (!addr) return false

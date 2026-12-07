@@ -33,6 +33,8 @@ import {
 import { PinnedTokenIcon } from '../common/PinnedIcons'
 import { formatUnits, parseUnits } from 'viem'
 import { POOL_MIN_SLIPPAGE_BPS, POOL_MAX_SLIPPAGE_BPS } from '../../config/poolsConfig'
+import { ARC_METADATA } from '../../config/arcChain'
+import { ACTIVE_ARC_KEY, getExplorerTxUrl } from '../../config/networks/networkRegistry'
 import { numberToExactDecimal } from '../../utils/copilotAmount'
 import { swapMinimumUnits, swapPercentToBps } from '../../utils/swapSlippage'
 import { isUserCanceledMessage, STATUS_TONES } from './marketplaceDesign'
@@ -563,7 +565,7 @@ export default function ServiceActionCard({
             </div>
             {completedStep1Receipt.txHash && (
               <a
-                href={completedStep1Receipt.explorerUrl || `https://testnet.arcscan.app/tx/${completedStep1Receipt.txHash}`}
+                href={completedStep1Receipt.explorerUrl || getExplorerTxUrl(ACTIVE_ARC_KEY, completedStep1Receipt.txHash)}
                 target="_blank"
                 rel="noreferrer"
                 className="inline-flex items-center gap-1 hover:underline shrink-0"
@@ -627,7 +629,7 @@ export default function ServiceActionCard({
             </div>
             {fromTok === 'USDC' ? (
               <a
-                href="https://faucet.circle.com"
+                href={ARC_METADATA.faucetUrl}
                 target="_blank"
                 rel="noreferrer"
                 className="px-2.5 py-0.5 rounded-full border text-[10px] font-semibold inline-flex items-center gap-1 hover:brightness-110 transition"
@@ -694,7 +696,7 @@ export default function ServiceActionCard({
             </div>
             {receipt.txHash && (
               <a
-                href={receipt.explorerUrl || `https://testnet.arcscan.app/tx/${receipt.txHash}`}
+                href={receipt.explorerUrl || getExplorerTxUrl(ACTIVE_ARC_KEY, receipt.txHash)}
                 target="_blank"
                 rel="noreferrer"
                 className="inline-flex items-center gap-1 font-mono text-[11px] hover:underline"
@@ -736,7 +738,7 @@ export default function ServiceActionCard({
                 </span>
                 {receipt.txHash && (
                   <a
-                    href={receipt.explorerUrl || `https://testnet.arcscan.app/tx/${receipt.txHash}`}
+                    href={receipt.explorerUrl || getExplorerTxUrl(ACTIVE_ARC_KEY, receipt.txHash)}
                     target="_blank"
                     rel="noreferrer"
                     className="inline-flex items-center gap-1 hover:underline"
@@ -837,7 +839,7 @@ export default function ServiceActionCard({
           </div>
           {completedStep1Receipt.txHash && (
             <a
-              href={completedStep1Receipt.explorerUrl || `https://testnet.arcscan.app/tx/${completedStep1Receipt.txHash}`}
+              href={completedStep1Receipt.explorerUrl || getExplorerTxUrl(ACTIVE_ARC_KEY, completedStep1Receipt.txHash)}
               target="_blank"
               rel="noreferrer"
               className="inline-flex items-center gap-1 hover:underline shrink-0"
@@ -1110,7 +1112,7 @@ export default function ServiceActionCard({
               <div className="flex items-center gap-2 shrink-0">
                 {fromTok === 'USDC' ? (
                   <a
-                    href="https://faucet.circle.com"
+                    href={ARC_METADATA.faucetUrl}
                     target="_blank"
                     rel="noreferrer"
                     className="px-2.5 py-1 rounded-full border text-[10px] font-semibold inline-flex items-center gap-1 hover:brightness-110 transition"
@@ -1173,7 +1175,7 @@ export default function ServiceActionCard({
           {errorMsg.includes('bakiye') || errorMsg.includes('balance') || errorMsg.includes('faucet') ? (
             <div className="pt-1 flex flex-wrap items-center gap-2">
               <a
-                href="https://faucet.circle.com"
+                href={ARC_METADATA.faucetUrl}
                 target="_blank"
                 rel="noreferrer"
                 className="px-3 py-1.5 rounded-full border text-[11px] font-semibold inline-flex items-center gap-1.5 transition hover:brightness-110"
@@ -1209,7 +1211,7 @@ export default function ServiceActionCard({
           </div>
           {receipt.txHash && (
             <a
-              href={receipt.explorerUrl || `https://testnet.arcscan.app/tx/${receipt.txHash}`}
+              href={receipt.explorerUrl || getExplorerTxUrl(ACTIVE_ARC_KEY, receipt.txHash)}
               target="_blank"
               rel="noreferrer"
               className="inline-flex items-center gap-1 font-mono text-[11px] hover:underline"
@@ -1370,7 +1372,7 @@ export default function ServiceActionCard({
           <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] pt-0.5">
             {receipt.txHash ? (
               <a
-                href={receipt.explorerUrl || `https://testnet.arcscan.app/tx/${receipt.txHash}`}
+                href={receipt.explorerUrl || getExplorerTxUrl(ACTIVE_ARC_KEY, receipt.txHash)}
                 target="_blank"
                 rel="noreferrer"
                 className="flex items-center gap-1 font-mono hover:underline"

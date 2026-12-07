@@ -27,6 +27,11 @@ import {
   isKnownChain,
 } from '../config/chainMeta'
 import { ARCIS_POOLS } from '../config/poolsConfig'
+import {
+  getExplorerTxUrl,
+  getExplorerAddressUrl,
+  getExplorerName as getRegistryExplorerName,
+} from '../config/networks/networkRegistry'
 import { TOKEN_ICON_MAP, WethIcon } from '../config/tokenIcons'
 import { formatBroadcastAmount } from '../utils/formatNumber'
 
@@ -191,62 +196,19 @@ export function ChainIconBadge({
 }
 
 const getExplorerLink = (hash: string, network?: string) => {
-  const net = (network || '').toLowerCase().replace(/_/g, '-')
-
   const isEvmHash = Boolean(hash && hash.startsWith('0x') && hash.length >= 10)
   if (!isEvmHash && !isSolanaChain(network)) {
     return '#'
   }
-
-  if (net.includes('arc')) return `https://testnet.arcscan.app/tx/${hash}`
-  if (net.includes('base')) return `https://sepolia.basescan.org/tx/${hash}`
-  if (net.includes('arbitrum')) return `https://sepolia.arbiscan.io/tx/${hash}`
-  if (net.includes('optimism') || net.includes('op-sepolia')) return `https://sepolia-optimism.etherscan.io/tx/${hash}`
-  if (net.includes('polygon') || net.includes('amoy')) return `https://amoy.polygonscan.com/tx/${hash}`
-  if (net.includes('avalanche') || net.includes('fuji')) return `https://testnet.snowtrace.io/tx/${hash}`
-  if (net.includes('monad')) return `https://testnet.monadexplorer.com/tx/${hash}`
-  if (net.includes('hyper')) return `https://testnet.hyperevm.xyz/tx/${hash}`
-  if (net.includes('sei')) return `https://seitrace.com/tx/${hash}`
-  if (net.includes('ink')) return `https://explorer-sepolia.inkonchain.com/tx/${hash}`
-  if (net.includes('plume')) return `https://testnet-explorer.plumenetwork.xyz/tx/${hash}`
-  if (net.includes('sonic')) return `https://testnet.sonicscan.org/tx/${hash}`
-  if (net.includes('unichain')) return `https://unichain-sepolia.blockscout.com/tx/${hash}`
-  if (net.includes('world')) return `https://worldchain-sepolia.explorer.alchemy.com/tx/${hash}`
-  if (net.includes('linea')) return `https://sepolia.lineascan.build/tx/${hash}`
-  return `https://sepolia.etherscan.io/tx/${hash}`
+  return getExplorerTxUrl(network, hash)
 }
 
 const getExplorerAddressLink = (address?: string, network?: string) => {
   if (!address) return '#'
-  const net = (network || '').toLowerCase().replace(/_/g, '-')
-  if (net.includes('arc')) return `https://testnet.arcscan.app/address/${address}`
-  if (net.includes('base')) return `https://sepolia.basescan.org/address/${address}`
-  if (net.includes('arbitrum')) return `https://sepolia.arbiscan.io/address/${address}`
-  if (net.includes('optimism') || net.includes('op-sepolia')) return `https://sepolia-optimism.etherscan.io/address/${address}`
-  if (net.includes('polygon') || net.includes('amoy')) return `https://amoy.polygonscan.com/address/${address}`
-  if (net.includes('avalanche') || net.includes('fuji')) return `https://testnet.snowtrace.io/address/${address}`
-  return `https://sepolia.basescan.org/address/${address}`
+  return getExplorerAddressUrl(network, address)
 }
 
-const getExplorerName = (network?: string) => {
-  const net = (network || '').toLowerCase().replace(/_/g, '-')
-  if (net.includes('arc')) return 'ArcScan'
-  if (net.includes('base')) return 'BaseScan'
-  if (net.includes('arbitrum')) return 'ArbiScan'
-  if (net.includes('optimism')) return 'OP EtherScan'
-  if (net.includes('polygon') || net.includes('amoy')) return 'PolygonScan'
-  if (net.includes('avalanche') || net.includes('fuji')) return 'Snowtrace'
-  if (net.includes('monad')) return 'Monad Explorer'
-  if (net.includes('hyper')) return 'HyperEVM'
-  if (net.includes('sei')) return 'Seitrace'
-  if (net.includes('ink')) return 'Ink Explorer'
-  if (net.includes('plume')) return 'Plume Explorer'
-  if (net.includes('sonic')) return 'SonicScan'
-  if (net.includes('unichain')) return 'Unichain Explorer'
-  if (net.includes('world')) return 'WorldScan'
-  if (net.includes('linea')) return 'LineaScan'
-  return 'EtherScan'
-}
+const getExplorerName = (network?: string) => getRegistryExplorerName(network)
 
 export function shortenAddress(address?: string, start = 6, end = 4): string {
   if (!address) return ''
