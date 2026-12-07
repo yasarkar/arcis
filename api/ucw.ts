@@ -1,4 +1,5 @@
 import { initiateUserControlledWalletsClient } from "@circle-fin/user-controlled-wallets";
+import { getNetworkByCircleBlockchain } from "../src/config/networks/networkRegistry.js";
 import { checkRateLimit } from "./_utils/rateLimiter.js";
 import { apiSuccess, apiError, safeJsonParse } from "./_utils/apiResponse.js";
 import { extractTrustedClientIp } from "./_utils/trustedIp.js";
@@ -625,18 +626,13 @@ export async function POST(req: Request) {
           // On Arc Testnet native token is USDC: empty string tokenAddress indicates native transfer
           resolvedTokenAddress = "";
         } else {
-          // Known USDC ERC-20 addresses across Circle-supported testnet chains
-          const KNOWN_USDC: Record<string, string> = {
-            'BASE-SEPOLIA': '0x036CbD53842c5426634e7929541eC2318f3dCF7e',
-            'ETH-SEPOLIA': '0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238',
-            'ARB-SEPOLIA': '0x75faf114eafb1BDbe2F0316DF893fd58CE46AA4d',
-            'OP-SEPOLIA': '0x5fd84259d66Cd46123540766Be93DFE6D43130D7',
-            'AVAX-FUJI': '0x5425890298aed601595a70ab815c96711a31bc65',
-            'MATIC-AMOY': '0x41e94eb019c0762f9bfcf9fb1e58725bfb0e7582',
-          };
+          const registryUsdc =
+            tokenSymbol === "USDC"
+              ? getNetworkByCircleBlockchain(blockchainParam)?.tokens.USDC
+              : undefined;
 
-          if (tokenSymbol === "USDC" && KNOWN_USDC[blockchainParam]) {
-            resolvedTokenAddress = KNOWN_USDC[blockchainParam];
+          if (registryUsdc) {
+            resolvedTokenAddress = registryUsdc;
           } else {
             try {
               const balanceRes = await client.getWalletTokenBalance({ walletId, userToken });

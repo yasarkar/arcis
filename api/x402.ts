@@ -10,10 +10,12 @@ import {
   getAddress,
   isAddress,
   recoverTypedDataAddress,
+  zeroAddress,
   type Address,
   type Hex,
 } from 'viem'
 import { ARC_TESTNET_TOKENS, arcTestnet } from '../src/config/arcChain.js'
+import { CIRCLE_ENDPOINTS } from '../src/config/networks/networkRegistry.js'
 import {
   PROVIDER_LEDGER_TYPES,
   SERVICE_REGISTRATION_TYPES,
@@ -145,7 +147,7 @@ function safeChecksumAddress(addr: string): Address {
   try {
     return getAddress(addr.toLowerCase())
   } catch {
-    return '0x0000000000000000000000000000000000000000' as Address
+    return zeroAddress
   }
 }
 
@@ -585,7 +587,7 @@ function createX402ConfigResponse(): Response {
         enabled: getEnv('X402_RECONCILE_ENABLED').toLowerCase() !== 'false',
         intervalMinutes,
       },
-      facilitator: { network: 'testnet', host: 'gateway-api-testnet.circle.com' },
+      facilitator: { network: 'testnet', host: new URL(CIRCLE_ENDPOINTS.gateway.testnet).host },
     }),
     { status: 200, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } }
   )
@@ -1140,7 +1142,7 @@ export async function POST(req: Request): Promise<Response> {
   let facilitatorResponse: any
   try {
     const { BatchFacilitatorClient } = await import('@circle-fin/x402-batching/server')
-    const facilitator = new BatchFacilitatorClient({ url: getEnv('GATEWAY_FACILITATOR_URL') || 'https://gateway-api-testnet.circle.com' })
+    const facilitator = new BatchFacilitatorClient({ url: getEnv('GATEWAY_FACILITATOR_URL') || CIRCLE_ENDPOINTS.gateway.testnet })
     const paymentPayload = {
       x402Version: 2,
       payload: { signature, authorization: { from: payerAddress, to: settlementRecipient, value: requiredBaseUnits, validAfter: validAfter!.toString(), validBefore: validBefore.toString(), nonce: resolvedNonce } },

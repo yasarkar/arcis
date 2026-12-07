@@ -2,22 +2,15 @@
 // Arcis Protocol - USDC Yield Vault Backend Controller
 // Provides vault metrics inspection, keeper diagnostics, and on-chain automated yield distribution.
 
-import { createPublicClient, http, formatUnits, parseAbi } from 'viem'
+import { createPublicClient, formatUnits, parseAbi } from 'viem'
+import { arcTestnet, createNetworkTransport } from '../src/config/networks/networkRegistry.js'
+import { POOL_CONTRACTS } from '../src/config/poolsConfig.js'
 import { apiSuccess, apiError } from './_utils/apiResponse.js'
 import { executeYieldDistribution, getKeeperStatus } from './_utils/vaultKeeper.js'
 import { getServerSignerAccount } from './_utils/serverSigner.js'
 
-const arcTestnet = {
-  id: 5042002,
-  name: 'Arc Testnet',
-  nativeCurrency: { name: 'USDC', symbol: 'USDC', decimals: 18 },
-  rpcUrls: {
-    default: { http: [process.env.VITE_ARC_RPC_URL || 'https://rpc.testnet.arc.network', 'https://rpc.testnet.arc.io'] },
-  },
-}
-
-const ARC_USDC = (process.env.VITE_POOL_USDC || '0x3600000000000000000000000000000000000000') as `0x${string}`
-const YIELD_VAULT = (process.env.VITE_POOL_V4_YIELD_VAULT || '0xb2a6D2BF896b431a77FB9198519fE334Caf39e9A') as `0x${string}`
+const ARC_USDC = POOL_CONTRACTS.USDC
+const YIELD_VAULT = POOL_CONTRACTS.YIELD_VAULT
 
 const ERC20_ABI = parseAbi([
   'function balanceOf(address account) view returns (uint256)',
@@ -35,7 +28,7 @@ const YIELD_VAULT_ABI = parseAbi([
 function getPublicClient() {
   return createPublicClient({
     chain: arcTestnet,
-    transport: http(arcTestnet.rpcUrls.default.http[0]),
+    transport: createNetworkTransport('Arc_Testnet'),
   })
 }
 

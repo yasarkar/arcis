@@ -1,6 +1,11 @@
 import { apiSuccess, apiError, safeJsonParse } from './_utils/apiResponse.js'
 import { extractTrustedClientIp } from './_utils/trustedIp.js'
 import { checkRateLimit } from './_utils/rateLimiter.js'
+import {
+  CIRCLE_ENDPOINTS,
+  CIRCLE_FAUCET_CHAIN_KEYS,
+  TESTNET_NETWORKS,
+} from '../src/config/networks/networkRegistry.js'
 
 function getApiKey(): string {
   const globalEnv = (typeof globalThis !== 'undefined' && (globalThis as any).process?.env) || {}
@@ -8,17 +13,12 @@ function getApiKey(): string {
   return circleApiKey.trim()
 }
 
-export const ALLOWED_FAUCET_TESTNETS = new Set([
-  'ARC-TESTNET',
-  'BASE-SEPOLIA',
-  'ETH-SEPOLIA',
-  'ARB-SEPOLIA',
-  'OP-SEPOLIA',
-  'MATIC-AMOY',
+export const ALLOWED_FAUCET_TESTNETS = new Set<string>([
+  ...CIRCLE_FAUCET_CHAIN_KEYS
+    .map((key) => TESTNET_NETWORKS[key]?.circleBlockchain)
+    .filter((code): code is string => Boolean(code)),
+  // Legacy Circle alias for Polygon Amoy
   'POLY-AMOY',
-  'AVAX-FUJI',
-  'UNI-SEPOLIA',
-  'SOL-DEVNET',
 ])
 
 const EVM_ADDRESS_REGEX = /^0x[0-9a-fA-F]{40}$/
@@ -132,7 +132,7 @@ export async function POST(req: Request) {
 
   // 7. Call Circle's Official Faucet Drips API with 8s timeout budget
   try {
-    const circleResponse = await fetch('https://api.circle.com/v1/faucet/drips', {
+    const circleResponse = await fetch(CIRCLE_ENDPOINTS.faucet.dripsApi, {
       method: 'POST',
       headers: {
         Accept: 'application/json',

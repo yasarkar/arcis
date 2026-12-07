@@ -19,6 +19,7 @@ import { prefetchGlobalData, prefetchAllWalletData, prefetchEssentialWalletData,
 import { SectionErrorBoundary } from './components/common/GlobalErrorBoundary'
 import { requestFullWalletConnect } from './config/walletConfigStore'
 import { logger } from './utils/logger'
+import { arcActiveChain } from './config/arcChain'
 import type { CopilotUcwHandlers } from './services/copilotExecutionService'
 import type { SwapPrefillIntent, TabNavigationOptions } from './types/marketplace'
 
@@ -520,7 +521,7 @@ export default function App() {
                   onClose={() => {}}
                   connectedAddress={walletAddress}
                   provider={connectedProvider}
-                  currentChainId={5042002}
+                  currentChainId={arcActiveChain.id}
                   authSource={activeAuthSource}
                   initialChainKey={chainPrefill?.chainKey}
                   initialChainNonce={chainPrefill?.timestamp}
@@ -540,7 +541,7 @@ export default function App() {
                   onClose={() => {}}
                   connectedAddress={walletAddress}
                   provider={connectedProvider}
-                  currentChainId={5042002}
+                  currentChainId={arcActiveChain.id}
                   authSource={activeAuthSource}
                   initialSourceChain={chainPrefill?.chainKey}
                   initialChainNonce={chainPrefill?.timestamp}

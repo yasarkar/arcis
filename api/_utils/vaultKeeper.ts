@@ -5,24 +5,20 @@
 import {
   createPublicClient,
   createWalletClient,
-  http,
   parseUnits,
   formatUnits,
   parseAbi,
 } from 'viem'
+import {
+  arcTestnet,
+  createNetworkTransport,
+  getExplorerTxUrl,
+} from '../../src/config/networks/networkRegistry.js'
+import { POOL_CONTRACTS } from '../../src/config/poolsConfig.js'
 import { getServerSignerAccount } from './serverSigner.js'
 
-const arcTestnet = {
-  id: 5042002,
-  name: 'Arc Testnet',
-  nativeCurrency: { name: 'USDC', symbol: 'USDC', decimals: 18 },
-  rpcUrls: {
-    default: { http: [process.env.VITE_ARC_RPC_URL || 'https://rpc.testnet.arc.network', 'https://rpc.testnet.arc.io'] },
-  },
-}
-
-const ARC_USDC = (process.env.VITE_POOL_USDC || '0x3600000000000000000000000000000000000000') as `0x${string}`
-const YIELD_VAULT = (process.env.VITE_POOL_V4_YIELD_VAULT || '0xb2a6D2BF896b431a77FB9198519fE334Caf39e9A') as `0x${string}`
+const ARC_USDC = POOL_CONTRACTS.USDC
+const YIELD_VAULT = POOL_CONTRACTS.YIELD_VAULT
 
 const ERC20_ABI = parseAbi([
   'function balanceOf(address account) view returns (uint256)',
@@ -67,7 +63,7 @@ let timerHandle: NodeJS.Timeout | null = null
 function getPublicClient() {
   return createPublicClient({
     chain: arcTestnet,
-    transport: http(arcTestnet.rpcUrls.default.http[0]),
+    transport: createNetworkTransport('Arc_Testnet'),
   })
 }
 
@@ -119,7 +115,7 @@ export async function executeYieldDistribution(amountUsdc?: number) {
   const walletClient = createWalletClient({
     account: relayer,
     chain: arcTestnet,
-    transport: http(arcTestnet.rpcUrls.default.http[0]),
+    transport: createNetworkTransport('Arc_Testnet'),
   })
 
   // Approve if needed
@@ -170,7 +166,7 @@ export async function executeYieldDistribution(amountUsdc?: number) {
     grossDistributedUsdc: amountToDistribute.toString(),
     newTotalAssetsUsdc: formatUnits(newAssets, 6),
     newTotalYieldDistributedUsdc: formatUnits(newDistributed, 6),
-    explorerUrl: `https://testnet.arcscan.app/tx/${txHash}`,
+    explorerUrl: getExplorerTxUrl(undefined, txHash),
   }
 }
 

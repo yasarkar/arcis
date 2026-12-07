@@ -7,7 +7,8 @@
 // is refused (409) and a Circle outage leaves the record pending (503). Nothing here credits a
 // provider on an assumption.
 
-import { getAddress, isAddress, type Address } from 'viem'
+import { getAddress, isAddress, zeroAddress, type Address } from 'viem'
+import { CIRCLE_ENDPOINTS } from '../../src/config/networks/networkRegistry.js'
 import { X402_NETWORKS } from '../../src/config/x402/schemes.js'
 import {
   kvConfirmPendingProviderSettlement,
@@ -26,7 +27,7 @@ function safeChecksumAddress(addr: string): Address {
   try {
     return getAddress(addr.toLowerCase())
   } catch {
-    return '0x0000000000000000000000000000000000000000' as Address
+    return zeroAddress
   }
 }
 
@@ -78,7 +79,7 @@ export async function reconcileSettlementByNonce(
 
   try {
     // Testnet-only by design: this app never reconciles against the mainnet Gateway.
-    const gatewayApi = 'https://gateway-api-testnet.circle.com'
+    const gatewayApi = CIRCLE_ENDPOINTS.gateway.testnet
     const query = new URLSearchParams({ nonce, network: X402_NETWORKS.CAIP2_ARC_TESTNET, token: 'USDC' })
     const transferResponse = await fetch(`${gatewayApi}/v1/x402/transfers?${query}`, {
       headers: { Accept: 'application/json' },

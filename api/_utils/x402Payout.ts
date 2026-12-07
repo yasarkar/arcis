@@ -6,9 +6,10 @@
 // payout signer is a dedicated key and it must derive to the configured treasury address: a
 // mismatch is a refusal, never a payout from the wrong wallet.
 
-import { createPublicClient, createWalletClient, erc20Abi, http, isAddress, type Address, type Hex } from 'viem'
+import { createPublicClient, createWalletClient, erc20Abi, isAddress, type Address, type Hex } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
-import { ARC_METADATA, ARC_TESTNET_TOKENS, arcActiveChain, arcTestnet } from '../../src/config/arcChain.js'
+import { ARC_TESTNET_TOKENS, arcTestnet } from '../../src/config/arcChain.js'
+import { createNetworkTransport } from '../../src/config/networks/networkRegistry.js'
 import { resolveX402TreasuryAddress } from '../../src/config/x402/treasury.js'
 
 export const X402_TREASURY_PRIVATE_KEY_ENV = 'X402_TREASURY_PRIVATE_KEY'
@@ -76,9 +77,9 @@ export async function sendProviderPayout(params: {
   const signer = resolveX402TreasurySigner()
   if (!('account' in signer)) return { status: 'unconfigured', reason: signer.reason }
 
-  const rpcUrl = ARC_METADATA.rpcHttpUrl || arcActiveChain.rpcUrls.default.http[0]
-  const publicClient = createPublicClient({ chain: arcTestnet, transport: http(rpcUrl) })
-  const walletClient = createWalletClient({ account: signer.account, chain: arcTestnet, transport: http(rpcUrl) })
+  const transport = createNetworkTransport('Arc_Testnet')
+  const publicClient = createPublicClient({ chain: arcTestnet, transport })
+  const walletClient = createWalletClient({ account: signer.account, chain: arcTestnet, transport })
 
   let txHash: Hex | undefined
   try {
