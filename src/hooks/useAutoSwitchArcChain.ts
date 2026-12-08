@@ -8,9 +8,10 @@
 
 import { useEffect, useRef, useCallback } from 'react'
 import { useAccount } from 'wagmi'
-import { arcTestnet, arcMainnet, arcActiveChain } from '../config/networks/networkRegistry'
+import { arcTestnet, arcMainnet, arcActiveChain, getActiveArcChain } from '../config/networks/networkRegistry'
+import { useNetworkMode } from '../context/NetworkModeContext'
 import {
-  ensureArcNetwork,
+  ensureNetwork,
   buildAddEthereumChainParameter,
 } from '../services/chainSwitchService'
 import { watchArcToken } from '../services/tokenAssetService'
@@ -37,8 +38,10 @@ export function isAutoSwitchPaused(): boolean {
 }
 
 export function useAutoSwitchArcChain() {
+  const { mode } = useNetworkMode()
+  const targetArcChain = getActiveArcChain(mode)
   const { isConnected, address, chainId, connector } = useAccount()
-  const { switchToArc } = useChainSwitch()
+  const { switchToChain } = useChainSwitch()
   const prevAddressRef = useRef<string | undefined>(undefined)
   const hasAttemptedThisSession = useRef<boolean>(false)
   const hasAttemptedTokenWatch = useRef<boolean>(false)
@@ -62,21 +65,21 @@ export function useAutoSwitchArcChain() {
       const provider = typeof (connector as any)?.getProvider === 'function'
         ? ((await (connector as any).getProvider()) as any)
         : ((window as any)?.ethereum ?? null)
-      const res = await ensureArcNetwork(provider)
+      const res = await ensureNetwork(targetArcChain, provider)
       return { success: res.success, error: res.error }
     } catch (err: any) {
       console.error('[useAutoSwitchArcChain] Switch error:', err)
       return { success: false, error: err?.message || 'Arc network switch failed.' }
     }
-  }, [isConnected, connector])
+  }, [isConnected, connector, targetArcChain])
 
   // 1. Automatic one-shot trigger to switch network on initial wallet connection ONLY
   useEffect(() => {
     if (!isConnected) return
 
-    // If connected on Arc already upon initial load, mark session check as fulfilled
+    // If connected on active Arc network already upon initial load, mark session check as fulfilled
     // so we don't later ambush the user when they deliberately switch to a cross-chain network
-    if (chainId === arcActiveChain.id) {
+    if (chainId === targetArcChain.id) {
       hasAttemptedThisSession.current = true
       return
     }
@@ -101,7 +104,7 @@ export function useAutoSwitchArcChain() {
         if (isAutoSwitchPausedGlobally || sessionStorage.getItem('arcis_cross_chain_active') === 'true') {
           return
         }
-        const res = await switchToArc()
+        const res = await switchToChain(targetArcChain)
         if (!res.success && res.isCanceled) {
           sessionStorage.setItem('arcis_auto_switch_declined', 'true')
         }
@@ -111,11 +114,11 @@ export function useAutoSwitchArcChain() {
     }, 600)
 
     return () => clearTimeout(timer)
-  }, [isConnected, chainId, switchToArc])
+  }, [isConnected, chainId, switchToChain, targetArcChain])
 
-  // 2. Automatic zero-UI token registration when connected on Arc Network
+  // 2. Automatic zero-UI token registration when connected on active Arc Network
   useEffect(() => {
-    if (!isConnected || chainId !== arcActiveChain.id) return
+    if (!isConnected || chainId !== targetArcChain.id) return
     if (hasAttemptedTokenWatch.current) return
 
     // 1000ms delay to let wallet connection settle before prompting token registration
@@ -135,9 +138,9 @@ export function useAutoSwitchArcChain() {
   }, [isConnected, chainId, connector])
 
   return {
-    isWrongNetwork: Boolean(isConnected && chainId && chainId !== arcActiveChain.id),
+    isWrongNetwork: Boolean(isConnected && chainId && chainId !== targetArcChain.id),
     currentChainId: chainId,
-    targetChainId: arcActiveChain.id,
+    targetChainId: targetArcChain.id,
     switchToArc: handleSwitchToArc,
     switchToArcTestnet: handleSwitchToArc, // Backward compatibility alias
   }

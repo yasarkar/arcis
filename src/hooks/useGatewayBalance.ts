@@ -9,7 +9,12 @@ import {
   type GatewayBalanceItem,
   type GatewayBalanceResponse,
 } from '../services/gatewayService'
-import { GATEWAY_DOMAINS, GATEWAY_CHAIN_NAMES, DOMAIN_TO_CHAIN } from '../config/gatewayConfig'
+import {
+  getDomainToChainForMode,
+  getGatewayChainNamesForMode,
+} from '../config/gatewayConfig'
+import type { NetworkMode } from '../config/networks/networkRegistry'
+import { useNetworkMode } from '../context/NetworkModeContext'
 import { getActiveOptimisticDeltas } from '../services/optimisticGatewayTracker'
 import { normalizeWalletAddress } from '../utils/address'
 
@@ -17,13 +22,25 @@ const EMPTY_PENDING_BY_CHAIN: Record<string, number> = {}
 /** Live poll cadence for the unified balance. */
 export const GATEWAY_POLL_INTERVAL_MS = 10_000
 
+/** Scopes optimistic pending deltas by environment so testnet and mainnet never bleed into each other. */
+export function gatewayPoolIdForMode(mode: NetworkMode): string {
+  return mode === 'mainnet' ? 'gateway-settlement-pool:mainnet' : 'gateway-settlement-pool'
+}
+
 /**
  * Cache key for the Gateway balance query.
  * Addresses are normalized (trimmed + lowercased) so the connect-time prefetch and every
  * consumer resolve to the same cache entry instead of fetching the same balances twice.
+ * Testnet keeps the legacy 2-segment key for backward compatibility; mainnet uses a 3-segment key.
  */
-export function gatewayBalancesQueryKey(walletAddress: string): readonly ['gatewayBalances', string] {
-  return ['gatewayBalances', normalizeWalletAddress(walletAddress)] as const
+export function gatewayBalancesQueryKey(
+  walletAddress: string,
+  mode: NetworkMode = 'testnet'
+): readonly ['gatewayBalances', string] | readonly ['gatewayBalances', 'mainnet', string] {
+  const normalized = normalizeWalletAddress(walletAddress)
+  return mode === 'mainnet'
+    ? (['gatewayBalances', 'mainnet', normalized] as const)
+    : (['gatewayBalances', normalized] as const)
 }
 
 export interface GatewayBalance {
@@ -46,7 +63,8 @@ export interface GatewayBalancesData {
 }
 
 export async function fetchGatewayBalancesData(
-  walletAddress: string
+  walletAddress: string,
+  mode: NetworkMode = 'testnet'
 ): Promise<GatewayBalancesData> {
   if (!walletAddress) {
     return {
@@ -56,12 +74,14 @@ export async function fetchGatewayBalancesData(
       pendingByChain: EMPTY_PENDING_BY_CHAIN,
     }
   }
-  console.log(`[useGatewayBalance] Live fetching balance for wallet: ${walletAddress}`)
-  const rawData: GatewayBalanceResponse = await getGatewayBalances(walletAddress)
+  console.log(`[useGatewayBalance] Live fetching ${mode} balance for wallet: ${walletAddress}`)
+  const rawData: GatewayBalanceResponse = await getGatewayBalances(walletAddress, mode)
+  const domainToChain = getDomainToChainForMode(mode)
+  const chainNames = getGatewayChainNamesForMode(mode)
 
   const mapped: GatewayBalance[] = (rawData.balances || []).map((item: GatewayBalanceItem) => {
-    const chainKey = DOMAIN_TO_CHAIN[item.domain] || `domain_${item.domain}`
-    const displayName = GATEWAY_CHAIN_NAMES[chainKey] || `Domain ${item.domain}`
+    const chainKey = domainToChain[item.domain] || `domain_${item.domain}`
+    const displayName = chainNames[chainKey] || `Domain ${item.domain}`
     return {
       domain: item.domain,
       chainKey,
@@ -78,7 +98,7 @@ export async function fetchGatewayBalancesData(
   )
 
   // Pending deposits/withdrawals that Circle's off-chain indexer has not surfaced yet.
-  const activeDeltas = getActiveOptimisticDeltas(walletAddress, sum, 'gateway-settlement-pool')
+  const activeDeltas = getActiveOptimisticDeltas(walletAddress, sum, gatewayPoolIdForMode(mode))
   const pendingDelta = activeDeltas.reduce((acc, item) => acc + item.delta, 0)
   const effectiveTotal = Math.max(0, parseFloat((sum + pendingDelta).toFixed(4)))
 
@@ -102,10 +122,12 @@ export async function fetchGatewayBalancesData(
   }
 }
 
-export function useGatewayBalance(walletAddress: string) {
+export function useGatewayBalance(walletAddress: string, modeOverride?: NetworkMode) {
   const queryClient = useQueryClient()
+  const { mode: contextMode } = useNetworkMode()
+  const mode = modeOverride ?? contextMode
   const normalizedAddress = normalizeWalletAddress(walletAddress)
-  const queryKey = useMemo(() => gatewayBalancesQueryKey(normalizedAddress), [normalizedAddress])
+  const queryKey = useMemo(() => gatewayBalancesQueryKey(normalizedAddress, mode), [normalizedAddress, mode])
 
   const {
     data,
@@ -116,7 +138,7 @@ export function useGatewayBalance(walletAddress: string) {
     dataUpdatedAt,
   } = useQuery({
     queryKey,
-    queryFn: () => fetchGatewayBalancesData(normalizedAddress),
+    queryFn: () => fetchGatewayBalancesData(normalizedAddress, mode),
     enabled: Boolean(normalizedAddress),
     staleTime: 5_000, // 5 seconds fresh cache for live updates
     refetchInterval: GATEWAY_POLL_INTERVAL_MS, // Live poll every 10 seconds

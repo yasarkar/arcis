@@ -135,8 +135,10 @@ export function useArcCopilot(
   walletAddress?: string,
   provider?: any,
   ucwHandlers?: CopilotUcwHandlers,
-  initialOpen = false
+  initialOpen = false,
+  networkMode: 'testnet' | 'mainnet' = 'testnet'
 ) {
+  const isMainnet = networkMode === 'mainnet'
   const [isOpen, setIsOpen] = useState<boolean>(initialOpen)
   const [isAnalyzing, setIsAnalyzing] = useState<boolean>(false)
   const [currentSteps, setCurrentSteps] = useState<CopilotStepLog[]>([])
@@ -164,7 +166,8 @@ export function useArcCopilot(
 
   const paidCallPayer = resolveX402Payer(ucwHandlers?.authSource, ucwHandlers?.signTypedData)
   const hasPaidCallPayer = paidCallPayer !== null || Boolean(sessionEnclaveAccount)
-  const canPayForCalls = Boolean(walletAddress) && hasPaidCallPayer
+  // x402 paid calls settle on Arc Testnet (5042002); disable paid execution in Mainnet mode.
+  const canPayForCalls = !isMainnet && Boolean(walletAddress) && hasPaidCallPayer
 
   // Prefer session_eoa only when the enclave actually holds enough Circle Gateway USDC
   // (or when no primary EOA/UCW payer exists, e.g. Passkey/MSCA); otherwise fall back
@@ -253,6 +256,15 @@ export function useArcCopilot(
       setSessionConfig(getSessionKeyConfig(walletAddress, 'copilot'))
     }
   }, [walletAddress])
+
+  // Invalidate any pending testnet draft cards when switching network mode
+  const prevModeRef = useRef(networkMode)
+  useEffect(() => {
+    if (prevModeRef.current !== networkMode) {
+      prevModeRef.current = networkMode
+      invalidateDrafts()
+    }
+  }, [networkMode])
 
   const toggleOpen = useCallback(() => {
     setIsOpen((prev) => !prev)
@@ -610,6 +622,17 @@ export function useArcCopilot(
   const inFlightExecutionsRef = useRef<Set<string>>(new Set())
 
   const executeInlineAction = async (msgId: string, actionPayload: CopilotActionPayload) => {
+    if (isMainnet && isTransactionalAction(actionPayload?.type)) {
+      const blockedMainnetMsg: CopilotMessage = {
+        id: 'assistant-mainnet-guard-' + Date.now(),
+        role: 'assistant',
+        content:
+          '<strong>Mainnet Advisory Mode</strong><br/><br/>Autonomous Copilot execution is disabled on Mainnet to prevent unintended cross-network signatures. Please execute Mainnet transactions directly from the <strong>Swap</strong>, <strong>Bridge</strong>, <strong>Send</strong>, or <strong>Pools (Earn / Borrow)</strong> tabs, or switch to Testnet in the header.',
+        timestamp: Date.now(),
+      }
+      setMessages((prev) => [...prev, blockedMainnetMsg])
+      return
+    }
     if (inFlightExecutionsRef.current.has(msgId)) return
     if (copilotActionIntent(actionPayload) && (!currentDraftRef.current ||
       actionPayload.draftId !== currentDraftRef.current.draftId ||
@@ -798,7 +821,8 @@ export function useArcCopilot(
         walletAddress,
         historySnapshot ?? messagesRef.current,
         portfolioSnapshot,
-        signal
+        signal,
+        networkMode
       )
       if (signal?.aborted || generation !== queryGenerationRef.current) return
       const assistantMsgId = 'assistant-' + Date.now()

@@ -12,6 +12,7 @@ import {
   type WalletClient,
 } from 'viem'
 import { arcTestnet } from '../config/arcChain'
+import { ensureNetwork } from '../services/chainSwitchService'
 import {
   ARCIS_POOLS,
   CONSTANT_PRODUCT_ABI,
@@ -548,6 +549,10 @@ export function usePoolsData(
     if (authSource === 'ucw' || authSource === 'passkey') return null
     const activeProvider = provider || (typeof window !== 'undefined' ? (window as any).ethereum : null)
     if (!activeProvider) return null
+    const switchRes = await ensureNetwork(arcTestnet, activeProvider)
+    if (!switchRes.success) {
+      throw new Error(switchRes.error || 'Please switch your wallet to Arc Testnet.')
+    }
     try {
       const client = await import('viem').then((m) =>
         m.createWalletClient({
