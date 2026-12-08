@@ -21,8 +21,9 @@ import {
   WALLET_RDNS_MAP,
   type EIP6963ProviderDetail,
 } from '../../hooks/useEip6963'
-import { arcActiveChain } from '../../config/networks/networkRegistry'
-import { ensureArcNetwork } from '../../services/chainSwitchService'
+import { getActiveArcChain } from '../../config/networks/networkRegistry'
+import { ensureNetwork } from '../../services/chainSwitchService'
+import { useNetworkMode } from '../../context/NetworkModeContext'
 
 // Official wallet SVG icons from src/assets/wallets/
 import metamaskSvg from '../../assets/wallets/metamask.svg'
@@ -342,32 +343,35 @@ export const UnifiedWalletModal: React.FC<UnifiedWalletModalProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [isOpen, subView])
 
-  // Close modal automatically on successful EVM connection and ensure Arc Network (chainId: 5042002)
+  const { mode, isMainnet } = useNetworkMode()
+  const targetArcChain = getActiveArcChain(mode)
+
+  // Close modal automatically on successful EVM connection and ensure active Arc Network (Testnet 5042002 / Mainnet 5042)
   useEffect(() => {
     if (isOpen && isEvmConnected && evmAddress) {
       closeWalletModal()
 
-      if (evmChainId && evmChainId !== arcActiveChain.id) {
+      if (evmChainId && evmChainId !== targetArcChain.id) {
         void (async () => {
           try {
             const provider = typeof (activeConnector as any)?.getProvider === 'function'
               ? ((await (activeConnector as any).getProvider()) as any)
               : ((window as any)?.ethereum ?? null)
-            await ensureArcNetwork(provider)
+            await ensureNetwork(targetArcChain, provider)
           } catch (err) {
             console.warn('[UnifiedWalletModal] Auto-switch to Arc Network skipped or declined:', err)
           }
         })()
       }
     }
-  }, [isOpen, isEvmConnected, evmAddress, evmChainId, activeConnector])
+  }, [isOpen, isEvmConnected, evmAddress, evmChainId, activeConnector, targetArcChain])
 
   const handleEvmConnect = (connector: any, walletKey: string) => {
     setConnectingWalletKey(walletKey)
     connect(
       {
         connector,
-        chainId: arcActiveChain.id,
+        chainId: targetArcChain.id,
       },
       {
         onSuccess: async (data: any) => {
@@ -380,12 +384,12 @@ export const UnifiedWalletModal: React.FC<UnifiedWalletModalProps> = ({
           closeWalletModal()
 
           const connectedChainId = data?.chainId || evmChainId
-          if (connectedChainId && connectedChainId !== arcActiveChain.id) {
+          if (connectedChainId && connectedChainId !== targetArcChain.id) {
             try {
               const provider = typeof (connector as any)?.getProvider === 'function'
                 ? ((await (connector as any).getProvider()) as any)
                 : ((window as any)?.ethereum ?? null)
-              await ensureArcNetwork(provider)
+              await ensureNetwork(targetArcChain, provider)
             } catch (err) {
               console.warn('[UnifiedWalletModal] Auto-switch to Arc Network skipped or declined:', err)
             }
@@ -1226,14 +1230,21 @@ export const UnifiedWalletModal: React.FC<UnifiedWalletModalProps> = ({
           <div className="border-t border-white/[0.08] w-full" />
         </div>
 
-        {/* Web2 / Passkey Log In / Sign Up Button (Circle Primary Gradient Style) */}
+        {/* Web2 / Passkey Log In / Sign Up Button (Testnet-only while Circle UCW/Passkey keys are testnet-scoped) */}
         <button
           type="button"
+          disabled={isMainnet}
+          title={isMainnet ? 'Circle Email & Passkey wallets are currently Testnet-only. Connect an EVM wallet above for Mainnet.' : undefined}
           onClick={() => {
+            if (isMainnet) return
             closeWalletModal()
             onOpenCircleAuth?.()
           }}
-          className="w-full py-3.5 px-6 rounded-full font-semibold text-xs sm:text-sm tracking-wide transition-all duration-200 flex items-center justify-center gap-2 select-none uppercase text-white hover:scale-[1.01] hover:brightness-110 active:scale-[0.98] cursor-pointer shadow-lg"
+          className={`w-full py-3.5 px-6 rounded-full font-semibold text-xs sm:text-sm tracking-wide transition-all duration-200 flex items-center justify-center gap-2 select-none uppercase text-white shadow-lg ${
+            isMainnet
+              ? 'opacity-45 cursor-not-allowed'
+              : 'hover:scale-[1.01] hover:brightness-110 active:scale-[0.98] cursor-pointer'
+          }`}
           style={{
             fontFamily: 'var(--font-app)',
             background: 'linear-gradient(135deg, #9896ff 0%, #7c3aed 100%)',
@@ -1241,9 +1252,14 @@ export const UnifiedWalletModal: React.FC<UnifiedWalletModalProps> = ({
           }}
           aria-label="Log In / Sign Up"
         >
-          <span>Log In / Sign Up</span>
+          <span>{isMainnet ? 'Log In / Sign Up (Testnet Only)' : 'Log In / Sign Up'}</span>
           <ArrowRight className="w-3.5 h-3.5 text-white shrink-0 ml-0.5" />
         </button>
+        {isMainnet && (
+          <p className="text-[10px] text-amber-300/85 text-center leading-relaxed mt-2 px-2 font-mono">
+            Circle Email & Passkey wallets are Testnet-only. Use an EVM browser wallet above for Mainnet.
+          </p>
+        )}
 
         {/* Legal Disclaimer */}
         <p className="text-[11px] text-slate-400 text-center leading-relaxed mt-3.5 px-2">

@@ -1,6 +1,7 @@
 import { Suspense, type ComponentType } from 'react'
 import CopilotRobotWidget from './CopilotRobotWidget'
 import { useArcCopilot } from '../../hooks/useArcCopilot'
+import { useNetworkMode } from '../../context/NetworkModeContext'
 import { SectionErrorBoundary } from '../common/GlobalErrorBoundary'
 import type { CopilotUcwHandlers } from '../../services/copilotExecutionService'
 
@@ -29,6 +30,8 @@ export default function CopilotRuntime({
   onNavigateToTab,
   DrawerComponent,
 }: CopilotRuntimeProps) {
+  const { mode, setMode } = useNetworkMode()
+
   const copilot = useArcCopilot(
     walletAddress,
     connectedProvider,
@@ -39,7 +42,8 @@ export default function CopilotRuntime({
       signTypedData: executeUcwSignTypedData,
       pollChallengeTx: pollUcwChallengeTx,
     },
-    true
+    true,
+    mode
   )
 
   return (
@@ -77,6 +81,8 @@ export default function CopilotRuntime({
               onToggleAutoExecute={copilot.toggleAutoExecute}
               onExecuteInline={copilot.executeInlineAction}
               canPayForCalls={copilot.canPayForCalls}
+              networkMode={mode}
+              onSwitchToTestnet={() => setMode('testnet')}
               onNavigateToTab={(tab: string) => onNavigateToTab(tab as any)}
             />
           </Suspense>

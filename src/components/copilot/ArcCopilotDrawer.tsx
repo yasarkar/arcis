@@ -77,6 +77,8 @@ interface ArcCopilotDrawerProps {
   onExecuteInline: (messageId: string, actionPayload: CopilotActionPayload) => Promise<void>
   /** Whether this session can actually be charged for a paid call (address + a signing payer). */
   canPayForCalls?: boolean
+  networkMode?: 'testnet' | 'mainnet'
+  onSwitchToTestnet?: () => void
   onNavigateToTab?: (tab: string) => void
 }
 
@@ -105,8 +107,11 @@ export default function ArcCopilotDrawer({
   onToggleAutoExecute,
   onExecuteInline,
   canPayForCalls,
+  networkMode = 'testnet',
+  onSwitchToTestnet,
   onNavigateToTab,
 }: ArcCopilotDrawerProps) {
+  const isMainnet = networkMode === 'mainnet'
   const [inputText, setInputText] = useState<string>('')
   const [selectedTopicId, setSelectedTopicId] = useState<string | null>(null)
   const [expandedStepsMap, setExpandedStepsMap] = useState<Record<string, boolean>>({})
@@ -504,9 +509,21 @@ export default function ArcCopilotDrawer({
           <div>
             <div className="flex items-center gap-2">
               <h3 className="text-[14px] font-display font-bold text-white tracking-wide">Ask Arco</h3>
+              {isMainnet && (
+                <span
+                  className="px-2 py-0.5 rounded-full text-[9px] font-mono font-bold uppercase tracking-wider"
+                  style={{
+                    background: 'rgba(1, 208, 98, 0.14)',
+                    border: '1px solid rgba(1, 208, 98, 0.35)',
+                    color: 'var(--earned-green, #01d062)',
+                  }}
+                >
+                  MAINNET ADVISORY
+                </span>
+              )}
             </div>
             <p className="text-[11px] font-mono tracking-wider text-slate-400 uppercase flex items-center gap-1.5">
-              <span>Arcis Autonomous Intelligence</span>
+              <span>{isMainnet ? 'Mainnet DeFi Strategist · Read-Only' : 'Arcis Autonomous Intelligence'}</span>
             </p>
           </div>
         </div>
@@ -577,8 +594,33 @@ export default function ArcCopilotDrawer({
         </div>
       </div>
 
-      {/* ── SESSION BUDGET BAR (Only shown when an active session is configured) ── */}
-      {sessionConfig.isActive && Date.now() <= sessionConfig.expiresAt && (
+      {/* ── MAINNET ADVISORY BAR (Read-only mode on Mainnet) ── */}
+      {isMainnet && (
+        <div
+          className="px-5 py-2 border-b flex items-center justify-between gap-3 text-[11px]"
+          style={{
+            background: 'rgba(1, 208, 98, 0.06)',
+            borderColor: 'rgba(1, 208, 98, 0.2)',
+          }}
+        >
+          <span className="text-slate-200 leading-snug">
+            Mainnet Copilot is <strong className="text-white">advisory-only</strong>. Execute live swaps, bridges, and Earn/Borrow directly in the Mainnet tabs.
+          </span>
+          {onSwitchToTestnet && (
+            <button
+              type="button"
+              onClick={onSwitchToTestnet}
+              className="shrink-0 px-2.5 py-1 rounded-full text-[10px] font-mono font-semibold text-black cursor-pointer hover:brightness-110 transition"
+              style={{ background: 'var(--secondary-colors--blockstream-gold, #e9a13f)' }}
+            >
+              Testnet Mode
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* ── SESSION BUDGET BAR (Only shown in Testnet when an active session is configured) ── */}
+      {!isMainnet && sessionConfig.isActive && Date.now() <= sessionConfig.expiresAt && (
         <div className="px-5 py-2 bg-[#090a0f]/90 border-b border-white/[0.06] flex items-center justify-between text-xs">
           <div className="flex items-center gap-2 text-slate-300">
             <div className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />

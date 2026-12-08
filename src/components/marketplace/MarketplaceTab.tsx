@@ -39,6 +39,7 @@ import {
 } from '../../services/sessionKeyService'
 import { soundService } from '../../services/soundService'
 import type { UcwTypedDataChallenge } from '../../services/x402/ucwPaymentSigner'
+import { useNetworkMode } from '../../context/NetworkModeContext'
 import type { x402Service } from '../../types/marketplace'
 import type { SessionKeyConfig } from '../../types/sessionKey'
 import { getServiceTokenSymbols, STATUS_TONES } from './marketplaceDesign'
@@ -93,6 +94,8 @@ export default function MarketplaceTab({
   ucwHandlers,
   onNavigate,
 }: MarketplaceTabProps) {
+  const { isMainnet, setMode } = useNetworkMode()
+
   const {
     services,
     filteredServices,
@@ -276,14 +279,71 @@ export default function MarketplaceTab({
   const effectiveSpent = sessionIsActive ? sessionConfig.spentUsdc || 0 : 0
   const remainingUsdc = Math.max(0, effectiveMaxSpend - effectiveSpent)
 
+  // Close testnet-only provider/registration modals when switching to Mainnet
+  useEffect(() => {
+    if (isMainnet) {
+      setIsProviderHubOpen(false)
+      setIsRegisterModalOpen(false)
+    }
+  }, [isMainnet, setIsProviderHubOpen, setIsRegisterModalOpen])
+
   /** Opens a service playground starting from the service's own defaults. */
   const openService = (service: x402Service) => {
     soundService.play('pop')
     openPlayground(service)
   }
 
+  /** Blocks x402 paid execution (eip155:5042002) while the app is in Mainnet mode. */
+  const handleRunService = async (service: x402Service, params: Record<string, any>) => {
+    if (isMainnet) {
+      return {
+        success: false,
+        serviceId: service.id,
+        error: 'x402 paid execution settles on Arc Testnet (eip155:5042002). Switch to Testnet in the header to run paid AI Services.',
+      }
+    }
+    return runService(service, params)
+  }
+
   return (
     <div className="space-y-6 animate-fade-in">
+      {isMainnet && (
+        <div
+          className="rounded-2xl px-4 py-3.5 sm:px-5 sm:py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border"
+          style={{
+            background: 'linear-gradient(135deg, rgba(233, 161, 63, 0.1) 0%, rgba(16, 18, 30, 0.92) 60%)',
+            borderColor: 'rgba(233, 161, 63, 0.32)',
+          }}
+        >
+          <div className="space-y-1 min-w-0">
+            <div
+              className="text-[10px] font-bold uppercase tracking-[0.14em] flex items-center gap-2"
+              style={{ fontFamily: 'var(--fonts--space-mono)', color: 'var(--secondary-colors--blockstream-gold, #e9a13f)' }}
+            >
+              <span className="w-1.5 h-1.5 rounded-full bg-[#e9a13f]" />
+              <span>X402 NANOPAYMENTS · ARC TESTNET ONLY</span>
+            </div>
+            <p className="text-xs sm:text-[13px] text-white/80 leading-relaxed" style={{ fontFamily: 'var(--font-app)' }}>
+              x402 Gateway Nanopayments settlement (<code className="text-white/95 font-mono text-[11px]">eip155:5042002</code>) and provider listings currently run on Arc Testnet. In Mainnet mode this catalog is read-only to prevent cross-network signatures.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              soundService.play('pop')
+              setMode('testnet')
+            }}
+            className="shrink-0 px-4 py-2 rounded-full text-xs font-semibold tracking-wide text-black transition-all hover:brightness-110 active:scale-[0.98] cursor-pointer"
+            style={{
+              fontFamily: 'var(--font-app)',
+              background: 'var(--secondary-colors--blockstream-gold, #e9a13f)',
+            }}
+          >
+            Switch to Testnet
+          </button>
+        </div>
+      )}
+
       {/* ── HERO BANNER & STATS (DESIGN.md: .ub-hero-card) ── */}
       <div
         className="ub-hero-card z-30 hover:z-40 focus-within:z-40"
@@ -318,11 +378,18 @@ export default function MarketplaceTab({
             {/* Quick Action Buttons */}
             <div className="flex flex-wrap items-center gap-3 pt-1">
               <button
+                disabled={isMainnet}
+                title={isMainnet ? 'Switch to Testnet to access x402 Provider Hub' : undefined}
                 onClick={() => {
+                  if (isMainnet) return
                   soundService.play('pop')
                   setIsProviderHubOpen(true)
                 }}
-                className="py-2.5 px-4 rounded-full font-semibold text-xs tracking-wide transition-all duration-200 flex items-center justify-center gap-2 select-none text-white hover:scale-[1.01] hover:brightness-110 active:scale-[0.98] cursor-pointer"
+                className={`py-2.5 px-4 rounded-full font-semibold text-xs tracking-wide transition-all duration-200 flex items-center justify-center gap-2 select-none text-white ${
+                  isMainnet
+                    ? 'opacity-45 cursor-not-allowed'
+                    : 'hover:scale-[1.01] hover:brightness-110 active:scale-[0.98] cursor-pointer'
+                }`}
                 style={{
                   fontFamily: 'var(--font-app)',
                   background: 'linear-gradient(135deg, #9896ff 0%, #7c3aed 100%)',
@@ -334,11 +401,18 @@ export default function MarketplaceTab({
               </button>
 
               <button
+                disabled={isMainnet}
+                title={isMainnet ? 'Switch to Testnet to register an x402 AI Service' : undefined}
                 onClick={() => {
+                  if (isMainnet) return
                   soundService.play('pop')
                   setIsRegisterModalOpen(true)
                 }}
-                className="py-2.5 px-4 rounded-full font-semibold text-xs tracking-wide transition-all duration-200 flex items-center justify-center gap-2 select-none text-white hover:scale-[1.01] hover:brightness-110 active:scale-[0.98] cursor-pointer"
+                className={`py-2.5 px-4 rounded-full font-semibold text-xs tracking-wide transition-all duration-200 flex items-center justify-center gap-2 select-none text-white ${
+                  isMainnet
+                    ? 'opacity-45 cursor-not-allowed'
+                    : 'hover:scale-[1.01] hover:brightness-110 active:scale-[0.98] cursor-pointer'
+                }`}
                 style={{
                   fontFamily: 'var(--font-app)',
                   background: 'linear-gradient(135deg, #9896ff 0%, #7c3aed 100%)',
@@ -1140,7 +1214,7 @@ export default function MarketplaceTab({
         service={activeService}
         isExecuting={isExecuting}
         executionResult={executionResult}
-        onExecute={runService}
+        onExecute={handleRunService}
         sessionBudget={sessionBudget}
         walletAddress={walletAddress}
         authSource={authSource}
