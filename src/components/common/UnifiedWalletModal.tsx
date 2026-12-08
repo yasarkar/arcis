@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useSyncExternalStore } from 'react'
+import React, { useState, useEffect, useMemo, useSyncExternalStore, useRef, useCallback } from 'react'
 import { createPortal } from 'react-dom'
 import { useConnect, useAccount } from 'wagmi'
 import { X, ArrowLeft, ArrowRight, Loader2, QrCode, ChevronRight, ExternalLink, AlertCircle, CheckCircle2, Wallet } from 'lucide-react'
@@ -57,6 +57,39 @@ interface ModalWalletItem {
 }
 
 const STORAGE_LAST_WALLET = 'arcis_last_connected_wallet'
+
+function readStoredRecentWallet(): string | null {
+  try {
+    return localStorage.getItem(STORAGE_LAST_WALLET) || null
+  } catch {
+    return null
+  }
+}
+
+export function resolveWalletKeyFromConnector(connector: any): string | null {
+  if (!connector) return null
+  const cId = String(connector.id || '').toLowerCase()
+  const cRdns = String(connector.rdns || '').toLowerCase()
+  const cName = String(connector.name || '').toLowerCase()
+
+  if (cId.includes('walletconnect') || cName.includes('walletconnect')) {
+    return 'walletconnect'
+  }
+
+  for (const [walletId, rdnsList] of Object.entries(WALLET_RDNS_MAP)) {
+    const matchesRdns = rdnsList.some((r) => {
+      const lower = r.toLowerCase()
+      return cRdns.includes(lower) || cId.includes(lower)
+    })
+    if (matchesRdns || cId === walletId || cName.includes(walletId)) {
+      return walletId
+    }
+  }
+
+  if (connector.rdns) return String(connector.rdns)
+  if (connector.id && cId !== 'injected' && !cId.includes('injected')) return String(connector.id)
+  return null
+}
 
 export const EVM_WALLET_INSTALL_URLS: Record<string, string> = {
   metamask: 'https://metamask.io/download/',
@@ -237,14 +270,20 @@ export const UnifiedWalletModal: React.FC<UnifiedWalletModalProps> = ({
   const [solanaError, setSolanaError] = useState<string | null>(null)
   const [connectingWalletKey, setConnectingWalletKey] = useState<string | null>(null)
 
-  // Track recent wallet
-  const [recentWallet, setRecentWallet] = useState<string>(() => {
+  // Track recent wallet (null until a wallet has actually been connected)
+  const [recentWallet, setRecentWallet] = useState<string | null>(readStoredRecentWallet)
+  const pendingWalletKeyRef = useRef<string | null>(null)
+  const lastSyncedEvmIdentityRef = useRef<string | null>(null)
+
+  const persistRecentWallet = useCallback((walletKey: string | null) => {
+    if (!walletKey) return
     try {
-      return localStorage.getItem(STORAGE_LAST_WALLET) || 'metamask'
-    } catch {
-      return 'metamask'
+      localStorage.setItem(STORAGE_LAST_WALLET, walletKey)
+    } catch (err) {
+      console.debug('[UnifiedWalletModal] Failed to persist recent wallet:', err)
     }
-  })
+    setRecentWallet(walletKey)
+  }, [])
 
   // EIP-6963 Multi-Injected Provider Discovery
   const eip6963Providers = useEip6963()
@@ -284,14 +323,19 @@ export const UnifiedWalletModal: React.FC<UnifiedWalletModalProps> = ({
   const hasRainbow = Boolean(rainbowEip) || safeCheck(() => (window as any).ethereum?.isRainbow)
   const hasZerion = Boolean(zerionEip) || safeCheck(() => (window as any).zerionWallet || (window as any).ethereum?.isZerion)
 
-  // Reset subView whenever modal opens or tab changes
+  // Sync recent wallet when modal opens; reset subView/mutation state only after pending connect settles
   useEffect(() => {
-    if (!isOpen) {
-      setSubView('main')
-      setSolanaError(null)
+    if (isOpen) {
+      setRecentWallet(readStoredRecentWallet())
+      return
+    }
+    setSubView('main')
+    setSolanaError(null)
+    if (!isEvmPending) {
+      pendingWalletKeyRef.current = null
       resetEvmConnect?.()
     }
-  }, [isOpen, resetEvmConnect])
+  }, [isOpen, isEvmPending, resetEvmConnect])
 
   useEffect(() => {
     setSubView('main')
@@ -346,9 +390,27 @@ export const UnifiedWalletModal: React.FC<UnifiedWalletModalProps> = ({
   const { mode, isMainnet } = useNetworkMode()
   const targetArcChain = getActiveArcChain(mode)
 
-  // Close modal automatically on successful EVM connection and ensure active Arc Network (Testnet 5042002 / Mainnet 5042)
+  // Persist recent wallet on EVM connection (covering early modal close and auto-reconnect) and ensure Arc Network
   useEffect(() => {
-    if (isOpen && isEvmConnected && evmAddress) {
+    if (!isEvmConnected || !evmAddress) {
+      lastSyncedEvmIdentityRef.current = null
+      return
+    }
+
+    const evmIdentity = `${evmAddress.toLowerCase()}:${String((activeConnector as any)?.uid || (activeConnector as any)?.id || '')}`
+    const isNewEvmSession = evmIdentity !== lastSyncedEvmIdentityRef.current
+
+    if (pendingWalletKeyRef.current || (activeConnector && isNewEvmSession)) {
+      const resolvedKey =
+        pendingWalletKeyRef.current || resolveWalletKeyFromConnector(activeConnector)
+      if (resolvedKey) {
+        pendingWalletKeyRef.current = null
+        lastSyncedEvmIdentityRef.current = evmIdentity
+        persistRecentWallet(resolvedKey)
+      }
+    }
+
+    if (isOpen) {
       closeWalletModal()
 
       if (evmChainId && evmChainId !== targetArcChain.id) {
@@ -364,9 +426,10 @@ export const UnifiedWalletModal: React.FC<UnifiedWalletModalProps> = ({
         })()
       }
     }
-  }, [isOpen, isEvmConnected, evmAddress, evmChainId, activeConnector, targetArcChain])
+  }, [isOpen, isEvmConnected, evmAddress, evmChainId, activeConnector, targetArcChain, persistRecentWallet])
 
   const handleEvmConnect = (connector: any, walletKey: string) => {
+    pendingWalletKeyRef.current = walletKey
     setConnectingWalletKey(walletKey)
     connect(
       {
@@ -375,12 +438,8 @@ export const UnifiedWalletModal: React.FC<UnifiedWalletModalProps> = ({
       },
       {
         onSuccess: async (data: any) => {
-          try {
-            localStorage.setItem(STORAGE_LAST_WALLET, walletKey)
-            setRecentWallet(walletKey)
-          } catch (err) {
-            console.debug('[UnifiedWalletModal] Failed to persist recent wallet:', err)
-          }
+          pendingWalletKeyRef.current = null
+          persistRecentWallet(walletKey)
           closeWalletModal()
 
           const connectedChainId = data?.chainId || evmChainId
@@ -394,6 +453,9 @@ export const UnifiedWalletModal: React.FC<UnifiedWalletModalProps> = ({
               console.warn('[UnifiedWalletModal] Auto-switch to Arc Network skipped or declined:', err)
             }
           }
+        },
+        onError: () => {
+          pendingWalletKeyRef.current = null
         },
         onSettled: () => {
           setConnectingWalletKey(null)
@@ -689,12 +751,7 @@ export const UnifiedWalletModal: React.FC<UnifiedWalletModalProps> = ({
     try {
       const res = await connectSolana(provider)
       if (res.success) {
-        try {
-          localStorage.setItem(STORAGE_LAST_WALLET, `solana_${provider}`)
-          setRecentWallet(`solana_${provider}`)
-        } catch (err) {
-          console.debug('[UnifiedWalletModal] Failed to persist recent Solana wallet:', err)
-        }
+        persistRecentWallet(`solana_${provider}`)
         closeWalletModal()
       } else {
         setSolanaError(res.error || 'Connection failed.')

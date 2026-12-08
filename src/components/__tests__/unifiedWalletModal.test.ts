@@ -81,6 +81,7 @@ import {
   isMobileBrowser,
   getWalletMobileDeepLink,
   openMobileWalletDeepLink,
+  resolveWalletKeyFromConnector,
 } from '../common/UnifiedWalletModal'
 
 describe('UnifiedWalletModal (Uniswap inspired layout)', () => {
@@ -191,17 +192,88 @@ describe('UnifiedWalletModal (Uniswap inspired layout)', () => {
     expect(solanaHtml).toContain('alt="Trust Wallet"')
   })
 
-  it('orders EVM wallets by Recent -> Detected -> Install -> Other Wallets', () => {
+  it('orders EVM wallets without a fake MetaMask Recent badge when no wallet was used yet', () => {
     const html = renderToStaticMarkup(
       React.createElement(UnifiedWalletModal, { onOpenCircleAuth: vi.fn(), defaultTab: 'evm' })
     )
 
-    // MetaMask is default recent, so it must appear before uninstalled and before Other Wallets
+    // No wallet should be marked Recent before any wallet connection has happened
+    expect(html).not.toContain('>Recent<')
+
     const metaMaskIdx = html.indexOf('MetaMask')
     const otherWalletsIdx = html.indexOf('Other Wallets')
 
     expect(metaMaskIdx).toBeGreaterThan(-1)
     expect(otherWalletsIdx).toBeGreaterThan(metaMaskIdx)
+  })
+
+  describe('Recent wallet tracking & sorting', () => {
+    function withMockLocalStorage(initial: Record<string, string>, fn: () => void) {
+      const store = new Map<string, string>(Object.entries(initial))
+      const originalDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+      Object.defineProperty(globalThis, 'localStorage', {
+        configurable: true,
+        value: {
+          getItem: (k: string) => store.get(k) ?? null,
+          setItem: (k: string, v: string) => store.set(k, v),
+          removeItem: (k: string) => store.delete(k),
+        },
+      })
+      try {
+        fn()
+      } finally {
+        if (originalDescriptor) {
+          Object.defineProperty(globalThis, 'localStorage', originalDescriptor)
+        } else {
+          delete (globalThis as any).localStorage
+        }
+      }
+    }
+
+    it('pins the stored primary EVM wallet to the top with a Recent badge', () => {
+      withMockLocalStorage({ arcis_last_connected_wallet: 'rabby' }, () => {
+        const html = renderToStaticMarkup(
+          React.createElement(UnifiedWalletModal, { onOpenCircleAuth: vi.fn(), defaultTab: 'evm' })
+        )
+
+        const rabbyIdx = html.indexOf('Rabby Wallet')
+        const metaMaskIdx = html.indexOf('MetaMask')
+        const recentIdx = html.indexOf('>Recent<')
+
+        expect(rabbyIdx).toBeGreaterThan(-1)
+        expect(metaMaskIdx).toBeGreaterThan(rabbyIdx)
+        expect(recentIdx).toBeGreaterThan(rabbyIdx)
+        expect(recentIdx).toBeLessThan(metaMaskIdx)
+      })
+    })
+
+    it('promotes a stored secondary wallet (Other Wallets) to the top of the main EVM list as Recent', () => {
+      withMockLocalStorage({ arcis_last_connected_wallet: 'coinbase' }, () => {
+        const html = renderToStaticMarkup(
+          React.createElement(UnifiedWalletModal, { onOpenCircleAuth: vi.fn(), defaultTab: 'evm' })
+        )
+
+        const coinbaseIdx = html.indexOf('Coinbase Wallet')
+        const metaMaskIdx = html.indexOf('MetaMask')
+        const recentIdx = html.indexOf('>Recent<')
+
+        expect(coinbaseIdx).toBeGreaterThan(-1)
+        expect(metaMaskIdx).toBeGreaterThan(coinbaseIdx)
+        expect(recentIdx).toBeGreaterThan(coinbaseIdx)
+        expect(recentIdx).toBeLessThan(metaMaskIdx)
+      })
+    })
+
+    it('resolves wallet keys accurately from wagmi connectors', () => {
+      expect(resolveWalletKeyFromConnector({ id: 'io.rabby', rdns: 'io.rabby', name: 'Rabby Wallet' })).toBe('rabby')
+      expect(resolveWalletKeyFromConnector({ id: 'com.okex.wallet', name: 'OKX Wallet' })).toBe('okx')
+      expect(resolveWalletKeyFromConnector({ id: 'app.phantom', name: 'Phantom' })).toBe('phantom')
+      expect(resolveWalletKeyFromConnector({ id: 'coinbaseWalletSDK', name: 'Coinbase Wallet' })).toBe('coinbase')
+      expect(resolveWalletKeyFromConnector({ id: 'walletConnect', name: 'WalletConnect' })).toBe('walletconnect')
+      expect(resolveWalletKeyFromConnector({ id: 'xyz.talisman', rdns: 'xyz.talisman', name: 'Talisman' })).toBe('xyz.talisman')
+      expect(resolveWalletKeyFromConnector({ id: 'injected', name: 'Injected' })).toBeNull()
+      expect(resolveWalletKeyFromConnector(undefined)).toBeNull()
+    })
   })
 
   it('normalizes cancellation errors into clear and actionable English message', () => {
