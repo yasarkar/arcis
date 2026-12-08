@@ -25,6 +25,7 @@ import {
 } from '../networkRegistry'
 import { SUPPORTED_SEND_CHAINS } from '../../sendConfig'
 import { X402_NETWORKS } from '../../x402/schemes'
+import { resolveChainAndFallbacks } from '../../../services/rpc/resilientRpcService'
 
 describe('Centralized Master Network Registry', () => {
   describe('Data Integrity & Schema Completeness', () => {
@@ -310,7 +311,7 @@ describe('Centralized Master Network Registry', () => {
       expect(CIRCLE_ENDPOINTS.iris.testnet).toBe('https://iris-api-sandbox.circle.com')
       expect(CIRCLE_FAUCET_CHAIN_KEYS.length).toBe(9)
       expect(X402_NETWORKS.CAIP2_ARC_TESTNET).toBe('eip155:5042002')
-      expect(X402_NETWORKS.CAIP2_ARC_MAINNET).toBe('eip155:5042001')
+      expect(X402_NETWORKS.CAIP2_ARC_MAINNET).toBe('eip155:5042')
       expect(typeof createNetworkTransport('Arc_Testnet')).toBe('function')
     })
 
@@ -331,6 +332,34 @@ describe('Centralized Master Network Registry', () => {
       const sei = SUPPORTED_SEND_CHAINS.find((c) => c.chain === 'Sei_Testnet')
       expect(sol?.explorerUrl).toBe('https://explorer.solana.com/tx/{hash}?cluster=devnet')
       expect(sei?.explorerUrl).toBe('https://seitrace.com/tx/{hash}?chain=atlantic-2')
+    })
+
+    it('contains all 26 Circle/Arc mainnet networks with 13 Gateway chains and mode-aware resolution', () => {
+      expect(Object.keys(MAINNET_NETWORKS).length).toBe(26)
+      expect(getNetworksByCapability('gateway', false).length).toBe(13)
+      expect(getNetworksByCapability('unifiedBalance', false).length).toBe(13)
+      expect(getNetworksByCapability('send', false).length).toBe(26)
+      expect(getNetworksByAdapter('viem', false).length).toBe(25)
+      expect(getNetworksByAdapter('solana', false).map((n) => n.key)).toEqual(['Solana'])
+      expect(getNetworksByAdapter('circleWallets', false).length).toBe(10)
+      expect(MAINNET_NETWORKS.Arc.chainId).toBe(5042)
+      expect(MAINNET_NETWORKS.Arc.gatewayContracts).toEqual(GATEWAY_CONTRACTS.mainnet)
+      expect(resolveNetworkKey('base', 'mainnet')).toBe('Base')
+      expect(resolveNetworkKey('monad', 'mainnet')).toBe('Monad')
+      expect(resolveNetworkKey('xlayer', 'mainnet')).toBe('X_Layer')
+      expect(getExplorerTxUrl('arc', '0xabc', 'mainnet')).toBe('https://arcscan.app/tx/0xabc')
+      expect(getExplorerTxUrl('solana', 'sig123', 'mainnet')).toBe('https://explorer.solana.com/tx/sig123')
+      expect(getExplorerTxUrl('injective', '0xinj', 'mainnet')).toBe('https://injscan.com/transaction/0xinj')
+
+      // Arc Mainnet RPC resolution must stay strictly isolated from Arc Testnet RPCs
+      const arcMainResolved = resolveChainAndFallbacks('Arc')
+      const arcTestResolved = resolveChainAndFallbacks('Arc_Testnet')
+      expect(arcMainResolved.chain.id).toBe(5042)
+      expect(arcMainResolved.poolKey).toBe(5042)
+      expect(arcMainResolved.rpcUrls.every((u) => !u.includes('testnet'))).toBe(true)
+      expect(arcTestResolved.chain.id).toBe(5042002)
+      expect(arcTestResolved.poolKey).toBe(5042002)
+      expect(arcTestResolved.rpcUrls.some((u) => u.includes('testnet'))).toBe(true)
     })
   })
 })

@@ -10,10 +10,10 @@ import {
   getNetworksByCapability,
 } from './networkRegistry.js'
 import { isSolanaChain } from '../chainMeta.js'
-import { GATEWAY_SUPPORTED_CHAINS } from '../gatewayConfig.js'
+import { getGatewaySupportedChainsForMode } from '../gatewayConfig.js'
 import {
-  BRIDGE_SELECTABLE_CHAINS,
-  BRIDGE_GATEWAY_SELECTABLE_CHAINS,
+  getBridgeSelectableChainsForMode,
+  getBridgeGatewaySelectableChainsForMode,
 } from '../bridgeConfig.js'
 import {
   filterBridgeableTokens,
@@ -76,9 +76,9 @@ const CANONICAL_TOKEN_ORDER = ['USDC', 'EURC', 'cirBTC', 'WETH'] as const
 
 function prioritizeArcFirst(chainKeys: readonly string[]): string[] {
   const unique = Array.from(new Set(chainKeys))
-  const arcIndex = unique.indexOf('Arc_Testnet')
-  if (arcIndex <= 0) return unique
-  return ['Arc_Testnet', ...unique.filter((k) => k !== 'Arc_Testnet')]
+  const arcKey = unique.includes('Arc_Testnet') ? 'Arc_Testnet' : unique.includes('Arc') ? 'Arc' : null
+  if (!arcKey || unique[0] === arcKey) return unique
+  return [arcKey, ...unique.filter((k) => k !== arcKey)]
 }
 
 /**
@@ -133,7 +133,8 @@ export function getWalletSupportedChains(params: GetWalletSupportedChainsParams)
   }
 
   if (surface === 'deposit') {
-    const depositChains = BRIDGE_GATEWAY_SELECTABLE_CHAINS.filter((key) =>
+    const candidateChains = getBridgeGatewaySelectableChainsForMode(isTestnet ? 'testnet' : 'mainnet')
+    const depositChains = candidateChains.filter((key) =>
       isChainSupportedByWallet(key, authSource, { allowSolana: false, isTestnet })
     )
     return prioritizeArcFirst(depositChains)
@@ -142,7 +143,7 @@ export function getWalletSupportedChains(params: GetWalletSupportedChainsParams)
   if (surface === 'send') {
     const base =
       mode === 'gateway'
-        ? GATEWAY_SUPPORTED_CHAINS
+        ? getGatewaySupportedChainsForMode(isTestnet ? 'testnet' : 'mainnet')
         : getNetworksByCapability('send', isTestnet).map((net) => net.key)
 
     const allowSolana = authSource !== 'ucw' && authSource !== 'passkey'
@@ -153,8 +154,11 @@ export function getWalletSupportedChains(params: GetWalletSupportedChainsParams)
   }
 
   // surface === 'bridge'
+  const bridgeEnv = isTestnet ? 'testnet' : 'mainnet'
   const baseUniverse =
-    mode === 'gateway' ? BRIDGE_GATEWAY_SELECTABLE_CHAINS : BRIDGE_SELECTABLE_CHAINS
+    mode === 'gateway'
+      ? getBridgeGatewaySelectableChainsForMode(bridgeEnv)
+      : getBridgeSelectableChainsForMode(bridgeEnv)
 
   const walletFiltered = baseUniverse.filter((key) => {
     const net = getNetwork(key)
@@ -266,7 +270,9 @@ export function getChainSupportedTokens(
       }
     }
 
-    const universe = destChainKey ? [destChainKey] : BRIDGE_SELECTABLE_CHAINS
+    const universe = destChainKey
+      ? [destChainKey]
+      : getBridgeSelectableChainsForMode(net.testnet ? 'testnet' : 'mainnet')
     const reachable = filterBridgeableTokens(bridgeCandidates, chainKey, universe).filter((sym) => {
       if (authSource === 'ucw') {
         return getUcwBridgeMechanism(sym) !== null && (sym === 'ETH' ? false : Boolean(net.tokens[sym]))
