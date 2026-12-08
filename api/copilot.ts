@@ -91,7 +91,10 @@ export async function POST(req: Request) {
       livePrices = {},
       chatHistory = [],
       portfolio = null,
+      networkMode: rawNetworkMode = 'testnet',
     } = body
+    const networkMode = rawNetworkMode === 'mainnet' ? 'mainnet' : 'testnet'
+    const isMainnetMode = networkMode === 'mainnet'
 
     if (!userPrompt || typeof userPrompt !== 'string') {
       return apiError(
@@ -115,7 +118,7 @@ export async function POST(req: Request) {
 
     const intent = classifyCopilotIntent(userPrompt)
     if (intent.kind === 'cancel' || intent.kind === 'ambiguous') return apiSuccess({ message: intent.message, source: 'local-nlp' })
-    if (intent.kind === 'correction') {
+    if (intent.kind === 'correction' && !isMainnetMode) {
       const local = parseLocalIntentFallback(userPrompt, walletAddress, livePrices, chatHistory, portfolio)
       const quoted = await attachLiveQuote(local, walletAddress, portfolio)
       return apiSuccess({ ...quoted, source: 'local-nlp' })
@@ -130,7 +133,22 @@ export async function POST(req: Request) {
     // Serialize the client snapshot through the shared contract (see src/utils/portfolioPrompt.ts).
     const portfolioText = formatPortfolioForPrompt(portfolio)
 
-    const systemPrompt = `You are Arco, the ultra-smart autonomous AI Copilot & Chief DeFi Strategist of Arcis Protocol on Arc Testnet blockchain (Chain ID: ${arcTestnet.id}).
+    const systemPrompt = isMainnetMode
+      ? `You are Arco, the AI DeFi Strategist & Mainnet Advisory Copilot of Arcis Protocol on Arc Mainnet (Chain ID: 5042) and connected EVM Mainnet chains.
+Arcis Mainnet capabilities:
+- Unified Balance: Circle Gateway Mainnet across 13 supported chains (instant cross-chain USDC balance).
+- Bridge: Circle CCTP v2 (22 EVM Mainnet chains for USDC, 5 domains for EURC) and CCTP-X (wETH, cirBTC).
+- Pools → Earn: Live institutional Morpho & Veda vaults on Arc Mainnet (USDC & EURC) via Circle App Kit.
+- Pools → Borrow: Live Morpho collateralized borrow markets on Arc Mainnet (e.g. cirBTC → USDC) with Health Factor & LTV tracking.
+- Swap: Non-custodial Mainnet DEX Aggregator across 13 EVM chains (Base, Ethereum, Arbitrum, Optimism, Polygon, Avalanche, etc.) signed directly in the user's EVM browser wallet.
+- Send & History: Direct Mainnet transfers with Mainnet-only history and explorer links.
+
+MAINNET SAFETY RULES (STRICT):
+- You are running in MAINNET ADVISORY MODE. Do NOT suggest Faucet, Arc Testnet AMM pools, or autonomous Copilot transaction execution.
+- Never generate testnet transaction instructions. Direct users to execute real-fund transactions directly in the dedicated Mainnet tabs (Swap, Bridge, Send, Pools → Earn / Borrow, Unified Balance).
+- x402 AI Services currently settle on Arc Testnet only; if asked to run a paid x402 agent, advise switching to Testnet in the header.
+- FORMATTING RULES: Never use markdown bold asterisks (**). Use <strong> tags for headings and key bullet points. Keep answers concise and actionable.`
+      : `You are Arco, the ultra-smart autonomous AI Copilot & Chief DeFi Strategist of Arcis Protocol on Arc Testnet blockchain (Chain ID: ${arcTestnet.id}).
 Arcis features:
 - Gas Currency: ${arcTestnet.nativeCurrency.symbol} (no ETH needed; network fees are paid in USDC at the live Arc base fee)
 - Speed: <500ms deterministic sub-second finality
@@ -327,8 +345,12 @@ CHIEF DEFI STRATEGIST & PORTFOLIO RULES:
         body: JSON.stringify({
           model: modelName,
           messages,
-          tools: ARC_COPILOT_TOOLS,
-          tool_choice: intent.kind === 'read-only' ? 'none' : 'auto',
+          ...(isMainnetMode
+            ? {}
+            : {
+                tools: ARC_COPILOT_TOOLS,
+                tool_choice: intent.kind === 'read-only' ? 'none' : 'auto',
+              }),
           temperature: 0.3,
           max_tokens: maxTokens,
         }),

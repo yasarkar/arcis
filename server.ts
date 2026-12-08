@@ -24,6 +24,9 @@ import * as copilotHandler from './api/copilot'
 import * as x402Handler from './api/x402'
 import * as historyHandler from './api/history'
 import * as vaultHandler from './api/vault'
+import * as earnHandler from './api/earn'
+import * as borrowHandler from './api/borrow'
+import * as swapQuoteHandler from './api/swap-quote'
 import { startVaultKeeper } from './api/_utils/vaultKeeper'
 import { startX402Reconciler } from './api/_utils/x402Reconciler'
 import { signInternalClientIpHeaders } from './api/_utils/trustedIp'
@@ -160,6 +163,15 @@ app.delete('/api/history', adapt(historyHandler.DELETE))
 // USDC Yield Vault Management & Automated Distribution
 app.get('/api/vault', adapt(vaultHandler.GET))
 app.post('/api/vault', adapt(vaultHandler.POST))
+
+// Circle App Kit Earn Vault Discovery (Arc Mainnet Morpho & Veda)
+app.get('/api/earn', adapt(earnHandler.GET))
+
+// Circle App Kit Borrow Markets & Loan Previews (Arc Mainnet Morpho)
+app.get('/api/borrow', adapt(borrowHandler.GET))
+
+// Non-Custodial Mainnet DEX Swap Quote Proxy (Read-Only, Unsigned Calldata)
+app.get('/api/swap-quote', adapt(swapQuoteHandler.GET))
 
 // ─────────────────────────────────────────────────────────────
 // 4. STATIC FRONTEND SPA SERVING

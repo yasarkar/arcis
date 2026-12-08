@@ -19,7 +19,9 @@ import { prefetchGlobalData, prefetchAllWalletData, prefetchEssentialWalletData,
 import { SectionErrorBoundary } from './components/common/GlobalErrorBoundary'
 import { requestFullWalletConnect } from './config/walletConfigStore'
 import { logger } from './utils/logger'
-import { arcActiveChain } from './config/arcChain'
+import { getActiveArcChain } from './config/networks/networkRegistry'
+import { useNetworkMode } from './context/NetworkModeContext'
+import { resolveActiveAuthSource } from './config/walletAuthPolicy'
 import type { CopilotUcwHandlers } from './services/copilotExecutionService'
 import type { SwapPrefillIntent, TabNavigationOptions } from './types/marketplace'
 
@@ -157,7 +159,7 @@ export default function App() {
     return () => document.removeEventListener('visibilitychange', sync)
   }, [])
   
-  const { address, isConnected, connector } = useAccount()
+  const { address, isConnected, chainId: evmChainId, connector } = useAccount()
   const { disconnect } = useDisconnect()
   const [connectedProvider, setConnectedProvider] = useState<SafeEip1193Provider | null>(null)
   const safeConnector = useMemo(() => wrapSafeEvmConnector(connector), [connector])
@@ -247,18 +249,22 @@ export default function App() {
     prevConnRef.current = { evm: nowEvm, passkey: nowPasskey, ucw: nowUcw }
   }, [isConnected, address, isPasskeyConnected, mscaAddress, isUcwConnected, ucwAddress])
 
-  // Compute effective active auth source based on active connection states
-  const activeAuthSource = (() => {
-    if (preferredAuthSource === 'passkey' && isPasskeyConnected && mscaAddress) return 'passkey'
-    if (preferredAuthSource === 'ucw' && isUcwConnected && ucwAddress) return 'ucw'
-    if (preferredAuthSource === 'evm' && isConnected && address) return 'evm'
+  const { mode } = useNetworkMode()
+  const activeArcChain = getActiveArcChain(mode)
 
-    // Default priority: Passkey MSCA (gasless) -> Circle UCW -> Wagmi EOA
-    if (isPasskeyConnected && mscaAddress) return 'passkey'
-    if (isUcwConnected && ucwAddress) return 'ucw'
-    if (isConnected && address) return 'evm'
-    return null
-  })()
+  // Compute effective active auth source based on active connection states and runtime network mode.
+  // In Mainnet mode, Testnet-only Circle UCW/Passkey sessions are paused (not logged out) so
+  // switching back to Testnet restores them immediately without leaking Testnet addresses into Mainnet.
+  const activeAuthSource = resolveActiveAuthSource({
+    mode,
+    preferredAuthSource,
+    isEvmConnected: isConnected,
+    evmAddress: address,
+    isUcwConnected,
+    ucwAddress,
+    isPasskeyConnected,
+    mscaAddress,
+  })
 
   // Active wallet address based on resolved auth source
   const walletAddress = activeAuthSource === 'passkey'
@@ -521,7 +527,7 @@ export default function App() {
                   onClose={() => {}}
                   connectedAddress={walletAddress}
                   provider={connectedProvider}
-                  currentChainId={arcActiveChain.id}
+                  currentChainId={evmChainId ?? activeArcChain.id}
                   authSource={activeAuthSource}
                   initialChainKey={chainPrefill?.chainKey}
                   initialChainNonce={chainPrefill?.timestamp}
@@ -541,7 +547,7 @@ export default function App() {
                   onClose={() => {}}
                   connectedAddress={walletAddress}
                   provider={connectedProvider}
-                  currentChainId={arcActiveChain.id}
+                  currentChainId={evmChainId ?? activeArcChain.id}
                   authSource={activeAuthSource}
                   initialSourceChain={chainPrefill?.chainKey}
                   initialChainNonce={chainPrefill?.timestamp}

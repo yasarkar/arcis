@@ -50,6 +50,9 @@ function apiPlugin(): Plugin {
             } else if (pathname === '/api/swap') {
               const mod = await server.ssrLoadModule('/api/swap.ts')
               handler = mod.POST
+            } else if (pathname === '/api/swap-quote') {
+              const mod = await server.ssrLoadModule('/api/swap-quote.ts')
+              if (req.method === 'GET') handler = mod.GET
             } else if (pathname === '/api/faucet') {
               const mod = await server.ssrLoadModule('/api/faucet.ts')
               handler = mod.POST
@@ -78,6 +81,12 @@ function apiPlugin(): Plugin {
               const mod = await server.ssrLoadModule('/api/bridge.ts')
               if (req.method === 'GET') handler = mod.GET
               else if (req.method === 'POST') handler = mod.POST
+            } else if (pathname === '/api/earn') {
+              const mod = await server.ssrLoadModule('/api/earn.ts')
+              if (req.method === 'GET') handler = mod.GET
+            } else if (pathname === '/api/borrow') {
+              const mod = await server.ssrLoadModule('/api/borrow.ts')
+              if (req.method === 'GET') handler = mod.GET
             } else if (
               pathname === '/.well-known/workflow/v1/flow' ||
               pathname === '/api/workflow-flow'

@@ -1,5 +1,6 @@
 import { initiateUserControlledWalletsClient } from "@circle-fin/user-controlled-wallets";
 import { getNetworkByCircleBlockchain } from "../src/config/networks/networkRegistry.js";
+import { validateCircleBlockchainForApiKey } from "../src/config/walletAuthPolicy.js";
 import { checkRateLimit } from "./_utils/rateLimiter.js";
 import { apiSuccess, apiError, safeJsonParse } from "./_utils/apiResponse.js";
 import { extractTrustedClientIp } from "./_utils/trustedIp.js";
@@ -34,13 +35,29 @@ function sanitizeString(input: any, maxLen = 128): string {
 // ─────────────────────────────────────────────────────────────
 // 3. CIRCLE CLIENT INITIALIZATION
 // ─────────────────────────────────────────────────────────────
-function getCircleClient() {
+function getCircleApiKey(): string {
   const globalEnv = (typeof globalThis !== 'undefined' && (globalThis as any).process?.env) || {};
-  const apiKey = (globalEnv.CIRCLE_API_KEY || process.env.CIRCLE_API_KEY || "").trim();
+  return (globalEnv.CIRCLE_API_KEY || process.env.CIRCLE_API_KEY || "").trim();
+}
+
+function getCircleClient() {
+  const apiKey = getCircleApiKey();
   if (!apiKey) {
     throw new Error("CIRCLE_API_KEY is not configured in environment variables.");
   }
   return initiateUserControlledWalletsClient({ apiKey });
+}
+
+function checkCircleBlockchainEnv(blockchain: string): Response | null {
+  const check = validateCircleBlockchainForApiKey(blockchain, getCircleApiKey());
+  if (!check.allowed) {
+    return apiError(
+      check.reason || `Blockchain ${blockchain} does not match the configured Circle API environment.`,
+      "CIRCLE_ENV_MISMATCH",
+      403
+    );
+  }
+  return null;
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -346,6 +363,8 @@ export async function POST(req: Request) {
       if (!userToken || !blockchain) {
         return apiError("userToken and blockchain are required.", "MISSING_PARAMETERS", 400);
       }
+      const envMismatch = checkCircleBlockchainEnv(blockchain);
+      if (envMismatch) return envMismatch;
 
       const rateCheck = await checkRateLimit(`createWallet:${clientIp}`, 20, 60_000);
       if (!rateCheck.allowed) {
@@ -405,6 +424,8 @@ export async function POST(req: Request) {
       if (!userToken || !contractAddress) {
         return apiError("userToken and contractAddress are required.", "MISSING_PARAMETERS", 400);
       }
+      const envMismatch = checkCircleBlockchainEnv(blockchain);
+      if (envMismatch) return envMismatch;
 
       const client = getCircleClient();
 
@@ -501,6 +522,8 @@ export async function POST(req: Request) {
       if (!userToken || !rawData) {
         return apiError("userToken and data are required.", "MISSING_PARAMETERS", 400);
       }
+      const envMismatch = checkCircleBlockchainEnv(blockchain);
+      if (envMismatch) return envMismatch;
 
       const client = getCircleClient();
 
@@ -578,6 +601,8 @@ export async function POST(req: Request) {
       if (!userToken || !destinationAddress || !amount) {
         return apiError("userToken, destinationAddress, and amount are required.", "MISSING_PARAMETERS", 400);
       }
+      const envMismatch = checkCircleBlockchainEnv(blockchainParam);
+      if (envMismatch) return envMismatch;
 
       const client = getCircleClient();
 

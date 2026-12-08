@@ -10,6 +10,7 @@ import {
 } from './config/walletConfigStore'
 
 import { MultiChainWalletProvider } from './context/MultiChainWalletContext'
+import { NetworkModeProvider } from './context/NetworkModeContext'
 import { WagmiProvider } from 'wagmi'
 import { GlobalErrorBoundary } from './components/common/GlobalErrorBoundary'
 
@@ -27,11 +28,13 @@ function WalletProviders() {
   const config = getWalletConfig()
 
   return (
-    <WagmiProvider config={config}>
-      <MultiChainWalletProvider>
-        <App />
-      </MultiChainWalletProvider>
-    </WagmiProvider>
+    <NetworkModeProvider>
+      <WagmiProvider config={config}>
+        <MultiChainWalletProvider>
+          <App />
+        </MultiChainWalletProvider>
+      </WagmiProvider>
+    </NetworkModeProvider>
   )
 }
 
