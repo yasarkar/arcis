@@ -12,9 +12,9 @@ import {
   getNetworksByCapability,
   type ChainMetaItem,
 } from './chainMeta'
-import { IS_TESTNET } from './networks/networkRegistry'
-import { GATEWAY_SUPPORTED_CHAINS } from './gatewayConfig'
-import { USDC_EXCLUDED_CHAINS } from './bridgeRouteMatrix'
+import { APP_ENV, getNetworkByChainId, type NetworkMode } from './networks/networkRegistry'
+import { getGatewaySupportedChainsForMode } from './gatewayConfig'
+import { USDC_EXCLUDED_CHAINS, USDC_EXCLUDED_MAINNET_CHAINS } from './bridgeRouteMatrix'
 
 export {
   CHAIN_META,
@@ -29,33 +29,66 @@ export const BRIDGE_CHAIN_META = CHAIN_META
 export const BRIDGE_CHAIN_DEFS = CHAIN_DEFS
 
 /**
- * EVM chains offered by the Bridge tab's Direct CCTP route selectors.
- *
- * Derived from Master Network Registry (`capabilities.bridge`) across all
- * live-verified, forwarder-compatible EVM CCTP v2 testnets (22 chains).
- * Solana Devnet and non-forwarder destinations stay excluded via USDC_EXCLUDED_CHAINS.
+ * EVM chains offered by the Bridge tab's Direct CCTP route selectors for a given mode.
  */
-export const BRIDGE_SELECTABLE_CHAINS: string[] = getNetworksByCapability('bridge', IS_TESTNET)
-  .map((net) => net.key)
-  .filter((chainKey) => !isSolanaChain(chainKey) && !USDC_EXCLUDED_CHAINS[chainKey])
+export function getBridgeSelectableChainsForMode(mode: NetworkMode = APP_ENV): string[] {
+  const excluded = mode === 'mainnet' ? USDC_EXCLUDED_MAINNET_CHAINS : USDC_EXCLUDED_CHAINS
+  return getNetworksByCapability('bridge', mode === 'testnet')
+    .map((net) => net.key)
+    .filter((chainKey) => !isSolanaChain(chainKey) && !excluded[chainKey])
+}
 
 /**
- * EVM chains offered by the Bridge tab's Gateway (Unified Balance) mode.
- * Strict subset of GATEWAY_SUPPORTED_CHAINS excluding Solana.
+ * EVM chains offered by the Bridge tab's Gateway (Unified Balance) mode for a given mode.
  */
-export const BRIDGE_GATEWAY_SELECTABLE_CHAINS: string[] = GATEWAY_SUPPORTED_CHAINS.filter(
-  (chainKey) => !isSolanaChain(chainKey)
-)
+export function getBridgeGatewaySelectableChainsForMode(mode: NetworkMode = APP_ENV): string[] {
+  return getGatewaySupportedChainsForMode(mode).filter((chainKey) => !isSolanaChain(chainKey))
+}
+
+export const BRIDGE_SELECTABLE_CHAINS: string[] = getBridgeSelectableChainsForMode(APP_ENV)
+
+export const BRIDGE_GATEWAY_SELECTABLE_CHAINS: string[] = getBridgeGatewaySelectableChainsForMode(APP_ENV)
+
 /**
- * Whether the Bridge tab can serve `chainKey` at all.
- *
- * Entry points (the portfolio's per-chain Bridge button, a deep link, a restored
- * session) hand the tab a chain hint. A hint outside this list would leave the
- * tab on a pair nobody can bridge — an empty destination list with an enabled
- * CTA — so hints are clamped through here instead of trusted.
+ * Whether the Bridge tab can serve `chainKey` at all in the active (or specified) environment.
  */
-export function isBridgeSelectableChain(chainKey?: string | null): boolean {
-  return Boolean(chainKey) && BRIDGE_SELECTABLE_CHAINS.includes(chainKey as string)
+export function isBridgeSelectableChain(chainKey?: string | null, mode?: NetworkMode): boolean {
+  const list = mode ? getBridgeSelectableChainsForMode(mode) : BRIDGE_SELECTABLE_CHAINS
+  return Boolean(chainKey) && list.includes(chainKey as string)
+}
+
+/**
+ * Resolves the initial Bridge source chain: explicit prefill always wins,
+ * otherwise an EVM wallet connected to a selectable bridge chain seeds the
+ * source selector so users can bridge directly from their active network.
+ */
+export function resolveInitialBridgeSourceChain(opts: {
+  initialSelectableChain: string
+  authSource?: 'passkey' | 'ucw' | 'evm' | null
+  currentChainId?: number
+  networkMode: NetworkMode
+  walletSourceUniverse: string[]
+  fallbackChainKey: string
+}): string {
+  const {
+    initialSelectableChain,
+    authSource,
+    currentChainId,
+    networkMode,
+    walletSourceUniverse,
+    fallbackChainKey,
+  } = opts
+  if (initialSelectableChain) return initialSelectableChain
+  if (authSource === 'evm' && currentChainId) {
+    const netKey = getNetworkByChainId(currentChainId)?.key
+    if (netKey) {
+      const canonical = resolveCanonicalChainKey(netKey)
+      if (isBridgeSelectableChain(canonical, networkMode) && walletSourceUniverse.includes(canonical)) {
+        return canonical
+      }
+    }
+  }
+  return fallbackChainKey
 }
 
 export const getBridgeChainIconId = getChainIconId

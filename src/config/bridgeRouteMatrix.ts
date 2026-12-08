@@ -95,6 +95,66 @@ export const CCTPX_ELIGIBLE_CHAINS: Readonly<Record<string, number>> = {
   Arc_Testnet: 26,
 }
 
+/**
+ * EVM mainnet chains verified in Circle App Kit CCTP v2 (22 chains, mirroring the
+ * forwarder-compatible testnet set; Solana and non-forwarder chains stay excluded).
+ */
+export const USDC_BRIDGE_MAINNET_CHAINS: readonly string[] = [
+  'Arc',
+  'Ethereum',
+  'Base',
+  'Arbitrum',
+  'Optimism',
+  'Polygon',
+  'Avalanche',
+  'HyperEVM',
+  'Sei',
+  'Sonic',
+  'Unichain',
+  'World_Chain',
+  'Monad',
+  'Ink',
+  'Linea',
+  'Plume',
+  'XDC',
+  'Codex',
+  'Cronos',
+  'Edge',
+  'Plasma',
+  'X_Layer',
+]
+
+export const USDC_EXCLUDED_MAINNET_CHAINS: Readonly<Record<string, string>> = {
+  Solana:
+    'CCTP supports Solana, but the Bridge tab is EVM-only (wallet balances, destination-delivery verification and address handling).',
+  Injective:
+    'Circle CCTP Forwarding Service is not enabled on Injective as an automatic bridge destination.',
+  Morph:
+    'Circle CCTP Forwarding Service is not enabled on Morph as an automatic bridge destination.',
+  Pharos:
+    'Circle CCTP Forwarding Service is not enabled on Pharos as an automatic bridge destination.',
+}
+
+/**
+ * Mainnet EVM chains whose Circle App Kit definition carries `cctpx.serviceAddress`,
+ * mapped to their CCTP domain.
+ */
+export const CCTPX_ELIGIBLE_MAINNET_CHAINS: Readonly<Record<string, number>> = {
+  Ethereum: 0,
+  Avalanche: 1,
+  Optimism: 2,
+  Arbitrum: 3,
+  Base: 6,
+  Polygon: 7,
+  World_Chain: 14,
+  HyperEVM: 19,
+  Ink: 21,
+  Arc: 26,
+}
+
+/** Mainnet CCTP-X eligible domains with native EURC deployed in Circle App Kit. */
+export const MAINNET_EURC_BRIDGE_DOMAINS: readonly number[] = [0, 1, 6, 14, 26]
+
 export interface NonUsdcTokenDeployments {
   /** bytes32 CCTP-X token id the registry lists on the testnet CCTS deployment. */
   tokenId: `0x${string}`
@@ -150,22 +210,36 @@ export function getNonUsdcRoutePartners(token: string, fromChain: string): strin
   const normalized = normalizeMatrixToken(token)
   if (!isNonUsdcToken(normalized)) return []
 
-  const fromDomain = CCTPX_ELIGIBLE_CHAINS[fromChain]
-  if (fromDomain === undefined) return []
+  const testnetFromDomain = CCTPX_ELIGIBLE_CHAINS[fromChain]
+  if (testnetFromDomain !== undefined) {
+    const domains = NON_USDC_TOKEN_DEPLOYMENTS[normalized].domains
+    if (!domains.includes(testnetFromDomain)) return []
 
-  const domains = NON_USDC_TOKEN_DEPLOYMENTS[normalized].domains
-  if (!domains.includes(fromDomain)) return []
+    return Object.entries(CCTPX_ELIGIBLE_CHAINS)
+      .filter(([chainKey, domain]) => chainKey !== fromChain && domains.includes(domain))
+      .map(([chainKey]) => chainKey)
+  }
 
-  return Object.entries(CCTPX_ELIGIBLE_CHAINS)
-    .filter(([chainKey, domain]) => chainKey !== fromChain && domains.includes(domain))
-    .map(([chainKey]) => chainKey)
+  const mainnetFromDomain = CCTPX_ELIGIBLE_MAINNET_CHAINS[fromChain]
+  if (mainnetFromDomain !== undefined && normalized === 'EURC') {
+    if (!MAINNET_EURC_BRIDGE_DOMAINS.includes(mainnetFromDomain)) return []
+
+    return Object.entries(CCTPX_ELIGIBLE_MAINNET_CHAINS)
+      .filter(
+        ([chainKey, domain]) =>
+          chainKey !== fromChain && MAINNET_EURC_BRIDGE_DOMAINS.includes(domain)
+      )
+      .map(([chainKey]) => chainKey)
+  }
+
+  return []
 }
 
 /**
  * Whether `token` can be bridged from `fromChain` to `toChain`.
  *
- * USDC rides standard CCTPv2 and is limited to the chains a USDC transfer was
- * verified on; non-USDC tokens follow the two-gate registry + eligibility rule.
+ * USDC rides standard CCTPv2 and is strictly isolated by environment (never mixes
+ * testnet and mainnet); non-USDC tokens follow the two-gate registry + eligibility rule.
  * A bridge always needs two distinct chains, so `fromChain === toChain` is never
  * supported.
  */
@@ -174,7 +248,11 @@ export function isBridgeRouteSupported(token: string, fromChain: string, toChain
 
   const normalized = normalizeMatrixToken(token)
   if (!isNonUsdcToken(normalized)) {
-    return USDC_BRIDGE_CHAINS.includes(fromChain) && USDC_BRIDGE_CHAINS.includes(toChain)
+    const bothTestnet =
+      USDC_BRIDGE_CHAINS.includes(fromChain) && USDC_BRIDGE_CHAINS.includes(toChain)
+    const bothMainnet =
+      USDC_BRIDGE_MAINNET_CHAINS.includes(fromChain) && USDC_BRIDGE_MAINNET_CHAINS.includes(toChain)
+    return bothTestnet || bothMainnet
   }
 
   return getNonUsdcRoutePartners(normalized, fromChain).includes(toChain)
@@ -221,7 +299,7 @@ export function canUcwDirectBridgeToken(token: string): boolean {
  * merely unsupported for one token is described by the pair, not by the chain.
  */
 export function getBridgeRouteExclusionReason(chainKey: string): string | null {
-  return USDC_EXCLUDED_CHAINS[chainKey] ?? null
+  return USDC_EXCLUDED_CHAINS[chainKey] ?? USDC_EXCLUDED_MAINNET_CHAINS[chainKey] ?? null
 }
 
 /** Non-USDC answer without the USDC/distinct-chain shortcuts (tests pin this). */

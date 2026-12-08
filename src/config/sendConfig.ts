@@ -9,12 +9,13 @@ import {
   getChainDisplayName,
 } from './chainMeta.js'
 import {
+  APP_ENV,
   getNetwork,
   getNetworksByCapability,
   getExplorerTxUrl,
   getExplorerAddressUrl,
   getExplorerName,
-  IS_TESTNET,
+  type NetworkMode,
 } from './networks/networkRegistry.js'
 
 export { CHAIN_META, CHAIN_DEFS, getChainIconId, getChainDisplayName, getExplorerTxUrl, getExplorerAddressUrl, getExplorerName }
@@ -32,17 +33,21 @@ export interface ChainConfig {
 }
 
 /**
- * Dynamically derived supported chains for Send / Transfer operations.
+ * Returns supported chains for Send / Transfer operations for the requested network mode.
  * Single source of truth filtered by capability: 'send' from Master Network Registry.
  */
-export const SUPPORTED_SEND_CHAINS: ChainConfig[] = getNetworksByCapability('send', IS_TESTNET).map((net) => ({
-  chain: net.key,
-  name: net.name,
-  shortName: net.shortName || net.name,
-  tokens: Object.keys(net.tokens),
-  nativeSymbol: net.nativeCurrency.symbol,
-  explorerUrl: getExplorerTxUrl(net.key, '{hash}'),
-}))
+export function getSupportedSendChainsForMode(mode: NetworkMode = APP_ENV): ChainConfig[] {
+  return getNetworksByCapability('send', mode === 'testnet').map((net) => ({
+    chain: net.key,
+    name: net.name,
+    shortName: net.shortName || net.name,
+    tokens: Object.keys(net.tokens),
+    nativeSymbol: net.nativeCurrency.symbol,
+    explorerUrl: getExplorerTxUrl(net.key, '{hash}', mode),
+  }))
+}
+
+export const SUPPORTED_SEND_CHAINS: ChainConfig[] = getSupportedSendChainsForMode(APP_ENV)
 
 /**
  * Helper to get the list of supported send tokens for a given chain from the Master Network Registry.

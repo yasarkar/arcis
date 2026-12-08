@@ -4,6 +4,7 @@
 // Backed dynamically by src/config/networks/networkRegistry.ts.
 
 import {
+  APP_ENV,
   IS_TESTNET,
   TESTNET_NETWORKS,
   MAINNET_NETWORKS,
@@ -11,7 +12,9 @@ import {
   CIRCLE_ENDPOINTS,
   GATEWAY_CONTRACTS as REGISTRY_GATEWAY_CONTRACTS,
   getNetworksByCapability,
+  getNetworksForMode,
   type NetworkConfig,
+  type NetworkMode,
 } from './networks/networkRegistry.js'
 
 // ── Gateway REST API ─────────────────────────────────────────────────────────
@@ -46,8 +49,45 @@ export const GATEWAY_DOMAINS = IS_TESTNET ? GATEWAY_DOMAINS_TESTNET : GATEWAY_DO
  * Returns all NetworkConfig records supporting Circle Gateway (Unified Balance).
  * Single source of truth from Master Network Registry.
  */
-export function getGatewaySupportedNetworks(): NetworkConfig[] {
-  return getNetworksByCapability('unifiedBalance', IS_TESTNET)
+export function getGatewaySupportedNetworks(mode?: NetworkMode): NetworkConfig[] {
+  const isTest = mode ? mode === 'testnet' : IS_TESTNET
+  return getNetworksByCapability('unifiedBalance', isTest)
+}
+
+export function getGatewayApiUrl(mode: NetworkMode = APP_ENV): string {
+  return mode === 'mainnet' ? GATEWAY_API.mainnet : GATEWAY_API.testnet
+}
+
+export function getGatewayContractsForMode(mode: NetworkMode = APP_ENV) {
+  return mode === 'mainnet' ? GATEWAY_CONTRACTS.mainnet : GATEWAY_CONTRACTS.testnet
+}
+
+export function getGatewayDomainsForMode(mode: NetworkMode = APP_ENV): Record<string, number> {
+  return mode === 'mainnet' ? GATEWAY_DOMAINS_MAINNET : GATEWAY_DOMAINS_TESTNET
+}
+
+export function getDomainToChainForMode(mode: NetworkMode = APP_ENV): Record<number, string> {
+  return Object.entries(getGatewayDomainsForMode(mode)).reduce(
+    (acc, [chainKey, domainId]) => {
+      acc[domainId] = chainKey
+      return acc
+    },
+    {} as Record<number, string>
+  )
+}
+
+export function getUsdcAddressesForMode(mode: NetworkMode = APP_ENV): Record<string, `0x${string}`> {
+  return mode === 'mainnet' ? USDC_ADDRESSES_MAINNET : USDC_ADDRESSES_TESTNET
+}
+
+export function getGatewayChainNamesForMode(mode: NetworkMode = APP_ENV): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(getNetworksForMode(mode)).map(([key, net]) => [key, net.name])
+  )
+}
+
+export function getGatewaySupportedChainsForMode(mode: NetworkMode = APP_ENV): string[] {
+  return Object.keys(getGatewayDomainsForMode(mode))
 }
 
 export interface GatewayNetworkFeature {

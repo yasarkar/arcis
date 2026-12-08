@@ -6,7 +6,7 @@ import { createConfig } from 'wagmi'
 import { injected, coinbaseWallet, walletConnect } from 'wagmi/connectors'
 import type { Config } from 'wagmi'
 import {
-  ACTIVE_NETWORKS,
+  ALL_NETWORKS,
   arcTestnet,
   createNetworkTransport,
   hyperEVMTestnet,
@@ -63,8 +63,13 @@ const resolvedWc = resolveWalletConnectProjectId()
 export const walletConnectProjectId = resolvedWc.projectId
 export const isWalletConnectConfigured = resolvedWc.isConfigured
 
-// Extract supported EVM chains for the active network environment (excluding non-EVM like Solana)
-const evmNetworks = Object.values(ACTIVE_NETWORKS).filter((net) => !net.ui.isSolana)
+// Register both testnet and mainnet EVM chains so runtime mode switching never remounts WagmiProvider.
+const seenChainIds = new Set<number>()
+const evmNetworks = Object.values(ALL_NETWORKS).filter((net) => {
+  if (net.ui.isSolana || seenChainIds.has(net.viemChain.id)) return false
+  seenChainIds.add(net.viemChain.id)
+  return true
+})
 const evmChains = evmNetworks.map((net) => net.viemChain)
 
 const targetChains = (evmChains.length > 0 ? evmChains : [arcTestnet]) as any
