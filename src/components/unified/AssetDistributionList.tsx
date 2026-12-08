@@ -4,6 +4,8 @@ import { ChainIcon } from '../common/ChainIcon'
 import UsdcIcon from '../../assets/Token-Icon/USDC Token.svg'
 import { CHAIN_META, getChainDisplayName } from '../../config/chainMeta'
 import { getGatewaySupportedNetworks } from '../../config/gatewayConfig'
+import type { NetworkMode } from '../../config/networks/networkRegistry'
+import { useNetworkMode } from '../../context/NetworkModeContext'
 import type { GatewayBalance } from '../../hooks/useGatewayBalance'
 import { formatPercent, formatUsdcAmount } from '../../utils/formatNumber'
 
@@ -17,6 +19,8 @@ interface AssetDistributionListProps {
   walletAddress: string
   /** Pending (not yet indexed) amounts keyed by originating chain. */
   pendingByChain?: Record<string, number>
+  /** Active network mode (defaults to NetworkModeContext). */
+  networkMode?: NetworkMode
   onDeposit: () => void
 }
 
@@ -33,12 +37,15 @@ export default function AssetDistributionList({
   hasError,
   walletAddress,
   pendingByChain,
+  networkMode,
   onDeposit,
 }: AssetDistributionListProps) {
+  const { mode: contextMode } = useNetworkMode()
+  const effectiveMode = networkMode ?? contextMode
   const [showAll, setShowAll] = useState(false)
 
-  // 1. Master 13 Gateway networks derived from centralized registry
-  const supportedNetworks = useMemo(() => getGatewaySupportedNetworks(), [])
+  // 1. Master 13 Gateway networks derived from centralized registry for the active mode
+  const supportedNetworks = useMemo(() => getGatewaySupportedNetworks(effectiveMode), [effectiveMode])
 
   // 2. Merge all 13 supported networks with live balance responses from Gateway
   const all13Balances = useMemo<GatewayBalance[]>(() => {

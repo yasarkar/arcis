@@ -14,14 +14,15 @@ import UsdcIcon from '../../assets/Token-Icon/USDC Token.svg'
 import { ChainIcon } from '../common/ChainIcon'
 
 import { encodeFunctionData, erc20Abi, parseUnits, type Hex } from 'viem'
-import { IS_TESTNET } from '../../config/arcChain'
 import { CHAIN_DEFS, CHAIN_META, getChainDisplayName, isSolanaChain } from '../../config/chainMeta'
 import {
-  ACTIVE_GATEWAY_CONTRACTS,
-  GATEWAY_SUPPORTED_CHAINS,
   GATEWAY_WALLET_ABI,
-  USDC_ADDRESSES,
+  getGatewayContractsForMode,
+  getGatewaySupportedChainsForMode,
+  getUsdcAddressesForMode,
 } from '../../config/gatewayConfig'
+import { getActiveArcKey, type NetworkMode } from '../../config/networks/networkRegistry'
+import { useNetworkMode } from '../../context/NetworkModeContext'
 import {
   getWalletSupportedChains,
   resolveWalletSupportedChain,
@@ -51,15 +52,6 @@ const DEPOSIT_TOKEN = 'USDC' as const
 const CROSS_CHAIN_ACTIVE_KEY = 'arcis_cross_chain_active'
 const LAST_DEPOSIT_CHAIN_KEY = 'arcis_last_deposit_chain'
 
-/** Deposit is EVM-only: Solana domains are handled by dedicated wallet flows. */
-const DEPOSIT_CHAIN_OPTIONS = GATEWAY_SUPPORTED_CHAINS.filter(
-  (chainKey) => !isSolanaChain(chainKey) && Boolean(USDC_ADDRESSES[chainKey])
-)
-const ACTIVE_ARC_CHAIN_KEY = IS_TESTNET ? 'Arc_Testnet' : 'Arc'
-const DEFAULT_DEPOSIT_CHAIN = DEPOSIT_CHAIN_OPTIONS.includes(ACTIVE_ARC_CHAIN_KEY)
-  ? ACTIVE_ARC_CHAIN_KEY
-  : DEPOSIT_CHAIN_OPTIONS[0] || ACTIVE_ARC_CHAIN_KEY
-
 export type SendModularUserOpFn = (
   calls: UserOpCall[]
 ) => Promise<{ success: boolean; txHash?: string; error?: string }>
@@ -83,6 +75,7 @@ interface DepositPanelProps {
   walletBalancesLoading: boolean
   walletBalancesFetching: boolean
   walletBalancesReady: boolean
+  networkMode?: NetworkMode
   onRefetchWalletBalances: () => void
   onClose: () => void
   onSuccess: (outcome: DepositOutcome) => void
@@ -99,21 +92,40 @@ export default function DepositPanel({
   walletBalancesLoading,
   walletBalancesFetching,
   walletBalancesReady,
+  networkMode,
   onRefetchWalletBalances,
   onClose,
   onSuccess,
 }: DepositPanelProps) {
+  const { mode: contextMode } = useNetworkMode()
+  const effectiveMode = networkMode ?? contextMode
+  const isTestnetMode = effectiveMode === 'testnet'
+  const usdcAddresses = useMemo(() => getUsdcAddressesForMode(effectiveMode), [effectiveMode])
+  const gatewayContracts = useMemo(() => getGatewayContractsForMode(effectiveMode), [effectiveMode])
+  const activeArcChainKey = getActiveArcKey(effectiveMode)
+  const depositChainOptions = useMemo(
+    () =>
+      getGatewaySupportedChainsForMode(effectiveMode).filter(
+        (chainKey) => !isSolanaChain(chainKey) && Boolean(usdcAddresses[chainKey])
+      ),
+    [effectiveMode, usdcAddresses]
+  )
+  const defaultDepositChain = depositChainOptions.includes(activeArcChainKey)
+    ? activeArcChainKey
+    : depositChainOptions[0] || activeArcChainKey
+  const lastDepositStorageKey = `${LAST_DEPOSIT_CHAIN_KEY}_${effectiveMode}`
+
   const { chainId } = useAccount()
   const { addBroadcast, updateBroadcast } = useBroadcast()
 
   const [depositChain, setDepositChain] = useState(() => {
     try {
-      const saved = sessionStorage.getItem(LAST_DEPOSIT_CHAIN_KEY)
-      if (saved && DEPOSIT_CHAIN_OPTIONS.includes(saved)) return saved
+      const saved = sessionStorage.getItem(lastDepositStorageKey)
+      if (saved && depositChainOptions.includes(saved)) return saved
     } catch {
       // ignore storage access errors
     }
-    return DEFAULT_DEPOSIT_CHAIN
+    return defaultDepositChain
   })
   const [depositAmount, setDepositAmount] = useState('')
   const [depositing, setDepositing] = useState(false)
@@ -191,29 +203,30 @@ export default function DepositPanel({
         surface: 'deposit',
         authSource: activeAuthSource,
         mode: 'gateway',
-      }).filter((chainKey) => Boolean(USDC_ADDRESSES[chainKey])),
-    [activeAuthSource]
+        isTestnet: isTestnetMode,
+      }).filter((chainKey) => Boolean(usdcAddresses[chainKey])),
+    [activeAuthSource, isTestnetMode, usdcAddresses]
   )
 
-  // Clamp depositChain whenever connected wallet changes (e.g. passkey → Arc only, UCW → UCW ∩ Gateway)
+  // Clamp depositChain whenever connected wallet or network mode changes
   useEffect(() => {
     const resolved = resolveWalletSupportedChain(
       depositChain,
       walletDepositChains,
-      DEFAULT_DEPOSIT_CHAIN
+      defaultDepositChain
     )
     if (resolved !== depositChain) {
       setDepositChain(resolved)
     }
-  }, [walletDepositChains, depositChain])
+  }, [walletDepositChains, depositChain, defaultDepositChain])
 
   useEffect(() => {
     try {
-      sessionStorage.setItem(LAST_DEPOSIT_CHAIN_KEY, depositChain)
+      sessionStorage.setItem(lastDepositStorageKey, depositChain)
     } catch {
       // ignore storage access errors
     }
-  }, [depositChain])
+  }, [depositChain, lastDepositStorageKey])
 
   const targetChainDef = CHAIN_DEFS[depositChain]
   const isWrongDepositChain = Boolean(
@@ -247,9 +260,9 @@ export default function DepositPanel({
       walletDepositChains,
       walletBalances,
       getChainDisplayName,
-      DEFAULT_DEPOSIT_CHAIN
+      defaultDepositChain
     ),
-    [walletDepositChains, walletBalances]
+    [walletDepositChains, walletBalances, defaultDepositChain]
   )
 
   const resetDepositError = () => {
@@ -382,8 +395,8 @@ export default function DepositPanel({
 
       if (activeAuthSource === 'passkey' && sendModularUserOp) {
         // ── PASSKEY MSCA DEPOSIT (Circle Modular ERC-4337) ───────────
-        const tokenAddress = USDC_ADDRESSES[depositChain]
-        const gatewayWallet = ACTIVE_GATEWAY_CONTRACTS.gatewayWallet
+        const tokenAddress = usdcAddresses[depositChain]
+        const gatewayWallet = gatewayContracts.gatewayWallet
         const amountBaseUnits = parseUnits(normalizedAmount, 6)
 
         // Bounded approval (audit #11): the batched approve is exactly the deposited
@@ -415,8 +428,8 @@ export default function DepositPanel({
         feeSponsored = true
       } else if (activeAuthSource === 'ucw' && executeUcwContract) {
         // ── CIRCLE UCW DEPOSIT (Email OTP / User-Controlled Wallet) ─
-        const tokenAddress = USDC_ADDRESSES[depositChain]
-        const gatewayWallet = ACTIVE_GATEWAY_CONTRACTS.gatewayWallet
+        const tokenAddress = usdcAddresses[depositChain]
+        const gatewayWallet = gatewayContracts.gatewayWallet
         const amountBaseUnits = parseUnits(normalizedAmount, 6)
         const targetBlockchain = mapChainKeyToCircleBlockchain(depositChain)
 
@@ -472,7 +485,8 @@ export default function DepositPanel({
           depositChain,
           normalizedAmount,
           CHAIN_DEFS[depositChain],
-          DEPOSIT_TOKEN
+          DEPOSIT_TOKEN,
+          effectiveMode
         )
         approveTxHash = result.approveTxHash || undefined
         txHash = result.depositTxHash
