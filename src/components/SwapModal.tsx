@@ -6,9 +6,11 @@ import { useWalletSettings } from '../hooks/useWalletSettings'
 import {
   X,
   ArrowRightLeft,
+  Globe,
   Settings,
   ChevronDown,
 } from 'lucide-react'
+import { useChainMismatchGuard } from '../hooks/useChainMismatchGuard'
 import { PinnedNetworkIcon } from './common/PinnedIcons'
 import { ChainIcon } from './common/ChainIcon'
 import UsdcIcon from '../assets/Token-Icon/USDC Token.svg'
@@ -74,8 +76,9 @@ import { Tooltip } from './common/Tooltip'
 import { saveRecipient } from '../utils/recentRecipients'
 import { logger } from '../utils/logger'
 import type { SlippagePreset } from '../types/walletSettings'
-import { SwapSettingsModal, SwapAlerts, type PendingSwapState } from './swap'
+import { SwapSettingsModal, SwapAlerts, MainnetSwapView, type PendingSwapState } from './swap'
 import { buildSwapBreakdown, fetchSwapActuals } from '../services/swap'
+import { useNetworkMode } from '../context/NetworkModeContext'
 
 /** Scoped logger: skipped best-effort work must be traceable without raw console noise. */
 const log = logger.createScope('SwapModal')
@@ -130,7 +133,28 @@ interface SwapModalProps {
   removeToast?: (id: string) => void
 }
 
-export default function SwapModal({
+export default function SwapModal(props: SwapModalProps) {
+  const { isMainnet } = useNetworkMode()
+  if (isMainnet) {
+    return (
+      <MainnetSwapView
+        isOpen={props.isOpen}
+        isInline={props.isInline}
+        onClose={props.onClose}
+        connectedAddress={props.connectedAddress}
+        provider={props.provider}
+        authSource={props.authSource}
+        initialChainKey={props.initialChainKey}
+        initialChainNonce={props.initialChainNonce}
+        initialSwapPrefill={props.initialSwapPrefill}
+        onSuccess={props.onSuccess}
+      />
+    )
+  }
+  return <TestnetSwapModal {...props} />
+}
+
+function TestnetSwapModal({
   isOpen,
   isInline = false,
   onClose,
@@ -180,6 +204,16 @@ export default function SwapModal({
   // Routing State
   const fromChain = selectedChain
   const isArcNativeSwap = fromChain === 'Arc_Testnet'
+
+  const {
+    targetChain: swapTargetChain,
+    isWrongChain: isWrongSwapChain,
+    isSwitching: isSwitchingSwapChain,
+    triggerSwitch: triggerSwapSwitch,
+  } = useChainMismatchGuard({
+    targetChain: fromChain,
+    enabled: authSource === 'evm',
+  })
 
   const [tokenIn, setTokenIn] = useState(() => normalizeArcSwapSymbol(initialSwapPrefill?.fromToken) || 'USDC')
   const [tokenOut, setTokenOut] = useState(() => {
@@ -814,7 +848,7 @@ export default function SwapModal({
   // Swap Execution
   const handleSwapExecution = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (isSwapping) return
+    if (isSwapping || isSwitchingSwapChain) return
     if (pendingSwap) {
       setError('A previously submitted swap is still awaiting on-chain confirmation. Please wait for it to confirm before submitting another swap.')
       return
@@ -823,6 +857,15 @@ export default function SwapModal({
     setNotice(null)
     setIsCanceledError(false)
     setSuccessData(null)
+
+    if (isWrongSwapChain) {
+      const res = await triggerSwapSwitch()
+      if (!res.success) {
+        setIsCanceledError(Boolean(res.isCanceled))
+        setError(res.error || `Failed to switch to ${swapTargetChain?.name || fromChain.replace(/_/g, ' ')}.`)
+      }
+      return
+    }
 
     const targetRecipient = recipient.trim()
     if (!targetRecipient) {
@@ -1177,6 +1220,21 @@ export default function SwapModal({
     if (pendingSwap) {
       return { disabled: true, text: 'SWAP CONFIRMATION PENDING...', loading: true }
     }
+    if (isSwitchingSwapChain) {
+      return {
+        disabled: true,
+        text: `SWITCHING TO ${(swapTargetChain?.name || fromChain.replace(/_/g, ' ')).toUpperCase()}...`,
+        loading: true,
+      }
+    }
+    if (isWrongSwapChain) {
+      return {
+        disabled: false,
+        text: `SWITCH TO ${(swapTargetChain?.name || fromChain.replace(/_/g, ' ')).toUpperCase()}`,
+        loading: false,
+        icon: <Globe className="w-4 h-4" />,
+      }
+    }
     if (!amountIn || parseFloat(amountIn) <= 0) {
       return { disabled: true, text: 'ENTER AN AMOUNT', loading: false }
     }
@@ -1235,6 +1293,9 @@ export default function SwapModal({
     recipient,
     recipientIsValid,
     isSwapping,
+    isSwitchingSwapChain,
+    isWrongSwapChain,
+    swapTargetChain,
   ])
 
   if (!isOpen && !isInline) return null

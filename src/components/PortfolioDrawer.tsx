@@ -11,6 +11,7 @@ import {
 } from 'lucide-react'
 import { useWalletTestnetBalances } from '../hooks/useWalletTestnetBalances'
 import { useLiveTokenPrices } from '../hooks/useLiveTokenPrices'
+import { useNetworkMode } from '../context/NetworkModeContext'
 import {
   calculatePortfolioStats,
   calculateAggregatedAssets,
@@ -34,6 +35,7 @@ export default function PortfolioDrawer({
   walletAddress,
   onNavigateToTab,
 }: PortfolioDrawerProps) {
+  const { mode: networkMode, isMainnet } = useNetworkMode()
   const [searchQuery, setSearchQuery] = useState<string>('')
   const [onlyNonZero, setOnlyNonZero] = useState<boolean>(false)
 
@@ -92,9 +94,14 @@ export default function PortfolioDrawer({
     }
   }, [isOpen])
 
-  // Fetch all multi-chain balances for the user address
+  // Reset expanded chain accordions when switching between Testnet and Mainnet
+  useEffect(() => {
+    setExpandedChains({})
+  }, [networkMode])
+
+  // Fetch all multi-chain balances for the user address in the active environment
   const { walletBalances, loading, isFetching: isFetchingBalances, refetch: refetchBalances } =
-    useWalletTestnetBalances(walletAddress)
+    useWalletTestnetBalances(walletAddress, { networkMode, enabled: isOpen })
 
   // Live prices for fiat conversions
   const { data: prices, refetch: refetchPrices, isFetching: isFetchingPrices } = useLiveTokenPrices()
@@ -124,10 +131,10 @@ export default function PortfolioDrawer({
   // Prevent body scroll when drawer is open
   useBodyScrollLock(shouldRender)
 
-  // Calculate aggregated portfolio metrics
+  // Calculate aggregated portfolio metrics for the active environment
   const portfolioStats = useMemo(() => {
-    return calculatePortfolioStats(walletBalances, prices)
-  }, [walletBalances, prices])
+    return calculatePortfolioStats(walletBalances, prices, networkMode)
+  }, [walletBalances, prices, networkMode])
 
   // Comprehensive multi-chain breakdown across ALL coins present in the network dropdowns
   const aggregatedAssets = useMemo(() => {
@@ -141,8 +148,9 @@ export default function PortfolioDrawer({
       searchQuery,
       onlyNonZero,
       prices,
+      networkMode,
     })
-  }, [walletBalances, searchQuery, onlyNonZero, prices])
+  }, [walletBalances, searchQuery, onlyNonZero, prices, networkMode])
 
   if (!shouldRender) return null
 
@@ -185,9 +193,39 @@ export default function PortfolioDrawer({
               <Wallet className="text-white w-8 h-8" />
             </div>
             <div>
-              <span className="arc-eyebrow" style={{ fontSize: 18, color: 'var(--base-colors--white)', fontWeight: 600 }}>
-                Portfolio
-              </span>
+              <div className="flex items-center gap-2">
+                <span className="arc-eyebrow" style={{ fontSize: 18, color: 'var(--base-colors--white)', fontWeight: 600 }}>
+                  Portfolio
+                </span>
+                <span
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 5,
+                    padding: '2px 8px',
+                    borderRadius: 999,
+                    fontSize: 10,
+                    fontFamily: 'var(--fonts--space-mono)',
+                    fontWeight: 600,
+                    letterSpacing: '0.6px',
+                    textTransform: 'uppercase',
+                    color: isMainnet ? 'var(--earned-green)' : 'var(--secondary-colors--blockstream-gold)',
+                    background: isMainnet ? 'rgba(1, 208, 98, 0.12)' : 'rgba(233, 161, 63, 0.12)',
+                    border: isMainnet ? '1px solid rgba(1, 208, 98, 0.35)' : '1px solid rgba(233, 161, 63, 0.35)',
+                  }}
+                >
+                  <span
+                    aria-hidden="true"
+                    style={{
+                      width: 5,
+                      height: 5,
+                      borderRadius: '50%',
+                      background: isMainnet ? 'var(--earned-green)' : 'var(--secondary-colors--blockstream-gold)',
+                    }}
+                  />
+                  {isMainnet ? 'Mainnet' : 'Testnet'}
+                </span>
+              </div>
               <p className="text-[13px] text-slate-400">Multi-Chain Assets & Real-time Balances</p>
             </div>
           </div>
@@ -264,7 +302,7 @@ export default function PortfolioDrawer({
               </div>
             ) : (
               chainList.map((chainKey) => {
-                const chainData = walletBalances[chainKey] || walletBalances[chainKey.replace('_Testnet', '')]
+                const chainData = walletBalances[chainKey]
                 const isExpanded = Boolean(expandedChains[chainKey])
                 const chainTotalUsd = getChainTotalUsd(chainKey, walletBalances, prices)
 

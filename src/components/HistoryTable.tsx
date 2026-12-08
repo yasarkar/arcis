@@ -29,6 +29,8 @@ import { requestFullWalletConnect } from '../config/walletConfigStore'
 import { ReceiptModal } from './ReceiptModal'
 import { ChainIcon } from './common/ChainIcon'
 import { getChainIconId } from '../config/chainMeta'
+import { getActiveArcKey, getNetwork, type NetworkMode } from '../config/networks/networkRegistry'
+import { useNetworkMode } from '../context/NetworkModeContext'
 import {
   HistoryTableHeader,
   HistoryTableRow,
@@ -78,7 +80,44 @@ interface HistoryTableProps {
   walletAddress?: string
 }
 
+/** Determines whether a history row belongs to the active Testnet or Mainnet environment. */
+export function isHistoryItemInMode(item: Pick<HistoryItem, 'sourceChain' | 'destChain'>, mode: NetworkMode): boolean {
+  const net = getNetwork(item.sourceChain) || getNetwork(item.destChain)
+  if (!net) return mode === 'testnet'
+  return net.testnet === (mode === 'testnet')
+}
+
+/** Default network filter options shown in History for each environment. */
+export function getDefaultHistoryNetworksForMode(mode: NetworkMode): Array<{ id: string; name: string; rawKey: string }> {
+  if (mode === 'mainnet') {
+    return [
+      { id: 'arc', name: 'Arc', rawKey: 'Arc' },
+      { id: 'base', name: 'Base', rawKey: 'Base' },
+      { id: 'ethereum', name: 'Ethereum', rawKey: 'Ethereum' },
+      { id: 'avalanche', name: 'Avalanche C-Chain', rawKey: 'Avalanche' },
+      { id: 'arbitrum', name: 'Arbitrum One', rawKey: 'Arbitrum' },
+      { id: 'optimism', name: 'OP Mainnet', rawKey: 'Optimism' },
+      { id: 'polygon', name: 'Polygon PoS', rawKey: 'Polygon' },
+      { id: 'solana', name: 'Solana', rawKey: 'Solana' },
+    ]
+  }
+  return [
+    { id: 'arc', name: 'Arc Testnet', rawKey: 'Arc_Testnet' },
+    { id: 'base', name: 'Base Sepolia', rawKey: 'Base_Sepolia' },
+    { id: 'ethereum', name: 'Ethereum Sepolia', rawKey: 'Ethereum_Sepolia' },
+    { id: 'avalanche', name: 'Avalanche Fuji', rawKey: 'Avalanche_Fuji' },
+    { id: 'arbitrum', name: 'Arbitrum Sepolia', rawKey: 'Arbitrum_Sepolia' },
+    { id: 'optimism', name: 'Optimism Sepolia', rawKey: 'Optimism_Sepolia' },
+    { id: 'polygon', name: 'Polygon Amoy', rawKey: 'Polygon_Amoy_Testnet' },
+    { id: 'solana', name: 'Solana Devnet', rawKey: 'Solana_Devnet' },
+  ]
+}
+
 export default function HistoryTable({ walletAddress }: HistoryTableProps = {}) {
+  const { mode: networkMode, isMainnet } = useNetworkMode()
+  const defaultArcKey = getActiveArcKey(networkMode)
+  const defaultArcName = isMainnet ? 'Arc' : 'Arc Testnet'
+
   const { address: wagmiAddress } = useAccount()
   const activeWalletAddress = (walletAddress !== undefined ? walletAddress : (wagmiAddress || '')).toLowerCase().trim()
 
@@ -712,8 +751,25 @@ export default function HistoryTable({ walletAddress }: HistoryTableProps = {}) 
     [history, activeWalletAddress]
   )
 
+  // Reset stale network filter / open receipt when switching between Testnet and Mainnet
+  const prevNetworkModeRef = useRef(networkMode)
+  useEffect(() => {
+    if (prevNetworkModeRef.current === networkMode) return
+    prevNetworkModeRef.current = networkMode
+    setActiveNetworkFilter('all')
+    setShowNetworkFilter(false)
+    setIsReceiptModalOpen(false)
+    setSelectedReceiptItem(null)
+    setCurrentPage(1)
+  }, [networkMode])
+
+  const modeHistory = useMemo(
+    () => (history || []).filter((item) => isHistoryItemInMode(item, networkMode)),
+    [history, networkMode]
+  )
+
   const filteredHistory = useMemo(() => {
-    return history.filter((item) => {
+    return modeHistory.filter((item) => {
       // Only the active wallet's settled transactions belong in the table. Pending
       // and failed rows are stored and returned truthfully (they are no longer
       // relabelled as success), but this view shows completed activity only.
@@ -728,9 +784,9 @@ export default function HistoryTable({ walletAddress }: HistoryTableProps = {}) 
       }
 
       if (activeNetworkFilter !== 'all') {
-        const srcIcon = getChainIconId(item.sourceChain || 'Arc_Testnet')
+        const srcIcon = getChainIconId(item.sourceChain || defaultArcKey)
         const dstIcon = item.destChain ? getChainIconId(item.destChain) : null
-        const srcRaw = (item.sourceChain || 'Arc_Testnet').toLowerCase()
+        const srcRaw = (item.sourceChain || defaultArcKey).toLowerCase()
         const dstRaw = (item.destChain || '').toLowerCase()
         const filterLower = activeNetworkFilter.toLowerCase()
 
@@ -813,7 +869,8 @@ export default function HistoryTable({ walletAddress }: HistoryTableProps = {}) 
       return true
     })
   }, [
-    history,
+    modeHistory,
+    defaultArcKey,
     activeWalletAddress,
     filter,
     activeNetworkFilter,
@@ -827,7 +884,7 @@ export default function HistoryTable({ walletAddress }: HistoryTableProps = {}) 
 
   // Derived real KPI statistics from loaded wallet history (successful transactions only)
   const kpiStats = useMemo(() => {
-    const successfulHistory = (history || []).filter((item) => (item.status ? item.status === 'success' : true))
+    const successfulHistory = modeHistory.filter((item) => (item.status ? item.status === 'success' : true))
     if (successfulHistory.length === 0) {
       return {
         totalTx: 0,
@@ -859,7 +916,7 @@ export default function HistoryTable({ walletAddress }: HistoryTableProps = {}) 
     }
 
     for (const item of successfulHistory) {
-      registerNetwork(item.sourceChain || 'Arc_Testnet')
+      registerNetwork(item.sourceChain || defaultArcKey)
       if (item.destChain) registerNetwork(item.destChain)
 
       if (item.type === 'swap') {
@@ -916,7 +973,7 @@ export default function HistoryTable({ walletAddress }: HistoryTableProps = {}) 
     const chainNamesList = activeChains.map((c) => c.name).slice(0, 2).join(', ')
     const chainNames = activeChains.length > 2
       ? `${chainNamesList} +${activeChains.length - 2}`
-      : (chainNamesList || 'Arc Testnet')
+      : (chainNamesList || defaultArcName)
 
     return {
       totalTx: successfulHistory.length,
@@ -927,7 +984,7 @@ export default function HistoryTable({ walletAddress }: HistoryTableProps = {}) 
       aiCallsCount,
       aiSpentUsdc,
     }
-  }, [history])
+  }, [modeHistory, defaultArcKey, defaultArcName])
 
   // Responsive dynamic grid column sizing for KPI summary:
   // When active chains reach 6 or more, Card 3 incrementally borrows space from Cards 1, 2, and 4
@@ -960,27 +1017,17 @@ export default function HistoryTable({ walletAddress }: HistoryTableProps = {}) 
 
   const maxVisibleChains = Math.min(Math.max(4, chainCount), 8)
 
-  // Available network options for filtering (defaults + any additional chains present in user history)
+  // Available network options for filtering (mode defaults + any additional chains present in user history)
   const availableNetworks = useMemo(() => {
     const netMap = new Map<string, { id: string; name: string; rawKey: string }>()
-    const defaultChains = [
-      { id: 'arc', name: 'Arc Testnet', rawKey: 'Arc_Testnet' },
-      { id: 'base', name: 'Base Sepolia', rawKey: 'Base_Sepolia' },
-      { id: 'ethereum', name: 'Ethereum Sepolia', rawKey: 'Ethereum_Sepolia' },
-      { id: 'avalanche', name: 'Avalanche Fuji', rawKey: 'Avalanche_Fuji' },
-      { id: 'arbitrum', name: 'Arbitrum Sepolia', rawKey: 'Arbitrum_Sepolia' },
-      { id: 'optimism', name: 'Optimism Sepolia', rawKey: 'Optimism_Sepolia' },
-      { id: 'polygon', name: 'Polygon Amoy', rawKey: 'Polygon_Amoy' },
-      { id: 'solana', name: 'Solana Devnet', rawKey: 'Solana_Devnet' },
-    ]
-    defaultChains.forEach((c) => netMap.set(c.id, c))
+    getDefaultHistoryNetworksForMode(networkMode).forEach((c) => netMap.set(c.id, c))
     kpiStats.activeChains.forEach((c) => {
       if (!netMap.has(c.id)) {
         netMap.set(c.id, c)
       }
     })
     return Array.from(netMap.values())
-  }, [kpiStats.activeChains])
+  }, [kpiStats.activeChains, networkMode])
 
   const activeNetworkLabel = useMemo(() => {
     if (activeNetworkFilter === 'all') return null

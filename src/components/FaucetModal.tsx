@@ -403,7 +403,7 @@ export default function FaucetModal({
                 </h3>
               </div>
               <p className="text-xs text-slate-400">
-                Claim Testnet USDC, EURC, and Native gas tokens directly.
+                Claim Testnet USDC, EURC, cirBTC and Native gas tokens directly.
               </p>
             </div>
           </div>
@@ -517,7 +517,7 @@ export default function FaucetModal({
             </div>
           </form>
 
-          {/* Frosted Glass Overlay Card with "Live on Mainnet" */}
+          {/* Frosted Glass Overlay Card with "Coming Soon" */}
           <div
             className="absolute inset-3 sm:inset-4 rounded-3xl flex flex-col items-center justify-center p-6 text-center z-20 overflow-hidden"
             style={{
@@ -532,7 +532,7 @@ export default function FaucetModal({
             <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-48 h-32 bg-indigo-500/20 rounded-full blur-3xl pointer-events-none" />
 
             <div className="relative flex flex-col items-center gap-3 max-w-xs">
-              {/* Centered Main Title: Live on Mainnet */}
+              {/* Centered Main Title: Coming soon */}
               <h4
                 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-white"
                 style={{
@@ -543,12 +543,12 @@ export default function FaucetModal({
                   WebkitTextFillColor: 'transparent',
                 }}
               >
-                Live on Mainnet
+                Coming soon..
               </h4>
 
               {/* Descriptive Subtext */}
               <p className="text-xs text-slate-300/85 leading-relaxed">
-                Direct in-app faucet streaming will be live on Mainnet. Please use the official Circle Faucet link below for Testnet tokens.
+                Direct in-app faucet streaming will be available soon. Please use the official Circle Faucet link below for Testnet tokens.
               </p>
             </div>
           </div>

@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock'
 import { useClearOnWalletDisconnect } from '../hooks/useClearOnWalletDisconnect'
+import { useNetworkMode } from '../context/NetworkModeContext'
 import {
   X,
   Mail,
@@ -178,8 +179,10 @@ export default function CircleAuthModal({
   }, [isOpen, setOtpStep])
 
   // Auto-login: When modal opens with a stored credential, trigger passkey login automatically
+  const { isMainnet, setMode } = useNetworkMode()
+
   useEffect(() => {
-    if (!isOpen || !hasStoredCredential || !onLoginPasskey) return
+    if (!isOpen || isMainnet || !hasStoredCredential || !onLoginPasskey) return
     if (autoLoginPhase !== 'idle') return
 
     let cancelled = false
@@ -407,6 +410,35 @@ export default function CircleAuthModal({
             </div>
           )}
         </div>
+
+        {/* Mainnet Testnet-Only Guard Banner */}
+        {isMainnet && (
+          <div className="px-6 md:px-7 pt-1">
+            <div
+              className="p-3.5 rounded-2xl text-xs border space-y-2"
+              style={{
+                background: 'rgba(233, 161, 63, 0.1)',
+                borderColor: 'rgba(233, 161, 63, 0.35)',
+              }}
+            >
+              <div className="flex items-center gap-2 text-amber-300 font-mono text-[10px] uppercase tracking-wider font-bold">
+                <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                <span>Circle UCW & Passkey · Testnet Only</span>
+              </div>
+              <p className="text-slate-200 leading-relaxed">
+                Circle Email, Social, and Passkey wallets currently provision on Arc Testnet. For Mainnet, connect an EVM browser wallet (MetaMask, Rabby, Coinbase).
+              </p>
+              <button
+                type="button"
+                onClick={() => setMode('testnet')}
+                className="px-3 py-1.5 rounded-full text-[11px] font-semibold text-black cursor-pointer hover:brightness-110 transition"
+                style={{ background: 'var(--secondary-colors--blockstream-gold, #e9a13f)' }}
+              >
+                Switch to Testnet
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Status / Alert Message */}
         {statusMessage && autoLoginPhase !== 'authenticating' && autoLoginPhase !== 'success' && !(isUcwConnected && ucwAddress) && (

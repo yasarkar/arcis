@@ -2,8 +2,9 @@ import { AlertTriangle, Check, Plus, RefreshCw, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useAccount } from 'wagmi'
 
-import { useGatewayBalance } from '../hooks/useGatewayBalance'
+import { gatewayPoolIdForMode, useGatewayBalance } from '../hooks/useGatewayBalance'
 import { useWalletTestnetBalances } from '../hooks/useWalletTestnetBalances'
+import { useNetworkMode } from '../context/NetworkModeContext'
 import { UnifiedSuccessReceipt } from './fintech/UnifiedSuccessReceipt'
 import AssetDistributionList from './unified/AssetDistributionList'
 import DepositPanel, {
@@ -14,8 +15,8 @@ import DepositPanel, {
 
 import UsdcIcon from '../assets/Token-Icon/USDC Token.svg'
 import { getChainIconId } from '../config/chainMeta'
-import { GATEWAY_SUPPORTED_CHAINS } from '../config/gatewayConfig'
-import { getExplorerTxUrl } from '../config/sendConfig'
+import { getGatewaySupportedChainsForMode } from '../config/gatewayConfig'
+import { getExplorerTxUrl } from '../config/networks/networkRegistry'
 import { getOptimisticDelta, recordOptimisticDelta } from '../services/optimisticGatewayTracker'
 import { buildDepositHistoryEntry, formatDepositFee, type DepositOutcome } from '../utils/depositFlow'
 import { formatUsdcAmount } from '../utils/formatNumber'
@@ -44,6 +45,8 @@ export default function UnifiedBalance({
 }: UnifiedBalanceProps) {
   const { address } = useAccount()
   const walletAddress = connectedAddress || address || ''
+  const { mode, isMainnet } = useNetworkMode()
+  const supportedChainCount = getGatewaySupportedChainsForMode(mode).length
 
   const {
     balances,
@@ -55,7 +58,7 @@ export default function UnifiedBalance({
     dataUpdatedAt: gatewayDataUpdatedAt,
     pendingDelta,
     pendingByChain,
-  } = useGatewayBalance(walletAddress)
+  } = useGatewayBalance(walletAddress, mode)
 
   const [showDeposit, setShowDeposit] = useState(false)
   const [depositReceipt, setDepositReceipt] = useState<DepositOutcome | null>(null)
@@ -75,7 +78,7 @@ export default function UnifiedBalance({
     hasData: walletBalancesReady,
     refetch: refetchWalletBalances,
     invalidate: invalidateWalletBalances,
-  } = useWalletTestnetBalances(walletAddress, { tokens: ['USDC'], enabled: showDeposit })
+  } = useWalletTestnetBalances(walletAddress, { tokens: ['USDC'], enabled: showDeposit, networkMode: mode })
 
   const total = Number.parseFloat(totalBalance)
   const isSyncing = loading || isManualSyncing
@@ -99,11 +102,11 @@ export default function UnifiedBalance({
     }
   }, [])
 
-  // Close the deposit panel / receipt when the active wallet changes to avoid cross-wallet leakage.
+  // Close the deposit panel / receipt when the active wallet or network mode changes to avoid cross-context leakage.
   useEffect(() => {
     setShowDeposit(false)
     setDepositReceipt(null)
-  }, [walletAddress])
+  }, [walletAddress, mode])
 
   // Return keyboard focus to the deposit trigger after the panel closes.
   useEffect(() => {
@@ -144,9 +147,10 @@ export default function UnifiedBalance({
     const displayedTotal = Number.parseFloat(totalBalance)
     const amountValue = Number.parseFloat(outcome.amount)
     if (walletAddress && Number.isFinite(displayedTotal) && Number.isFinite(amountValue)) {
-      const activeDelta = getOptimisticDelta(walletAddress)
+      const poolId = gatewayPoolIdForMode(mode)
+      const activeDelta = getOptimisticDelta(walletAddress, undefined, poolId)
       const baselineRaw = Math.max(0, displayedTotal - activeDelta)
-      recordOptimisticDelta(walletAddress, amountValue, baselineRaw, { chainKey: outcome.chainKey })
+      recordOptimisticDelta(walletAddress, amountValue, baselineRaw, { poolId, chainKey: outcome.chainKey })
     }
 
     // Wallet balances are stale after a deposit; mark them for the next panel open.
@@ -155,7 +159,7 @@ export default function UnifiedBalance({
     setDepositReceipt(outcome)
     setShowDeposit(false)
     void refresh()
-  }, [walletAddress, totalBalance, refresh, invalidateWalletBalances])
+  }, [walletAddress, totalBalance, mode, refresh, invalidateWalletBalances])
 
   const handleDepositAgain = useCallback(() => {
     setDepositReceipt(null)
@@ -196,9 +200,37 @@ export default function UnifiedBalance({
 
         <div style={{ position: 'relative', zIndex: 1 }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 24, gap: 12, flexWrap: 'wrap' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
               <span className="arc-eyebrow" style={{ fontSize: 20, color: 'var(--base-colors--white)', fontWeight: 600 }}>
                 UNIFIED BALANCE
+              </span>
+              <span
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  padding: '3px 10px',
+                  borderRadius: 999,
+                  fontSize: 10,
+                  fontFamily: 'var(--fonts--space-mono)',
+                  fontWeight: 600,
+                  letterSpacing: '0.8px',
+                  textTransform: 'uppercase',
+                  color: isMainnet ? 'var(--earned-green)' : 'var(--secondary-colors--blockstream-gold)',
+                  background: isMainnet ? 'rgba(1, 208, 98, 0.12)' : 'rgba(233, 161, 63, 0.12)',
+                  border: isMainnet ? '1px solid rgba(1, 208, 98, 0.35)' : '1px solid rgba(233, 161, 63, 0.35)',
+                }}
+              >
+                <span
+                  aria-hidden="true"
+                  style={{
+                    width: 6,
+                    height: 6,
+                    borderRadius: '50%',
+                    background: isMainnet ? 'var(--earned-green)' : 'var(--secondary-colors--blockstream-gold)',
+                  }}
+                />
+                {isMainnet ? 'Mainnet' : 'Testnet'}
               </span>
               {/* Honest pending disclosure: Circle's indexer needs 20–30s to surface a fresh
                 Gateway deposit, so the total is optimistic and says so instead of silently
@@ -294,7 +326,7 @@ export default function UnifiedBalance({
               </div>
             </div>
             <p style={{ margin: 0, fontSize: 14, color: 'var(--fp-3)', fontFamily: 'var(--font-app)', fontWeight: 400 }}>
-              Unified cross-chain USDC balance instantly spendable across {GATEWAY_SUPPORTED_CHAINS.length} networks via Circle Gateway.
+              Unified cross-chain USDC balance instantly spendable across {supportedChainCount} {isMainnet ? 'mainnet' : 'testnet'} networks via Circle Gateway.
             </p>
           </div>
         </div>
@@ -350,7 +382,7 @@ export default function UnifiedBalance({
             txHash={depositReceipt.txHash || undefined}
             explorerUrl={
               depositReceipt.txHash
-                ? getExplorerTxUrl(depositReceipt.chainKey, depositReceipt.txHash)
+                ? getExplorerTxUrl(depositReceipt.chainKey, depositReceipt.txHash, mode)
                 : undefined
             }
             networkFee={formatDepositFee(depositReceipt.networkFee) || undefined}
@@ -375,6 +407,7 @@ export default function UnifiedBalance({
           walletBalancesLoading={walletLoading}
           walletBalancesFetching={isWalletFetching}
           walletBalancesReady={walletBalancesReady}
+          networkMode={mode}
           onRefetchWalletBalances={refetchWalletBalances}
           onClose={() => setShowDeposit(false)}
           onSuccess={handleDepositSuccess}
@@ -388,6 +421,7 @@ export default function UnifiedBalance({
         hasError={Boolean(gatewayError)}
         walletAddress={walletAddress}
         pendingByChain={pendingByChain}
+        networkMode={mode}
         onDeposit={() => setShowDeposit(true)}
       />
     </div>

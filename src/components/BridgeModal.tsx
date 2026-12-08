@@ -57,6 +57,7 @@ import {
   getChainDisplayName,
   isBridgeSelectableChain,
   resolveCanonicalChainKey,
+  resolveInitialBridgeSourceChain,
 } from '../config/bridgeConfig'
 import {
   getUcwBridgeMechanism,
@@ -76,12 +77,9 @@ import {
 } from '../config/treasuryConfig'
 import { MIN_DIRECT_BRIDGE_AMOUNT, ESTIMATED_CCTP_BURN_GAS } from '../config/constants'
 import { formatFeeDecimals, CHAIN_NATIVE_MAP } from '../utils/tokenUtils'
-import {
-  USDC_ADDRESSES,
-  EURC_ADDRESSES,
-  CIRBTC_ADDRESSES,
-  WETH_ADDRESSES,
-} from '../config/gatewayConfig'
+import { getActiveArcKey, getTokenAddress } from '../config/networks/networkRegistry'
+import { useChainMismatchGuard } from '../hooks/useChainMismatchGuard'
+import { useNetworkMode } from '../context/NetworkModeContext'
 import { addTransaction } from '../utils/history'
 import { Tooltip } from './common/Tooltip'
 import type { SupportedBridgeToken } from '../types/bridge'
@@ -161,6 +159,7 @@ export default function BridgeModal({
   onClose,
   connectedAddress,
   provider,
+  currentChainId,
   authSource,
   initialSourceChain,
   initialChainNonce,
@@ -169,6 +168,11 @@ export default function BridgeModal({
   resolveUcwChallengeTx,
   onSuccess,
 }: BridgeModalProps) {
+  const { mode: networkMode, isTestnet } = useNetworkMode()
+  const defaultArcKey = getActiveArcKey(networkMode)
+  const defaultPartnerKey = isTestnet ? 'Base_Sepolia' : 'Base'
+  const isArcChain = (key: string) => key === 'Arc_Testnet' || key === 'Arc'
+
   const { addBroadcast, updateBroadcast } = useBroadcast()
   const [isPrivateBridge, setIsPrivateBridge] = useState(false)
 
@@ -202,8 +206,9 @@ export default function BridgeModal({
         authSource,
         mode: bridgeMode,
         side: 'source',
+        isTestnet,
       }),
-    [authSource, bridgeMode]
+    [authSource, bridgeMode, isTestnet]
   )
 
   const walletDestUniverse = useMemo(
@@ -213,28 +218,38 @@ export default function BridgeModal({
         authSource,
         mode: bridgeMode,
         side: 'destination',
+        isTestnet,
       }),
-    [authSource, bridgeMode]
+    [authSource, bridgeMode, isTestnet]
   )
 
   const initialSelectableChain = useMemo(() => {
     const canonical = initialSourceChain ? resolveCanonicalChainKey(initialSourceChain) : ''
-    return isBridgeSelectableChain(canonical) && walletSourceUniverse.includes(canonical)
+    return isBridgeSelectableChain(canonical, networkMode) && walletSourceUniverse.includes(canonical)
       ? canonical
       : ''
-  }, [initialSourceChain, walletSourceUniverse])
+  }, [initialSourceChain, networkMode, walletSourceUniverse])
+
+  const initialSourceSeed = resolveInitialBridgeSourceChain({
+    initialSelectableChain,
+    authSource,
+    currentChainId,
+    networkMode,
+    walletSourceUniverse,
+    fallbackChainKey: defaultArcKey,
+  })
 
   const [sourceChain, setSourceChain] = useState(() =>
-    resolveWalletSupportedChain(initialSelectableChain || 'Arc_Testnet', walletSourceUniverse)
+    resolveWalletSupportedChain(initialSourceSeed, walletSourceUniverse, defaultArcKey)
   )
   const [destChain, setDestChain] = useState(() => {
     const preferredDest =
-      initialSelectableChain && initialSelectableChain !== 'Arc_Testnet'
-        ? 'Arc_Testnet'
-        : 'Base_Sepolia'
+      initialSourceSeed && initialSourceSeed !== defaultArcKey
+        ? defaultArcKey
+        : defaultPartnerKey
     return resolveWalletSupportedChain(
       preferredDest,
-      walletDestUniverse.filter((c) => c !== (initialSelectableChain || 'Arc_Testnet')),
+      walletDestUniverse.filter((c) => c !== (initialSourceSeed || defaultArcKey)),
       preferredDest
     )
   })
@@ -242,18 +257,18 @@ export default function BridgeModal({
   useEffect(() => {
     if (!initialSourceChain) return
     if (!initialSelectableChain) {
-      const nextSrc = resolveWalletSupportedChain('Arc_Testnet', walletSourceUniverse)
+      const nextSrc = resolveWalletSupportedChain(defaultArcKey, walletSourceUniverse, defaultArcKey)
       const nextDst = resolveWalletSupportedChain(
-        'Base_Sepolia',
+        defaultPartnerKey,
         walletDestUniverse.filter((c) => c !== nextSrc),
-        'Base_Sepolia'
+        defaultPartnerKey
       )
       setSourceChain(nextSrc)
       setDestChain(nextDst)
       return
     }
     setSourceChain(initialSelectableChain)
-    const targetDest = initialSelectableChain === 'Arc_Testnet' ? 'Base_Sepolia' : 'Arc_Testnet'
+    const targetDest = initialSelectableChain === defaultArcKey ? defaultPartnerKey : defaultArcKey
     setDestChain(
       resolveWalletSupportedChain(
         targetDest,
@@ -261,21 +276,29 @@ export default function BridgeModal({
         targetDest
       )
     )
-  }, [initialSourceChain, initialChainNonce, initialSelectableChain, walletSourceUniverse, walletDestUniverse])
+  }, [
+    initialSourceChain,
+    initialChainNonce,
+    initialSelectableChain,
+    walletSourceUniverse,
+    walletDestUniverse,
+    defaultArcKey,
+    defaultPartnerKey,
+  ])
 
-  // Clamp sourceChain and destChain whenever connected wallet or bridge mode changes
+  // Clamp sourceChain and destChain whenever connected wallet, bridge mode, or network mode changes
   useEffect(() => {
-    const validSource = resolveWalletSupportedChain(sourceChain, walletSourceUniverse)
+    const validSource = resolveWalletSupportedChain(sourceChain, walletSourceUniverse, defaultArcKey)
     if (validSource !== sourceChain) {
       setSourceChain(validSource)
     }
     const destCandidates = walletDestUniverse.filter((c) => c !== validSource)
-    const fallbackDest = validSource === 'Arc_Testnet' ? 'Base_Sepolia' : 'Arc_Testnet'
+    const fallbackDest = validSource === defaultArcKey ? defaultPartnerKey : defaultArcKey
     const validDest = resolveWalletSupportedChain(destChain, destCandidates, fallbackDest)
     if (validDest !== destChain) {
       setDestChain(validDest)
     }
-  }, [sourceChain, destChain, walletSourceUniverse, walletDestUniverse])
+  }, [sourceChain, destChain, walletSourceUniverse, walletDestUniverse, defaultArcKey, defaultPartnerKey])
 
   const [amount, setAmount] = useState('')
   const [recipient, setRecipient] = useState('')
@@ -299,6 +322,16 @@ export default function BridgeModal({
 
   const isCurrentBridgeRouteSupported = isBridgeRouteSupported(selectedToken, sourceChain, destChain)
 
+  const {
+    targetChain: bridgeTargetChain,
+    isWrongChain: isWrongBridgeChain,
+    isSwitching: isSwitchingBridgeChain,
+    triggerSwitch: triggerBridgeSwitch,
+  } = useChainMismatchGuard({
+    targetChain: sourceChain,
+    enabled: authSource === 'evm',
+  })
+
   useEffect(() => {
     if (!canBridgeNonUsdc && selectedToken !== 'USDC') {
       setSelectedToken('USDC')
@@ -315,9 +348,9 @@ export default function BridgeModal({
   }, [recipient])
 
   const { walletBalances, refetch: refetchWalletBalances } =
-    useWalletTestnetBalances(connectedAddress)
+    useWalletTestnetBalances(connectedAddress, { networkMode })
   const { balances: gatewayBalances, refresh: refreshGatewayBalances } =
-    useGatewayBalance(connectedAddress)
+    useGatewayBalance(connectedAddress, networkMode)
 
   const sourceWalletBalance = walletBalances[sourceChain]?.usdc || '0.00'
   const sourceGatewayBalance =
@@ -632,18 +665,18 @@ export default function BridgeModal({
       let resolvedSymbol: string = selectedToken
 
       if (selectedToken === 'USDC') {
-        rawBal = USDC_ADDRESSES[chainKey] || chainKey === 'Arc_Testnet' ? bal.usdc : undefined
+        rawBal = getTokenAddress(chainKey, 'USDC') || isArcChain(chainKey) ? bal.usdc : undefined
       } else if (selectedToken === 'EURC') {
-        rawBal = EURC_ADDRESSES[chainKey] ? bal.eurc : undefined
+        rawBal = getTokenAddress(chainKey, 'EURC') ? bal.eurc : undefined
       } else if (selectedToken === 'cirBTC') {
-        rawBal = CIRBTC_ADDRESSES[chainKey] ? bal.cirbtc : undefined
+        rawBal = getTokenAddress(chainKey, 'cirBTC') ? bal.cirbtc : undefined
       } else if (selectedToken === 'WETH') {
-        rawBal = WETH_ADDRESSES[chainKey] ? bal.weth : undefined
+        rawBal = getTokenAddress(chainKey, 'WETH') ? bal.weth : undefined
       } else if (selectedToken === 'ETH') {
         if (nativeSym === 'ETH') {
           rawBal = bal.nativeAmount
           resolvedSymbol = 'ETH'
-        } else if (WETH_ADDRESSES[chainKey]) {
+        } else if (getTokenAddress(chainKey, 'WETH')) {
           rawBal = bal.weth
           resolvedSymbol = 'WETH'
         }
@@ -667,8 +700,9 @@ export default function BridgeModal({
       side: 'source',
       pairedChain: destChain,
       token: selectedToken,
+      isTestnet,
     }).map((c) => attachChainBalance(c, 'source'))
-  }, [authSource, bridgeMode, selectedToken, destChain, attachChainBalance])
+  }, [authSource, bridgeMode, selectedToken, destChain, isTestnet, attachChainBalance])
 
   const destChainsList = useMemo(() => {
     return getWalletSupportedChains({
@@ -678,8 +712,9 @@ export default function BridgeModal({
       side: 'destination',
       pairedChain: sourceChain,
       token: selectedToken,
+      isTestnet,
     }).map((c) => attachChainBalance(c, 'destination'))
-  }, [authSource, bridgeMode, selectedToken, sourceChain, attachChainBalance])
+  }, [authSource, bridgeMode, selectedToken, sourceChain, isTestnet, attachChainBalance])
 
   const handleSwapChains = () => {
     if (!walletSourceUniverse.includes(destChain) || !walletDestUniverse.includes(sourceChain)) {
@@ -723,6 +758,18 @@ export default function BridgeModal({
     setError(null)
     setIsCanceledError(false)
     setSuccessReceipt(null)
+
+    if (isWrongBridgeChain) {
+      const res = await triggerBridgeSwitch()
+      if (!res.success) {
+        setIsCanceledError(Boolean(res.isCanceled))
+        setError(
+          res.error ||
+            `Failed to switch to ${bridgeTargetChain?.name || getChainDisplayName(sourceChain)}.`
+        )
+      }
+      return
+    }
 
     const targetRecipient = recipient.trim()
     if (!targetRecipient) {
@@ -1447,11 +1494,40 @@ export default function BridgeModal({
         loading: true,
       }
     }
+    if (isSwitchingBridgeChain) {
+      return {
+        disabled: true,
+        text: `SWITCHING TO ${(bridgeTargetChain?.name || getChainDisplayName(sourceChain)).toUpperCase()}...`,
+        loading: true,
+      }
+    }
     if (!connectedAddress) {
       return {
         disabled: true,
         text: 'CONNECT WALLET',
         loading: false,
+      }
+    }
+    if (sourceChain === destChain) {
+      return {
+        disabled: true,
+        text: 'SELECT DIFFERENT NETWORKS',
+        loading: false,
+      }
+    }
+    if (!isCurrentBridgeRouteSupported) {
+      return {
+        disabled: true,
+        text: 'ROUTE NOT SUPPORTED',
+        loading: false,
+      }
+    }
+    if (isWrongBridgeChain) {
+      return {
+        disabled: false,
+        text: `SWITCH TO ${(bridgeTargetChain?.name || getChainDisplayName(sourceChain)).toUpperCase()}`,
+        loading: false,
+        icon: <Globe className="w-4 h-4" />,
       }
     }
     if (!amount || parseFloat(amount) <= 0) {
@@ -1475,13 +1551,6 @@ export default function BridgeModal({
         loading: false,
       }
     }
-    if (sourceChain === destChain) {
-      return {
-        disabled: true,
-        text: 'SELECT DIFFERENT NETWORKS',
-        loading: false,
-      }
-    }
     if (!recipient) {
       return {
         disabled: true,
@@ -1493,13 +1562,6 @@ export default function BridgeModal({
       return {
         disabled: true,
         text: 'INVALID RECIPIENT ADDRESS',
-        loading: false,
-      }
-    }
-    if (!isCurrentBridgeRouteSupported) {
-      return {
-        disabled: true,
-        text: 'ROUTE NOT SUPPORTED',
         loading: false,
       }
     }
@@ -1517,8 +1579,13 @@ export default function BridgeModal({
   }, [
     isWrapping,
     isTransferring,
+    isSwitchingBridgeChain,
+    isWrongBridgeChain,
+    bridgeTargetChain,
     connectedAddress,
     amount,
+    isDirectCctpMinApplies,
+    deliveredTokenSymbol,
     isInsufficient,
     sourceChain,
     destChain,
@@ -1613,10 +1680,10 @@ export default function BridgeModal({
           bridgeMode === 'gateway'
             ? '0.00 USDC'
             : isUcwCctpxRoute
-              ? `${sourceChain === 'Arc_Testnet'
+              ? `${isArcChain(sourceChain)
                   ? `~${formatDynamicAmount((ESTIMATED_CCTP_BURN_GAS * SPEED_TIERS[speedTier].arcGas.maxFeePerGasGwei) / 1_000_000_000, { maxDecimals: 4 })} USDC`
                   : `< 0.001 ${CHAIN_NATIVE_MAP[sourceChain]?.symbol || 'ETH'}`}${ucwCctpxRelayerFee ? ` + ~${formatFeeDecimals(ucwCctpxRelayerFee)} ${CHAIN_NATIVE_MAP[sourceChain]?.symbol || 'ETH'}` : ''}`
-              : sourceChain === 'Arc_Testnet'
+              : isArcChain(sourceChain)
                 ? `~${formatDynamicAmount((ESTIMATED_CCTP_BURN_GAS * SPEED_TIERS[speedTier].arcGas.maxFeePerGasGwei) / 1_000_000_000, { maxDecimals: 4 })} USDC`
                 : `< 0.001 ${CHAIN_NATIVE_MAP[sourceChain]?.symbol || 'ETH'}`,
       },
@@ -1792,13 +1859,15 @@ export default function BridgeModal({
             disabled={isTransferring}
           />
 
-          <BridgeLegacyWethBanner
-            sourceChain={sourceChain}
-            legacyWethBalance={walletBalances['Ethereum_Sepolia']?.legacyWeth}
-            isUnwrapping={isUnwrappingLegacy}
-            disabled={isTransferring}
-            onUnwrap={handleUnwrapLegacyWeth}
-          />
+          {isTestnet && (
+            <BridgeLegacyWethBanner
+              sourceChain={sourceChain}
+              legacyWethBalance={walletBalances['Ethereum_Sepolia']?.legacyWeth}
+              isUnwrapping={isUnwrappingLegacy}
+              disabled={isTransferring}
+              onUnwrap={handleUnwrapLegacyWeth}
+            />
+          )}
 
           {error && (
             <div
@@ -1921,8 +1990,8 @@ export default function BridgeModal({
             <FintechActionButton
               disabled={actionButtonState.disabled}
               loading={actionButtonState.loading}
+              loadingText={actionButtonState.text}
               icon={actionButtonState.icon}
-              onClick={() => handleTransfer()}
             >
               {actionButtonState.text}
             </FintechActionButton>
@@ -1941,7 +2010,7 @@ export default function BridgeModal({
           setError(null)
           setIsCanceledError(false)
           if (c === destChain) {
-            const alternate = c === 'Arc_Testnet' ? 'Base_Sepolia' : 'Arc_Testnet'
+            const alternate = c === defaultArcKey ? defaultPartnerKey : defaultArcKey
             setDestChain(alternate)
           }
         }}
@@ -1959,7 +2028,7 @@ export default function BridgeModal({
           setError(null)
           setIsCanceledError(false)
           if (c === sourceChain) {
-            const alternate = c === 'Arc_Testnet' ? 'Base_Sepolia' : 'Arc_Testnet'
+            const alternate = c === defaultArcKey ? defaultPartnerKey : defaultArcKey
             setSourceChain(alternate)
           }
         }}

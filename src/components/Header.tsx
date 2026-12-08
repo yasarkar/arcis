@@ -23,7 +23,14 @@ import { PinnedNetworkIcon } from './common/PinnedIcons'
 import customLogo from '../assets/Arcis-Icon.svg'
 import walletIcon from '../assets/Wallet-Icon.svg'
 import circleTokenIcon from '../assets/Token-Icon/CIRCLE Token.svg'
-import { ARC_METADATA, arcTestnet } from '../config/arcChain'
+import {
+  getActiveArcKey,
+  getArcExplorerUrl,
+  getEvmChainIdsForMode,
+  resolveModeCounterpartChain,
+} from '../config/networks/networkRegistry'
+import { ensureNetwork } from '../services/chainSwitchService'
+import { useNetworkMode, type NetworkMode } from '../context/NetworkModeContext'
 import { getExplorerAddressUrl } from '../config/sendConfig'
 import { useMultiChainWallet } from '../hooks/useMultiChainWallet'
 import { prefetchHistory } from '../utils/history'
@@ -75,17 +82,52 @@ function Header({
   isRestoring,
   onOpenPortfolio,
 }: HeaderProps) {
-  const { isConnected: isEvmConnected, address: evmAddress, chain: evmChain, chainId: evmChainId } = useAccount()
-  const { switchChain, chains } = useSwitchChain()
+  const { mode, isTestnet, isMainnet, setMode } = useNetworkMode()
+  const activeArcKey = getActiveArcKey(mode)
+  const activeSolanaKey = isMainnet ? 'Solana' : 'Solana_Devnet'
+  const activeExplorerUrl = getArcExplorerUrl(mode)
+  const modeEvmChainIds = getEvmChainIdsForMode(mode)
+
+  const { isConnected: isEvmConnected, address: evmAddress, chain: evmChain, chainId: evmChainId, connector } = useAccount()
+  const { chains } = useSwitchChain()
+  const modeSwitchTargetChain = resolveModeCounterpartChain(evmChainId, mode)
+  const [isSwitchingUnsupported, setIsSwitchingUnsupported] = useState(false)
+
+  const switchEvmProviderToChain = async (targetChain: typeof modeSwitchTargetChain) => {
+    if (isSwitchingUnsupported) return
+    setIsSwitchingUnsupported(true)
+    try {
+      const provider = typeof (connector as any)?.getProvider === 'function'
+        ? await (connector as any).getProvider()
+        : (typeof window !== 'undefined' ? (window as any).ethereum : null)
+      await ensureNetwork(targetChain, provider)
+    } finally {
+      setIsSwitchingUnsupported(false)
+    }
+  }
+
+  const handleModeSwitch = (nextMode: NetworkMode) => {
+    if (nextMode === mode) return
+    setMode(nextMode)
+    if (isEvmWalletConnected && evmChainId) {
+      const targetChain = resolveModeCounterpartChain(evmChainId, nextMode)
+      if (targetChain.id !== evmChainId) {
+        void switchEvmProviderToChain(targetChain)
+      }
+    }
+  }
   const isEvmWalletConnected = Boolean(isEvmConnected || (walletConnected && activeAuthSource === 'evm'))
   const isUnsupportedNetwork = Boolean(
-    isEvmWalletConnected && evmChainId && chains.length > 0 && !chains.some((c) => c.id === evmChainId)
+    isEvmWalletConnected &&
+      evmChainId &&
+      chains.length > 0 &&
+      (!chains.some((c) => c.id === evmChainId) || !modeEvmChainIds.includes(evmChainId))
   )
 
   const { solana, disconnectSolana, injective, disconnectInjective } = useMultiChainWallet()
 
-  // Single-wallet exclusivity: Circle Group (Passkey / UCW) vs Other Group (EVM / Solana / Injective)
-  const isCircleConnected = Boolean((isPasskeyConnected && mscaAddress) || (isUcwConnected && ucwAddress))
+  // Single-wallet exclusivity: Circle Group (Passkey / UCW — Testnet-only) vs Other Group (EVM / Solana / Injective)
+  const isCircleConnected = !isMainnet && Boolean((isPasskeyConnected && mscaAddress) || (isUcwConnected && ucwAddress))
   const isOtherConnected = Boolean(isEvmWalletConnected || (solana.isConnected && solana.address) || (injective.isConnected && injective.address))
 
   // In single-wallet mode, only one group is active and rendered when connected:
@@ -184,8 +226,8 @@ function Header({
           boxShadow: '0 0 0 1px rgba(255, 255, 255, 0.04), 0 12px 36px -4px rgba(0, 0, 0, 0.5), 0 2px 8px rgba(0, 0, 0, 0.2)'
         }}
       >
-        {/* Brand Logo — Far Left */}
-        <div className="flex items-center justify-start shrink-0 min-w-0 z-10">
+        {/* Brand Logo + Network Environment Switcher — Far Left */}
+        <div className="flex items-center justify-start gap-2.5 sm:gap-3 shrink-0 min-w-0 z-10">
           <button
             type="button"
             onClick={() => setActiveTab('home')}
@@ -197,6 +239,68 @@ function Header({
               className="h-8 md:h-9 w-auto object-contain transition-all duration-200 group-hover:brightness-110 group-hover:scale-105"
             />
           </button>
+
+          {/* Direct Testnet / Mainnet Segmented Switcher */}
+          <div
+            role="group"
+            aria-label="Network environment"
+            className="flex items-center p-0.5 rounded-full backdrop-blur-xl shrink-0"
+            style={{
+              background: 'rgba(255, 255, 255, 0.035)',
+              border: '1px solid rgba(255, 255, 255, 0.07)',
+              boxShadow: 'inset 0 1px 2px rgba(0, 0, 0, 0.25)',
+            }}
+          >
+            <button
+              type="button"
+              onClick={() => handleModeSwitch('testnet')}
+              aria-pressed={isTestnet}
+              className="flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] transition-all duration-200 cursor-pointer whitespace-nowrap"
+              style={{
+                fontFamily: 'var(--fonts--space-mono)',
+                fontWeight: isTestnet ? 600 : 400,
+                letterSpacing: '0.4px',
+                color: isTestnet ? 'var(--base-colors--white)' : 'var(--fp-4)',
+                background: isTestnet ? 'rgba(233, 161, 63, 0.16)' : 'transparent',
+                border: isTestnet ? '1px solid rgba(233, 161, 63, 0.4)' : '1px solid transparent',
+              }}
+            >
+              <span
+                aria-hidden="true"
+                className="w-1.5 h-1.5 rounded-full shrink-0"
+                style={{
+                  background: isTestnet ? 'var(--secondary-colors--blockstream-gold)' : 'var(--fp-4)',
+                  boxShadow: isTestnet ? '0 0 6px rgba(233, 161, 63, 0.7)' : 'none',
+                }}
+              />
+              <span>Testnet</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleModeSwitch('mainnet')}
+              aria-pressed={isMainnet}
+              className="flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] transition-all duration-200 cursor-pointer whitespace-nowrap"
+              style={{
+                fontFamily: 'var(--fonts--space-mono)',
+                fontWeight: isMainnet ? 600 : 400,
+                letterSpacing: '0.4px',
+                color: isMainnet ? 'var(--base-colors--white)' : 'var(--fp-4)',
+                background: isMainnet ? 'rgba(1, 208, 98, 0.16)' : 'transparent',
+                border: isMainnet ? '1px solid rgba(1, 208, 98, 0.42)' : '1px solid transparent',
+              }}
+            >
+              <span
+                aria-hidden="true"
+                className="w-1.5 h-1.5 rounded-full shrink-0"
+                style={{
+                  background: isMainnet ? 'var(--earned-green)' : 'var(--fp-4)',
+                  boxShadow: isMainnet ? '0 0 6px rgba(1, 208, 98, 0.75)' : 'none',
+                }}
+              />
+              <span>Mainnet</span>
+            </button>
+          </div>
         </div>
 
         {/* Aave Segmented Capsule Navigation — Exact Center */}
@@ -272,19 +376,21 @@ function Header({
 
           {/* Quick Links */}
           <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={onOpenFaucet}
-              className="ub-action-btn flex items-center justify-center gap-1.5 cursor-pointer hover:border-indigo-400/50 hover:text-indigo-200 transition-all shrink-0 px-2.5 3xl:px-3 py-1.5"
-              style={{ fontSize: 11 }}
-              aria-label="Arc Testnet Faucet"
-            >
-              <span className="hidden 3xl:inline">Faucet</span>
-              <Droplets size={14} style={{ opacity: 0.8 }} />
-            </button>
+            {isTestnet && (
+              <button
+                type="button"
+                onClick={onOpenFaucet}
+                className="ub-action-btn flex items-center justify-center gap-1.5 cursor-pointer hover:border-indigo-400/50 hover:text-indigo-200 transition-all shrink-0 px-2.5 3xl:px-3 py-1.5"
+                style={{ fontSize: 11 }}
+                aria-label="Arc Testnet Faucet"
+              >
+                <span className="hidden 3xl:inline">Faucet</span>
+                <Droplets size={14} style={{ opacity: 0.8 }} />
+              </button>
+            )}
 
             <a
-              href={ARC_METADATA.explorerUrl}
+              href={activeExplorerUrl}
               target="_blank"
               rel="noopener noreferrer"
               className="hidden md:flex ub-action-btn shrink-0 items-center justify-center gap-1.5 px-2.5 3xl:px-3 py-1.5"
@@ -367,7 +473,7 @@ function Header({
 
                   {/* ArcScan Explorer */}
                   <a
-                    href={getExplorerAddressUrl('Arc_Testnet', mscaAddress)}
+                    href={getExplorerAddressUrl(activeArcKey, mscaAddress)}
                     target="_blank"
                     rel="noopener noreferrer"
                     onClick={() => setIsPasskeyMenuOpen(false)}
@@ -468,7 +574,7 @@ function Header({
 
                   {/* ArcScan Explorer */}
                   <a
-                    href={getExplorerAddressUrl('Arc_Testnet', ucwAddress)}
+                    href={getExplorerAddressUrl(activeArcKey, ucwAddress)}
                     target="_blank"
                     rel="noopener noreferrer"
                     onClick={() => setIsCircleMenuOpen(false)}
@@ -531,7 +637,7 @@ function Header({
               </button>
 
               <a
-                href={getExplorerAddressUrl('Solana_Devnet', solana.address)}
+                href={getExplorerAddressUrl(activeSolanaKey, solana.address)}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="text-slate-400 hover:text-purple-300 p-0.5 transition"
@@ -629,18 +735,19 @@ function Header({
             if (isUnsupportedNetwork) {
               return (
                 <button
-                  onClick={() => switchChain?.({ chainId: arcTestnet.id })}
+                  onClick={() => void switchEvmProviderToChain(modeSwitchTargetChain)}
+                  disabled={isSwitchingUnsupported}
                   type="button"
-                  className="ub-action-btn shrink-0 px-3 py-1.5 cursor-pointer"
+                  className="ub-action-btn shrink-0 px-3 py-1.5 cursor-pointer disabled:opacity-70"
                   style={{
                     background: 'rgba(239, 68, 68, 0.15)',
                     borderColor: 'rgba(239, 68, 68, 0.4)',
                     color: '#f87171',
                   }}
                   aria-label="Wrong network"
-                  title="Switch to Arc Testnet"
+                  title={`Switch to ${modeSwitchTargetChain.name}`}
                 >
-                  ⚠️ Switch Network
+                  {isSwitchingUnsupported ? 'Switching...' : '⚠️ Switch Network'}
                 </button>
               )
             }
@@ -693,21 +800,6 @@ function Header({
                       </div>
                     </button>
 
-                    {/* Switch Network */}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsEvmMenuOpen(false)
-                        switchChain?.({ chainId: arcTestnet.id })
-                      }}
-                      className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-medium text-slate-200 hover:text-white hover:bg-white/[0.08] transition-all cursor-pointer group"
-                    >
-                      <div className="flex items-center gap-2.5">
-                        <Globe size={14} className="text-slate-400 group-hover:text-indigo-400 transition-colors shrink-0" />
-                        <span>Switch to Arc</span>
-                      </div>
-                    </button>
-
                     {/* Copy Address */}
                     <button
                       type="button"
@@ -731,7 +823,7 @@ function Header({
                     {/* Explorer Link */}
                     {effectiveAddress && (
                       <a
-                        href={getExplorerAddressUrl(evmChain?.name || 'Arc_Testnet', effectiveAddress)}
+                        href={getExplorerAddressUrl(evmChain?.name || activeArcKey, effectiveAddress)}
                         target="_blank"
                         rel="noopener noreferrer"
                         onClick={() => setIsEvmMenuOpen(false)}

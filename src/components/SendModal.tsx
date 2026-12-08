@@ -4,6 +4,7 @@ import {
   Ban,
   ChevronDown,
   FileText,
+  Globe,
   Save,
   Settings,
   Wallet,
@@ -25,14 +26,16 @@ import {
   resolveArcActualFeeUsdc,
   type SpeedTier,
 } from '../config/feeTiers'
-import { CIRBTC_ADDRESSES, EURC_ADDRESSES, GATEWAY_DOMAINS, USDC_ADDRESSES, WETH_ADDRESSES } from '../config/gatewayConfig'
+import { getGatewayDomainsForMode } from '../config/gatewayConfig'
 import { MEMO_PRESETS, type MemoPreset } from '../config/memoConfig'
 import {
   CHAIN_DEFS,
-  SUPPORTED_SEND_CHAINS,
+  getSupportedSendChainsForMode,
   getChainIconId,
   getExplorerTxUrl,
 } from '../config/sendConfig'
+import { getActiveArcKey, getTokenAddress } from '../config/networks/networkRegistry'
+import { useNetworkMode } from '../context/NetworkModeContext'
 import {
   getChainSupportedTokens,
   getWalletSupportedChains,
@@ -41,6 +44,7 @@ import {
 } from '../config/networks/walletNetworkResolver'
 import { OkbIcon, PhrsIcon, SonicIcon, TOKEN_ICON_MAP, WethIcon, XplIcon } from '../config/tokenIcons'
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock'
+import { useChainMismatchGuard } from '../hooks/useChainMismatchGuard'
 import { useClearOnWalletDisconnect } from '../hooks/useClearOnWalletDisconnect'
 import { useGatewayBalance } from '../hooks/useGatewayBalance'
 import { formatFiatEstimate, useLiveTokenPrices } from '../hooks/useLiveTokenPrices'
@@ -105,6 +109,10 @@ const TOKEN_ICONS: Record<string, string> = {
  * native currency from its own receipt (gasUsed × effectiveGasPrice) — with
  * honest estimate/fallback text otherwise.
  */
+function isArcKey(chainKey: string): boolean {
+  return chainKey === 'Arc_Testnet' || chainKey === 'Arc'
+}
+
 export async function buildActualFeeDisplay(opts: {
   chainKey: string
   txHash: string
@@ -112,7 +120,7 @@ export async function buildActualFeeDisplay(opts: {
   nativeFallback?: string
 }): Promise<string> {
   const nativeSymbol = CHAIN_NATIVE_MAP[opts.chainKey]?.symbol || 'native gas'
-  if (opts.chainKey === 'Arc_Testnet') {
+  if (isArcKey(opts.chainKey)) {
     const actualFee = await resolveArcActualFeeUsdc(opts.txHash)
     return actualFee.feeUsdcExact
       ? `${actualFee.feeUsdcExact} USDC`
@@ -184,16 +192,16 @@ export function resolveUcwTokenAddress(
     return ''
   }
   if (tokenSymbol === 'USDC') {
-    return USDC_ADDRESSES[chain] || ''
+    return getTokenAddress(chain, 'USDC') || ''
   }
   if (tokenSymbol === 'EURC') {
-    return EURC_ADDRESSES[chain] || ''
+    return getTokenAddress(chain, 'EURC') || ''
   }
   if (tokenSymbol === 'cirBTC' || tokenSymbol === 'BTC') {
-    return CIRBTC_ADDRESSES[chain] || ''
+    return getTokenAddress(chain, 'cirBTC') || ''
   }
   if (tokenSymbol === 'WETH') {
-    return WETH_ADDRESSES[chain] || ''
+    return getTokenAddress(chain, 'WETH') || ''
   }
   return ''
 }
@@ -271,6 +279,11 @@ export default function SendModal({
   executeUcwTransfer,
   onSuccess,
 }: SendModalProps) {
+  const { mode: networkMode, isTestnet } = useNetworkMode()
+  const activeArcKey = getActiveArcKey(networkMode)
+  const gatewayDomains = useMemo(() => getGatewayDomainsForMode(networkMode), [networkMode])
+  const modeSendChains = useMemo(() => getSupportedSendChainsForMode(networkMode), [networkMode])
+
   const { addBroadcast, updateBroadcast } = useBroadcast()
   const dialogRef = useRef<HTMLDivElement | null>(null)
 
@@ -307,21 +320,23 @@ export default function SendModal({
   const [recipientError, setRecipientError] = useState<string | null>(null)
   const [amount, setAmount] = useState('')
 
-  // Dynamic Chain Selector (filtered by connected wallet type & active send mode)
+  // Dynamic Chain Selector (filtered by connected wallet type, active send mode & network mode)
   const supportedChainKeys = useMemo(
     () =>
       getWalletSupportedChains({
         surface: 'send',
         authSource,
         mode: sendMode,
+        isTestnet,
       }),
-    [authSource, sendMode]
+    [authSource, sendMode, isTestnet]
   )
 
   const [selectedChain, setSelectedChain] = useState(() =>
     resolveWalletSupportedChain(
       initialChainKey,
-      getWalletSupportedChains({ surface: 'send', authSource, mode: 'direct' })
+      getWalletSupportedChains({ surface: 'send', authSource, mode: 'direct', isTestnet }),
+      activeArcKey
     )
   )
   const [showChainModal, setShowChainModal] = useState(false)
@@ -329,17 +344,27 @@ export default function SendModal({
   // Sync selectedChain when initialChainKey updates (e.g. from Portfolio quick action)
   useEffect(() => {
     if (initialChainKey) {
-      setSelectedChain(resolveWalletSupportedChain(initialChainKey, supportedChainKeys))
+      setSelectedChain(resolveWalletSupportedChain(initialChainKey, supportedChainKeys, activeArcKey))
     }
-  }, [initialChainKey, initialChainNonce, supportedChainKeys])
+  }, [initialChainKey, initialChainNonce, supportedChainKeys, activeArcKey])
 
-  // Clamp selectedChain whenever connected wallet or send mode changes
+  // Clamp selectedChain whenever connected wallet, send mode, or network mode changes
   useEffect(() => {
-    const resolved = resolveWalletSupportedChain(selectedChain, supportedChainKeys)
+    const resolved = resolveWalletSupportedChain(selectedChain, supportedChainKeys, activeArcKey)
     if (resolved !== selectedChain) {
       setSelectedChain(resolved)
     }
-  }, [selectedChain, supportedChainKeys])
+  }, [selectedChain, supportedChainKeys, activeArcKey])
+
+  const {
+    targetChain: sendTargetChain,
+    isWrongChain: isWrongSendChain,
+    isSwitching: isSwitchingSendChain,
+    triggerSwitch: triggerSendSwitch,
+  } = useChainMismatchGuard({
+    targetChain: selectedChain,
+    enabled: authSource === 'evm',
+  })
 
   // Fallback to Gateway mode when Solana is selected, since Solana transfers ride Circle Gateway unified balance
   useEffect(() => {
@@ -348,13 +373,13 @@ export default function SendModal({
     }
   }, [sendMode, selectedChain])
 
-  // Only present testnet chains actually supported by the connected wallet & active mode
+  // Only present chains for the active network mode supported by the connected wallet & send mode
   const availableSendChains = useMemo(() => {
-    const chainByKey = new Map(SUPPORTED_SEND_CHAINS.map((c) => [c.chain, c]))
+    const chainByKey = new Map(modeSendChains.map((c) => [c.chain, c]))
     return supportedChainKeys
       .map((key) => chainByKey.get(key))
-      .filter((c): c is (typeof SUPPORTED_SEND_CHAINS)[number] => Boolean(c))
-  }, [supportedChainKeys])
+      .filter((c): c is (typeof modeSendChains)[number] => Boolean(c))
+  }, [supportedChainKeys, modeSendChains])
 
   // Address validation helpers (EVM checksum, Solana base58, Injective bech32)
   // live at module scope above so they can be unit tested.
@@ -450,7 +475,7 @@ export default function SendModal({
   // The Arc transaction memo only applies to direct USDC transfers on Arc — clear
   // it the moment that context is left so it is never silently dropped.
   const isMemoContext =
-    selectedChain === 'Arc_Testnet' && sendMode === 'direct' && token === 'USDC' && !isCustom
+    isArcKey(selectedChain) && sendMode === 'direct' && token === 'USDC' && !isCustom
   useEffect(() => {
     if (!isMemoContext && (memoText || customMemoId || selectedPresetId || showMemoPanel)) {
       setMemoText('')
@@ -460,13 +485,21 @@ export default function SendModal({
     }
   }, [isMemoContext, memoText, customMemoId, selectedPresetId, showMemoPanel])
 
-  // Load connected wallet balances across testnet chains & Gateway unified balance
-  const { walletBalances, refetch: refetchWalletBalances } = useWalletTestnetBalances(connectedAddress)
+  // Clear stale receipt/errors when switching between Testnet and Mainnet
+  useEffect(() => {
+    setSuccessReceipt(null)
+    setError(null)
+    setIsCanceledError(false)
+    setEstimatedFee(null)
+  }, [networkMode])
+
+  // Load connected wallet balances for the active network mode & Gateway unified balance
+  const { walletBalances, refetch: refetchWalletBalances } = useWalletTestnetBalances(connectedAddress, { networkMode })
   const {
     balances: gatewayBalances,
     totalBalance: gatewayTotalBalance,
     refresh: refreshGatewayBalances,
-  } = useGatewayBalance(connectedAddress)
+  } = useGatewayBalance(connectedAddress, networkMode)
 
   const usdcWalletBalance = walletBalances[selectedChain]?.usdc || '0.00'
   const eurcWalletBalance = walletBalances[selectedChain]?.eurc || '0.00'
@@ -552,7 +585,7 @@ export default function SendModal({
   const feeInSentAsset =
     sendMode === 'direct' &&
     !isCustom &&
-    (isNative || (selectedChain === 'Arc_Testnet' && token === 'USDC'))
+    (isNative || (isArcKey(selectedChain) && token === 'USDC'))
 
   // Circle Gateway draws amount + maxFee (min 1.0 USDC) from the source domain —
   // reserve it the same way as gas-in-sent-asset so MAX / the balance check stay honest.
@@ -562,7 +595,7 @@ export default function SendModal({
   const feeReserve = feeInSentAsset
     ? parseFloat(
       (estimatedFee || '').replace('<', '') ||
-      (selectedChain === 'Arc_Testnet' ? arcTransferFeeFallbackUsdc(token, false, speedTier) : '0')
+      (isArcKey(selectedChain) ? arcTransferFeeFallbackUsdc(token, false, speedTier) : '0')
     ) || 0
     : gatewayFeeReserve
 
@@ -685,7 +718,7 @@ export default function SendModal({
         return
       }
       try {
-        if (selectedChain === 'Arc_Testnet') {
+        if (isArcKey(selectedChain)) {
           const isMemo = memoText.trim().length > 0
           const isNativeUsdc = token === 'USDC'
           const gasLimit = isMemo
@@ -747,7 +780,7 @@ export default function SendModal({
       } catch (err) {
         if (isMounted) {
           setEstimatedFee(
-            selectedChain === 'Arc_Testnet'
+            isArcKey(selectedChain)
               ? arcTransferFeeFallbackUsdc(token, memoText.trim().length > 0, speedTier)
               : null
           )
@@ -837,10 +870,22 @@ export default function SendModal({
   // Send execution
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (isSending) return
+    if (isSending || isSwitchingSendChain) return
     setError(null)
     setIsCanceledError(false)
     setSuccessReceipt(null)
+
+    if (isWrongSendChain) {
+      const res = await triggerSendSwitch()
+      if (!res.success) {
+        setIsCanceledError(Boolean(res.isCanceled))
+        setError(
+          res.error ||
+            `Failed to switch to ${sendTargetChain?.name || selectedChain.replace(/_/g, ' ')}.`
+        )
+      }
+      return
+    }
 
     if (!recipientIsValid) {
       const recipientMsg = `Please enter a valid recipient address for ${selectedChain.replace(/_/g, ' ')}`
@@ -1055,7 +1100,7 @@ export default function SendModal({
     if (provider) {
       try {
         if (sendMode === 'gateway') {
-          if (GATEWAY_DOMAINS[selectedChain] === undefined) {
+          if (gatewayDomains[selectedChain] === undefined) {
             const errorText = `Circle Gateway is not supported on ${selectedChain.replace(/_/g, ' ')}. Please switch to Direct Wallet mode or select a Gateway-supported network.`
             setError(errorText)
             setIsSending(false)
@@ -1082,12 +1127,12 @@ export default function SendModal({
           // first domain that fully covers the transfer.
           const requiredGatewayBalance = (chainKey: string) =>
             sendAmt +
-            (GATEWAY_DOMAINS[chainKey] === GATEWAY_DOMAINS[selectedChain]
+            (gatewayDomains[chainKey] === gatewayDomains[selectedChain]
               ? 1 // same-domain: transfer fee is 0, so maxFee is exactly the 1.0 floor
               : gatewayMaxFeeUsdc(sendAmt))
           const coveringSources = gatewayBalances.filter(
             (b) =>
-              GATEWAY_DOMAINS[b.chainKey] !== undefined &&
+              gatewayDomains[b.chainKey] !== undefined &&
               parseFloat(b.balance) >= requiredGatewayBalance(b.chainKey)
           )
           const sourceBalItem =
@@ -1123,7 +1168,7 @@ export default function SendModal({
           }
           const effectiveSourceChain =
             sourceBalItem?.chainKey ||
-            (GATEWAY_DOMAINS[selectedChain] !== undefined ? selectedChain : 'Arc_Testnet')
+            (gatewayDomains[selectedChain] !== undefined ? selectedChain : activeArcKey)
 
           const gatewayRes = await transferFromGateway({
             provider,
@@ -1131,16 +1176,16 @@ export default function SendModal({
             destinationChain: selectedChain,
             amount,
             recipient,
-            sourceChainDef: CHAIN_DEFS[effectiveSourceChain] || CHAIN_DEFS['Arc_Testnet'],
-            destinationChainDef: CHAIN_DEFS[selectedChain] || CHAIN_DEFS['Arc_Testnet'],
+            sourceChainDef: CHAIN_DEFS[effectiveSourceChain] || CHAIN_DEFS[activeArcKey],
+            destinationChainDef: CHAIN_DEFS[selectedChain] || CHAIN_DEFS[activeArcKey],
           })
 
           const txHash = gatewayRes.mintTxHash || ''
 
-          const explorerUrl = txHash ? getExplorerTxUrl(selectedChain, txHash) : undefined
+          const explorerUrl = txHash ? getExplorerTxUrl(selectedChain, txHash, networkMode) : undefined
 
           const isSameDomain =
-            GATEWAY_DOMAINS[effectiveSourceChain] === GATEWAY_DOMAINS[selectedChain]
+            gatewayDomains[effectiveSourceChain] === gatewayDomains[selectedChain]
           setSuccessReceipt({
             txHash,
             explorerUrl,
@@ -1185,7 +1230,7 @@ export default function SendModal({
         } else {
           // Check if Arc Native Transaction Memo is active
           const isArcMemoActive =
-            selectedChain === 'Arc_Testnet' && activeToken === 'USDC' && memoText.trim().length > 0
+            isArcKey(selectedChain) && activeToken === 'USDC' && memoText.trim().length > 0
 
           if (isArcMemoActive) {
             const memoResult = await sendUsdcWithMemo(
@@ -1372,19 +1417,19 @@ export default function SendModal({
       let resolvedSymbol = token === 'NATIVE' ? nativeSym : token
 
       if (token === 'USDC') {
-        rawBal = USDC_ADDRESSES[c.chain] || c.chain === 'Arc_Testnet' ? bal?.usdc : undefined
+        rawBal = getTokenAddress(c.chain, 'USDC') || isArcKey(c.chain) ? bal?.usdc : undefined
       } else if (token === 'EURC') {
-        rawBal = EURC_ADDRESSES[c.chain] ? bal?.eurc : undefined
+        rawBal = getTokenAddress(c.chain, 'EURC') ? bal?.eurc : undefined
       } else if (token === 'cirBTC') {
-        rawBal = CIRBTC_ADDRESSES[c.chain] ? bal?.cirbtc : undefined
+        rawBal = getTokenAddress(c.chain, 'cirBTC') ? bal?.cirbtc : undefined
       } else if (token === 'WETH') {
-        rawBal = WETH_ADDRESSES[c.chain] ? bal?.weth : undefined
+        rawBal = getTokenAddress(c.chain, 'WETH') ? bal?.weth : undefined
         resolvedSymbol = 'WETH'
       } else if (token === 'ETH') {
         if (nativeSym === 'ETH') {
           rawBal = bal?.nativeAmount
           resolvedSymbol = 'ETH'
-        } else if (WETH_ADDRESSES[c.chain]) {
+        } else if (getTokenAddress(c.chain, 'WETH')) {
           rawBal = bal?.weth
           resolvedSymbol = 'WETH'
         }
@@ -1502,7 +1547,7 @@ export default function SendModal({
             '0.00 USDC'
           ) : estimatedFee ? (
             `${estimatedFee} ${CHAIN_NATIVE_MAP[selectedChain]?.symbol || 'USDC'}`
-          ) : selectedChain === 'Arc_Testnet' ? (
+          ) : isArcKey(selectedChain) ? (
             `~${estimatedFee || arcTransferFeeFallbackUsdc(token, false, speedTier)} USDC`
           ) : (
             `<0.001 ${CHAIN_NATIVE_MAP[selectedChain]?.symbol || 'USDC'}`
@@ -1526,11 +1571,11 @@ export default function SendModal({
           }
           const gasCost = estimatedFee
             ? parseFloat(estimatedFee.replace('<', ''))
-            : selectedChain === 'Arc_Testnet'
+            : isArcKey(selectedChain)
               ? parseFloat(arcTransferFeeFallbackUsdc(token, false, speedTier))
               : 0.0005
-          if (tokenSymbol === 'USDC' && (selectedChain === 'Arc_Testnet' || !CHAIN_NATIVE_MAP[selectedChain] || CHAIN_NATIVE_MAP[selectedChain]?.symbol === 'USDC')) {
-            return `${formatDynamicAmount(amtNum + gasCost, { maxDecimals: selectedChain === 'Arc_Testnet' ? 6 : 4 })} USDC`
+          if (tokenSymbol === 'USDC' && (isArcKey(selectedChain) || !CHAIN_NATIVE_MAP[selectedChain] || CHAIN_NATIVE_MAP[selectedChain]?.symbol === 'USDC')) {
+            return `${formatDynamicAmount(amtNum + gasCost, { maxDecimals: isArcKey(selectedChain) ? 6 : 4 })} USDC`
           }
           return `${amount} ${tokenSymbol} + ${gasCost} ${CHAIN_NATIVE_MAP[selectedChain]?.symbol || 'USDC'}`
         })(),
@@ -1545,11 +1590,26 @@ export default function SendModal({
     if (!connectedAddress) {
       return { disabled: true, text: 'CONNECT WALLET', loading: false }
     }
-    if (sendMode === 'gateway' && GATEWAY_DOMAINS[selectedChain] === undefined) {
+    if (sendMode === 'gateway' && gatewayDomains[selectedChain] === undefined) {
       return {
         disabled: true,
         text: `${selectedChain.replace(/_/g, ' ').toUpperCase()} NOT SUPPORTED ON GATEWAY`,
         loading: false,
+      }
+    }
+    if (isSwitchingSendChain) {
+      return {
+        disabled: true,
+        text: `SWITCHING TO ${(sendTargetChain?.name || selectedChain.replace(/_/g, ' ')).toUpperCase()}...`,
+        loading: true,
+      }
+    }
+    if (isWrongSendChain) {
+      return {
+        disabled: false,
+        text: `SWITCH TO ${(sendTargetChain?.name || selectedChain.replace(/_/g, ' ')).toUpperCase()}`,
+        loading: false,
+        icon: <Globe className="w-4 h-4" />,
       }
     }
     if (!amount || parseFloat(amount) <= 0) {
@@ -1601,6 +1661,10 @@ export default function SendModal({
     isCustom,
     isInspectingCustomToken,
     customTokenResult,
+    isSwitchingSendChain,
+    isWrongSendChain,
+    sendTargetChain,
+    gatewayDomains,
   ])
 
   if (!isOpen && !isInline) return null
@@ -1709,10 +1773,10 @@ export default function SendModal({
             activeId={sendMode}
             onChange={(mode) => {
               if (mode === 'direct' && selectedChain.toLowerCase().includes('solana')) {
-                setSelectedChain('Arc_Testnet')
+                setSelectedChain(activeArcKey)
               }
-              if (mode === 'gateway' && GATEWAY_DOMAINS[selectedChain] === undefined) {
-                setSelectedChain('Arc_Testnet')
+              if (mode === 'gateway' && gatewayDomains[selectedChain] === undefined) {
+                setSelectedChain(activeArcKey)
               }
               setSendMode(mode)
               setError(null)
@@ -1781,7 +1845,7 @@ export default function SendModal({
           />
 
           {/* Arc Transaction Memo Collapsible (on Arc Testnet) */}
-          {selectedChain === 'Arc_Testnet' && sendMode === 'direct' && activeToken === 'USDC' && (
+          {isArcKey(selectedChain) && sendMode === 'direct' && activeToken === 'USDC' && (
             <div className="rounded-xl bg-[#101323]/50 border border-white/[0.04] p-3 transition-all">
               <div className="flex items-center justify-between text-xs">
                 <div className="flex items-center gap-2 text-slate-300">
@@ -1916,13 +1980,13 @@ export default function SendModal({
         chains={sendChainItems}
         selectedChain={selectedChain}
         onSelectChain={(chainKey) => {
-          if (sendMode === 'gateway' && GATEWAY_DOMAINS[chainKey] === undefined) {
+          if (sendMode === 'gateway' && gatewayDomains[chainKey] === undefined) {
             return
           }
           const targetNet = getNetwork(chainKey)
           const oldNative = CHAIN_NATIVE_MAP[selectedChain]?.symbol
           const newNative = CHAIN_NATIVE_MAP[chainKey]?.symbol || targetNet?.nativeCurrency.symbol
-          if (token === 'ETH' && newNative !== 'ETH' && WETH_ADDRESSES[chainKey]) {
+          if (token === 'ETH' && newNative !== 'ETH' && getTokenAddress(chainKey, 'WETH')) {
             setToken('WETH')
           } else if (token === oldNative || token === 'NATIVE') {
             if (newNative && newNative !== 'USDC') {
