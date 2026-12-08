@@ -152,5 +152,34 @@ describe('portfolioMetricsService', () => {
       expect(sorted[1]).toBe('Ethereum_Sepolia')
       expect(sorted[2]).toBe('Arc_Testnet')
     })
+
+    it('supports mainnet mode with Arc included, testnet chains excluded, and mainnet balance aggregation', () => {
+      const mockMainnetBalances = {
+        Arc: { chainName: 'Arc', usdc: '250.00', eurc: '10.00' },
+        Ethereum: { chainName: 'Ethereum', usdc: '100.00', nativeAmount: '1.0000', nativeSymbol: 'ETH' },
+        Base: { chainName: 'Base', usdc: '50.00' },
+      }
+
+      const stats = calculatePortfolioStats(mockMainnetBalances, { ETH: 2000, WETH: 2000, EURC: 1.1 }, 'mainnet')
+      expect(stats.totalUsdc).toBe(400)
+      expect(stats.totalEurc).toBe(10)
+      expect(stats.chainsWithBalance).toBe(3)
+      expect(stats.totalUsd).toBeCloseTo(2411, 2)
+
+      const sorted = filterAndSortChains({
+        networkMode: 'mainnet',
+        walletBalances: mockMainnetBalances,
+        searchQuery: '',
+        onlyNonZero: false,
+        prices: { ETH: 2000, WETH: 2000, EURC: 1.1 },
+      })
+      expect(sorted).toContain('Arc')
+      expect(sorted).toContain('Ethereum')
+      expect(sorted).toContain('HyperEVM')
+      expect(sorted).not.toContain('Arc_Testnet')
+      expect(sorted).not.toContain('Base_Sepolia')
+      expect(sorted[0]).toBe('Ethereum')
+      expect(sorted[1]).toBe('Arc')
+    })
   })
 })

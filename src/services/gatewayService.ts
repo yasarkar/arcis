@@ -33,9 +33,12 @@ import {
   GATEWAY_WALLET_ABI,
   USDC_ADDRESSES,
   EURC_ADDRESSES,
+  getGatewayContractsForMode,
+  getGatewayDomainsForMode,
+  getUsdcAddressesForMode,
 } from '../config/gatewayConfig.js'
 import { IS_TESTNET } from '../config/arcChain.js'
-import { getNetwork } from '../config/networks/networkRegistry.js'
+import { getNetwork, type NetworkMode } from '../config/networks/networkRegistry.js'
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -285,13 +288,14 @@ export async function getGatewayBalances(
   // Only include domains compatible with the address format:
   // - EVM addresses (0x...) → include all domains EXCEPT Solana (5)
   // - Solana addresses (base58) → include only Solana domain (5)
-  const sources = Object.entries(GATEWAY_DOMAINS)
-    .filter(([chainKey, domain]) => {
+  const domains = getGatewayDomainsForMode(network)
+  const sources = Object.entries(domains)
+    .filter(([_, domain]) => {
       if (isEvmAddress && domain === 5) return false // Skip Solana for EVM wallets
       if (isSolanaAddress && domain !== 5) return false // Only Solana for Solana wallets
       return true
     })
-    .map(([chainKey, domain]) => ({
+    .map(([_, domain]) => ({
       domain,
       depositor: address,
     }))
@@ -346,7 +350,8 @@ export async function depositToGateway(
   chainKey: string,
   amount: string,
   chainDef: Chain,
-  tokenSymbol: 'USDC'
+  tokenSymbol: 'USDC',
+  mode?: NetworkMode
 ): Promise<GatewayDepositResult> {
   const account = (await provider.request({
     method: 'eth_requestAccounts',
@@ -368,12 +373,13 @@ export async function depositToGateway(
   // Use centralized resilient RPC client with multi-endpoint fallback
   const publicClient = getResilientPublicClient(chainDef)
 
-  const tokenAddress = USDC_ADDRESSES[chainKey]
+  const effectiveMode: NetworkMode = mode ?? (chainDef.testnet ? 'testnet' : 'mainnet')
+  const tokenAddress = getUsdcAddressesForMode(effectiveMode)[chainKey]
   if (!tokenAddress) {
     throw new Error(`No ${tokenSymbol} address configured for ${chainKey}`)
   }
 
-  const gatewayWallet = ACTIVE_GATEWAY_CONTRACTS.gatewayWallet
+  const gatewayWallet = getGatewayContractsForMode(effectiveMode).gatewayWallet
   if (!/^\d+(?:\.\d{1,6})?$/.test(amount) || parseUnits(amount, 6) <= 0n) {
     throw new Error('Gateway deposit amount must be greater than zero and have at most 6 decimal places.')
   }
@@ -397,7 +403,7 @@ export async function depositToGateway(
     if (userBalance < requiredBalance) {
       if (isArcChain && tokenSymbol === 'USDC') {
         throw new Error(
-          `Insufficient USDC balance on Arc Testnet for deposit + gas. ` +
+          `Insufficient USDC balance on ${chainDef.name} for deposit + gas. ` +
           `Your balance is ${(Number(userBalance) / 1e6).toFixed(6)} USDC, but depositing ${amount} USDC requires at least ${(Number(requiredBalance) / 1e6).toFixed(6)} USDC (reserving 0.05 USDC for gas).`
         )
       } else {

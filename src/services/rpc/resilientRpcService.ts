@@ -21,12 +21,14 @@ import {
   type GetBalanceParameters,
   type TransactionReceipt,
 } from 'viem'
-import { arcTestnet, arcActiveChain } from '../../config/arcChain.js'
+import { arcTestnet, arcMainnet, arcActiveChain } from '../../config/arcChain.js'
 import { getNetworkRpcUrls, IS_TESTNET } from '../../config/networks/networkRegistry.js'
 import { CHAIN_DEFS } from '../../config/chainMeta.js'
 import {
   TESTNET_RPC_FALLBACKS,
   ACTIVE_ARC_RPCS,
+  ARC_MAINNET_RPCS,
+  ARC_TESTNET_RPCS,
   RPC_DEFAULT_TIMEOUT_MS,
   RPC_DEFAULT_RETRIES,
   RPC_DEFAULT_RETRY_DELAY_MS,
@@ -168,15 +170,36 @@ export function resolveChainAndFallbacks(chainInput: any): {
   rpcUrls: string[]
   poolKey: string | number
 } {
-  // A. Arc Active Chain
+  // A1. Explicit Arc Mainnet (must never be hijacked to Arc Testnet)
   if (
-    !chainInput ||
+    chainInput === 'Arc' ||
+    chainInput === arcMainnet.id ||
+    chainInput?.id === arcMainnet.id ||
+    chainInput?.name === arcMainnet.name
+  ) {
+    return {
+      chain: arcMainnet,
+      rpcUrls: ARC_MAINNET_RPCS,
+      poolKey: arcMainnet.id,
+    }
+  }
+
+  // A2. Explicit Arc Testnet
+  if (
     chainInput === 'Arc_Testnet' ||
     chainInput === arcTestnet.id ||
     chainInput?.id === arcTestnet.id ||
-    chainInput?.name === arcTestnet.name ||
-    String(chainInput).toLowerCase().includes('arc')
+    chainInput?.name === arcTestnet.name
   ) {
+    return {
+      chain: arcTestnet,
+      rpcUrls: ARC_TESTNET_RPCS,
+      poolKey: arcTestnet.id,
+    }
+  }
+
+  // A3. Unspecified or generic 'arc' falls back to active env chain
+  if (!chainInput || String(chainInput).toLowerCase() === 'arc') {
     return {
       chain: arcActiveChain,
       rpcUrls: ACTIVE_ARC_RPCS,
@@ -203,7 +226,7 @@ export function resolveChainAndFallbacks(chainInput: any): {
       if (key.toLowerCase().replace(/[\s_-]+/g, '') === cleanKey) {
         const fallbacks = TESTNET_RPC_FALLBACKS[key]?.urls ||
           chainDef?.rpcUrls?.default?.http ||
-          getNetworkRpcUrls(IS_TESTNET ? 'Ethereum_Sepolia' : 'Ethereum')
+          getNetworkRpcUrls(chainDef?.testnet ? 'Ethereum_Sepolia' : 'Ethereum')
         return {
           chain: chainDef,
           rpcUrls: fallbacks,
@@ -230,7 +253,7 @@ export function resolveChainAndFallbacks(chainInput: any): {
     const defaultUrls: string[] =
       chainInput.rpcUrls?.default?.http ||
       chainInput.rpcUrls?.public?.http ||
-      getNetworkRpcUrls(IS_TESTNET ? 'Ethereum_Sepolia' : 'Ethereum')
+      getNetworkRpcUrls(chainInput.testnet ? 'Ethereum_Sepolia' : 'Ethereum')
 
     return {
       chain: chainInput,

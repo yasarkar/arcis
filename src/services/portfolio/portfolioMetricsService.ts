@@ -1,5 +1,5 @@
-import { EURC_ADDRESSES, CIRBTC_ADDRESSES, WETH_ADDRESSES } from '../../config/gatewayConfig.js'
 import { getChainDisplayName } from '../../config/chainMeta.js'
+import type { NetworkMode } from '../../config/networks/networkRegistry.js'
 import type { WalletChainBalance } from '../../hooks/useWalletTestnetBalances.js'
 
 // Ordered list of priority testnet networks for optimal UX
@@ -16,6 +16,26 @@ export const ORDERED_CHAIN_KEYS = [
   'Unichain_Sepolia',
   'World_Chain_Sepolia',
 ]
+
+// Ordered list of priority mainnet networks for optimal UX
+export const ORDERED_MAINNET_CHAIN_KEYS = [
+  'Arc',
+  'Base',
+  'Ethereum',
+  'Arbitrum',
+  'Optimism',
+  'Polygon',
+  'Avalanche',
+  'HyperEVM',
+  'Sei',
+  'Sonic',
+  'Unichain',
+  'World_Chain',
+]
+
+export function getOrderedPortfolioChainsForMode(mode: NetworkMode = 'testnet'): string[] {
+  return mode === 'mainnet' ? ORDERED_MAINNET_CHAIN_KEYS : ORDERED_CHAIN_KEYS
+}
 
 export interface PortfolioStats {
   totalUsdc: number
@@ -51,6 +71,7 @@ export function getNativeGasPrice(symbol?: string, prices?: Record<string, numbe
   if (s === 'SOL') return prices?.SOL || 145.0
   if (s === 'SEI') return prices?.SEI || 0.35
   if (s === 'S') return prices?.S || 0.65
+  if (s === 'HYPE') return prices?.HYPE || 15.0
   if (s === 'USDC') return 1.0
   return prices?.[s] || 0
 }
@@ -60,7 +81,8 @@ export function getNativeGasPrice(symbol?: string, prices?: Record<string, numbe
  */
 export function calculatePortfolioStats(
   walletBalances: Record<string, ChainBalanceItem>,
-  prices?: Record<string, number> | null
+  prices?: Record<string, number> | null,
+  networkMode: NetworkMode = 'testnet'
 ): PortfolioStats {
   let totalUsdc = 0
   let totalEurc = 0
@@ -70,8 +92,8 @@ export function calculatePortfolioStats(
   let chainsWithBalance = 0
   const nativeAmounts: Record<string, { amount: number; networkCount: number }> = {}
 
-  ORDERED_CHAIN_KEYS.forEach((chainKey) => {
-    const item = walletBalances[chainKey] || walletBalances[chainKey.replace('_Testnet', '')]
+  getOrderedPortfolioChainsForMode(networkMode).forEach((chainKey) => {
+    const item = walletBalances[chainKey]
     if (!item) return
 
     const isArc = chainKey === 'Arc_Testnet' || chainKey === 'Arc'
@@ -277,7 +299,7 @@ export function getChainTotalUsd(
   walletBalances: Record<string, ChainBalanceItem>,
   prices?: Record<string, number> | null
 ): number {
-  const item = walletBalances[chainKey] || walletBalances[chainKey.replace('_Testnet', '')]
+  const item = walletBalances[chainKey]
   if (!item) return 0
   const usdcVal = parseFloat(item.usdc || '0')
   const eurcVal = item.eurc ? parseFloat(item.eurc) : 0
@@ -309,21 +331,24 @@ export function getChainTotalUsd(
  * Filters and sorts chains by search query, positive balances, and total USD valuation
  */
 export function filterAndSortChains({
-  chainKeys = ORDERED_CHAIN_KEYS,
+  chainKeys,
+  networkMode = 'testnet',
   walletBalances,
   searchQuery,
   onlyNonZero,
   prices,
 }: {
   chainKeys?: string[]
+  networkMode?: NetworkMode
   walletBalances: Record<string, ChainBalanceItem>
   searchQuery: string
   onlyNonZero: boolean
   prices?: Record<string, number> | null
 }): string[] {
-  const filtered = chainKeys.filter((chainKey) => {
-    if (chainKey === 'Arc') return false
-    const item = walletBalances[chainKey] || walletBalances[chainKey.replace('_Testnet', '')]
+  const effectiveChainKeys = chainKeys ?? getOrderedPortfolioChainsForMode(networkMode)
+  const filtered = effectiveChainKeys.filter((chainKey) => {
+    if (networkMode === 'testnet' && chainKey === 'Arc') return false
+    const item = walletBalances[chainKey]
     const name = item?.chainName || getChainDisplayName(chainKey)
     const matchesSearch =
       !searchQuery.trim() ||
@@ -362,6 +387,6 @@ export function filterAndSortChains({
     }
 
     // 3. Fallback to default priority order
-    return chainKeys.indexOf(a) - chainKeys.indexOf(b)
+    return effectiveChainKeys.indexOf(a) - effectiveChainKeys.indexOf(b)
   })
 }

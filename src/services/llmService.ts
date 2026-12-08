@@ -215,26 +215,32 @@ export async function queryArcisLLM(
   walletAddress?: string,
   chatHistory?: CopilotMessage[],
   portfolioSnapshot?: PortfolioSnapshot,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  networkMode: 'testnet' | 'mainnet' = 'testnet'
 ): Promise<LLMResult> {
   const startTime = Date.now()
+  const isMainnetMode = networkMode === 'mainnet'
   const intent = classifyCopilotIntent(userPrompt)
   if ('message' in intent) return { message: intent.message, source: 'local-nlp', executionTimeMs: Date.now() - startTime }
-  if (intent.kind === 'correction') {
+  if (intent.kind === 'correction' && !isMainnetMode) {
     const local = parseLocalIntentFallback(userPrompt, walletAddress, undefined, chatHistory, portfolioSnapshot)
     const quoted = await attachLiveQuote(local, walletAddress, portfolioSnapshot)
     return { ...quoted, source: 'local-nlp', executionTimeMs: Date.now() - startTime }
   }
   const promptAmount = parseCopilotPromptAmount(userPrompt)
-  if (promptAmount.status === 'ambiguous' || promptAmount.status === 'invalid') {
+  if (!isMainnetMode && (promptAmount.status === 'ambiguous' || promptAmount.status === 'invalid')) {
     return { message: promptAmount.message, source: 'local-nlp', executionTimeMs: Date.now() - startTime }
   }
   const customApiKey = getOpenRouterApiKey()
-  const [livePrices, portfolio, liveMaxFeePerGas] = await Promise.all([
+  const [livePrices, fetchedPortfolio, liveMaxFeePerGas] = await Promise.all([
     getLiveTokenPrices(),
-    portfolioSnapshot ? Promise.resolve(portfolioSnapshot) : getLivePortfolioSnapshot(walletAddress),
-    isExplicitTransactionCommand(userPrompt) ? resolveLiveMaxFeePerGas() : Promise.resolve(undefined),
+    isMainnetMode
+      ? Promise.resolve(portfolioSnapshot)
+      : (portfolioSnapshot ? Promise.resolve(portfolioSnapshot) : getLivePortfolioSnapshot(walletAddress)),
+    !isMainnetMode && isExplicitTransactionCommand(userPrompt) ? resolveLiveMaxFeePerGas() : Promise.resolve(undefined),
   ])
+  // In testnet mode fetchedPortfolio is always defined; mainnet returns before reaching testnet helpers.
+  const portfolio = fetchedPortfolio as PortfolioSnapshot
 
   if (signal?.aborted) {
     const abortErr = new Error('Copilot request aborted')
@@ -248,7 +254,7 @@ export async function queryArcisLLM(
     let res = await fetch('/api/copilot', {
       method: 'POST', headers,
       ...(signal ? { signal } : {}),
-      body: JSON.stringify({ userPrompt, walletAddress, livePrices, chatHistory, portfolio }),
+      body: JSON.stringify({ userPrompt, walletAddress, livePrices, chatHistory, portfolio, networkMode }),
     })
     // If the BYOK credential is rejected, retry through the server-owned key.
     if (!res.ok && customApiKey && !signal?.aborted) {
@@ -256,19 +262,27 @@ export async function queryArcisLLM(
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         ...(signal ? { signal } : {}),
-        body: JSON.stringify({ userPrompt, walletAddress, livePrices, chatHistory, portfolio }),
+        body: JSON.stringify({ userPrompt, walletAddress, livePrices, chatHistory, portfolio, networkMode }),
       })
     }
     if (res.ok) {
       const data = await res.json()
       if (data.success && data.message) {
+        if (isMainnetMode) {
+          return {
+            message: data.message,
+            actionPayload: undefined,
+            source: (data.source || 'ai-copilot') as any,
+            executionTimeMs: Date.now() - startTime,
+          }
+        }
         const safeResult = await quoteResult(
           { message: data.message, actionPayload: data.actionPayload }, userPrompt, walletAddress,
           livePrices, chatHistory, portfolio, liveMaxFeePerGas
         )
         return { ...safeResult, source: (data.source || 'ai-copilot') as any, executionTimeMs: Date.now() - startTime }
       }
-    } else {
+    } else if (!isMainnetMode) {
       const data = await res.json().catch(() => ({}))
       if (customApiKey && !data.fallbackToLocal && !signal?.aborted) {
         try {
@@ -287,6 +301,16 @@ export async function queryArcisLLM(
       throw err
     }
     console.warn('Backend /api/copilot call failed, falling back to local NLP engine:', err)
+  }
+
+  if (isMainnetMode) {
+    return {
+      message:
+        '<strong>Mainnet Advisory Mode</strong><br/><br/>Ask Arco is currently in read-only advisory mode on Mainnet to protect live funds. Execute real transactions directly from the <strong>Swap</strong>, <strong>Bridge</strong>, <strong>Send</strong>, <strong>Unified Balance</strong>, or <strong>Pools (Earn / Borrow)</strong> tabs — or switch to <strong>Testnet</strong> in the header for autonomous Copilot execution.',
+      actionPayload: undefined,
+      source: 'local-nlp',
+      executionTimeMs: Date.now() - startTime,
+    }
   }
 
   const localResult = parseLocalIntentFallback(userPrompt, walletAddress, livePrices, chatHistory, portfolio, liveMaxFeePerGas)
