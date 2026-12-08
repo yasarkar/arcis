@@ -3,7 +3,7 @@ import { ChevronDown, ArrowRightLeft, ArrowUpRight, Globe } from 'lucide-react'
 import { ChainIcon } from '../common/ChainIcon'
 import { PinnedNetworkIcon, PinnedTokenIcon } from '../common/PinnedIcons'
 import { getChainDisplayName, getChainIconId } from '../../config/chainMeta'
-import { EURC_ADDRESSES, CIRBTC_ADDRESSES, WETH_ADDRESSES } from '../../config/gatewayConfig'
+import { getTokenAddress } from '../../config/networks/networkRegistry'
 import { UsdcIcon, EurcIcon, CirBtcIcon, PhrsIcon } from '../../config/tokenIcons'
 import { formatFiatEstimate } from '../../hooks/useLiveTokenPrices'
 import { getNativeGasPrice, type ChainBalanceItem } from '../../services/portfolio'
@@ -35,9 +35,9 @@ export function PortfolioChainCard({
   const iconId = getChainIconId(chainKey)
   const isArc = chainKey === 'Arc_Testnet' || chainKey === 'Arc'
 
-  const hasEurc = Boolean(EURC_ADDRESSES[chainKey])
-  const hasCirbtc = Boolean(CIRBTC_ADDRESSES[chainKey])
-  const hasWeth = Boolean(WETH_ADDRESSES[chainKey])
+  const hasEurc = Boolean(getTokenAddress(chainKey, 'EURC'))
+  const hasCirbtc = Boolean(getTokenAddress(chainKey, 'cirBTC'))
+  const hasWeth = Boolean(getTokenAddress(chainKey, 'WETH'))
 
   const usdcAmount = chainData?.usdc || '0.00'
   const eurcAmount = chainData?.eurc || (hasEurc ? '0.00' : undefined)
