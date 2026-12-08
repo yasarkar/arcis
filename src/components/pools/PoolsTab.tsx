@@ -21,6 +21,8 @@ import PoolsTable from './PoolsTable'
 import MyPositionsSection from './MyPositionsSection'
 import { usePoolsData } from '../../hooks/usePoolsData'
 import { useGatewayBalance } from '../../hooks/useGatewayBalance'
+import { useNetworkMode } from '../../context/NetworkModeContext'
+import MainnetPoolsHub from './mainnet/MainnetPoolsHub'
 import { type PoolCategory, type PoolConfig, type PoolRiskLevel, POOLS_CHAIN_DEFS } from '../../config/poolsConfig'
 import { arcTestnet } from '../../config/arcChain'
 import { transferFromGateway } from '../../services/gatewayService'
@@ -48,7 +50,22 @@ interface PoolsTabProps {
   removeToast?: (id: string) => void
 }
 
-export default function PoolsTab({
+export default function PoolsTab(props: PoolsTabProps) {
+  const { isMainnet } = useNetworkMode()
+  if (isMainnet) {
+    return (
+      <MainnetPoolsHub
+        walletAddress={props.walletAddress}
+        walletConnected={props.walletConnected}
+        provider={props.provider}
+        authSource={props.authSource}
+      />
+    )
+  }
+  return <TestnetPoolsTab {...props} />
+}
+
+function TestnetPoolsTab({
   walletAddress,
   walletConnected,
   provider,
@@ -1181,6 +1198,7 @@ export default function PoolsTab({
             pool={selectedPoolForAction as any}
             onClose={() => setIsActionModalOpen(false)}
             walletAddress={walletAddress}
+            authSource={authSource}
             availableWalletUsdc={onchainBalances.usdc}
             availableWalletEurc={onchainBalances.eurc}
             availableWalletCirBtc={onchainBalances.cirbtc}
@@ -1196,6 +1214,7 @@ export default function PoolsTab({
             mode={actionModalMode}
             onClose={() => setIsActionModalOpen(false)}
             walletAddress={walletAddress}
+            authSource={authSource}
             availableWalletUsdc={onchainBalances.usdc}
             availableWalletEurc={onchainBalances.eurc}
             availableWalletCirBtc={onchainBalances.cirbtc}

@@ -15,7 +15,7 @@ import {
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { formatUnits, parseUnits } from 'viem'
-import { useAccount } from 'wagmi'
+import { arcTestnet } from '../../config/arcChain'
 import EurcIcon from '../../assets/Token-Icon/EURC Token.svg'
 import UsdcIcon from '../../assets/Token-Icon/USDC Token.svg'
 import CirBtcIcon from '../../assets/Token-Icon/cirBTC Token.svg'
@@ -34,13 +34,13 @@ import {
 import { WethIcon } from '../../config/tokenIcons'
 import { setAutoSwitchPaused } from '../../hooks/useAutoSwitchArcChain'
 import { useBodyScrollLock } from '../../hooks/useBodyScrollLock'
+import { useChainMismatchGuard } from '../../hooks/useChainMismatchGuard'
 import { useClearOnWalletDisconnect } from '../../hooks/useClearOnWalletDisconnect'
 import { useGatewayBalance } from '../../hooks/useGatewayBalance'
 import { useLiveTokenPrices } from '../../hooks/useLiveTokenPrices'
 import type { UserPoolPosition } from '../../hooks/usePoolsData'
 import { useWalletSettings } from '../../hooks/useWalletSettings'
 import type { SlippagePreset } from '../../types/walletSettings'
-import { ensureNetwork } from '../../services/chainSwitchService'
 import { formatWalletError, isUserCanceled } from '../../utils/errorUtils'
 import {
   analyzeDualDepositBalance,
@@ -66,6 +66,7 @@ export interface PoolActionModalProps {
   mode: 'deposit' | 'withdraw' | 'swap'
   onClose: () => void
   walletAddress: string
+  authSource?: 'passkey' | 'ucw' | 'evm' | null
   availableWalletUsdc: string
   availableWalletEurc?: string
   availableWalletCirBtc?: string
@@ -87,6 +88,7 @@ export default function PoolActionModal({
   mode: initialMode,
   onClose,
   walletAddress,
+  authSource,
   availableWalletUsdc,
   availableWalletEurc = '0.00',
   availableWalletCirBtc = '0.0000',
@@ -99,8 +101,6 @@ export default function PoolActionModal({
   onExecuteCrossChainZap,
 }: PoolActionModalProps) {
   const [activeMode, setActiveMode] = useState<'deposit' | 'withdraw' | 'swap'>(initialMode)
-  const { chainId: walletChainId, connector } = useAccount()
-  const [isSwitchingNetwork, setIsSwitchingNetwork] = useState(false)
 
   // Standard body scroll lock
   useBodyScrollLock(isOpen)
@@ -160,31 +160,29 @@ export default function PoolActionModal({
   const effectiveSourceDef = (POOLS_CHAIN_DEFS as Record<string, any>)[resolvedSourceChainKey]
 
   const isCrossChainMode = activeMode === 'deposit' && depositSource === 'crosschain'
-  const isWrongChainForCrossChain = Boolean(
-    isCrossChainMode &&
-    effectiveSourceDef &&
-    walletChainId &&
-    walletChainId !== effectiveSourceDef.id
-  )
+  const activeTargetChainDef = isCrossChainMode ? effectiveSourceDef : arcTestnet
+  const {
+    isWrongChain: isWrongChainForAction,
+    isSwitching: isSwitchingNetwork,
+    triggerSwitch: triggerPoolSwitch,
+  } = useChainMismatchGuard({
+    targetChain: activeTargetChainDef,
+    enabled: authSource ? authSource === 'evm' : true,
+  })
+  const activeTargetChainLabel = (
+    isCrossChainMode
+      ? CHAIN_META[resolvedSourceChainKey]?.name || resolvedSourceChainKey
+      : arcTestnet.name
+  ).toUpperCase()
 
-  const handleSwitchToSourceChain = useCallback(async () => {
-    if (!effectiveSourceDef) return
-    setIsSwitchingNetwork(true)
+  const handleSwitchToTargetChain = useCallback(async () => {
+    if (!activeTargetChainDef) return
     setErrorMsg(null)
-    try {
-      const provider = typeof (connector as any)?.getProvider === 'function'
-        ? ((await (connector as any).getProvider()) as any)
-        : ((window as any)?.ethereum ?? null)
-      const res = await ensureNetwork(effectiveSourceDef, provider)
-      if (!res.success && !res.isCanceled) {
-        setErrorMsg(res.error || `Failed to switch to ${effectiveSourceDef.name}`)
-      }
-    } catch (err: any) {
-      setErrorMsg(err?.message || `Failed to switch to ${effectiveSourceDef.name}`)
-    } finally {
-      setIsSwitchingNetwork(false)
+    const res = await triggerPoolSwitch()
+    if (!res.success && !res.isCanceled) {
+      setErrorMsg(res.error || `Failed to switch to ${activeTargetChainDef.name}`)
     }
-  }, [effectiveSourceDef, connector])
+  }, [activeTargetChainDef, triggerPoolSwitch])
 
   const isInitialPoolEmpty = Boolean(
     pool?.isLpPool && (
@@ -826,23 +824,23 @@ export default function PoolActionModal({
   const isSubmitDisabled = Boolean(
     isProcessing ||
     isSwitchingNetwork ||
-    (activeMode === 'swap'
-      ? isSwapUnavailable || swapAmountInNum <= 0 || swapAmountInNum > swapWalletBalTokenIn
-      : activeMode === 'withdraw'
-        ? inputAmountNum <= 0 || isWithdrawExceeds
-        : isDualMode
-          ? isDualIncomplete || isDualInsuffA || isDualInsuffB || isDualDonationBlock
-          : isWrongChainForCrossChain
-            ? false
-            : isZapUnavailable || inputAmountNum <= 0 || isSingleDepositInsuff)
+    (!isWrongChainForAction && (
+      activeMode === 'swap'
+        ? isSwapUnavailable || swapAmountInNum <= 0 || swapAmountInNum > swapWalletBalTokenIn
+        : activeMode === 'withdraw'
+          ? inputAmountNum <= 0 || isWithdrawExceeds
+          : isDualMode
+            ? isDualIncomplete || isDualInsuffA || isDualInsuffB || isDualDonationBlock
+            : isZapUnavailable || inputAmountNum <= 0 || isSingleDepositInsuff
+    ))
   )
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     clearError()
 
-    if (isWrongChainForCrossChain) {
-      await handleSwitchToSourceChain()
+    if (isWrongChainForAction) {
+      await handleSwitchToTargetChain()
       return
     }
 
@@ -1455,14 +1453,14 @@ export default function PoolActionModal({
                 <>
                   <RefreshCw size={15} className="arcis-spin" />
                   <span>
-                    SWITCHING TO {(CHAIN_META[resolvedSourceChainKey]?.name || resolvedSourceChainKey).toUpperCase()} IN WALLET...
+                    SWITCHING TO {activeTargetChainLabel} IN WALLET...
                   </span>
                 </>
-              ) : isWrongChainForCrossChain ? (
+              ) : isWrongChainForAction ? (
                 <>
                   <Globe size={16} />
                   <span>
-                    SWITCH NETWORK TO {(CHAIN_META[resolvedSourceChainKey]?.name || resolvedSourceChainKey).toUpperCase()}
+                    SWITCH NETWORK TO {activeTargetChainLabel}
                   </span>
                 </>
               ) : isProcessing ? (

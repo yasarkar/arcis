@@ -10,9 +10,12 @@ import {
   ArrowRightLeft,
   Check,
   AlertCircle,
+  Globe,
   Settings,
   Wallet,
 } from 'lucide-react'
+import { arcTestnet } from '../../config/arcChain'
+import { useChainMismatchGuard } from '../../hooks/useChainMismatchGuard'
 import UsdcIcon from '../../assets/Token-Icon/USDC Token.svg'
 import EurcIcon from '../../assets/Token-Icon/EURC Token.svg'
 import CirBtcIcon from '../../assets/Token-Icon/cirBTC Token.svg'
@@ -36,6 +39,7 @@ interface ConcentratedLiquidityModalProps {
   onClose: () => void
   pool: (PoolConfig & { userPosition?: UserPoolPosition }) | null
   walletAddress?: string
+  authSource?: 'passkey' | 'ucw' | 'evm' | null
   availableWalletUsdc?: string
   availableWalletEurc?: string
   availableWalletCirBtc?: string
@@ -48,6 +52,7 @@ export const ConcentratedLiquidityModal: React.FC<ConcentratedLiquidityModalProp
   onClose,
   pool,
   walletAddress,
+  authSource,
   availableWalletUsdc = '0.00',
   availableWalletEurc = '0.00',
   availableWalletCirBtc = '0.0000',
@@ -368,12 +373,23 @@ export const ConcentratedLiquidityModal: React.FC<ConcentratedLiquidityModalProp
   const modalFees = (pool?.volume24hUsd || 0) * modalFeeRate
 
   // Validation
+  const {
+    isWrongChain: isWrongClammChain,
+    isSwitching: isSwitchingClammChain,
+    triggerSwitch: triggerClammSwitch,
+  } = useChainMismatchGuard({
+    targetChain: arcTestnet,
+    enabled: authSource ? authSource === 'evm' : true,
+  })
+
   const hasEnteredAmount = parseFloat(counterAmount) > 0 || parseFloat(tokenAAmount) > 0
   const isCounterExceeded = (parseFloat(counterAmount) || 0) > userCounterBal
   const isTokenAExceeded = (parseFloat(tokenAAmount) || 0) > userTokenABal
 
   const getButtonText = () => {
     if (!walletAddress) return 'CONNECT WALLET'
+    if (isSwitchingClammChain) return 'SWITCHING TO ARC TESTNET...'
+    if (isWrongClammChain) return 'SWITCH TO ARC TESTNET'
     if (!hasEnteredAmount) return 'ENTER AMOUNT'
     if (isCounterExceeded) return `INSUFFICIENT ${counterSymbol} BALANCE`
     if (isTokenAExceeded) return `INSUFFICIENT ${tokenASymbol} BALANCE`
@@ -381,10 +397,21 @@ export const ConcentratedLiquidityModal: React.FC<ConcentratedLiquidityModalProp
     return 'PREVIEW & DEPOSIT'
   }
 
-  const isButtonDisabled = !walletAddress || !hasEnteredAmount || isCounterExceeded || isTokenAExceeded || isSubmitting
+  const isButtonDisabled =
+    !walletAddress ||
+    isSwitchingClammChain ||
+    (!isWrongClammChain && (!hasEnteredAmount || isCounterExceeded || isTokenAExceeded || isSubmitting))
 
   const handleDeposit = async () => {
     if (isButtonDisabled) return
+    if (isWrongClammChain) {
+      setErrorMessage(null)
+      const res = await triggerClammSwitch()
+      if (!res.success && !res.isCanceled) {
+        setErrorMessage(res.error || 'Failed to switch to Arc Testnet.')
+      }
+      return
+    }
     setIsSubmitting(true)
     setErrorMessage(null)
 
@@ -1016,7 +1043,8 @@ export const ConcentratedLiquidityModal: React.FC<ConcentratedLiquidityModalProp
                     : {}),
                 }}
               >
-                {getButtonText()}
+                {isWrongClammChain && !isSwitchingClammChain && <Globe size={16} />}
+                <span>{getButtonText()}</span>
               </button>
             </div>
           </div>

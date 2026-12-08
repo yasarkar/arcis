@@ -1,0 +1,129 @@
+import { describe, expect, it, vi } from 'vitest'
+import React from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+
+vi.mock('wagmi', () => ({
+  useAccount: () => ({ isConnected: false, address: undefined, chainId: undefined }),
+}))
+
+import PoolsTab from '../PoolsTab'
+import { NetworkModeProvider } from '../../../context/NetworkModeContext'
+import { normalizeEarnVaults } from '../../../services/earnService'
+import { earnPositionsQueryKey, earnVaultsQueryKey } from '../../../hooks/useEarnVaults'
+
+describe('Mainnet DeFi Step 1: Circle App Kit Earn & PoolsTab Dual-Mode', () => {
+  it('normalizes Morpho and Veda Arc Mainnet vaults and filters out zero-TVL test stubs', () => {
+    const normalized = normalizeEarnVaults([
+      {
+        vaultAddress: '0x8e357432cc12ff425c36432f312968aeb16112af',
+        chain: 'Arc',
+        name: 'Galaxy USDC',
+        protocol: 'MORPHO',
+        asset: 'USDC',
+        currentApy: 0.042,
+        totalDeposits: '105160640.21',
+        circleGuarded: true,
+        manager: { name: 'Galaxy Curation' },
+        apyProfile: { current: 0.042, d7: 0.041, d30: 0.039 },
+        fee: { performance: 0.1, management: 0 },
+        riskSignals: { circleSentinel: true, warnings: [] },
+        collateral: [{ asset: 'cirBTC', assetAddress: '0x171a4217b86a807a64eb94757db6849fb4bdbaa0', lltv: 0.86, supplyUsd: 50000000, allocationPct: 0.48 }],
+        liquidityProfile: { totalDeposits: '105160640.21', available: '105160640.21', status: 'active' },
+      },
+      {
+        vaultAddress: '0x090bb43bd8dc8e6e4dc2b5570857614ec1fa3add',
+        chain: 'Arc',
+        name: 'Test Arc USDC',
+        protocol: 'VEDA',
+        asset: 'USDC',
+        currentApy: 0,
+        totalDeposits: '0',
+      },
+      {
+        vaultAddress: '0x99b24641fcde7a1914e801c64306c0a7e9e68117',
+        chain: 'Arc',
+        name: 'Arc Earn',
+        protocol: 'VEDA',
+        asset: 'USDC',
+        currentApy: 0.051,
+        totalDeposits: '12500000',
+        liquidityProfile: { totalDeposits: '12500000', available: '5000000', status: 'active' },
+      },
+    ])
+
+    expect(normalized).toHaveLength(2)
+    expect(normalized[0].name).toBe('Galaxy USDC')
+    expect(normalized[0].curatorName).toBe('Galaxy Curation')
+    expect(normalized[0].circleGuarded).toBe(true)
+    expect(normalized[0].collateral[0].asset).toBe('cirBTC')
+    expect(normalized[1].name).toBe('Arc Earn')
+    expect(normalized[1].protocol).toBe('VEDA')
+  })
+
+  it('renders MainnetPoolsHub with Earn | Borrow sub-tabs and live vaults in Mainnet mode', () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    queryClient.setQueryData(
+      earnVaultsQueryKey('Arc'),
+      normalizeEarnVaults([
+        {
+          vaultAddress: '0x8e357432cc12ff425c36432f312968aeb16112af',
+          chain: 'Arc',
+          name: 'Galaxy USDC',
+          protocol: 'MORPHO',
+          asset: 'USDC',
+          currentApy: 0.045,
+          totalDeposits: '105160640.21',
+          circleGuarded: true,
+          manager: { name: 'Galaxy Curation' },
+          liquidityProfile: { available: '105160640.21', status: 'active' },
+        },
+        {
+          vaultAddress: '0x99b24641fcde7a1914e801c64306c0a7e9e68117',
+          chain: 'Arc',
+          name: 'Arc Earn',
+          protocol: 'VEDA',
+          asset: 'USDC',
+          currentApy: 0.052,
+          totalDeposits: '12500000',
+          liquidityProfile: { available: '5000000', status: 'active' },
+        },
+      ])
+    )
+
+    const html = renderToStaticMarkup(
+      React.createElement(
+        QueryClientProvider,
+        { client: queryClient },
+        React.createElement(
+          NetworkModeProvider,
+          { initialMode: 'mainnet' },
+          React.createElement(PoolsTab, {
+            walletAddress: '0xAbCd000000000000000000000000000000001234',
+            walletConnected: true,
+            authSource: 'evm',
+          })
+        )
+      )
+    )
+
+    expect(html).toContain('ARC MAINNET EARN')
+    expect(html).toContain('Institutional Earn Vaults')
+    expect(html).toContain('Earn')
+    expect(html).toContain('Borrow')
+    expect(html).toContain('Galaxy USDC')
+    expect(html).toContain('Galaxy Curation')
+    expect(html).toContain('Arc Earn')
+    expect(html).toContain('Share Lock')
+  })
+
+  it('scopes Earn React Query keys strictly under mainnet', () => {
+    expect(earnVaultsQueryKey('Arc')).toEqual(['earnVaults', 'mainnet', 'Arc'])
+    expect(earnPositionsQueryKey('0xAbCd000000000000000000000000000000001234', 'Arc')).toEqual([
+      'earnPositions',
+      'mainnet',
+      'Arc',
+      '0xabcd000000000000000000000000000000001234',
+    ])
+  })
+})
