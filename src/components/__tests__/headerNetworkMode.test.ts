@@ -33,7 +33,10 @@ import {
   getNetworksForMode,
 } from '../../config/networks/networkRegistry'
 
-function renderHeader(initialMode: 'testnet' | 'mainnet') {
+function renderHeader(
+  initialMode: 'testnet' | 'mainnet',
+  overrides: { isPasskeyConnected?: boolean; activeAuthSource?: 'passkey' | 'ucw' | 'evm' | null } = {}
+) {
   return renderToStaticMarkup(
     React.createElement(
       NetworkModeProvider,
@@ -41,11 +44,12 @@ function renderHeader(initialMode: 'testnet' | 'mainnet') {
       React.createElement(Header, {
         activeTab: 'home',
         setActiveTab: vi.fn(),
-        walletConnected: false,
-        walletAddress: '',
+        walletConnected: Boolean(overrides.isPasskeyConnected),
+        walletAddress: overrides.isPasskeyConnected ? '0x0000000000000000000000000000000000001234' : '',
         isUcwConnected: false,
-        isPasskeyConnected: false,
-        activeAuthSource: null,
+        isPasskeyConnected: Boolean(overrides.isPasskeyConnected),
+        mscaAddress: overrides.isPasskeyConnected ? '0x0000000000000000000000000000000000001234' : '',
+        activeAuthSource: overrides.activeAuthSource ?? null,
       })
     )
   )
@@ -59,6 +63,12 @@ describe('Header NetworkMode Switcher', () => {
     expect(html).toContain('Mainnet')
     expect(html).toContain('aria-label="Arc Testnet Faucet"')
     expect(html).toContain('https://testnet.arcscan.app')
+  })
+
+  it('hides the Testnet / Mainnet switcher while a Passkey session is active', () => {
+    const html = renderHeader('testnet', { isPasskeyConnected: true, activeAuthSource: 'passkey' })
+    expect(html).not.toContain('aria-label="Network environment"')
+    expect(html).not.toContain('>Mainnet<')
   })
 
   it('shows Mainnet active, hides Faucet button, and points Explorer to mainnet ArcScan in mainnet mode', () => {

@@ -86,7 +86,7 @@ describe('SendModal Gateway mode network restrictions & safeguards', () => {
   })
 
   it('locks CTA button with explicit message if an unsupported Gateway network is active', () => {
-    expect(sendModalSource).toMatch(/sendMode === 'gateway' && GATEWAY_DOMAINS\[selectedChain\] === undefined/)
+    expect(sendModalSource).toMatch(/sendMode === 'gateway' && gatewayDomains\[selectedChain\] === undefined/)
     expect(sendModalSource).toMatch(/NOT SUPPORTED ON GATEWAY/)
   })
 

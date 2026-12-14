@@ -8,19 +8,113 @@ vi.mock('wagmi', () => ({
 }))
 
 import SwapModal from '../SwapModal'
+import { SpeedFeeSelector } from '../common/SpeedFeeSelector'
+import { SwapErrorAlert } from '../swap/SwapAlerts'
+import { USER_CANCELED_MESSAGE } from '../../config/errorMessages'
 import { NetworkModeProvider } from '../../context/NetworkModeContext'
-import { BroadcastProvider } from '../BroadcastNotification'
+import { BroadcastCard, BroadcastProvider, SWAP_BROADCAST_STATES } from '../BroadcastNotification'
 import {
   MAINNET_SWAP_CHAIN_KEYS,
   getMainnetSwapTokensForChain,
 } from '../../services/mainnetSwapService'
-import { GET as swapQuoteGet } from '../../../api/swap-quote'
+import { MAINNET_NETWORKS } from '../../config/networks/networkRegistry'
+import { ALLOWED_MAINNET_CHAIN_IDS, GET as swapQuoteGet } from '../../../api/swap-quote'
+import { LIFI_SAME_CHAIN_ROUTERS } from '../../config/networks/mainnetSwapRoutes'
+
+vi.mock('../../../api/_utils/rateLimiter.js', () => ({ checkRateLimit: vi.fn(async () => ({ allowed: true })) }))
 
 const TEST_WALLET = '0xAbCd000000000000000000000000000000001234'
 const BASE_USDC = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913'
 const ZERO_ADDR = '0x0000000000000000000000000000000000000000'
 
 describe('Mainnet DeFi Step 3: Non-Custodial Mainnet Swap', () => {
+  it('renders the shared wallet cancellation alert in amber', () => {
+    const markup = renderToStaticMarkup(React.createElement(SwapErrorAlert, {
+      error: USER_CANCELED_MESSAGE,
+      isCanceledError: true,
+    }))
+
+    expect(markup).toContain(USER_CANCELED_MESSAGE)
+    expect(markup).toContain('bg-amber-500/10 border-amber-500/25')
+    expect(markup).not.toContain('bg-rose-500/10')
+  })
+
+  it('renders the same swap confirmation layout with the correct Mainnet or Testnet explorer', () => {
+    const txHash = '0x' + 'f'.repeat(64)
+    const render = (networkMode: 'mainnet' | 'testnet', fromChain: string, toChain: string) => renderToStaticMarkup(
+      React.createElement(BroadcastCard, {
+        broadcast: {
+          id: 'swap-confirmed',
+          type: 'swap',
+          ...SWAP_BROADCAST_STATES.success,
+          timestamp: Date.now(),
+          details: { fromAmount: '10', fromSymbol: 'USDC', fromChain, toAmount: '0.25', toSymbol: 'WETH', toChain,
+            network: toChain, networkMode, txHash },
+        },
+        onRemove: vi.fn(),
+      }),
+    )
+
+    const mainnet = render('mainnet', 'Arc', 'Base')
+    const testnet = render('testnet', 'Arc_Testnet', 'Arc_Testnet')
+    for (const markup of [mainnet, testnet]) {
+      expect(markup).toContain('Swap Completed Successfully')
+      expect(markup).toContain('Confirmed')
+      expect(markup).toContain('0.25')
+      expect(markup).toContain('WETH')
+      expect(markup).toContain('Network:')
+    }
+    expect(mainnet).toContain(`https://basescan.org/tx/${txHash}`)
+    expect(mainnet).not.toContain('Testnet')
+    expect(testnet).toContain(`https://testnet.arcscan.app/tx/${txHash}`)
+  })
+
+  it('uses the shared speed controls and fee breakdown for both Mainnet wallet types', () => {
+    const props = { context: 'swap' as const, selectedTier: 'fast' as const, onSelectTier: vi.fn() }
+    const browser = renderToStaticMarkup(React.createElement(SpeedFeeSelector, {
+      ...props,
+      mainnetPriority: 'evm',
+      sourceNetwork: { key: 'Ethereum', name: 'Ethereum' },
+      mainnetFeePreview: {
+        standard: { maxFeePerGas: 21_000_000_000n, maxPriorityFeePerGas: 1_000_000_000n },
+        fast: { maxFeePerGas: 22_000_000_000n, maxPriorityFeePerGas: 2_000_000_000n },
+        turbo: { maxFeePerGas: 23_000_000_000n, maxPriorityFeePerGas: 3_000_000_000n },
+      },
+    }))
+    const circle = renderToStaticMarkup(React.createElement(SpeedFeeSelector, { ...props, mainnetPriority: 'circle' }))
+    for (const markup of [browser, circle]) {
+      expect(markup).toContain('SPEED &amp; NETWORK PRIORITY')
+      expect(markup).toContain('NETWORK GAS &amp; PRIORITY (GWEI)')
+    }
+    expect(browser).toContain('Ethereum')
+    expect(browser).toContain('21 Gwei cap')
+    expect(browser).toContain('22 Gwei cap')
+    expect(browser).toContain('+3 Gwei tip')
+    expect(circle).toContain('MEDIUM')
+    expect(circle).toContain('HIGH')
+    expect(circle).not.toContain('Turbo')
+  })
+
+  it('shows the selected network and keeps a zero-tip reference visible when priority is unavailable', () => {
+    const markup = renderToStaticMarkup(React.createElement(SpeedFeeSelector, {
+      context: 'swap',
+      selectedTier: 'standard',
+      onSelectTier: vi.fn(),
+      mainnetPriority: 'evm',
+      sourceNetwork: { key: 'Base', name: 'Base' },
+      mainnetFeePreview: {
+        standard: { maxFeePerGas: 30_000_000n, maxPriorityFeePerGas: 0n },
+        fast: null,
+        turbo: null,
+      },
+    }))
+
+    expect(markup).toMatch(/aria-hidden="true" class="inline-flex shrink-0">.*?width="14".*?<\/span>Base<\/span>/)
+    expect(markup).toContain('0.03 Gwei cap')
+    expect(markup.match(/Unavailable/g)).toHaveLength(2)
+    expect(markup.match(/disabled=""/g)).toHaveLength(2)
+  })
+
   it('exposes selectable mainnet tokens (USDC + native gas token) across every supported swap chain', () => {
     expect(MAINNET_SWAP_CHAIN_KEYS).toContain('Base')
     expect(MAINNET_SWAP_CHAIN_KEYS).toContain('Ethereum')
@@ -32,12 +126,28 @@ describe('Mainnet DeFi Step 3: Non-Custodial Mainnet Swap', () => {
       const tokens = getMainnetSwapTokensForChain(chainKey)
       expect(tokens.length, `${chainKey} should have at least 2 swap tokens`).toBeGreaterThanOrEqual(2)
       expect(tokens.some((t) => t.symbol === 'USDC'), `${chainKey} should include USDC`).toBe(true)
-      expect(tokens.some((t) => t.isNative), `${chainKey} should include native gas token`).toBe(true)
+      expect(tokens.some((t) => t.isNative), `${chainKey} native gas token selector`).toBe(chainKey !== 'Arc')
     }
 
     const baseTokens = getMainnetSwapTokensForChain('Base')
     expect(baseTokens.find((t) => t.symbol === 'USDC')?.address.toLowerCase()).toBe(BASE_USDC.toLowerCase())
     expect(baseTokens.find((t) => t.symbol === 'ETH')?.isNative).toBe(true)
+  })
+
+  it('keeps MAINNET_SWAP_CHAIN_KEYS, MAINNET_NETWORKS.capabilities.swap, and ALLOWED_MAINNET_CHAIN_IDS in 1-to-1 parity', () => {
+    const serviceChainIds: number[] = []
+    for (const chainKey of MAINNET_SWAP_CHAIN_KEYS) {
+      const net = MAINNET_NETWORKS[chainKey]
+      expect(net, `${chainKey} must exist in MAINNET_NETWORKS`).toBeDefined()
+      expect(net.testnet, `${chainKey} must be a mainnet network`).toBe(false)
+      expect(net.capabilities.swap, `${chainKey} must have capabilities.swap === true`).toBe(true)
+      serviceChainIds.push(net.chainId)
+    }
+
+    expect([...serviceChainIds].sort((a, b) => a - b)).toEqual(
+      Array.from(ALLOWED_MAINNET_CHAIN_IDS).sort((a, b) => a - b)
+    )
+    expect(serviceChainIds.length).toBe(ALLOWED_MAINNET_CHAIN_IDS.size)
   })
 
   it('rejects testnet chainIds and invalid inputs on GET /api/swap-quote', async () => {
@@ -88,6 +198,105 @@ describe('Mainnet DeFi Step 3: Non-Custodial Mainnet Swap', () => {
     expect((await badAddrRes.json()).code).toBe('INVALID_ADDRESS')
   })
 
+  it('returns the applied LI.FI slippage and keeps a default duration separate from the provider estimate', async () => {
+    const fetch = vi.fn().mockResolvedValue(Response.json({
+      action: {
+        fromChainId: 8453, toChainId: 8453, fromToken: { address: BASE_USDC }, toToken: { address: ZERO_ADDR },
+        fromAmount: '1000000', fromAddress: TEST_WALLET, toAddress: TEST_WALLET, slippage: 0.05,
+      },
+      estimate: {
+        toAmount: '1000000', toAmountMin: '995000',
+        approvalAddress: LIFI_SAME_CHAIN_ROUTERS.get(8453),
+        feeCosts: [
+          { name: 'Bridge fee', amount: '20', token: { symbol: 'USDC', decimals: 6 }, included: false },
+          { name: 'Integrator fee', amount: '1', token: { symbol: 'USDC', decimals: 6 } },
+          { name: 'Invalid fee', amount: '10', token: { symbol: 'USDC', decimals: null } },
+        ],
+      },
+      transactionRequest: { chainId: 8453, from: TEST_WALLET, to: LIFI_SAME_CHAIN_ROUTERS.get(8453), data: '0xabcdef12', value: '0x0' },
+    }))
+    vi.stubGlobal('fetch', fetch)
+    try {
+      const response = await swapQuoteGet(new Request(
+        `http://localhost:3000/api/swap-quote?chainId=8453&fromToken=${BASE_USDC}&toToken=${ZERO_ADDR}&fromAmount=1000000&fromAddress=${TEST_WALLET}&slippage=0.5`,
+      ))
+      expect(fetch.mock.calls[0][0]).toContain('slippage=0.05')
+      const body = await response.json()
+      expect(body).toMatchObject({ appliedSlippage: 0.05, executionDurationSec: 15 })
+      expect(body).not.toHaveProperty('estimatedDurationSec')
+      expect(body.routeFees).toEqual([
+        { name: 'Bridge fee', amount: '0.00002 USDC', included: false },
+        { name: 'Integrator fee', amount: '0.000001 USDC' },
+      ])
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('rejects quotes with a mismatched wallet, router, spender, native value or calldata', async () => {
+    const router = LIFI_SAME_CHAIN_ROUTERS.get(8453)
+    const action = {
+      fromChainId: 8453, toChainId: 8453, fromToken: { address: BASE_USDC }, toToken: { address: ZERO_ADDR },
+      fromAmount: '1000000', fromAddress: TEST_WALLET, toAddress: TEST_WALLET, slippage: 0.005,
+    }
+    const estimate = { toAmount: '1000000', toAmountMin: '995000', approvalAddress: router }
+    const tx = { chainId: 8453, from: TEST_WALLET, to: router, data: '0xabcdef12', value: '0x0' }
+    const request = new Request(`http://127.0.0.1/api/swap-quote?chainId=8453&fromToken=${BASE_USDC}&toToken=${ZERO_ADDR}&fromAmount=1000000&fromAddress=${TEST_WALLET}`)
+    const fetch = vi.fn()
+    vi.stubGlobal('fetch', fetch)
+    try {
+      for (const quote of [
+        { action: { ...action, toAddress: router }, estimate, transactionRequest: tx },
+        { action, estimate: { ...estimate, approvalAddress: TEST_WALLET }, transactionRequest: tx },
+        { action, estimate, transactionRequest: { ...tx, to: TEST_WALLET } },
+        { action, estimate, transactionRequest: { ...tx, value: '0x1' } },
+        { action, estimate, transactionRequest: { ...tx, data: '0x' } },
+      ]) {
+        fetch.mockResolvedValueOnce(Response.json(quote))
+        expect(await (await swapQuoteGet(request)).json()).toMatchObject({ code: 'INVALID_PROVIDER_QUOTE' })
+      }
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it.each(['false', 'true'])('renders the routes panel for each Mainnet network with comparison=%s', async (comparison) => {
+    vi.stubEnv('VITE_CIRCLE_MAINNET_SWAP_ENABLED', 'false')
+    vi.stubEnv('VITE_MAINNET_SWAP_COMPARE_ENABLED', comparison)
+    vi.resetModules()
+    try {
+      const [{ MainnetSwapView }, { BroadcastProvider: Provider }] = await Promise.all([
+        import('../swap/MainnetSwapView'), import('../BroadcastNotification'),
+      ])
+      const queryClient = new QueryClient()
+      const render = (amount = '', chainKey = 'Arc') => renderToStaticMarkup(React.createElement(QueryClientProvider, { client: queryClient },
+        React.createElement(Provider, null, React.createElement(MainnetSwapView, {
+          isOpen: true, isInline: true, onClose: () => {}, connectedAddress: '', provider: null, onSuccess: () => {},
+          initialSwapPrefill: amount ? { chainKey, amount, nonce: 1 } : undefined,
+        }))))
+      const html = render()
+      expect(html).toContain('Select Network. Current: Arc')
+      expect(html.indexOf('Select Network. Current: Arc')).toBeLessThan(html.indexOf('YOU PAY'))
+      expect(html).not.toContain('Receive on Arc')
+      expect(html).not.toContain('SWAP ROUTES')
+      const withAmount = render('5')
+      expect(withAmount).not.toMatch(/Show routes|Hide routes|Close SWAP ROUTES/)
+      expect(withAmount).not.toMatch(/Recipient and execution settings|Recipient address|Token allowance method|Use price tolerance/)
+      expect(withAmount).toContain('flex-row flex-wrap')
+      expect(withAmount).toContain('swap-routes-reveal')
+      expect(withAmount.indexOf('</form>')).toBeLessThan(withAmount.indexOf('<aside'))
+      expect(withAmount.match(/padding:32px 36px 36px 36px;border-radius:32px/g)).toHaveLength(2)
+      expect(render('0')).not.toContain('SWAP ROUTES')
+      for (const chainKey of MAINNET_SWAP_CHAIN_KEYS) {
+        const markup = render('5', chainKey)
+        expect(markup).toContain(`Select Network. Current: ${MAINNET_NETWORKS[chainKey].name}`)
+        expect(markup).toContain('SWAP ROUTES')
+      }
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
   it('renders MainnetSwapView inside SwapModal under mainnet mode with no testnet leaks', () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     const html = renderToStaticMarkup(
@@ -107,6 +316,7 @@ describe('Mainnet DeFi Step 3: Non-Custodial Mainnet Swap', () => {
               connectedAddress: TEST_WALLET,
               provider: { request: vi.fn() },
               currentChainId: 8453,
+              initialChainKey: 'Base',
               authSource: 'evm',
               onSuccess: () => {},
             })
@@ -115,9 +325,10 @@ describe('Mainnet DeFi Step 3: Non-Custodial Mainnet Swap', () => {
       )
     )
 
-    expect(html).toContain('MAINNET SWAP')
-    expect(html).toContain('NON-CUSTODIAL')
-    expect(html).toContain('Base')
+    expect(html).toContain('SWAP')
+    expect(html).toContain('aria-label="Swap Settings"')
+    expect(html).not.toContain('LIVE DEX ROUTER')
+    expect(html).toContain('Select Network. Current: Base')
     expect(html).toContain('USDC')
     expect(html).not.toContain('Arc Testnet')
     expect(html).not.toContain('Base Sepolia')

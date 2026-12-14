@@ -129,7 +129,7 @@ describe('Phase 6 & 7 Dual-Mode Guards: AI Services (x402), Copilot, and Circle 
     }
   })
 
-  it('shows the Circle UCW & Passkey Testnet-Only guard banner in CircleAuthModal on Mainnet', () => {
+  it('hides Passkey options and shows the Circle UCW Testnet-Only guard banner in CircleAuthModal on Mainnet', () => {
     const origDocument = globalThis.document
     ;(globalThis as any).document = { body: {} }
     try {
@@ -147,8 +147,10 @@ describe('Phase 6 & 7 Dual-Mode Guards: AI Services (x402), Copilot, and Circle 
         )
       )
 
-      expect(mainnetHtml).toContain('Circle UCW &amp; Passkey · Testnet Only')
+      expect(mainnetHtml).toContain('Circle UCW · Testnet Only')
       expect(mainnetHtml).toContain('Switch to Testnet')
+      expect(mainnetHtml).not.toContain('Continue with Passkey')
+      expect(mainnetHtml).not.toContain('Create new Passkey')
 
       const testnetHtml = renderToStaticMarkup(
         React.createElement(
@@ -164,7 +166,8 @@ describe('Phase 6 & 7 Dual-Mode Guards: AI Services (x402), Copilot, and Circle 
         )
       )
 
-      expect(testnetHtml).not.toContain('Circle UCW &amp; Passkey · Testnet Only')
+      expect(testnetHtml).not.toContain('Circle UCW · Testnet Only')
+      expect(testnetHtml).toContain('Continue with Passkey')
     } finally {
       ;(globalThis as any).document = origDocument
     }

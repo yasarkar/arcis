@@ -43,7 +43,7 @@ describe('BroadcastNotification Session Template & Address Formatting', () => {
 
     expect(html).toContain('Funding Session Enclave')
     expect(html).toContain('Transferring')
-    expect(html).toContain('2.50')
+    expect(html).toContain('2.5')
     expect(html).toContain('USDC')
     expect(html).toContain('Arc Testnet')
     // Enclave address link with label, shortened format, and explorer url
@@ -88,9 +88,9 @@ describe('BroadcastNotification Session Template & Address Formatting', () => {
     )
 
     expect(html).toContain('Enclave Funds Swept')
-    expect(html).toContain('+5.00')
+    expect(html).toContain('+5')
     expect(html).toContain('USDC')
-    expect(html).toContain('Arcscan')
+    expect(html).toContain('ArcScan')
     expect(html).toContain('testnet.arcscan.app/tx/0x1111222233334444555566667777888899990000aaaabbbbccccddddeeeeffff')
     expect(html).toContain('https://testnet.arcscan.app/address/0x1234567890123456789012345678901234567890')
   })

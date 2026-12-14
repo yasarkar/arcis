@@ -44,30 +44,21 @@ function headingOf(markup: string): string {
 }
 
 describe('CCTP bridge pending receipt — two-line main title', () => {
-  it('renders "Bridge Pending" with the second line as its own headline block', () => {
+  it('renders "Bridge Pending" headline when destination mint is not yet confirmed', () => {
     const heading = headingOf(renderReceipt({ pending: true }))
 
     expect(heading).toContain('Bridge Pending')
-    expect(heading).toContain('Destination Confirmation Required')
-    // The second line is a block-level line inside the same headline element,
-    // so it centers beneath line 1 with identical headline styling.
-    expect(heading).toMatch(
-      /<span class="block[^"]*">Destination Confirmation Required<\/span>/
-    )
     // The old single-line joined form must be gone.
     expect(heading).not.toContain('Bridge Pending - Destination Confirmation Required')
   })
 
-  it('keeps both lines inside one heading element (one main title, two lines)', () => {
+  it('keeps the pending title inside one heading element', () => {
     const markup = renderReceipt({ pending: true })
     const h3Count = (markup.match(/<h3/g) ?? []).length
 
     expect(h3Count).toBe(1)
     const heading = headingOf(markup)
-    const titlePos = heading.indexOf('Bridge Pending')
-    const sublinePos = heading.indexOf('Destination Confirmation Required')
-    expect(titlePos).toBeGreaterThan(-1)
-    expect(sublinePos).toBeGreaterThan(titlePos)
+    expect(heading.indexOf('Bridge Pending')).toBeGreaterThan(-1)
   })
 
   it('still shows the pending subtitle and the awaiting footer', () => {

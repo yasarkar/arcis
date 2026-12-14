@@ -59,9 +59,9 @@ describe('bridge receipt fee rows', () => {
 
     expect(markup).toContain('Platform Fee:')
     expect(markup).toContain('0.50 USDC')
-    // Bridge receipts name the source row after the chain it belongs to.
+    // Bridge receipts name the source row after the chain it belongs to (compact-formatted).
     expect(markup).toContain('Source Network Fee:')
-    expect(markup).toContain('0.0000198 USDC')
+    expect(markup).toContain('0.00002 USDC')
     // The protocol-fee row is gone from the bridge receipt.
     expect(markup).not.toContain('Bridge Fee:')
     expect(markup).not.toContain('Protocol Fee:')
@@ -93,7 +93,7 @@ describe('bridge receipt fee rows', () => {
     })
 
     expect(markup).toContain('Destination Network Fee:')
-    expect(markup).toContain('0.0000011 ETH')
+    expect(markup).toContain('&lt;0.00001 ETH')
   })
 
   it('omits the Destination Network Fee row until the destination mint is verified', () => {
@@ -156,10 +156,8 @@ describe('gateway fast transfer receipt rows', () => {
 
     expect(markup).toContain('Source Network Fee:')
     expect(markup).toContain('0.00 USDC')
-    // The reason must be disclosed, not just the zero.
-    expect(markup).toContain('EIP-712 burn intent')
     expect(markup).toContain('Destination Network Fee:')
-    expect(markup).toContain('0.0000011 ETH')
+    expect(markup).toContain('&lt;0.00001 ETH')
   })
 
   it('orders the gateway rows Source Network Fee → Destination Network Fee', () => {

@@ -36,9 +36,30 @@ describe('Phase 3: Send & History Dual-Mode (Testnet / Mainnet)', () => {
     expect(evmGatewayMainnet).toHaveLength(13)
     expect(evmGatewayMainnet).toContain('Solana')
     expect(evmGatewayMainnet).not.toContain('Solana_Devnet')
+
+    const ucwDirectMainnet = getWalletSupportedChains({
+      surface: 'send',
+      authSource: 'ucw',
+      mode: 'direct',
+      isTestnet: false,
+    })
+    expect(ucwDirectMainnet).toContain('Solana')
+    expect(ucwDirectMainnet).not.toContain('Solana_Devnet')
+
+    const ucwGatewayMainnet = getWalletSupportedChains({
+      surface: 'send',
+      authSource: 'ucw',
+      mode: 'gateway',
+      isTestnet: false,
+    })
+    expect(ucwGatewayMainnet).not.toContain('Solana')
   })
 
   it('resolves mainnet and testnet token addresses dynamically for Send', () => {
+    expect(resolveUcwTokenAddress('Solana', 'USDC', false)).toBe(
+      'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v'
+    )
+    expect(resolveUcwTokenAddress('Solana', 'SOL', false)).toBe('')
     expect(resolveUcwTokenAddress('Ethereum', 'USDC', false)).toBe(
       '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48'
     )
