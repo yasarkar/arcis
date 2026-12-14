@@ -32,6 +32,7 @@ export interface SwapExecuteParams {
   /** Legacy service callers use a fraction: 0.01 = 1%. */
   slippageTolerance?: number
   speedTier?: 'standard' | 'fast' | 'turbo'
+  validateFunding?: boolean
   customFee?: {
     percentageBps: number
     recipientAddress: string
@@ -51,6 +52,7 @@ export interface SwapExecuteParams {
     amount?: string
     blockchain?: string
     walletId?: string
+    feeLevel?: 'LOW' | 'MEDIUM' | 'HIGH'
   }) => Promise<{ success: boolean; txHash?: string; error?: string }>
 }
 

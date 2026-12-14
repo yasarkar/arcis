@@ -8,6 +8,7 @@ export interface WalletTransactionSettings {
 
   // Swap Settings (SwapModal)
   swapSpeedTier: SpeedTier
+  mainnetSwapSpeedTier: SpeedTier
   swapSlippageType: SlippagePreset
   swapCustomSlippage: string
 
@@ -29,6 +30,7 @@ export interface WalletTransactionSettings {
 export const DEFAULT_WALLET_TRANSACTION_SETTINGS: WalletTransactionSettings = {
   sendSpeedTier: 'fast',
   swapSpeedTier: 'fast',
+  mainnetSwapSpeedTier: 'standard',
   swapSlippageType: '0.5',
   swapCustomSlippage: '',
   bridgeSpeedTier: 'fast',
