@@ -10,6 +10,7 @@ import {
   isStorageAvailable,
   getStorageDriver,
 } from './redisStorage.js'
+import { mergeHistoryTransaction, sameHistoryTransaction } from '../../src/utils/historyTransactionIdentity.js'
 
 export interface ServerHistoryItem {
   id: string
@@ -28,6 +29,7 @@ export interface ServerHistoryItem {
   tokenSymbol: string
   sourceChain: string
   destChain?: string
+  networkMode?: 'testnet' | 'mainnet'
   recipient?: string
   userAddress?: string
   timestamp: number
@@ -38,6 +40,7 @@ export interface ServerHistoryItem {
   amountOut?: string
   tokenIn?: string
   tokenOut?: string
+  swapProvider?: string
 
   // Privacy specific
   isPrivate?: boolean
@@ -92,11 +95,11 @@ function mergeItemIntoList(
 ): ServerHistoryItem[] {
   const nextList = [...list]
   const existingIdx = newItem.txHash
-    ? nextList.findIndex((m) => m.txHash && m.txHash.toLowerCase() === newItem.txHash.toLowerCase())
+    ? nextList.findIndex((m) => sameHistoryTransaction(m, newItem))
     : nextList.findIndex((m) => m.id === newItem.id)
 
   if (existingIdx >= 0) {
-    nextList[existingIdx] = { ...nextList[existingIdx], ...newItem }
+    nextList[existingIdx] = mergeHistoryTransaction(nextList[existingIdx], newItem)
   } else {
     nextList.unshift(newItem)
   }
@@ -154,11 +157,11 @@ export async function queryServerHistory(address?: string): Promise<{
 
 export async function upsertServerHistoryItem(newItem: ServerHistoryItem): Promise<string> {
   const existingIndex = newItem.txHash
-    ? memoryHistory.findIndex((m) => m.txHash && m.txHash.toLowerCase() === newItem.txHash.toLowerCase())
+    ? memoryHistory.findIndex((m) => sameHistoryTransaction(m, newItem))
     : memoryHistory.findIndex((m) => m.id === newItem.id)
 
   if (existingIndex >= 0) {
-    memoryHistory[existingIndex] = { ...memoryHistory[existingIndex], ...newItem }
+    memoryHistory[existingIndex] = mergeHistoryTransaction(memoryHistory[existingIndex], newItem)
   } else {
     memoryHistory.unshift(newItem)
     if (memoryHistory.length > 1000) {

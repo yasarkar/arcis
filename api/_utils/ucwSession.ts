@@ -22,6 +22,13 @@
 import { readTrustedProtocol } from './trustedIp.js'
 
 export const UCW_SESSION_COOKIE = 'arcis_ucw_session'
+export const UCW_SESSION_COOKIE_MAINNET = 'arcis_ucw_session_mainnet'
+
+export type UcwSessionMode = 'testnet' | 'mainnet'
+
+export function getUcwSessionCookieName(mode: UcwSessionMode = 'testnet'): string {
+  return mode === 'mainnet' ? UCW_SESSION_COOKIE_MAINNET : UCW_SESSION_COOKIE
+}
 
 const SESSION_PATH = '/api/ucw'
 const DEFAULT_MAX_AGE_SECONDS = 60 * 60
@@ -38,6 +45,7 @@ export interface UcwSessionPayload {
 export interface UcwSessionOptions {
   secure: boolean
   maxAgeSeconds?: number
+  mode?: UcwSessionMode
 }
 
 interface SignedSession extends UcwSessionPayload {
@@ -54,9 +62,9 @@ function readEnv(name: string): string {
   return typeof value === 'string' ? value.trim() : ''
 }
 
-/** Dedicated secret when configured, otherwise the API key the server already holds. */
-function getSigningSecret(): string {
-  return readEnv('CIRCLE_API_KEY')
+/** Dedicated secret per environment so Testnet and Mainnet session cookies can never cross-verify. */
+function getSigningSecret(mode: UcwSessionMode = 'testnet'): string {
+  return mode === 'mainnet' ? readEnv('CIRCLE_API_KEY_MAINNET') : readEnv('CIRCLE_API_KEY')
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -162,9 +170,11 @@ export async function buildUcwSessionCookie(
   payload: UcwSessionPayload,
   options: UcwSessionOptions
 ): Promise<string> {
-  const secret = getSigningSecret()
+  const mode: UcwSessionMode = options.mode === 'mainnet' ? 'mainnet' : 'testnet'
+  const secret = getSigningSecret(mode)
   if (!secret) {
-    throw new Error('UCW session signing secret is not configured (CIRCLE_API_KEY).')
+    const envVar = mode === 'mainnet' ? 'CIRCLE_API_KEY_MAINNET' : 'CIRCLE_API_KEY'
+    throw new Error(`UCW session signing secret is not configured (${envVar}).`)
   }
 
   const maxAgeSeconds = Math.max(1, Math.floor(options.maxAgeSeconds ?? DEFAULT_MAX_AGE_SECONDS))
@@ -182,12 +192,16 @@ export async function buildUcwSessionCookie(
 
   const encoded = encodeBase64UrlText(JSON.stringify(signed))
   const mac = base64UrlEncode(await hmacSha256(secret, encoded))
-  return `${UCW_SESSION_COOKIE}=${encoded}.${mac}; ${cookieAttributes(options, maxAgeSeconds)}`
+  const cookieName = getUcwSessionCookieName(mode)
+  return `${cookieName}=${encoded}.${mac}; ${cookieAttributes(options, maxAgeSeconds)}`
 }
 
 /** Builds the `Set-Cookie` value that removes the session. */
-export function buildClearUcwSessionCookie(options: Pick<UcwSessionOptions, 'secure'>): string {
-  return `${UCW_SESSION_COOKIE}=; ${cookieAttributes({ secure: options.secure }, 0)}`
+export function buildClearUcwSessionCookie(
+  options: Pick<UcwSessionOptions, 'secure' | 'mode'>
+): string {
+  const cookieName = getUcwSessionCookieName(options.mode)
+  return `${cookieName}=; ${cookieAttributes({ secure: options.secure }, 0)}`
 }
 
 function readCookieHeader(req: Request, name: string): string {
@@ -214,12 +228,15 @@ function readCookieHeader(req: Request, name: string): string {
  * Returns null — never throws — for a missing, malformed, tampered, unsigned or
  * expired cookie, so callers can treat "no session" as the single failure mode.
  */
-export async function readUcwSession(req: Request): Promise<UcwSessionPayload | null> {
+export async function readUcwSession(
+  req: Request,
+  mode: UcwSessionMode = 'testnet'
+): Promise<UcwSessionPayload | null> {
   try {
-    const secret = getSigningSecret()
+    const secret = getSigningSecret(mode)
     if (!secret) return null
 
-    const cookieValue = readCookieHeader(req, UCW_SESSION_COOKIE)
+    const cookieValue = readCookieHeader(req, getUcwSessionCookieName(mode))
     if (!cookieValue) return null
 
     const separator = cookieValue.lastIndexOf('.')
@@ -262,8 +279,12 @@ export async function readUcwSession(req: Request): Promise<UcwSessionPayload | 
  * body-supplied token while clients migrate off sending one. Empty string when
  * neither is present — callers keep their existing "userToken is required" error.
  */
-export async function resolveUcwUserToken(req: Request, body: any): Promise<string> {
-  const session = await readUcwSession(req)
+export async function resolveUcwUserToken(
+  req: Request,
+  body: any,
+  mode: UcwSessionMode = 'testnet'
+): Promise<string> {
+  const session = await readUcwSession(req, mode)
   if (session?.userToken) return session.userToken
   return sanitizeToken(body?.userToken)
 }

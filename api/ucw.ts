@@ -1,6 +1,7 @@
 import { initiateUserControlledWalletsClient } from "@circle-fin/user-controlled-wallets";
-import { getNetworkByCircleBlockchain } from "../src/config/networks/networkRegistry.js";
+import { getNetworkByCircleBlockchain, type NetworkMode } from "../src/config/networks/networkRegistry.js";
 import { validateCircleBlockchainForApiKey } from "../src/config/walletAuthPolicy.js";
+import { isRealTxHash } from "../src/utils/ucwTxHash.js";
 import { checkRateLimit } from "./_utils/rateLimiter.js";
 import { apiSuccess, apiError, safeJsonParse } from "./_utils/apiResponse.js";
 import { extractTrustedClientIp } from "./_utils/trustedIp.js";
@@ -14,6 +15,7 @@ import {
   readUcwSession,
   resolveUcwUserToken,
 } from "./_utils/ucwSession.js";
+import { checkAndRecordMainnetMaw, getMainnetMawStatus } from "./_utils/ucwMawGuard.js";
 
 // ─────────────────────────────────────────────────────────────
 // 2. INPUT SANITIZATION & VALIDATION HELPERS
@@ -33,28 +35,68 @@ function sanitizeString(input: any, maxLen = 128): string {
 }
 
 // ─────────────────────────────────────────────────────────────
-// 3. CIRCLE CLIENT INITIALIZATION
+// 3. CIRCLE CLIENT INITIALIZATION (DUAL-MODE TESTNET / MAINNET)
 // ─────────────────────────────────────────────────────────────
-function getCircleApiKey(): string {
+function resolveRequestNetworkMode(url: URL, body: any): NetworkMode {
+  const raw = sanitizeString(body?.networkMode || url.searchParams.get("networkMode"), 16).toLowerCase();
+  return raw === "mainnet" ? "mainnet" : "testnet";
+}
+
+function getCircleApiKey(mode: NetworkMode = "testnet"): string {
   const globalEnv = (typeof globalThis !== 'undefined' && (globalThis as any).process?.env) || {};
+  if (mode === "mainnet") {
+    return (globalEnv.CIRCLE_API_KEY_MAINNET || process.env.CIRCLE_API_KEY_MAINNET || "").trim();
+  }
   return (globalEnv.CIRCLE_API_KEY || process.env.CIRCLE_API_KEY || "").trim();
 }
 
-function getCircleClient() {
-  const apiKey = getCircleApiKey();
+function getCircleClient(mode: NetworkMode = "testnet") {
+  const apiKey = getCircleApiKey(mode);
   if (!apiKey) {
-    throw new Error("CIRCLE_API_KEY is not configured in environment variables.");
+    const envVar = mode === "mainnet" ? "CIRCLE_API_KEY_MAINNET" : "CIRCLE_API_KEY";
+    throw new Error(`${envVar} is not configured in environment variables.`);
   }
   return initiateUserControlledWalletsClient({ apiKey });
 }
 
-function checkCircleBlockchainEnv(blockchain: string): Response | null {
-  const check = validateCircleBlockchainForApiKey(blockchain, getCircleApiKey());
+function checkCircleKeyConfigured(mode: NetworkMode): Response | null {
+  if (!getCircleApiKey(mode)) {
+    return apiError(
+      mode === "mainnet"
+        ? "Mainnet Circle UCW is not configured on this server (CIRCLE_API_KEY_MAINNET missing)."
+        : "Circle UCW is not configured on this server (CIRCLE_API_KEY missing).",
+      mode === "mainnet" ? "UCW_MAINNET_NOT_CONFIGURED" : "UCW_NOT_CONFIGURED",
+      503
+    );
+  }
+  return null;
+}
+
+function checkCircleBlockchainEnv(blockchain: string, mode: NetworkMode = "testnet"): Response | null {
+  const check = validateCircleBlockchainForApiKey(blockchain, getCircleApiKey(mode));
   if (!check.allowed) {
     return apiError(
       check.reason || `Blockchain ${blockchain} does not match the configured Circle API environment.`,
       "CIRCLE_ENV_MISMATCH",
       403
+    );
+  }
+  return null;
+}
+
+async function enforceMainnetMawBudget(
+  mode: NetworkMode,
+  walletKey?: string | null,
+  dryRun = false
+): Promise<Response | null> {
+  if (mode !== "mainnet") return null;
+  const guard = await checkAndRecordMainnetMaw(walletKey, { dryRun });
+  if (!guard.allowed) {
+    return apiError(
+      `Mainnet Circle UCW monthly free-tier cap (${guard.snapshot.cap} MAW) has been reached for ${guard.snapshot.monthKey}. Connect an EVM browser wallet or Solflare for Mainnet.`,
+      "UCW_MAW_CAP_REACHED",
+      429,
+      { budget: guard.snapshot }
     );
   }
   return null;
@@ -88,8 +130,23 @@ export async function POST(req: Request) {
   }
 
   const body = jsonResult.data || {};
+  const networkMode = resolveRequestNetworkMode(url, body);
+  const defaultArcBlockchain = networkMode === "mainnet" ? "ARC" : "ARC-TESTNET";
 
   try {
+    // ── Action: Read Mainnet UCW Free-Tier MAW Budget Status ──
+    if (action === "budgetStatus") {
+      const status = await getMainnetMawStatus();
+      return apiSuccess(
+        {
+          ...status,
+          mainnetConfigured: Boolean(getCircleApiKey("mainnet")),
+        },
+        200,
+        { "Cache-Control": "no-store" }
+      );
+    }
+
     // ── Action: Establish the httpOnly UCW Session ────────────
     // The Circle userToken authorizes signing challenges on the user's wallet,
     // so it is handed to this endpoint once — over the same origin — and kept in
@@ -114,10 +171,10 @@ export async function POST(req: Request) {
       try {
         const setCookie = await buildUcwSessionCookie(
           { userToken, encryptionKey, walletId, address, deviceToken, deviceEncryptionKey },
-          { secure }
+          { secure, mode: networkMode }
         );
         return apiSuccess(
-          { session: true, walletId: walletId || undefined, address: address || undefined },
+          { session: true, networkMode, walletId: walletId || undefined, address: address || undefined },
           200,
           { "Set-Cookie": setCookie, "Cache-Control": "no-store" }
         );
@@ -140,7 +197,7 @@ export async function POST(req: Request) {
     // presents the signed cookie, and it is never written to storage — so a
     // stolen localStorage/disk snapshot can no longer sign anything.
     if (action === "issueSessionToken") {
-      const session = await readUcwSession(req);
+      const session = await readUcwSession(req, networkMode);
       if (!session) {
         return apiError("No active wallet session.", "NO_SESSION", 401);
       }
@@ -150,6 +207,7 @@ export async function POST(req: Request) {
           encryptionKey: session.encryptionKey || "",
           walletId: session.walletId || "",
           address: session.address || "",
+          networkMode,
         },
         200,
         { "Cache-Control": "no-store" }
@@ -158,10 +216,11 @@ export async function POST(req: Request) {
 
     // ── Action: Read the Current UCW Session (never returns the token) ──
     if (action === "getSession") {
-      const session = await readUcwSession(req);
+      const session = await readUcwSession(req, networkMode);
       return apiSuccess(
         {
           active: Boolean(session),
+          networkMode,
           walletId: session?.walletId || "",
           address: session?.address || "",
           hasDeviceToken: Boolean(session?.deviceToken),
@@ -174,10 +233,10 @@ export async function POST(req: Request) {
     // ── Action: Clear the UCW Session ────────────────────────
     if (action === "clearSession") {
       return apiSuccess(
-        { session: false },
+        { session: false, networkMode },
         200,
         {
-          "Set-Cookie": buildClearUcwSessionCookie({ secure: isSecureRequest(req) }),
+          "Set-Cookie": buildClearUcwSessionCookie({ secure: isSecureRequest(req), mode: networkMode }),
           "Cache-Control": "no-store",
         }
       );
@@ -230,7 +289,10 @@ export async function POST(req: Request) {
         );
       }
 
-      const client = getCircleClient();
+      const missingKey = checkCircleKeyConfigured(networkMode);
+      if (missingKey) return missingKey;
+
+      const client = getCircleClient(networkMode);
       const response = await client.createDeviceTokenForEmailLogin({
         deviceId,
         email,
@@ -261,7 +323,10 @@ export async function POST(req: Request) {
         return apiError("deviceId is required.", "MISSING_DEVICE_ID", 400);
       }
 
-      const client = getCircleClient();
+      const missingKey = checkCircleKeyConfigured(networkMode);
+      if (missingKey) return missingKey;
+
+      const client = getCircleClient(networkMode);
       const response = await client.createDeviceTokenForSocialLogin({
         deviceId,
       });
@@ -285,16 +350,21 @@ export async function POST(req: Request) {
         );
       }
 
-      const userToken = await resolveUcwUserToken(req, body);
+      const userToken = await resolveUcwUserToken(req, body, networkMode);
       if (!userToken) {
         return apiError("userToken is required.", "MISSING_USER_TOKEN", 400);
       }
 
-      const client = getCircleClient();
+      const missingKey = checkCircleKeyConfigured(networkMode);
+      if (missingKey) return missingKey;
+
+      const mawBlock = await enforceMainnetMawBudget(networkMode, undefined, true);
+      if (mawBlock) return mawBlock;
+
+      const client = getCircleClient(networkMode);
       try {
-        const isTestnet = (process.env.VITE_APP_ENV || 'testnet').toLowerCase() !== 'mainnet';
-        const targetBlockchain = isTestnet ? 'ARC-TESTNET' : 'ARC';
-        console.log(`[UCW API] Initializing user on blockchain: ${targetBlockchain}...`);
+        const targetBlockchain = defaultArcBlockchain;
+        console.log(`[UCW API] Initializing user on blockchain: ${targetBlockchain} (${networkMode})...`);
 
         let response: any;
         try {
@@ -340,15 +410,69 @@ export async function POST(req: Request) {
 
     // ── Action: Fetch User Wallets ────────────────────────────
     if (action === "getUserWallets" || action === "listWallets") {
-      const userToken = await resolveUcwUserToken(req, body);
+      const userToken = await resolveUcwUserToken(req, body, networkMode);
       if (!userToken) {
         return apiError("userToken is required.", "MISSING_USER_TOKEN", 400);
       }
 
-      const client = getCircleClient();
+      const missingKey = checkCircleKeyConfigured(networkMode);
+      if (missingKey) return missingKey;
+
+      const client = getCircleClient(networkMode);
       const response = await client.listWallets({ userToken });
+      const wallets = response.data?.wallets || [];
+      // Record newly initialized Mainnet wallets against the monthly MAW cap (idempotent per wallet).
+      if (networkMode === "mainnet" && wallets.length > 0) {
+        const primaryWallet = wallets[0];
+        const walletKey = primaryWallet?.address || primaryWallet?.id;
+        if (walletKey) {
+          await checkAndRecordMainnetMaw(walletKey);
+        }
+      }
       return apiSuccess({
-        wallets: response.data?.wallets || [],
+        wallets,
+      });
+    }
+
+    // ── Action: Fetch Token Balances for a Specific UCW Blockchain ──
+    if (action === "getWalletBalances") {
+      const userToken = await resolveUcwUserToken(req, body, networkMode);
+      const blockchain = sanitizeString(body.blockchain, 64).toUpperCase() || defaultArcBlockchain;
+
+      if (!userToken) {
+        return apiError("userToken is required.", "MISSING_USER_TOKEN", 400);
+      }
+      const missingKey = checkCircleKeyConfigured(networkMode);
+      if (missingKey) return missingKey;
+
+      const envMismatch = checkCircleBlockchainEnv(blockchain, networkMode);
+      if (envMismatch) return envMismatch;
+
+      const client = getCircleClient(networkMode);
+      const walletsRes = await client.listWallets({ userToken });
+      const matchingWallet = (walletsRes.data?.wallets || []).find(
+        (w: any) => w.blockchain?.toUpperCase() === blockchain
+      );
+      if (!matchingWallet?.id) {
+        return apiSuccess({
+          exists: false,
+          blockchain,
+          walletId: null,
+          address: null,
+          balances: [],
+        });
+      }
+
+      const balanceRes = await client.getWalletTokenBalance({
+        walletId: matchingWallet.id,
+        userToken,
+      });
+      return apiSuccess({
+        exists: true,
+        blockchain,
+        walletId: matchingWallet.id,
+        address: matchingWallet.address || null,
+        balances: balanceRes.data?.tokenBalances || [],
       });
     }
 
@@ -357,13 +481,16 @@ export async function POST(req: Request) {
     // must own a wallet (same EVM address) on every chain they act on. Without
     // this, a destination-chain mint would silently run on the source chain.
     if (action === "createUserWallet") {
-      const userToken = await resolveUcwUserToken(req, body);
-      const blockchain = sanitizeString(body.blockchain, 64).toUpperCase();
+      const userToken = await resolveUcwUserToken(req, body, networkMode);
+      const blockchain = sanitizeString(body.blockchain, 64).toUpperCase() || defaultArcBlockchain;
 
       if (!userToken || !blockchain) {
         return apiError("userToken and blockchain are required.", "MISSING_PARAMETERS", 400);
       }
-      const envMismatch = checkCircleBlockchainEnv(blockchain);
+      const missingKey = checkCircleKeyConfigured(networkMode);
+      if (missingKey) return missingKey;
+
+      const envMismatch = checkCircleBlockchainEnv(blockchain, networkMode);
       if (envMismatch) return envMismatch;
 
       const rateCheck = await checkRateLimit(`createWallet:${clientIp}`, 20, 60_000);
@@ -377,12 +504,15 @@ export async function POST(req: Request) {
         );
       }
 
-      const client = getCircleClient();
+      const client = getCircleClient(networkMode);
 
       // Idempotency: if the wallet already exists on that blockchain, do not create another.
+      let existingAccountKey = "";
       try {
         const walletsRes = await client.listWallets({ userToken });
-        const existing = (walletsRes.data?.wallets || []).find(
+        const allWallets = walletsRes.data?.wallets || [];
+        existingAccountKey = allWallets[0]?.address || allWallets[0]?.id || "";
+        const existing = allWallets.find(
           (w: any) => w.blockchain?.toUpperCase() === blockchain
         );
         if (existing) {
@@ -395,6 +525,9 @@ export async function POST(req: Request) {
       } catch (wErr) {
         console.warn("[UCW API] listWallets warning during createUserWallet:", circleErrorForLog(wErr));
       }
+
+      const mawBlock = await enforceMainnetMawBudget(networkMode, existingAccountKey || undefined, !existingAccountKey);
+      if (mawBlock) return mawBlock;
 
       console.log("[UCW API] Creating user wallet on blockchain:", blockchain);
       const response = await client.createWallet({
@@ -411,7 +544,7 @@ export async function POST(req: Request) {
 
     // ── Action: Create Contract Execution Challenge ──────────
     if (action === "createContractExecution") {
-      const userToken = await resolveUcwUserToken(req, body);
+      const userToken = await resolveUcwUserToken(req, body, networkMode);
       let walletId = sanitizeString(body.walletId, 128);
       const walletAddress = body.walletAddress ? sanitizeString(body.walletAddress, 128) : undefined;
       const contractAddress = sanitizeString(body.contractAddress, 128);
@@ -419,15 +552,18 @@ export async function POST(req: Request) {
       const abiParameters = Array.isArray(body.abiParameters) ? body.abiParameters : undefined;
       const callData = body.callData ? sanitizeString(body.callData, 4096) : undefined;
       const amount = body.amount ? sanitizeString(body.amount, 64) : undefined;
-      const blockchain = body.blockchain ? sanitizeString(body.blockchain, 64) : 'ARC-TESTNET';
+      const blockchain = body.blockchain ? sanitizeString(body.blockchain, 64) : defaultArcBlockchain;
 
       if (!userToken || !contractAddress) {
         return apiError("userToken and contractAddress are required.", "MISSING_PARAMETERS", 400);
       }
-      const envMismatch = checkCircleBlockchainEnv(blockchain);
+      const missingKey = checkCircleKeyConfigured(networkMode);
+      if (missingKey) return missingKey;
+
+      const envMismatch = checkCircleBlockchainEnv(blockchain, networkMode);
       if (envMismatch) return envMismatch;
 
-      const client = getCircleClient();
+      const client = getCircleClient(networkMode);
 
       // Resolve the wallet that owns the requested blockchain.
       //
@@ -435,6 +571,7 @@ export async function POST(req: Request) {
       // never fall back to a wallet created on a different chain — the call would run
       // (and revert) on the source chain after the user's source funds were burned.
       let targetWalletId = walletId;
+      let resolvedWalletAddress = walletAddress || "";
       if (blockchain) {
         try {
           const walletsRes = await client.listWallets({ userToken });
@@ -443,6 +580,7 @@ export async function POST(req: Request) {
             (w: any) => w.blockchain?.toUpperCase() === blockchain.toUpperCase()
           );
           targetWalletId = matchingWallet ? matchingWallet.id : "";
+          if (matchingWallet?.address) resolvedWalletAddress = matchingWallet.address;
         } catch (wErr) {
           console.warn("[UCW API] listWallets warning:", circleErrorForLog(wErr));
           return apiError(
@@ -469,6 +607,9 @@ export async function POST(req: Request) {
           blockchain ? 409 : 404
         );
       }
+
+      const mawBlock = await enforceMainnetMawBudget(networkMode, resolvedWalletAddress || targetWalletId);
+      if (mawBlock) return mawBlock;
 
       const execParams: any = {
         userToken,
@@ -513,23 +654,27 @@ export async function POST(req: Request) {
 
     // ── Action: Sign Typed Data (EIP-712) ────────────────────
     if (action === "signTypedData") {
-      const userToken = await resolveUcwUserToken(req, body);
+      const userToken = await resolveUcwUserToken(req, body, networkMode);
       let walletId = sanitizeString(body.walletId, 128);
       const rawData = body.data;
       const memo = body.memo ? sanitizeString(body.memo, 128) : undefined;
-      const blockchain = body.blockchain ? sanitizeString(body.blockchain, 64) : 'ARC-TESTNET';
+      const blockchain = body.blockchain ? sanitizeString(body.blockchain, 64) : defaultArcBlockchain;
 
       if (!userToken || !rawData) {
         return apiError("userToken and data are required.", "MISSING_PARAMETERS", 400);
       }
-      const envMismatch = checkCircleBlockchainEnv(blockchain);
+      const missingKey = checkCircleKeyConfigured(networkMode);
+      if (missingKey) return missingKey;
+
+      const envMismatch = checkCircleBlockchainEnv(blockchain, networkMode);
       if (envMismatch) return envMismatch;
 
-      const client = getCircleClient();
+      const client = getCircleClient(networkMode);
 
       // Resolve the wallet that owns the requested blockchain (no cross-chain fallback:
       // a signature produced by a wallet on a different chain is invalid for this domain).
       let targetWalletId = walletId;
+      let resolvedWalletAddress = "";
       if (blockchain) {
         try {
           const walletsRes = await client.listWallets({ userToken });
@@ -538,6 +683,7 @@ export async function POST(req: Request) {
             (w: any) => w.blockchain?.toUpperCase() === blockchain.toUpperCase()
           );
           targetWalletId = matchingWallet ? matchingWallet.id : "";
+          if (matchingWallet?.address) resolvedWalletAddress = matchingWallet.address;
         } catch (wErr) {
           console.warn("[UCW API] listWallets warning:", circleErrorForLog(wErr));
           return apiError(
@@ -549,7 +695,9 @@ export async function POST(req: Request) {
       } else if (!targetWalletId) {
         try {
           const walletsRes = await client.listWallets({ userToken });
-          targetWalletId = walletsRes.data?.wallets?.[0]?.id || "";
+          const first = walletsRes.data?.wallets?.[0];
+          targetWalletId = first?.id || "";
+          if (first?.address) resolvedWalletAddress = first.address;
         } catch (wErr) {
           console.warn("[UCW API] listWallets warning:", circleErrorForLog(wErr));
         }
@@ -564,6 +712,9 @@ export async function POST(req: Request) {
           blockchain ? 409 : 404
         );
       }
+
+      const mawBlock = await enforceMainnetMawBudget(networkMode, resolvedWalletAddress || targetWalletId);
+      if (mawBlock) return mawBlock;
 
       const dataStr = typeof rawData === "string" ? rawData : JSON.stringify(rawData);
 
@@ -589,24 +740,31 @@ export async function POST(req: Request) {
 
     // ── Action: Create Transfer Challenge ─────────────────────
     if (action === "createTransfer") {
-      const userToken = await resolveUcwUserToken(req, body);
+      const userToken = await resolveUcwUserToken(req, body, networkMode);
       let walletId = sanitizeString(body.walletId, 128);
       const destinationAddress = sanitizeString(body.destinationAddress, 128);
       const amount = sanitizeString(body.amount, 64);
       const tokenId = body.tokenId ? sanitizeString(body.tokenId, 128) : undefined;
       const tokenAddressParam = body.tokenAddress !== undefined ? sanitizeString(body.tokenAddress, 128) : undefined;
-      const blockchainParam = sanitizeString(body.blockchain, 64) || "ARC-TESTNET";
+      const blockchainParam = sanitizeString(body.blockchain, 64) || defaultArcBlockchain;
       const tokenSymbol = sanitizeString(body.tokenSymbol || body.token, 32);
 
       if (!userToken || !destinationAddress || !amount) {
         return apiError("userToken, destinationAddress, and amount are required.", "MISSING_PARAMETERS", 400);
       }
-      const envMismatch = checkCircleBlockchainEnv(blockchainParam);
+      const missingKey = checkCircleKeyConfigured(networkMode);
+      if (missingKey) return missingKey;
+
+      const envMismatch = checkCircleBlockchainEnv(blockchainParam, networkMode);
       if (envMismatch) return envMismatch;
 
-      const client = getCircleClient();
+      const client = getCircleClient(networkMode);
 
+      // Resolve the wallet that owns the requested blockchain. Never fall back to a
+      // wallet on another chain — Circle executes on the wallet's own blockchain and
+      // returning 409 NO_WALLET_FOR_BLOCKCHAIN lets the client provision it first.
       let targetWalletId = walletId;
+      let resolvedWalletAddress = "";
       if (blockchainParam) {
         try {
           const walletsRes = await client.listWallets({ userToken });
@@ -614,20 +772,29 @@ export async function POST(req: Request) {
           const matchingWallet = userWallets.find(
             (w: any) => w.blockchain?.toUpperCase() === blockchainParam.toUpperCase()
           );
-          if (matchingWallet) {
-            targetWalletId = matchingWallet.id;
-          }
+          targetWalletId = matchingWallet ? matchingWallet.id : "";
+          if (matchingWallet?.address) resolvedWalletAddress = matchingWallet.address;
         } catch (wErr) {
           console.warn("[UCW API] listWallets warning in createTransfer:", circleErrorForLog(wErr));
+          return apiError(
+            `Unable to resolve the ${blockchainParam} wallet for this account.`,
+            "WALLET_LOOKUP_FAILED",
+            502
+          );
         }
-      }
-      if (!targetWalletId) {
+      } else if (!targetWalletId) {
         try {
           const walletsRes = await client.listWallets({ userToken });
-          targetWalletId = walletsRes.data?.wallets?.[0]?.id || "";
+          const first = walletsRes.data?.wallets?.[0];
+          targetWalletId = first?.id || "";
+          if (first?.address) resolvedWalletAddress = first.address;
         } catch (wErr) {
           console.warn("[UCW API] listWallets fallback warning:", circleErrorForLog(wErr));
         }
+      }
+      if (targetWalletId) {
+        const mawBlock = await enforceMainnetMawBudget(networkMode, resolvedWalletAddress || targetWalletId);
+        if (mawBlock) return mawBlock;
       }
 
       if (!targetWalletId) {
@@ -724,7 +891,16 @@ export async function POST(req: Request) {
         transferParams.blockchain = blockchainParam;
       }
 
-      console.log("[UCW API] Creating transfer challenge for wallet:", walletId, "to:", destinationAddress, "params:", transferParams);
+      console.log("[UCW API] Creating transfer challenge:", {
+        walletId,
+        destinationAddress,
+        blockchain: blockchainParam,
+        tokenId: resolvedTokenId || undefined,
+        tokenAddress: resolvedTokenId ? undefined : (resolvedTokenAddress ?? ""),
+        amount,
+        feeLevel: validFeeLevel,
+        networkMode,
+      });
       const response = await client.createTransaction(transferParams);
       return apiSuccess({
         challengeId: response.data?.challengeId,
@@ -734,7 +910,7 @@ export async function POST(req: Request) {
 
     // ── Action: Get Latest On-Chain Transaction Hash ──────────
     if (action === "getLatestTransaction" || action === "pollTransactionHash") {
-      const userToken = await resolveUcwUserToken(req, body);
+      const userToken = await resolveUcwUserToken(req, body, networkMode);
       const challengeId = sanitizeString(body.challengeId, 128);
       const walletId = sanitizeString(body.walletId, 128);
       const blockchain = sanitizeString(body.blockchain, 64);
@@ -742,8 +918,10 @@ export async function POST(req: Request) {
       if (!userToken) {
         return apiError("userToken is required.", "MISSING_USER_TOKEN", 400);
       }
+      const missingKey = checkCircleKeyConfigured(networkMode);
+      if (missingKey) return missingKey;
 
-      const client = getCircleClient();
+      const client = getCircleClient(networkMode);
       try {
         let transactionId = sanitizeString(body.transactionId, 128);
 
@@ -767,7 +945,7 @@ export async function POST(req: Request) {
             const txRes = await client.getTransaction({ userToken, id: transactionId });
             const tx = txRes.data?.transaction;
             const txHash = tx?.txHash;
-            if (txHash && txHash.startsWith("0x")) {
+            if (isRealTxHash(txHash)) {
               console.log("[UCW API] Found on-chain txHash from getTransaction:", txHash);
               return apiSuccess({
                 txHash,
@@ -828,7 +1006,7 @@ export async function POST(req: Request) {
           return tB - tA;
         });
 
-        const validTx = allTxs.find((t: any) => t.txHash && typeof t.txHash === "string" && t.txHash.startsWith("0x"));
+        const validTx = allTxs.find((t: any) => isRealTxHash(t.txHash));
         if (validTx) {
           console.log("[UCW API] Found on-chain txHash from listTransactions:", validTx.txHash, "operation:", validTx.operation, "blockchain:", validTx.blockchain);
           return apiSuccess({

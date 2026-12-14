@@ -99,6 +99,7 @@ export async function POST(req: Request) {
       tokenSymbol = 'USDC',
       sourceChain = 'Arc_Testnet',
       destChain,
+      networkMode,
       recipient,
       userAddress,
       status = 'success',
@@ -106,6 +107,7 @@ export async function POST(req: Request) {
       amountOut,
       tokenIn,
       tokenOut,
+      swapProvider,
       isPrivate,
       usdValueAtTx,
       feeAmount,
@@ -150,6 +152,7 @@ export async function POST(req: Request) {
       tokenSymbol: String(tokenSymbol || 'USDC'),
       sourceChain: String(sourceChain || 'Arc_Testnet'),
       destChain: destChain ? String(destChain) : undefined,
+      networkMode: networkMode === 'mainnet' || networkMode === 'testnet' ? networkMode : undefined,
       recipient: cleanRecipient,
       userAddress: cleanUser,
       timestamp: typeof body.timestamp === 'number' ? body.timestamp : Date.now(),
@@ -158,6 +161,7 @@ export async function POST(req: Request) {
       amountOut: amountOut ? String(amountOut) : undefined,
       tokenIn: tokenIn ? String(tokenIn) : undefined,
       tokenOut: tokenOut ? String(tokenOut) : undefined,
+      swapProvider: type === 'swap' && typeof swapProvider === 'string' ? swapProvider.trim().slice(0, 80) : undefined,
       isPrivate: Boolean(isPrivate),
       usdValueAtTx:
         typeof usdValueAtTx === 'number' && Number.isFinite(usdValueAtTx) && usdValueAtTx >= 0
