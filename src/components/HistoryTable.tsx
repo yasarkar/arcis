@@ -19,6 +19,7 @@ import {
 } from 'lucide-react'
 import {
   historyDisplayTxHash,
+  resolveHistoryItemMode,
   type HistoryItem,
 } from '../utils/history'
 import { useWalletHistory } from '../hooks/useWalletHistory'
@@ -81,10 +82,11 @@ interface HistoryTableProps {
 }
 
 /** Determines whether a history row belongs to the active Testnet or Mainnet environment. */
-export function isHistoryItemInMode(item: Pick<HistoryItem, 'sourceChain' | 'destChain'>, mode: NetworkMode): boolean {
-  const net = getNetwork(item.sourceChain) || getNetwork(item.destChain)
-  if (!net) return mode === 'testnet'
-  return net.testnet === (mode === 'testnet')
+export function isHistoryItemInMode(
+  item: Pick<HistoryItem, 'networkMode' | 'sourceChain' | 'destChain'>,
+  mode: NetworkMode
+): boolean {
+  return resolveHistoryItemMode(item) === mode
 }
 
 /** Default network filter options shown in History for each environment. */

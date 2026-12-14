@@ -20,6 +20,8 @@ import CirBtcIcon from '../assets/Token-Icon/cirBTC Token.svg'
 import { ChainIcon } from './common/ChainIcon'
 import { generateQrMatrix } from '../utils/qrGenerator'
 import { getExplorerTxUrl, getExplorerAddressUrl } from '../config/sendConfig'
+import { getActiveArcKey } from '../config/networks/networkRegistry'
+import { resolveHistoryItemMode } from '../utils/history'
 import { getChainDisplayName } from '../config/chainMeta'
 import { TOKEN_ICON_MAP, WethIcon, EthIcon } from '../config/tokenIcons'
 import { formatAmountExact, formatUtcTime } from './history/historyHelpers'
@@ -76,12 +78,15 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ isOpen, onClose, ite
     setTimeout(() => setCopiedField(null), 2000)
   }
 
-  const sourceChain = item.sourceChain || 'Arc_Testnet'
-  const destChain = item.destChain || (item.type === 'bridge' ? (sourceChain === 'Arc_Testnet' ? 'Base_Sepolia' : 'Arc_Testnet') : undefined)
+  const itemMode = resolveHistoryItemMode(item)
+  const defaultArcKey = getActiveArcKey(itemMode)
+  const defaultPartnerKey = itemMode === 'mainnet' ? 'Base' : 'Base_Sepolia'
+  const sourceChain = item.sourceChain || defaultArcKey
+  const destChain = item.destChain || (item.type === 'bridge' ? (sourceChain === defaultArcKey ? defaultPartnerKey : defaultArcKey) : undefined)
   const targetChain = item.type === 'bridge' && destChain ? destChain : sourceChain
-  const explorerUrl = getExplorerTxUrl(targetChain, item.txHash)
+  const explorerUrl = getExplorerTxUrl(targetChain, item.txHash, itemMode)
   const recipientChain = destChain || sourceChain
-  const recipientExplorerUrl = item.recipient ? getExplorerAddressUrl(recipientChain, item.recipient) : '#'
+  const recipientExplorerUrl = item.recipient ? getExplorerAddressUrl(recipientChain, item.recipient, itemMode) : '#'
 
   const qrMatrix = generateQrMatrix(explorerUrl)
 

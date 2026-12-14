@@ -11,13 +11,10 @@ import {
   X,
   Zap,
 } from 'lucide-react'
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { erc20Abi, formatUnits, isAddress } from 'viem'
-import EurcIcon from '../assets/Token-Icon/EURC Token.svg'
-import UsdcIcon from '../assets/Token-Icon/USDC Token.svg'
-import CirBtcIcon from '../assets/Token-Icon/cirBTC Token.svg'
-import { getNetwork } from '../config/chainMeta'
+import { getNetwork, isSolanaChain } from '../config/chainMeta'
 import {
   ARC_GAS_LIMITS,
   SPEED_TIERS,
@@ -36,13 +33,15 @@ import {
 } from '../config/sendConfig'
 import { getActiveArcKey, getTokenAddress } from '../config/networks/networkRegistry'
 import { useNetworkMode } from '../context/NetworkModeContext'
+import { MultiChainWalletContext } from '../context/MultiChainWalletContext'
+import { resolveActiveSolanaSession } from '../config/walletAuthPolicy'
 import {
   getChainSupportedTokens,
   getWalletSupportedChains,
   resolveSupportedToken,
   resolveWalletSupportedChain,
 } from '../config/networks/walletNetworkResolver'
-import { OkbIcon, PhrsIcon, SonicIcon, TOKEN_ICON_MAP, WethIcon, XplIcon } from '../config/tokenIcons'
+import { getTokenIcon, UsdcIcon } from '../config/tokenIcons'
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock'
 import { useChainMismatchGuard } from '../hooks/useChainMismatchGuard'
 import { useClearOnWalletDisconnect } from '../hooks/useClearOnWalletDisconnect'
@@ -86,23 +85,6 @@ import { PrivacyLockButton } from './privacy/PrivacyLockButton'
 /** Scoped logger: skipped best-effort work must be traceable without raw console noise. */
 const log = logger.createScope('SendModal')
 
-const TOKEN_ICONS: Record<string, string> = {
-  USDC: UsdcIcon,
-  EURC: EurcIcon,
-  cirBTC: CirBtcIcon,
-  BTC: CirBtcIcon,
-  WETH: WethIcon,
-  S: SonicIcon,
-  SONIC: SonicIcon,
-  PHRS: PhrsIcon,
-  PHAROS: PhrsIcon,
-  XPL: XplIcon,
-  PLASMA: XplIcon,
-  OKB: OkbIcon,
-  XLAYER: OkbIcon,
-  'X-LAYER': OkbIcon,
-}
-
 /**
  * Composes the receipt "Network Fee" display: the actual paid fee whenever it can
  * be resolved — Arc in USDC (same ArcScan model), every other EVM chain in its
@@ -121,7 +103,7 @@ export async function buildActualFeeDisplay(opts: {
 }): Promise<string> {
   const nativeSymbol = CHAIN_NATIVE_MAP[opts.chainKey]?.symbol || 'native gas'
   if (isArcKey(opts.chainKey)) {
-    const actualFee = await resolveArcActualFeeUsdc(opts.txHash)
+    const actualFee = await resolveArcActualFeeUsdc(opts.txHash, getResilientPublicClient(opts.chainKey))
     return actualFee.feeUsdcExact
       ? `${actualFee.feeUsdcExact} USDC`
       : `~${opts.arcFallback} USDC (estimate, receipt unavailable)`
@@ -192,6 +174,8 @@ export function resolveUcwTokenAddress(
     return ''
   }
   if (tokenSymbol === 'USDC') {
+    // On Arc (Testnet & Mainnet), USDC is the native gas token: Circle UCW requires empty tokenAddress.
+    if (chain === 'Arc_Testnet' || chain === 'Arc') return ''
     return getTokenAddress(chain, 'USDC') || ''
   }
   if (tokenSymbol === 'EURC') {
@@ -264,6 +248,20 @@ interface SendModalProps {
     challengeId?: string
     error?: string
   }>
+  signUcwTypedData?: (params: {
+    data: any
+    memo?: string
+    blockchain?: string
+  }) => Promise<{ success: boolean; signature?: string; error?: string }>
+  executeUcwContract?: (params: {
+    contractAddress: string
+    abiFunctionSignature?: string
+    abiParameters?: any[]
+    callData?: string
+    amount?: string
+    blockchain?: string
+  }) => Promise<{ success: boolean; txHash?: string; error?: string }>
+  pollUcwChallengeTx?: (challengeId: string, blockchain: string) => Promise<string | undefined>
   onSuccess?: (amount?: string, txHash?: string) => void
 }
 
@@ -277,6 +275,9 @@ export default function SendModal({
   initialChainKey,
   initialChainNonce,
   executeUcwTransfer,
+  signUcwTypedData,
+  executeUcwContract,
+  pollUcwChallengeTx,
   onSuccess,
 }: SendModalProps) {
   const { mode: networkMode, isTestnet } = useNetworkMode()
@@ -366,12 +367,14 @@ export default function SendModal({
     enabled: authSource === 'evm',
   })
 
-  // Fallback to Gateway mode when Solana is selected, since Solana transfers ride Circle Gateway unified balance
+  // Fallback to Gateway mode when Solana is selected for non-UCW wallets,
+  // since browser EVM/Solflare Solana transfers ride Circle Gateway unified balance
+  // while Circle UCW executes direct SOL/SPL transfers via its SOL EOA wallet.
   useEffect(() => {
-    if (sendMode === 'direct' && selectedChain.toLowerCase().includes('solana')) {
+    if (sendMode === 'direct' && authSource !== 'ucw' && selectedChain.toLowerCase().includes('solana')) {
       setSendMode('gateway')
     }
-  }, [sendMode, selectedChain])
+  }, [sendMode, authSource, selectedChain])
 
   // Only present chains for the active network mode supported by the connected wallet & send mode
   const availableSendChains = useMemo(() => {
@@ -383,8 +386,10 @@ export default function SendModal({
 
   // Address validation helpers (EVM checksum, Solana base58, Injective bech32)
   // live at module scope above so they can be unit tested.
+  // Injective & Injective_Testnet in this registry are EVM chains (adapters.viem=true, 0x... addresses).
   const isChainSolana = selectedChain.toLowerCase().includes('solana')
-  const isChainInjective = selectedChain.toLowerCase().includes('injective')
+  const isChainInjective =
+    selectedChain.toLowerCase().includes('injective') && !getNetwork(selectedChain)?.adapters?.viem
 
   const recipientIsValid = recipient
     ? isChainSolana
@@ -408,6 +413,8 @@ export default function SendModal({
 
   const [estimatedFee, setEstimatedFee] = useState<string | null>(null)
   const [nativeBalance, setNativeBalance] = useState('0.00')
+  const [ucwSolanaBalances, setUcwSolanaBalances] = useState<{ usdc: string; eurc: string; sol: string } | null>(null)
+  const [ucwSolanaRefreshNonce, setUcwSolanaRefreshNonce] = useState(0)
 
   const [showMemoPanel, setShowMemoPanel] = useState(false)
   const [memoText, setMemoText] = useState('')
@@ -472,8 +479,8 @@ export default function SendModal({
     setCustomMemoId('')
   }
 
-  // The Arc transaction memo only applies to direct USDC transfers on Arc — clear
-  // it the moment that context is left so it is never silently dropped.
+  // The Arc transaction memo contract (0x5294...e505) is predeployed on both Arc Mainnet
+  // and Arc Testnet — clear it whenever leaving direct Arc USDC context.
   const isMemoContext =
     isArcKey(selectedChain) && sendMode === 'direct' && token === 'USDC' && !isCustom
   useEffect(() => {
@@ -493,16 +500,38 @@ export default function SendModal({
     setEstimatedFee(null)
   }, [networkMode])
 
+  // Active Solana session filtered by network mode (Mainnet restricts to Solflare)
+  const multiChainWallet = useContext(MultiChainWalletContext)
+  const activeSolana = useMemo(
+    () => resolveActiveSolanaSession(multiChainWallet?.solana, networkMode),
+    [multiChainWallet?.solana, networkMode]
+  )
+  const activeSolanaAddress = activeSolana.address
+  const activeSolanaProvider = activeSolana.providerName
+
+  // Solana-only users spend directly from their Circle Gateway unified balance
+  useEffect(() => {
+    if (!connectedAddress && activeSolanaAddress && sendMode === 'direct') {
+      setSendMode('gateway')
+    }
+  }, [connectedAddress, activeSolanaAddress, sendMode])
+
   // Load connected wallet balances for the active network mode & Gateway unified balance
   const { walletBalances, refetch: refetchWalletBalances } = useWalletTestnetBalances(connectedAddress, { networkMode })
   const {
     balances: gatewayBalances,
     totalBalance: gatewayTotalBalance,
     refresh: refreshGatewayBalances,
-  } = useGatewayBalance(connectedAddress, networkMode)
+  } = useGatewayBalance(connectedAddress, networkMode, activeSolanaAddress || undefined)
 
-  const usdcWalletBalance = walletBalances[selectedChain]?.usdc || '0.00'
-  const eurcWalletBalance = walletBalances[selectedChain]?.eurc || '0.00'
+  const usdcWalletBalance =
+    authSource === 'ucw' && isChainSolana
+      ? ucwSolanaBalances?.usdc || '0.00'
+      : walletBalances[selectedChain]?.usdc || '0.00'
+  const eurcWalletBalance =
+    authSource === 'ucw' && isChainSolana
+      ? ucwSolanaBalances?.eurc || '0.00'
+      : walletBalances[selectedChain]?.eurc || '0.00'
   const cirbtcWalletBalance = walletBalances[selectedChain]?.cirbtc || '0.00000'
   const wethWalletBalance = walletBalances[selectedChain]?.weth || '0.0000'
 
@@ -608,11 +637,61 @@ export default function SendModal({
   // Spendable balance after reserving that gas fee — used by MAX / quick percentages.
   const spendableBalance = Math.max((parseFloat(activeBalance) || 0) - feeReserve, 0)
 
-  // Fetch native token balance from RPC when native token is selected in Direct mode
+  // Fetch Circle UCW Solana balances (SOL, USDC, EURC) when UCW Direct Solana is active
+  useEffect(() => {
+    if (!isOpen || authSource !== 'ucw' || sendMode !== 'direct' || !isChainSolana) {
+      return
+    }
+    let isMounted = true
+    const fetchUcwSolana = async () => {
+      try {
+        const res = await fetch(`/api/ucw?action=getWalletBalances&networkMode=${networkMode}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            blockchain: normalizeCircleBlockchain(selectedChain),
+            networkMode,
+          }),
+        })
+        const data = await res.json().catch(() => null)
+        if (!isMounted || !res.ok || !data?.success) return
+        const rows: any[] = Array.isArray(data.balances) ? data.balances : []
+        const usdcMint = (getTokenAddress(selectedChain, 'USDC') || '').toLowerCase()
+        const eurcMint = (getTokenAddress(selectedChain, 'EURC') || '').toLowerCase()
+        let usdc = '0.00'
+        let eurc = '0.00'
+        let sol = '0.00'
+        for (const row of rows) {
+          const sym = String(row?.token?.symbol || '').toUpperCase()
+          const addr = String(row?.token?.tokenAddress || '').toLowerCase()
+          const amt = String(row?.amount || '0')
+          if (row?.token?.isNative || sym === 'SOL') {
+            sol = truncateDecimalString(amt, 6)
+          } else if (sym === 'USDC' || (usdcMint && addr === usdcMint)) {
+            usdc = truncateDecimalString(amt, 6)
+          } else if (sym === 'EURC' || (eurcMint && addr === eurcMint)) {
+            eurc = truncateDecimalString(amt, 6)
+          }
+        }
+        if (isMounted) {
+          setUcwSolanaBalances({ usdc, eurc, sol })
+          setNativeBalance(sol)
+        }
+      } catch (e) {
+        log.debug('Failed to fetch UCW Solana balances:', e)
+      }
+    }
+    fetchUcwSolana()
+    return () => {
+      isMounted = false
+    }
+  }, [isOpen, authSource, sendMode, isChainSolana, selectedChain, networkMode, ucwSolanaRefreshNonce])
+
+  // Fetch native token balance from RPC when native token is selected in Direct mode (EVM only)
   useEffect(() => {
     if (!connectedAddress || !isOpen) return
 
-    if (sendMode !== 'direct' || isCustom || !isNative) return
+    if (sendMode !== 'direct' || isCustom || !isNative || isChainSolana) return
 
     let isMounted = true
     const fetchNativeBal = async () => {
@@ -748,7 +827,11 @@ export default function SendModal({
             }
           }
           if (!quoted) {
-            const gasRes = await getDynamicArcGasOptions(undefined, speedTier, gasLimit)
+            const gasRes = await getDynamicArcGasOptions(
+              getResilientPublicClient(selectedChain),
+              speedTier,
+              gasLimit
+            )
             quoted = gasRes.estimatedCostUsdc
           }
           if (isMounted) {
@@ -924,7 +1007,7 @@ export default function SendModal({
     const displayToken = isCustom
       ? customTokenResult?.symbol || 'Custom Token'
       : getDisplayTokenSymbol(selectedChain, token)
-    const tokenIcon = isCustom ? undefined : TOKEN_ICONS[token] || TOKEN_ICONS[displayToken]
+    const tokenIcon = isCustom ? undefined : getTokenIcon(displayToken) || getTokenIcon(token)
     const effectiveToken = sendMode === 'gateway' ? 'USDC' : displayToken
 
     const broadcastId = addBroadcast({
@@ -935,15 +1018,15 @@ export default function SendModal({
       details: {
         amount,
         tokenSymbol: effectiveToken,
-        tokenIcon: sendMode === 'gateway' ? TOKEN_ICONS.USDC : tokenIcon,
+        tokenIcon: sendMode === 'gateway' ? UsdcIcon : tokenIcon,
         recipient,
         network: selectedChain,
         memo: isMemoContext && memoText.trim() ? memoText.trim() : undefined,
       },
     })
 
-    // ── 1. Circle User-Controlled Wallet (UCW) Pathway ────────
-    if (authSource === 'ucw') {
+    // ── 1. Circle User-Controlled Wallet (UCW) Direct Pathway ─
+    if (authSource === 'ucw' && sendMode === 'direct') {
       if (!executeUcwTransfer) {
         const errorText = 'Wallet transfer handler is not initialized. Please refresh or re-authenticate.'
         setError(errorText)
@@ -1015,7 +1098,7 @@ export default function SendModal({
         }
         const txHash = ucwResult.txHash
 
-        const explorerUrl = txHash ? getExplorerTxUrl(selectedChain, txHash) : undefined
+        const explorerUrl = txHash ? getExplorerTxUrl(selectedChain, txHash, networkMode) : undefined
         const gasFeeText = await buildActualFeeDisplay({
           chainKey: selectedChain,
           txHash,
@@ -1051,12 +1134,14 @@ export default function SendModal({
 
         refetchWalletBalances()
         refreshGatewayBalances()
+        if (isChainSolana) setUcwSolanaRefreshNonce((n) => n + 1)
         addTransaction({
           type: 'send',
           txHash,
           amount,
           tokenSymbol: displayToken,
           sourceChain: selectedChain,
+          networkMode,
           recipient,
           userAddress: connectedAddress,
           status: 'success',
@@ -1096,8 +1181,12 @@ export default function SendModal({
       }
     }
 
-    // ── 2. Standard Browser EIP-1193 Provider Pathway (MetaMask, Rabby, Wagmi, etc.) ──
-    if (provider) {
+    // ── 2. Standard Browser EIP-1193 Provider / UCW Gateway / Solana Gateway Pathway ──
+    const canSpendViaSolanaGateway = Boolean(
+      sendMode === 'gateway' && activeSolanaAddress && activeSolanaProvider
+    )
+    const canSpendViaUcwGateway = Boolean(sendMode === 'gateway' && authSource === 'ucw')
+    if (provider || canSpendViaSolanaGateway || canSpendViaUcwGateway) {
       try {
         if (sendMode === 'gateway') {
           if (gatewayDomains[selectedChain] === undefined) {
@@ -1113,7 +1202,7 @@ export default function SendModal({
               details: {
                 amount,
                 tokenSymbol: 'USDC',
-                tokenIcon: TOKEN_ICONS.USDC,
+                tokenIcon: UsdcIcon,
                 recipient,
                 network: selectedChain,
               },
@@ -1130,15 +1219,19 @@ export default function SendModal({
             (gatewayDomains[chainKey] === gatewayDomains[selectedChain]
               ? 1 // same-domain: transfer fee is 0, so maxFee is exactly the 1.0 floor
               : gatewayMaxFeeUsdc(sendAmt))
-          const coveringSources = gatewayBalances.filter(
+          const eligibleBalances =
+            provider || canSpendViaUcwGateway
+              ? gatewayBalances.filter((b) => (canSpendViaUcwGateway ? !isSolanaChain(b.chainKey) : true))
+              : gatewayBalances.filter((b) => isSolanaChain(b.chainKey))
+          const coveringSources = eligibleBalances.filter(
             (b) =>
               gatewayDomains[b.chainKey] !== undefined &&
               parseFloat(b.balance) >= requiredGatewayBalance(b.chainKey)
           )
           const sourceBalItem =
             coveringSources.find((b) => b.chainKey === selectedChain) || coveringSources[0]
-          if (!sourceBalItem && gatewayBalances.length > 0) {
-            const largestDomainBalance = gatewayBalances.reduce(
+          if (!sourceBalItem && eligibleBalances.length > 0) {
+            const largestDomainBalance = eligibleBalances.reduce(
               (max, b) => Math.max(max, parseFloat(b.balance) || 0),
               0
             )
@@ -1159,7 +1252,7 @@ export default function SendModal({
               details: {
                 amount,
                 tokenSymbol: 'USDC',
-                tokenIcon: TOKEN_ICONS.USDC,
+                tokenIcon: UsdcIcon,
                 recipient,
                 network: selectedChain,
               },
@@ -1168,21 +1261,68 @@ export default function SendModal({
           }
           const effectiveSourceChain =
             sourceBalItem?.chainKey ||
-            (gatewayDomains[selectedChain] !== undefined ? selectedChain : activeArcKey)
+            (!provider && !canSpendViaUcwGateway && activeSolanaAddress
+              ? networkMode === 'mainnet'
+                ? 'Solana'
+                : 'Solana_Devnet'
+              : gatewayDomains[selectedChain] !== undefined
+                ? selectedChain
+                : activeArcKey)
 
-          const gatewayRes = await transferFromGateway({
-            provider,
-            sourceChain: effectiveSourceChain,
-            destinationChain: selectedChain,
-            amount,
-            recipient,
-            sourceChainDef: CHAIN_DEFS[effectiveSourceChain] || CHAIN_DEFS[activeArcKey],
-            destinationChainDef: CHAIN_DEFS[selectedChain] || CHAIN_DEFS[activeArcKey],
-          })
-
-          const txHash = gatewayRes.mintTxHash || ''
-
-          const explorerUrl = txHash ? getExplorerTxUrl(selectedChain, txHash, networkMode) : undefined
+          let txHash = ''
+          let explorerUrl: string | undefined
+          if (canSpendViaUcwGateway) {
+            if (!signUcwTypedData || !executeUcwContract) {
+              throw new Error(
+                'Circle Gateway signer is not initialized. Please refresh or re-authenticate.'
+              )
+            }
+            const { executeUcwGatewayTransfer } = await import('../services/gatewayUcwService')
+            const ucwGwRes = await executeUcwGatewayTransfer({
+              amount,
+              sourceChain: effectiveSourceChain,
+              destChain: selectedChain,
+              recipientAddress: recipient,
+              connectedAddress,
+              mode: networkMode,
+              signTypedData: signUcwTypedData,
+              executeUcwContract,
+              resolveChallengeTx: pollUcwChallengeTx,
+            })
+            txHash = ucwGwRes.mintTxHash || ''
+            explorerUrl =
+              ucwGwRes.destExplorerUrl ||
+              (txHash ? getExplorerTxUrl(selectedChain, txHash, networkMode) : undefined)
+          } else if (isSolanaChain(effectiveSourceChain) && activeSolanaAddress && activeSolanaProvider) {
+            const { spendSolanaUnifiedBalance } = await import('../services/solanaGatewayService')
+            const solSpendRes = await spendSolanaUnifiedBalance({
+              providerType: activeSolanaProvider,
+              ownerAddress: activeSolanaAddress,
+              amount,
+              destinationChain: selectedChain,
+              recipientAddress: recipient,
+              mode: networkMode,
+            })
+            txHash = solSpendRes.txHash || ''
+            explorerUrl =
+              solSpendRes.explorerUrl ||
+              (txHash ? getExplorerTxUrl(selectedChain, txHash, networkMode) : undefined)
+          } else if (provider) {
+            const gatewayRes = await transferFromGateway({
+              provider,
+              sourceChain: effectiveSourceChain,
+              destinationChain: selectedChain,
+              amount,
+              recipient,
+              sourceChainDef: CHAIN_DEFS[effectiveSourceChain] || CHAIN_DEFS[activeArcKey],
+              destinationChainDef: CHAIN_DEFS[selectedChain] || CHAIN_DEFS[activeArcKey],
+              mode: networkMode,
+            })
+            txHash = gatewayRes.mintTxHash || ''
+            explorerUrl = txHash ? getExplorerTxUrl(selectedChain, txHash, networkMode) : undefined
+          } else {
+            throw new Error('Connect an EVM wallet or Solflare to spend from Circle Gateway.')
+          }
 
           const isSameDomain =
             gatewayDomains[effectiveSourceChain] === gatewayDomains[selectedChain]
@@ -1205,7 +1345,7 @@ export default function SendModal({
             details: {
               amount,
               tokenSymbol: 'USDC',
-              tokenIcon: TOKEN_ICONS.USDC,
+              tokenIcon: UsdcIcon,
               recipient,
               network: selectedChain,
               txHash,
@@ -1221,14 +1361,17 @@ export default function SendModal({
             tokenSymbol: 'USDC',
             sourceChain: effectiveSourceChain,
             destChain: selectedChain,
+            networkMode,
             recipient,
-            userAddress: connectedAddress,
+            userAddress: isSolanaChain(effectiveSourceChain)
+              ? activeSolanaAddress || connectedAddress
+              : connectedAddress,
             status: 'success',
             isPrivate: isPrivateSend,
           })
           onSuccess?.(amount, txHash)
         } else {
-          // Check if Arc Native Transaction Memo is active
+          // Check if Arc Native Transaction Memo is active (Arc Mainnet & Testnet)
           const isArcMemoActive =
             isArcKey(selectedChain) && activeToken === 'USDC' && memoText.trim().length > 0
 
@@ -1239,12 +1382,13 @@ export default function SendModal({
               amount,
               memoText.trim(),
               customMemoId.trim() || undefined,
-              speedTier
+              speedTier,
+              networkMode
             )
             const txHash = memoResult.txHash
 
-            const explorerUrl = txHash ? getExplorerTxUrl(selectedChain, txHash) : undefined
-            const actualFee = await resolveArcActualFeeUsdc(txHash)
+            const explorerUrl = txHash ? getExplorerTxUrl(selectedChain, txHash, networkMode) : undefined
+            const actualFee = await resolveArcActualFeeUsdc(txHash, getResilientPublicClient(selectedChain))
 
             setSuccessReceipt({
               txHash,
@@ -1285,6 +1429,7 @@ export default function SendModal({
               amount,
               tokenSymbol: displayToken,
               sourceChain: selectedChain,
+              networkMode,
               recipient,
               userAddress: connectedAddress,
               status: 'success',
@@ -1297,7 +1442,7 @@ export default function SendModal({
             const result = await sendToken(provider, selectedChain, activeToken, recipient, amount)
             const txHash = result.txHash || ''
 
-            const explorerUrl = txHash ? getExplorerTxUrl(selectedChain, txHash) : undefined
+            const explorerUrl = txHash ? getExplorerTxUrl(selectedChain, txHash, networkMode) : undefined
             const gasFeeText = await buildActualFeeDisplay({
               chainKey: selectedChain,
               txHash,
@@ -1339,6 +1484,7 @@ export default function SendModal({
               amount,
               tokenSymbol: displayToken,
               sourceChain: selectedChain,
+              networkMode,
               recipient,
               userAddress: connectedAddress,
               status: 'success',
@@ -1372,7 +1518,7 @@ export default function SendModal({
           details: {
             amount,
             tokenSymbol: sendMode === 'gateway' ? 'USDC' : displayToken,
-            tokenIcon: sendMode === 'gateway' ? TOKEN_ICONS.USDC : tokenIcon,
+            tokenIcon: sendMode === 'gateway' ? UsdcIcon : tokenIcon,
             recipient,
             network: selectedChain,
             memo: isMemoContext && memoText.trim() ? memoText.trim() : undefined,
@@ -1458,7 +1604,7 @@ export default function SendModal({
   const tokenList: TokenItem[] = useMemo(() => {
     return supportedTokenDescriptors.map((descriptor) => {
       const sym = descriptor.symbol
-      const icon = TOKEN_ICONS[sym] || TOKEN_ICON_MAP[sym]
+      const icon = getTokenIcon(sym)
       const balance =
         sendMode === 'gateway'
           ? gatewayTotalBalance || '0.00'
@@ -1586,8 +1732,11 @@ export default function SendModal({
   }, [sendMode, estimatedFee, speedTier, selectedChain, amount, token, tokenSymbol])
 
   // Dynamic Button State
+  const canSendFromActiveWallet = Boolean(
+    connectedAddress || (sendMode === 'gateway' && activeSolanaAddress && activeSolanaProvider)
+  )
   const ctaButtonState = useMemo(() => {
-    if (!connectedAddress) {
+    if (!canSendFromActiveWallet) {
       return { disabled: true, text: 'CONNECT WALLET', loading: false }
     }
     if (sendMode === 'gateway' && gatewayDomains[selectedChain] === undefined) {
@@ -1647,6 +1796,7 @@ export default function SendModal({
       icon: <ArrowUpRight className="w-4 h-4" />,
     }
   }, [
+    canSendFromActiveWallet,
     connectedAddress,
     amount,
     recipient,
@@ -1740,7 +1890,7 @@ export default function SendModal({
         <SendSuccessReceipt
           amount={amount}
           tokenSymbol={tokenSymbol}
-          tokenIcon={isCustom ? undefined : TOKEN_ICONS[token]}
+          tokenIcon={isCustom ? undefined : getTokenIcon(tokenSymbol)}
           recipient={recipient}
           connectedAddress={connectedAddress}
           network={selectedChain}
@@ -1772,10 +1922,10 @@ export default function SendModal({
             options={modeOptions}
             activeId={sendMode}
             onChange={(mode) => {
-              if (mode === 'direct' && selectedChain.toLowerCase().includes('solana')) {
+              if (mode === 'direct' && authSource !== 'ucw' && selectedChain.toLowerCase().includes('solana')) {
                 setSelectedChain(activeArcKey)
               }
-              if (mode === 'gateway' && gatewayDomains[selectedChain] === undefined) {
+              if (mode === 'gateway' && (gatewayDomains[selectedChain] === undefined || (authSource === 'ucw' && selectedChain.toLowerCase().includes('solana')))) {
                 setSelectedChain(activeArcKey)
               }
               setSendMode(mode)
@@ -1809,8 +1959,8 @@ export default function SendModal({
             amount={amount}
             onAmountChange={(val) => setAmount(val)}
             tokenSymbol={tokenSymbol}
-            tokenIcon={isCustom ? undefined : (isNative && nativeSymbol ? (TOKEN_ICON_MAP[nativeSymbol] || TOKEN_ICONS[nativeSymbol]) : TOKEN_ICONS[token])}
-            web3TokenSymbol={isNative && (!nativeSymbol || !(TOKEN_ICON_MAP[nativeSymbol] || TOKEN_ICONS[nativeSymbol])) ? nativeSymbol?.toLowerCase() : undefined}
+            tokenIcon={isCustom ? undefined : getTokenIcon(tokenSymbol)}
+            web3TokenSymbol={isNative && !getTokenIcon(tokenSymbol) ? nativeSymbol?.toLowerCase() : undefined}
             onSelectToken={sendMode === 'direct' ? () => setShowTokenModal(true) : undefined}
             tokenListAvailable={sendMode === 'direct'}
             balance={activeBalance}
@@ -1844,7 +1994,7 @@ export default function SendModal({
             connectedAddress={connectedAddress}
           />
 
-          {/* Arc Transaction Memo Collapsible (on Arc Testnet) */}
+          {/* Arc Transaction Memo Collapsible (Arc Mainnet & Testnet) */}
           {isArcKey(selectedChain) && sendMode === 'direct' && activeToken === 'USDC' && (
             <div className="rounded-xl bg-[#101323]/50 border border-white/[0.04] p-3 transition-all">
               <div className="flex items-center justify-between text-xs">
@@ -2002,7 +2152,7 @@ export default function SendModal({
             }
           }
           if (chainKey.toLowerCase().includes('solana')) {
-            if (sendMode === 'direct') {
+            if (sendMode === 'direct' && authSource !== 'ucw') {
               setSendMode('gateway')
             }
           } else if (provider && authSource !== 'ucw') {

@@ -106,8 +106,11 @@ function Header({
     }
   }
 
+  const hideNetworkSwitcher = Boolean(isPasskeyConnected || activeAuthSource === 'passkey')
+
   const handleModeSwitch = (nextMode: NetworkMode) => {
     if (nextMode === mode) return
+    if (hideNetworkSwitcher && nextMode === 'mainnet') return
     setMode(nextMode)
     if (isEvmWalletConnected && evmChainId) {
       const targetChain = resolveModeCounterpartChain(evmChainId, nextMode)
@@ -240,7 +243,8 @@ function Header({
             />
           </button>
 
-          {/* Direct Testnet / Mainnet Segmented Switcher */}
+          {/* Direct Testnet / Mainnet Segmented Switcher (hidden during Testnet-only Passkey sessions) */}
+          {!hideNetworkSwitcher && (
           <div
             role="group"
             aria-label="Network environment"
@@ -301,6 +305,7 @@ function Header({
               <span>Mainnet</span>
             </button>
           </div>
+          )}
         </div>
 
         {/* Aave Segmented Capsule Navigation — Exact Center */}

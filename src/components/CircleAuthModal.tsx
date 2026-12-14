@@ -1,38 +1,33 @@
-import React, { useState, useEffect, useRef } from 'react'
-import { createPortal } from 'react-dom'
-import { useBodyScrollLock } from '../hooks/useBodyScrollLock'
-import { useClearOnWalletDisconnect } from '../hooks/useClearOnWalletDisconnect'
-import { useNetworkMode } from '../context/NetworkModeContext'
 import {
-  X,
-  Mail,
-  Shield,
-  Sparkles,
-  CheckCircle2,
   AlertCircle,
   ArrowRight,
-  Key,
-  Fingerprint,
+  CheckCircle2,
   ChevronDown,
+  Fingerprint,
   Loader,
+  Mail,
   RefreshCw,
+  X
 } from 'lucide-react'
+import React, { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import arcLogo from '../assets/Arcis-Icon.svg'
-import googleLogo from '../assets/Social-Login-Icon/google-logo.svg.svg'
 import appleLogo from '../assets/Social-Login-Icon/apple-logo.svg.svg'
 import facebookLogo from '../assets/Social-Login-Icon/facebook-logo.svg.svg'
+import googleLogo from '../assets/Social-Login-Icon/google-logo.svg.svg'
 import { getSocialProviderInfo } from '../config/socialAuthConfig'
-import {
-  getSavedAuthEmails,
-  saveAuthEmail,
-  removeSavedAuthEmail,
-  clearAllSavedAuthEmails,
-} from '../utils/savedAuthEmails'
+import { useNetworkMode } from '../context/NetworkModeContext'
+import { useBodyScrollLock } from '../hooks/useBodyScrollLock'
+import { useClearOnWalletDisconnect } from '../hooks/useClearOnWalletDisconnect'
 import {
   getLastAuthMethod,
   setLastAuthMethod,
   type AuthLoginMethod,
 } from '../utils/lastAuthMethod'
+import {
+  getSavedAuthEmails,
+  saveAuthEmail
+} from '../utils/savedAuthEmails'
 
 function LastUsedBadge({ pill = false }: { pill?: boolean }) {
   return (
@@ -250,6 +245,13 @@ export default function CircleAuthModal({
   // PASSKEY HANDLERS (WebAuthn / FaceID / TouchID)
   // ─────────────────────────────────────────────────────────────
   const handlePasskeyLogin = async () => {
+    if (isMainnet) {
+      setStatusMessage({
+        text: 'Passkey Smart Accounts are currently Testnet-only. Use Email/Social login or an EVM wallet on Mainnet.',
+        isError: true,
+      })
+      return
+    }
     if (!onLoginPasskey) return
     setStatusMessage({ text: 'Initiating biometric verification (FaceID / TouchID)...' })
     const res = await onLoginPasskey()
@@ -270,6 +272,13 @@ export default function CircleAuthModal({
 
   const handlePasskeyRegister = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (isMainnet) {
+      setStatusMessage({
+        text: 'Passkey Smart Accounts are currently Testnet-only. Use Email/Social login or an EVM wallet on Mainnet.',
+        isError: true,
+      })
+      return
+    }
     if (!onRegisterPasskey) return
     const uname = passkeyName.trim() || `arcis_user_${Math.floor(Math.random() * 10000)}`
     setStatusMessage({ text: 'Creating biometric Passkey & Circle Smart Account...' })
@@ -411,35 +420,6 @@ export default function CircleAuthModal({
           )}
         </div>
 
-        {/* Mainnet Testnet-Only Guard Banner */}
-        {isMainnet && (
-          <div className="px-6 md:px-7 pt-1">
-            <div
-              className="p-3.5 rounded-2xl text-xs border space-y-2"
-              style={{
-                background: 'rgba(233, 161, 63, 0.1)',
-                borderColor: 'rgba(233, 161, 63, 0.35)',
-              }}
-            >
-              <div className="flex items-center gap-2 text-amber-300 font-mono text-[10px] uppercase tracking-wider font-bold">
-                <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                <span>Circle UCW & Passkey · Testnet Only</span>
-              </div>
-              <p className="text-slate-200 leading-relaxed">
-                Circle Email, Social, and Passkey wallets currently provision on Arc Testnet. For Mainnet, connect an EVM browser wallet (MetaMask, Rabby, Coinbase).
-              </p>
-              <button
-                type="button"
-                onClick={() => setMode('testnet')}
-                className="px-3 py-1.5 rounded-full text-[11px] font-semibold text-black cursor-pointer hover:brightness-110 transition"
-                style={{ background: 'var(--secondary-colors--blockstream-gold, #e9a13f)' }}
-              >
-                Switch to Testnet
-              </button>
-            </div>
-          </div>
-        )}
-
         {/* Status / Alert Message */}
         {statusMessage && autoLoginPhase !== 'authenticating' && autoLoginPhase !== 'success' && !(isUcwConnected && ucwAddress) && (
           <div className="px-6 md:px-7 pt-1">
@@ -547,11 +527,10 @@ export default function CircleAuthModal({
                     }}
                     placeholder="example@gmail.com"
                     disabled={isLoading}
-                    className={`w-full px-4 py-3.5 pl-11 pr-14 text-xs text-white placeholder-slate-500 focus:outline-none transition-all ${
-                      isDropdownOpen
-                        ? 'rounded-t-xl rounded-b-none'
-                        : 'rounded-xl'
-                    }`}
+                    className={`w-full px-4 py-3.5 pl-11 pr-14 text-xs text-white placeholder-slate-500 focus:outline-none transition-all ${isDropdownOpen
+                      ? 'rounded-t-xl rounded-b-none'
+                      : 'rounded-xl'
+                      }`}
                     style={{
                       background: isDropdownOpen
                         ? 'rgba(18, 22, 38, 0.95)'
@@ -630,11 +609,10 @@ export default function CircleAuthModal({
                                 e.preventDefault()
                                 handleSelectSavedEmail(savedEmail)
                               }}
-                              className={`w-full flex items-center justify-between px-4 py-2.5 text-xs transition cursor-pointer group ${
-                                isSelected
-                                  ? 'bg-indigo-500/15 text-indigo-300 font-medium'
-                                  : 'text-slate-200 hover:bg-white/[0.06] hover:text-white'
-                              }`}
+                              className={`w-full flex items-center justify-between px-4 py-2.5 text-xs transition cursor-pointer group ${isSelected
+                                ? 'bg-indigo-500/15 text-indigo-300 font-medium'
+                                : 'text-slate-200 hover:bg-white/[0.06] hover:text-white'
+                                }`}
                             >
                               <div className="flex items-center gap-2.5 min-w-0 pr-2">
                                 <span className="font-mono text-xs text-slate-200 group-hover:text-white truncate" title={savedEmail}>
@@ -660,18 +638,17 @@ export default function CircleAuthModal({
                 <button
                   type="submit"
                   disabled={isLoading}
-                  className={`w-full py-3.5 px-6 rounded-full font-semibold text-xs sm:text-sm tracking-wide transition-all duration-200 flex items-center justify-center gap-2 select-none uppercase ${
-                    !isLoading
-                      ? 'text-white hover:scale-[1.01] hover:brightness-110 active:scale-[0.98] cursor-pointer'
-                      : 'bg-white/[0.04] text-slate-500 border border-white/[0.06] cursor-not-allowed opacity-80'
-                  }`}
+                  className={`w-full py-3.5 px-6 rounded-full font-semibold text-xs sm:text-sm tracking-wide transition-all duration-200 flex items-center justify-center gap-2 select-none uppercase ${!isLoading
+                    ? 'text-white hover:scale-[1.01] hover:brightness-110 active:scale-[0.98] cursor-pointer'
+                    : 'bg-white/[0.04] text-slate-500 border border-white/[0.06] cursor-not-allowed opacity-80'
+                    }`}
                   style={{
                     fontFamily: 'var(--font-app)',
                     ...(!isLoading
                       ? {
-                          background: 'linear-gradient(135deg, #9896ff 0%, #7c3aed 100%)',
-                          boxShadow: '0 6px 24px rgba(152, 150, 255, 0.3)',
-                        }
+                        background: 'linear-gradient(135deg, #9896ff 0%, #7c3aed 100%)',
+                        boxShadow: '0 6px 24px rgba(152, 150, 255, 0.3)',
+                      }
                       : {}),
                   }}
                 >
@@ -701,8 +678,8 @@ export default function CircleAuthModal({
             {/* 2. CONTINUE WITH STACK (PASSKEY & SOCIALS)                */}
             {/* ═════════════════════════════════════════════════════════ */}
             <div className="space-y-3">
-              {/* Passkey (FaceID / TouchID) Option */}
-              {!showPasskeyRegister ? (
+              {/* Passkey (FaceID / TouchID) Option — Testnet only (Arc Mainnet has no Circle Modular Wallet support) */}
+              {!isMainnet && (!showPasskeyRegister ? (
                 <div className="space-y-1">
                   <div className="flex justify-start w-full px-1 pb-1">
                     <button
@@ -718,11 +695,10 @@ export default function CircleAuthModal({
                       type="button"
                       onClick={handlePasskeyLogin}
                       disabled={isLoading}
-                      className={`w-full rounded-2xl py-3 px-4 flex items-center bg-white/[0.04] hover:bg-white/[0.08] border ${
-                        lastUsedMethod === 'passkey'
-                          ? 'border-[#9896ff]/50 shadow-[0_0_16px_rgba(152,150,255,0.25)]'
-                          : 'border-white/[0.08]'
-                      } text-white text-xm font-semibold transition-all cursor-pointer group shadow-sm`}
+                      className={`w-full rounded-2xl py-3 px-4 flex items-center bg-white/[0.04] hover:bg-white/[0.08] border ${lastUsedMethod === 'passkey'
+                        ? 'border-[#9896ff]/50 shadow-[0_0_16px_rgba(152,150,255,0.25)]'
+                        : 'border-white/[0.08]'
+                        } text-white text-xm font-semibold transition-all cursor-pointer group shadow-sm`}
                     >
                       <div className="w-5 h-5 flex items-center justify-center text-cyan-400 mr-3 shrink-0">
                         <Fingerprint className="w-5 h-5" />
@@ -758,18 +734,17 @@ export default function CircleAuthModal({
                     <button
                       type="submit"
                       disabled={isLoading}
-                      className={`px-5 py-2.5 rounded-full font-semibold text-xs tracking-wide transition-all duration-200 flex items-center justify-center gap-1.5 cursor-pointer select-none active:scale-[0.98] hover:scale-[1.01] hover:brightness-110 ${
-                        !isLoading
-                          ? 'text-white'
-                          : 'bg-white/[0.04] text-slate-500 border border-white/[0.06] cursor-not-allowed opacity-80'
-                      }`}
+                      className={`px-5 py-2.5 rounded-full font-semibold text-xs tracking-wide transition-all duration-200 flex items-center justify-center gap-1.5 cursor-pointer select-none active:scale-[0.98] hover:scale-[1.01] hover:brightness-110 ${!isLoading
+                        ? 'text-white'
+                        : 'bg-white/[0.04] text-slate-500 border border-white/[0.06] cursor-not-allowed opacity-80'
+                        }`}
                       style={{
                         fontFamily: 'var(--font-app)',
                         ...(!isLoading
                           ? {
-                              background: 'linear-gradient(135deg, #9896ff 0%, #7c3aed 100%)',
-                              boxShadow: '0 6px 24px rgba(152, 150, 255, 0.3)',
-                            }
+                            background: 'linear-gradient(135deg, #9896ff 0%, #7c3aed 100%)',
+                            boxShadow: '0 6px 24px rgba(152, 150, 255, 0.3)',
+                          }
                           : {}),
                       }}
                     >
@@ -784,7 +759,7 @@ export default function CircleAuthModal({
                     </button>
                   </form>
                 </div>
-              )}
+              ))}
 
               {/* Google */}
               <div className="relative">
@@ -792,11 +767,10 @@ export default function CircleAuthModal({
                   type="button"
                   onClick={() => handleSocialClick('google')}
                   disabled={isLoading}
-                  className={`w-full rounded-2xl py-3 px-4 flex items-center bg-white/[0.04] hover:bg-white/[0.08] border ${
-                    lastUsedMethod === 'google'
-                      ? 'border-[#9896ff]/50 shadow-[0_0_16px_rgba(152,150,255,0.25)]'
-                      : 'border-white/[0.08]'
-                  } text-white text-xm font-semibold transition-all cursor-pointer group shadow-sm`}
+                  className={`w-full rounded-2xl py-3 px-4 flex items-center bg-white/[0.04] hover:bg-white/[0.08] border ${lastUsedMethod === 'google'
+                    ? 'border-[#9896ff]/50 shadow-[0_0_16px_rgba(152,150,255,0.25)]'
+                    : 'border-white/[0.08]'
+                    } text-white text-xm font-semibold transition-all cursor-pointer group shadow-sm`}
                 >
                   <div className="w-5 h-5 flex items-center justify-center mr-3 shrink-0">
                     <img src={googleLogo} alt="Google" className="w-5 h-5 object-contain" />

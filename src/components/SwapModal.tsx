@@ -17,13 +17,15 @@ import UsdcIcon from '../assets/Token-Icon/USDC Token.svg'
 import EurcIcon from '../assets/Token-Icon/EURC Token.svg'
 import CirBtcIcon from '../assets/Token-Icon/cirBTC Token.svg'
 import { normalizeAppError } from '../utils/errorNormalizer'
-import { useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { formatUnits, parseUnits } from 'viem'
 import { redisCache } from '../services/redisCacheService'
 import { useWalletTestnetBalances } from '../hooks/useWalletTestnetBalances'
 import { createViemAdapter } from '../services/sendService'
 import {
   getSwapEstimate,
   executeSwap,
+  estimateArcTestnetSwapFunding,
   getSupportedSwapChains,
   resolveSupportedSwapChain,
   resolveArcNativeRoute,
@@ -33,15 +35,14 @@ import {
   resolveSupportedToken,
 } from '../config/networks/walletNetworkResolver'
 import { addTransaction } from '../utils/history'
-import { getArcPublicClient, getResilientPublicClient } from '../services/rpc'
+import { getArcPublicClient, getResilientPublicClient, resilientReadContract } from '../services/rpc'
 import {
   floorToPlaces,
-  computeMaxSpendable,
   computeQuickAmount,
-  ARC_GAS_BUFFER_USDC,
+  getSwapBalanceUsd,
 } from '../utils/swapAmountUtils'
 import { PrivacyLockButton } from './privacy/PrivacyLockButton'
-import { useBroadcast } from './BroadcastNotification'
+import { SWAP_BROADCAST_STATES, useBroadcast } from './BroadcastNotification'
 import { type SpeedTier } from '../config/feeTiers'
 import {
   getSwapFeeRecipient,
@@ -51,12 +52,14 @@ import { WethIcon } from '../config/tokenIcons'
 import {
   poolSlippageBps,
   POOL_MAX_SLIPPAGE_BPS,
+  ERC20_ABI,
 } from '../config/poolsConfig'
 import { getChainIconId } from '../config/swapConfig'
 import { getExplorerTxUrl } from '../config/sendConfig'
 import { formatDynamicAmount } from '../utils/formatNumber'
+import { formatTokenAmountDisplay } from '../utils/tokenAmountDisplay'
 import { formatFeeDecimals } from '../utils/tokenUtils'
-import type { SwapQuoteResult } from '../types/swap'
+import type { SwapExecuteParams, SwapQuoteResult } from '../types/swap'
 import {
   FintechCard,
   AssetInputPanel,
@@ -79,6 +82,7 @@ import type { SlippagePreset } from '../types/walletSettings'
 import { SwapSettingsModal, SwapAlerts, MainnetSwapView, type PendingSwapState } from './swap'
 import { buildSwapBreakdown, fetchSwapActuals } from '../services/swap'
 import { useNetworkMode } from '../context/NetworkModeContext'
+import { assertSwapFunding, resolveSwapMaxAmount, SWAP_GAS_UNAVAILABLE, swapSpendableUnits, type SwapFunding } from '../services/swap/swapFunding'
 
 /** Scoped logger: skipped best-effort work must be traceable without raw console noise. */
 const log = logger.createScope('SwapModal')
@@ -110,6 +114,8 @@ interface SwapModalProps {
   provider: any
   currentChainId: number
   authSource?: 'passkey' | 'ucw' | 'evm' | null
+  ucwUserToken?: string | null
+  pollUcwChallengeTx?: (challengeId?: string, blockchain?: string) => Promise<string | undefined>
   initialChainKey?: string
   initialChainNonce?: number
   initialSwapPrefill?: {
@@ -119,15 +125,7 @@ interface SwapModalProps {
     chainKey?: string
     nonce: number
   } | null
-  executeUcwContract?: (params: {
-    contractAddress: string
-    abiFunctionSignature?: string
-    abiParameters?: any[]
-    callData?: string
-    amount?: string
-    blockchain?: string
-    walletId?: string
-  }) => Promise<{ success: boolean; txHash?: string; error?: string }>
+  executeUcwContract?: SwapExecuteParams['executeUcwContract']
   onSuccess: (amountIn: string, amountOut: string, tokenIn: string, tokenOut: string, txHash: string) => void
   addToast?: (title: string, description: string, type: 'info' | 'success' | 'warning' | 'error' | 'pending', txHash?: string, network?: string) => string
   removeToast?: (id: string) => void
@@ -144,6 +142,9 @@ export default function SwapModal(props: SwapModalProps) {
         connectedAddress={props.connectedAddress}
         provider={props.provider}
         authSource={props.authSource}
+        ucwUserToken={props.ucwUserToken}
+        executeUcwContract={props.executeUcwContract}
+        pollUcwChallengeTx={props.pollUcwChallengeTx}
         initialChainKey={props.initialChainKey}
         initialChainNonce={props.initialChainNonce}
         initialSwapPrefill={props.initialSwapPrefill}
@@ -475,6 +476,7 @@ function TestnetSwapModal({
   const eurcWalletBalance = walletBalances[fromChain]?.eurc || '0.00'
   const cirbtcWalletBalance = walletBalances[fromChain]?.cirbtc || '0.00000'
   const wethWalletBalance = walletBalances[fromChain]?.weth || '0.0000'
+  const exactTokenBalances = connectedAddress ? walletBalances[fromChain]?.exactTokenBalances : undefined
 
   // Dynamic balance for selected tokenIn
   const tokenInBalance = useMemo(() => {
@@ -496,15 +498,45 @@ function TestnetSwapModal({
   }, [connectedAddress, tokenOut, usdcWalletBalance, eurcWalletBalance, cirbtcWalletBalance, wethWalletBalance])
 
   const tokenInPlaces = tokenIn === 'cirBTC' ? 5 : tokenIn === 'WETH' ? 4 : 2
+  const arcRoute = resolveArcNativeRoute(tokenIn, tokenOut)
+  const tokenInDecimals = arcRoute?.decIn ?? tokenInPlaces
   const reservesGasBuffer = fromChain === 'Arc_Testnet' && tokenIn === 'USDC' && authSource !== 'passkey'
-
+  const checksNetworkFee = fromChain === 'Arc_Testnet' && authSource !== 'passkey' && Boolean(connectedAddress)
+  const fundingParams = {
+    tokenIn, tokenOut, senderAddress: connectedAddress, speedTier,
+    customFee: platformFeeEnabled ? { percentageBps: platformFeeBps, recipientAddress: getSwapFeeRecipient(fromChain) } : undefined,
+  }
+  const fundingKey = [fromChain, connectedAddress, recipient, tokenIn, tokenOut, speedTier, slippageTolerance,
+    authSource, platformFeeEnabled, platformFeeBps].join(':')
+  const [maxPreview, setMaxPreview] = useState<{ key: string; amount: string; balance: string; funding: SwapFunding }>()
+  const [isEstimatingMax, setIsEstimatingMax] = useState(false)
+  const maxRequest = useRef<AbortController | null>(null)
+  useEffect(() => () => {
+    maxRequest.current?.abort()
+    maxRequest.current = null
+  }, [fundingKey, amountIn, isOpen])
+  useEffect(() => { setIsEstimatingMax(false) }, [fundingKey, amountIn, isOpen])
+  const currentMax = maxPreview?.key === fundingKey && maxPreview.amount === amountIn ? maxPreview : undefined
+  const { data: quoteFunding } = useQuery({
+    queryKey: ['testnet-swap-funding', fundingKey, amountIn, stopLimit],
+    queryFn: () => estimateArcTestnetSwapFunding({ ...fundingParams, amountIn, minimumOutput: stopLimit }),
+    enabled: isOpen && checksNetworkFee && Number(amountIn) > 0 && Boolean(stopLimit) && tokenIn !== tokenOut,
+    staleTime: 10_000,
+    retry: false,
+  })
+  const funding = quoteFunding ?? currentMax?.funding
+  const fundingBalance = currentMax?.balance ?? (reservesGasBuffer && funding
+    ? formatUnits(funding.nativeBalance, funding.nativeDecimals) : tokenInBalance)
   const flooredBalance = floorToPlaces(parseFloat(tokenInBalance), tokenInPlaces)
-  const maxSpendable = computeMaxSpendable(tokenInBalance, tokenInPlaces, reservesGasBuffer)
+  const maxSpendable = funding ? Number(formatUnits(
+    swapSpendableUnits(parseUnits(fundingBalance, tokenInDecimals), tokenInDecimals, reservesGasBuffer, funding),
+    tokenInDecimals,
+  )) : flooredBalance
 
   const amountInNum = parseFloat(amountIn)
   const isInsufficient = amountIn ? amountInNum > maxSpendable + 1e-9 : false
   const isShortOnlyByGasBuffer =
-    reservesGasBuffer && isInsufficient && amountInNum <= flooredBalance + 1e-9
+    Boolean(funding) && isInsufficient && amountInNum <= Number(fundingBalance) + 1e-9
 
   // Dynamically derive swappable tokens from Master Network Registry + active Arc pools
   const supportedSwapTokenDescriptors = useMemo(() => {
@@ -542,12 +574,8 @@ function TestnetSwapModal({
   // Token list for selector modal
   const tokenList: TokenItem[] = useMemo(
     () =>
-      supportedSwapTokenDescriptors.map((descriptor) => ({
-        symbol: descriptor.symbol,
-        name: descriptor.name,
-        icon: TOKEN_ICONS[descriptor.symbol],
-        balance:
-          descriptor.symbol === 'USDC'
+      supportedSwapTokenDescriptors.map((descriptor) => {
+        const fallbackBalance = descriptor.symbol === 'USDC'
             ? usdcWalletBalance
             : descriptor.symbol === 'EURC'
               ? eurcWalletBalance
@@ -555,16 +583,42 @@ function TestnetSwapModal({
                 ? cirbtcWalletBalance
                 : descriptor.symbol === 'WETH'
                   ? wethWalletBalance
-                  : '0.00',
-      })),
+                  : '0.00'
+        const balance = exactTokenBalances?.[descriptor.symbol] ?? fallbackBalance
+        const price = descriptor.symbol === 'USDC' ? 1 : tokenPrices?.[descriptor.symbol.toUpperCase()]
+        return {
+          symbol: descriptor.symbol,
+          name: descriptor.name,
+          icon: TOKEN_ICONS[descriptor.symbol],
+          balance,
+          balanceDisplay: formatTokenAmountDisplay(balance, {
+            decimals: descriptor.decimals, unitPriceUsd: price, useGrouping: true,
+          }),
+          usdValue: getSwapBalanceUsd(balance, price),
+        }
+      }),
     [
       supportedSwapTokenDescriptors,
       usdcWalletBalance,
       eurcWalletBalance,
       cirbtcWalletBalance,
       wethWalletBalance,
+      tokenPrices,
+      exactTokenBalances,
     ]
   )
+  const inputBalanceDisplay = tokenList.find((token) => token.symbol === tokenIn)?.balanceDisplay
+  const outputBalanceDisplay = tokenList.find((token) => token.symbol === tokenOut)?.balanceDisplay
+  const inputToken = supportedSwapTokenDescriptors.find((token) => token.symbol === tokenIn)
+  const outputToken = supportedSwapTokenDescriptors.find((token) => token.symbol === tokenOut)
+  const inputAmountDisplay = inputToken && formatTokenAmountDisplay(amountIn, {
+    decimals: inputToken.decimals,
+    unitPriceUsd: tokenPrices?.[inputToken.symbol.toUpperCase()],
+  })
+  const outputAmountDisplay = outputToken && formatTokenAmountDisplay(estimatedOutput, {
+    decimals: outputToken.decimals,
+    unitPriceUsd: tokenPrices?.[outputToken.symbol.toUpperCase()],
+  })
 
   // Swap Direction Switch
   const handleSwitchDirection = () => {
@@ -721,9 +775,7 @@ function TestnetSwapModal({
           })
           updateBroadcast(pending.broadcastId, {
             type: 'swap',
-            title: 'Swap Completed Successfully',
-            status: 'success',
-            badgeText: 'Confirmed',
+            ...SWAP_BROADCAST_STATES.success,
             details: {
               fromAmount: p.amountIn,
               fromSymbol: p.tokenIn,
@@ -781,9 +833,7 @@ function TestnetSwapModal({
           const failedStep = pending.stage === 'approve' ? 'Token approval' : 'Swap'
           updateBroadcast(pending.broadcastId, {
             type: 'swap',
-            title: 'Swap Failed',
-            status: 'failed',
-            badgeText: 'Failed',
+            ...SWAP_BROADCAST_STATES.failed,
             message: `The submitted ${failedStep.toLowerCase()} transaction reverted on-chain.`,
             details: {
               fromAmount: pending.payload.amountIn,
@@ -848,7 +898,7 @@ function TestnetSwapModal({
   // Swap Execution
   const handleSwapExecution = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (isSwapping || isSwitchingSwapChain) return
+    if (isSwapping || maxRequest.current || isSwitchingSwapChain) return
     if (pendingSwap) {
       setError('A previously submitted swap is still awaiting on-chain confirmation. Please wait for it to confirm before submitting another swap.')
       return
@@ -901,9 +951,7 @@ function TestnetSwapModal({
 
     const broadcastId = addBroadcast({
       type: 'swap',
-      title: 'Swapping Tokens...',
-      status: 'pending',
-      badgeText: 'Pending',
+      ...SWAP_BROADCAST_STATES.pending,
       details: {
         fromAmount: amountIn,
         fromSymbol: tokenIn,
@@ -939,6 +987,10 @@ function TestnetSwapModal({
         sourceAdapter = await createViemAdapter(provider)
       }
 
+      if (checksNetworkFee) {
+        const fresh = await estimateArcTestnetSwapFunding({ ...fundingParams, amountIn, minimumOutput: stopLimit })
+        assertSwapFunding(fresh, parseUnits(amountIn, tokenInDecimals), tokenInDecimals, reservesGasBuffer)
+      }
       const finalStatus = await executeSwap({
         fromChain,
         tokenIn,
@@ -950,6 +1002,7 @@ function TestnetSwapModal({
         slippageTolerance,
         allowanceStrategy,
         speedTier,
+        validateFunding: checksNetworkFee,
         authSource,
         executeUcwContract,
         ...(platformFeeEnabled && {
@@ -982,9 +1035,7 @@ function TestnetSwapModal({
 
         updateBroadcast(broadcastId, {
           type: 'swap',
-          title: 'Swap Completed Successfully',
-          status: 'success',
-          badgeText: 'Confirmed',
+          ...SWAP_BROADCAST_STATES.success,
           details: {
             fromAmount: amountIn,
             fromSymbol: tokenIn,
@@ -1071,12 +1122,7 @@ function TestnetSwapModal({
 
         updateBroadcast(broadcastId, {
           type: 'swap',
-          title:
-            pendingStage === 'approve'
-              ? 'Token Approval Submitted — Pending'
-              : 'Swap Submitted — Confirmation Pending',
-          status: 'pending',
-          badgeText: pendingStage === 'approve' ? 'Approval' : 'Submitted',
+          ...SWAP_BROADCAST_STATES[pendingStage === 'approve' ? 'approvalSubmitted' : 'submitted'],
           message: pendingMessage,
           details: {
             fromAmount: amountIn,
@@ -1143,15 +1189,12 @@ function TestnetSwapModal({
 
       const isCanceled = normalized.isCanceled || err?.isCanceled === true || err?.code === 4001
       setIsCanceledError(isCanceled)
-      const status = isCanceled ? 'canceled' : 'failed'
-      const title = isCanceled ? 'Swap Canceled' : normalized.title || 'Swap Failed'
-      const badgeText = isCanceled ? 'Canceled' : 'Failed'
+      const broadcastState = SWAP_BROADCAST_STATES[isCanceled ? 'canceled' : 'failed']
 
       updateBroadcast(broadcastId, {
         type: 'swap',
-        title,
-        status,
-        badgeText,
+        ...broadcastState,
+        title: isCanceled ? broadcastState.title : normalized.title || broadcastState.title,
         message: normalized.message,
         details: {
           fromAmount: amountIn,
@@ -1169,10 +1212,48 @@ function TestnetSwapModal({
   }
 
   // Quick percentage handler
-  const handleQuickPercentage = (pct: number) => {
-    const calculated = computeQuickAmount(maxSpendable, pct, tokenInPlaces)
-    if (calculated <= 0) return
-    setAmountIn(formatDynamicAmount(calculated, { maxDecimals: tokenInPlaces, useGrouping: false }))
+  const handleQuickPercentage = async (pct: number) => {
+    if (!checksNetworkFee) {
+      const calculated = computeQuickAmount(flooredBalance, pct, tokenInPlaces)
+      if (calculated > 0) setAmountIn(formatDynamicAmount(calculated, { maxDecimals: tokenInPlaces, useGrouping: false }))
+      return
+    }
+    if (maxRequest.current || tokenIn === tokenOut || !arcRoute) return
+    const controller = new AbortController()
+    maxRequest.current = controller
+    setIsEstimatingMax(true)
+    setIsCanceledError(false)
+    setError(null)
+    try {
+      const rawBalance = await resilientReadContract(getResilientPublicClient('Arc_Testnet'), {
+        address: arcRoute.tokenInAddr, abi: ERC20_ABI, functionName: 'balanceOf',
+        args: [connectedAddress as `0x${string}`],
+      }) as bigint
+      const balance = formatUnits(rawBalance, tokenInDecimals)
+      const result = await resolveSwapMaxAmount({
+        balance, decimals: tokenInDecimals, places: tokenInDecimals,
+        percentage: pct, paysGas: reservesGasBuffer, currentAmount: amountIn,
+        estimate: async (amount) => {
+          if (controller.signal.aborted) throw new Error(SWAP_GAS_UNAVAILABLE)
+          const route = await getSwapEstimate({
+            ...fundingParams, fromChain, authSource, amountIn: amount,
+            recipientAddress: recipient || connectedAddress, slippageTolerance, allowanceStrategy,
+          })
+          return estimateArcTestnetSwapFunding({ ...fundingParams, amountIn: amount, minimumOutput: route.stopLimit })
+        },
+      })
+      if (!controller.signal.aborted) {
+        setMaxPreview({ ...result, balance, key: fundingKey })
+        setAmountIn(result.amount)
+      }
+    } catch (error) {
+      if (!controller.signal.aborted) setError(error instanceof Error ? error.message : SWAP_GAS_UNAVAILABLE)
+    } finally {
+      if (maxRequest.current === controller) {
+        maxRequest.current = null
+        setIsEstimatingMax(false)
+      }
+    }
   }
 
   // Transaction breakdown items
@@ -1214,6 +1295,7 @@ function TestnetSwapModal({
 
   // Dynamic Button State
   const ctaButtonState = useMemo(() => {
+    if (isEstimatingMax) return { disabled: true, text: 'ESTIMATING NETWORK FEE…', loading: true }
     if (!connectedAddress) {
       return { disabled: true, text: 'CONNECT WALLET', loading: false }
     }
@@ -1248,7 +1330,7 @@ function TestnetSwapModal({
       return {
         disabled: true,
         text: isShortOnlyByGasBuffer
-          ? `KEEP ${ARC_GAS_BUFFER_USDC} USDC FOR GAS`
+          ? 'KEEP USDC FOR NETWORK GAS'
           : `INSUFFICIENT ${tokenIn} BALANCE`,
         loading: false,
       }
@@ -1289,6 +1371,7 @@ function TestnetSwapModal({
     isInsufficient,
     isShortOnlyByGasBuffer,
     isEstimating,
+    isEstimatingMax,
     estimateError,
     recipient,
     recipientIsValid,
@@ -1452,22 +1535,19 @@ function TestnetSwapModal({
             onDismissNotice={() => setNotice(null)}
             estimateError={estimateError}
           />
-
           {/* Asset Panels Stack */}
           <div className="relative flex flex-col gap-2.5 sm:gap-3.5">
             <AssetInputPanel
               label="YOU PAY"
               amount={amountIn}
+              amountDisplay={inputAmountDisplay}
               onAmountChange={(val) => setAmountIn(val)}
               tokenSymbol={tokenIn}
               tokenIcon={TOKEN_ICONS[tokenIn]}
               onSelectToken={() => setShowTokenInModal(true)}
               balance={tokenInBalance}
-              onMaxClick={() => {
-                const factor = 10 ** tokenInPlaces
-                const truncated = Math.floor(maxSpendable * factor) / factor
-                setAmountIn(formatDynamicAmount(truncated, { maxDecimals: tokenInPlaces, useGrouping: false }))
-              }}
+              balanceDisplay={inputBalanceDisplay}
+              onMaxClick={() => handleQuickPercentage(100)}
               maxDecimals={tokenIn === 'cirBTC' ? 8 : (tokenIn === 'WETH' ? 18 : 6)}
               quickPercentages={[25, 50, 75, 100]}
               onSelectPercentage={handleQuickPercentage}
@@ -1484,12 +1564,14 @@ function TestnetSwapModal({
             <AssetInputPanel
               label="YOU RECEIVE"
               amount={estimatedOutput}
+              amountDisplay={outputAmountDisplay}
               readOnly={true}
               placeholder={tokenOut === 'cirBTC' ? '0.00000' : (tokenOut === 'WETH' ? '0.0000' : '0.00')}
               tokenSymbol={tokenOut}
               tokenIcon={TOKEN_ICONS[tokenOut]}
               onSelectToken={() => setShowTokenOutModal(true)}
               balance={tokenOutBalance}
+              balanceDisplay={outputBalanceDisplay}
               isLoading={isEstimating}
               fiatEstimate={formatFiatEstimate(estimatedOutput, tokenOut, tokenPrices)}
               disabled={isSwapping}
@@ -1545,6 +1627,7 @@ function TestnetSwapModal({
         isOpen={showTokenInModal}
         onClose={() => setShowTokenInModal(false)}
         tokens={tokenList}
+        sortByUsdValue
         selectedToken={tokenIn}
         onSelectToken={(sym) => {
           setTokenIn(sym)
@@ -1560,6 +1643,7 @@ function TestnetSwapModal({
         isOpen={showTokenOutModal}
         onClose={() => setShowTokenOutModal(false)}
         tokens={tokenList}
+        sortByUsdValue
         selectedToken={tokenOut}
         onSelectToken={(sym) => {
           setTokenOut(sym)

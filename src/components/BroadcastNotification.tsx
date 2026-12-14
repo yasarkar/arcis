@@ -31,12 +31,23 @@ import {
   getExplorerTxUrl,
   getExplorerAddressUrl,
   getExplorerName as getRegistryExplorerName,
+  type NetworkMode,
 } from '../config/networks/networkRegistry'
 import { TOKEN_ICON_MAP, WethIcon } from '../config/tokenIcons'
 import { formatBroadcastAmount } from '../utils/formatNumber'
 
 export type BroadcastStatus = 'pending' | 'success' | 'failed' | 'canceled' | 'info'
 export type BroadcastType = 'send' | 'bridge' | 'swap' | 'deposit' | 'pool' | 'faucet' | 'session' | 'system'
+
+export const SWAP_BROADCAST_STATES = {
+  pending: { status: 'pending', title: 'Swapping Tokens...', badgeText: 'Pending' },
+  approvalSubmitted: { status: 'pending', title: 'Token Approval Submitted — Pending', badgeText: 'Approval' },
+  submitted: { status: 'pending', title: 'Swap Submitted — Confirmation Pending', badgeText: 'Submitted' },
+  approvalConfirmed: { status: 'success', title: 'Token Approval Confirmed', badgeText: 'Confirmed' },
+  success: { status: 'success', title: 'Swap Completed Successfully', badgeText: 'Confirmed' },
+  failed: { status: 'failed', title: 'Swap Failed', badgeText: 'Failed' },
+  canceled: { status: 'canceled', title: 'Swap Canceled', badgeText: 'Canceled' },
+} as const
 
 export interface BroadcastDetails {
   // Common / Send
@@ -45,6 +56,7 @@ export interface BroadcastDetails {
   tokenIcon?: string
   recipient?: string
   network?: string
+  networkMode?: NetworkMode
   memo?: string
   isGasless?: boolean
   txHash?: string
@@ -195,20 +207,20 @@ export function ChainIconBadge({
   )
 }
 
-const getExplorerLink = (hash: string, network?: string) => {
+const getExplorerLink = (hash: string, network?: string, mode?: NetworkMode) => {
   const isEvmHash = Boolean(hash && hash.startsWith('0x') && hash.length >= 10)
   if (!isEvmHash && !isSolanaChain(network)) {
     return '#'
   }
-  return getExplorerTxUrl(network, hash)
+  return getExplorerTxUrl(network, hash, mode)
 }
 
-const getExplorerAddressLink = (address?: string, network?: string) => {
+const getExplorerAddressLink = (address?: string, network?: string, mode?: NetworkMode) => {
   if (!address) return '#'
-  return getExplorerAddressUrl(network, address)
+  return getExplorerAddressUrl(network, address, mode)
 }
 
-const getExplorerName = (network?: string) => getRegistryExplorerName(network)
+const getExplorerName = (network?: string, mode?: NetworkMode) => getRegistryExplorerName(network, mode)
 
 export function shortenAddress(address?: string, start = 6, end = 4): string {
   if (!address) return ''
@@ -642,7 +654,7 @@ export function BroadcastCard({
             (details?.bridgeMode === 'gateway' ? details?.destExplorerUrl : undefined) ||
             details?.sourceExplorerUrl ||
             details?.destExplorerUrl ||
-            getExplorerLink(rawTxHash || '', effectiveChain)
+            getExplorerLink(rawTxHash || '', effectiveChain, details?.networkMode)
 
           const isHashFormatted = typeof rawTxHash === 'string' && rawTxHash.startsWith('0x') && rawTxHash.length >= 16
           const formattedHash = isHashFormatted
@@ -662,7 +674,7 @@ export function BroadcastCard({
                   className="group flex items-center gap-1 text-slate-200 hover:text-white transition-colors cursor-pointer ml-0.5"
                 >
                   <span className="font-medium text-[11px] text-slate-200 group-hover:text-indigo-300 transition-colors">
-                    {getExplorerName(effectiveChain)}
+                     {getExplorerName(effectiveChain, details?.networkMode)}
                   </span>
                   <ArrowUpRightFromSquare className="w-3 h-3 group-hover:text-indigo-300 transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5" />
                 </a>
@@ -683,7 +695,7 @@ export function BroadcastCard({
               ? (details?.destChain || explorerChain)
               : (details?.sourceChain || explorerChain)
           const targetAddress = details?.recipient || (details as any)?.destinationAddress || (details as any)?.userAddress || details?.enclaveAddress
-          const addressUrl = targetAddress ? getExplorerAddressLink(targetAddress, effectiveChain) : undefined
+          const addressUrl = targetAddress ? getExplorerAddressLink(targetAddress, effectiveChain, details?.networkMode) : undefined
 
           return (
             <div className="mt-2 pt-2 border-slate-800/70 flex items-center justify-between gap-2 text-[11px] px-2 animate-fade-in">

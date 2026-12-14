@@ -881,6 +881,7 @@ export default function BridgeModal({
             destChain,
             recipientAddress: targetRecipient,
             connectedAddress,
+            mode: networkMode,
             signTypedData,
             executeUcwContract,
             resolveChallengeTx: resolveUcwChallengeTx,
@@ -955,6 +956,7 @@ export default function BridgeModal({
             destChain,
             recipientAddress: targetRecipient,
             connectedAddress,
+            mode: networkMode,
             executeUcwContract,
             resolveChallengeTx: resolveUcwChallengeTx,
             onStepProgress: (step) => {
@@ -1150,6 +1152,7 @@ export default function BridgeModal({
           recipient: targetRecipient,
           sourceChainDef: CHAIN_DEFS[sourceChain],
           destinationChainDef: CHAIN_DEFS[destChain],
+          mode: networkMode,
         }).finally(() => {
           try {
             const sourceDef = CHAIN_DEFS[sourceChain]
@@ -1168,7 +1171,7 @@ export default function BridgeModal({
         }
 
         mintTxHash = result.mintTxHash || ''
-        destExplorerUrl = mintTxHash ? getExplorerTxUrl(destChain, mintTxHash) : undefined
+        destExplorerUrl = mintTxHash ? getExplorerTxUrl(destChain, mintTxHash, networkMode) : undefined
       }
 
       setBridgePhase(null)
@@ -1177,7 +1180,7 @@ export default function BridgeModal({
       const isGateway = bridgeMode === 'gateway'
       let destinationConfirmed = Boolean(
         isGateway && mintTxHash && /^0x[0-9a-fA-F]{64}$/.test(mintTxHash) &&
-        await verifyDestinationUsdcMint(destChain, mintTxHash, targetRecipient, amount, gatewayTransferFeeCeiling(amount))
+        await verifyDestinationUsdcMint(destChain, mintTxHash, targetRecipient, amount, gatewayTransferFeeCeiling(amount), networkMode)
       )
       if (!isGateway && mintTxHash && /^0x[0-9a-fA-F]{64}$/.test(mintTxHash)) {
         const cctpDestination = await pollCctpDestinationTx({
@@ -1192,7 +1195,7 @@ export default function BridgeModal({
 
       let gatewayReceivedAmount: string | undefined = undefined
       if (isGateway && destinationConfirmed && mintTxHash) {
-        const mintedSubunits = await resolveDestinationUsdcMintAmount(destChain, mintTxHash, targetRecipient)
+        const mintedSubunits = await resolveDestinationUsdcMintAmount(destChain, mintTxHash, targetRecipient, networkMode)
         gatewayReceivedAmount = mintedSubunits === null ? undefined : gatewayDeliveredUsdc(mintedSubunits) ?? undefined
       }
 

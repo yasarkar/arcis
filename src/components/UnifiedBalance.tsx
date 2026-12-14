@@ -1,10 +1,12 @@
-import { AlertTriangle, Check, Plus, RefreshCw, X } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { AlertTriangle, ArrowUpRight, Check, Clock, Plus, RefreshCw, X } from 'lucide-react'
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { useAccount } from 'wagmi'
 
 import { gatewayPoolIdForMode, useGatewayBalance } from '../hooks/useGatewayBalance'
 import { useWalletTestnetBalances } from '../hooks/useWalletTestnetBalances'
+import { MultiChainWalletContext } from '../context/MultiChainWalletContext'
 import { useNetworkMode } from '../context/NetworkModeContext'
+import { resolveActiveSolanaSession } from '../config/walletAuthPolicy'
 import { UnifiedSuccessReceipt } from './fintech/UnifiedSuccessReceipt'
 import AssetDistributionList from './unified/AssetDistributionList'
 import DepositPanel, {
@@ -14,13 +16,20 @@ import DepositPanel, {
 } from './unified/DepositPanel'
 
 import UsdcIcon from '../assets/Token-Icon/USDC Token.svg'
-import { getChainIconId } from '../config/chainMeta'
+import { getChainIconId, isSolanaChain } from '../config/chainMeta'
 import { getGatewaySupportedChainsForMode } from '../config/gatewayConfig'
 import { getExplorerTxUrl } from '../config/networks/networkRegistry'
 import { getOptimisticDelta, recordOptimisticDelta } from '../services/optimisticGatewayTracker'
-import { buildDepositHistoryEntry, formatDepositFee, type DepositOutcome } from '../utils/depositFlow'
+import {
+  buildDepositHistoryEntry,
+  formatDepositFee,
+  sanitizeDepositAmountInput,
+  type DepositOutcome,
+} from '../utils/depositFlow'
 import { formatUsdcAmount } from '../utils/formatNumber'
 import { addTransaction } from '../utils/history'
+import { normalizeAppError } from '../utils/errorNormalizer'
+import type { TabNavigationOptions } from '../types/marketplace'
 
 // ── Props ────────────────────────────────────────────────────────────────────
 interface UnifiedBalanceProps {
@@ -30,6 +39,9 @@ interface UnifiedBalanceProps {
   sendModularUserOp?: SendModularUserOpFn
   executeUcwContract?: ExecuteUcwContractFn
   walletConnected?: boolean
+  /** True when a Testnet-only Passkey (or unconfigured UCW) session is paused because the app is in Mainnet mode. */
+  hasPausedTestnetWallet?: boolean
+  onNavigate?: (tab: string, options?: TabNavigationOptions) => void
 }
 
 const SYNC_FEEDBACK_MS = 1800
@@ -42,11 +54,29 @@ export default function UnifiedBalance({
   sendModularUserOp,
   executeUcwContract,
   walletConnected,
+  hasPausedTestnetWallet = false,
+  onNavigate,
 }: UnifiedBalanceProps) {
   const { address } = useAccount()
   const walletAddress = connectedAddress || address || ''
+  const multiChainWallet = useContext(MultiChainWalletContext)
+  const solanaWallet = multiChainWallet?.solana
+  const refreshSolanaBalance = multiChainWallet?.refreshSolanaBalance
   const { mode, isMainnet } = useNetworkMode()
-  const supportedChainCount = getGatewaySupportedChainsForMode(mode).length
+  const activeSolana = useMemo(
+    () => resolveActiveSolanaSession(solanaWallet, mode),
+    [solanaWallet, mode]
+  )
+  const solanaAddress = activeSolana.address
+  const solanaProvider = activeSolana.providerName
+  const solanaPausedForMode = activeSolana.isPausedForMode
+  const effectiveWalletAddress = walletAddress || solanaAddress
+  const supportedChains = useMemo(() => getGatewaySupportedChainsForMode(mode), [mode])
+  const supportedChainCount = supportedChains.length
+  const gatewayEvmChains = useMemo(
+    () => supportedChains.filter((chainKey) => !isSolanaChain(chainKey)),
+    [supportedChains]
+  )
 
   const {
     balances,
@@ -58,9 +88,13 @@ export default function UnifiedBalance({
     dataUpdatedAt: gatewayDataUpdatedAt,
     pendingDelta,
     pendingByChain,
-  } = useGatewayBalance(walletAddress, mode)
+  } = useGatewayBalance(walletAddress, mode, solanaAddress || undefined)
 
   const [showDeposit, setShowDeposit] = useState(false)
+  const [showSolanaRecovery, setShowSolanaRecovery] = useState(false)
+  const [recoveryAmount, setRecoveryAmount] = useState('')
+  const [recoveryBusy, setRecoveryBusy] = useState<'initiate' | 'complete' | null>(null)
+  const [recoveryNotice, setRecoveryNotice] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
   const [depositReceipt, setDepositReceipt] = useState<DepositOutcome | null>(null)
   const [isManualSyncing, setIsManualSyncing] = useState(false)
   const [syncSucceeded, setSyncSucceeded] = useState(false)
@@ -70,7 +104,7 @@ export default function UnifiedBalance({
   const depositTriggerRef = useRef<HTMLButtonElement>(null)
   const syncFeedbackTimer = useRef<number | null>(null)
 
-  // Wallet balances are only needed by the deposit form: fetch lazily, USDC only.
+  // Wallet balances are only needed by the deposit form: fetch lazily, USDC on Gateway EVM chains only.
   const {
     walletBalances,
     loading: walletLoading,
@@ -78,11 +112,16 @@ export default function UnifiedBalance({
     hasData: walletBalancesReady,
     refetch: refetchWalletBalances,
     invalidate: invalidateWalletBalances,
-  } = useWalletTestnetBalances(walletAddress, { tokens: ['USDC'], enabled: showDeposit, networkMode: mode })
+  } = useWalletTestnetBalances(walletAddress, {
+    tokens: ['USDC'],
+    chainKeys: gatewayEvmChains,
+    enabled: showDeposit,
+    networkMode: mode,
+  })
 
   const total = Number.parseFloat(totalBalance)
   const isSyncing = loading || isManualSyncing
-  const gatewayError = walletAddress ? error : null
+  const gatewayError = effectiveWalletAddress ? error : null
 
   useEffect(() => {
     showDepositRef.current = showDeposit
@@ -102,11 +141,14 @@ export default function UnifiedBalance({
     }
   }, [])
 
-  // Close the deposit panel / receipt when the active wallet or network mode changes to avoid cross-context leakage.
+  // Close the deposit panel / receipt / recovery panel when the active wallet or network mode changes to avoid cross-context leakage.
   useEffect(() => {
     setShowDeposit(false)
+    setShowSolanaRecovery(false)
+    setRecoveryAmount('')
+    setRecoveryNotice(null)
     setDepositReceipt(null)
-  }, [walletAddress, mode])
+  }, [walletAddress, solanaAddress, mode])
 
   // Return keyboard focus to the deposit trigger after the panel closes.
   useEffect(() => {
@@ -124,7 +166,8 @@ export default function UnifiedBalance({
     try {
       await Promise.allSettled([
         refresh(),
-        showDepositRef.current ? refetchWalletBalances() : Promise.resolve(),
+        showDepositRef.current && walletAddress ? refetchWalletBalances() : Promise.resolve(),
+        solanaAddress && refreshSolanaBalance ? refreshSolanaBalance() : Promise.resolve(),
       ])
       setSyncSucceeded(true)
       if (syncFeedbackTimer.current !== null) {
@@ -137,29 +180,35 @@ export default function UnifiedBalance({
     } finally {
       setIsManualSyncing(false)
     }
-  }, [isSyncing, refresh, refetchWalletBalances])
+  }, [isSyncing, refresh, refetchWalletBalances, walletAddress, solanaAddress, refreshSolanaBalance])
 
   const handleDepositSuccess = useCallback((outcome: DepositOutcome) => {
+    const depositorAddress =
+      isSolanaChain(outcome.chainKey) && solanaAddress ? solanaAddress : walletAddress
     // Persist the deposit so it appears in the History tab and receipt modal.
-    addTransaction(buildDepositHistoryEntry(outcome, walletAddress))
+    addTransaction(buildDepositHistoryEntry(outcome, depositorAddress, mode))
 
     // Optimistic delta bridges the ~20-30s Circle Gateway indexer lag so the total updates instantly.
     const displayedTotal = Number.parseFloat(totalBalance)
     const amountValue = Number.parseFloat(outcome.amount)
-    if (walletAddress && Number.isFinite(displayedTotal) && Number.isFinite(amountValue)) {
+    if (depositorAddress && Number.isFinite(displayedTotal) && Number.isFinite(amountValue)) {
       const poolId = gatewayPoolIdForMode(mode)
-      const activeDelta = getOptimisticDelta(walletAddress, undefined, poolId)
+      const activeDelta = getOptimisticDelta(depositorAddress, undefined, poolId)
       const baselineRaw = Math.max(0, displayedTotal - activeDelta)
-      recordOptimisticDelta(walletAddress, amountValue, baselineRaw, { poolId, chainKey: outcome.chainKey })
+      recordOptimisticDelta(depositorAddress, amountValue, baselineRaw, { poolId, chainKey: outcome.chainKey })
     }
 
     // Wallet balances are stale after a deposit; mark them for the next panel open.
-    invalidateWalletBalances()
+    if (isSolanaChain(outcome.chainKey)) {
+      if (refreshSolanaBalance) void refreshSolanaBalance()
+    } else {
+      invalidateWalletBalances()
+    }
 
     setDepositReceipt(outcome)
     setShowDeposit(false)
     void refresh()
-  }, [walletAddress, totalBalance, mode, refresh, invalidateWalletBalances])
+  }, [walletAddress, solanaAddress, totalBalance, mode, refresh, invalidateWalletBalances, refreshSolanaBalance])
 
   const handleDepositAgain = useCallback(() => {
     setDepositReceipt(null)
@@ -167,13 +216,82 @@ export default function UnifiedBalance({
   }, [])
 
   const handleToggleDeposit = useCallback(() => {
-    if (!showDeposit) setDepositReceipt(null)
+    if (!showDeposit) {
+      setDepositReceipt(null)
+      setShowSolanaRecovery(false)
+    }
     setShowDeposit(!showDeposit)
   }, [showDeposit])
 
-  const showBalanceSkeleton = Boolean(walletAddress) && loading && !gatewayHasData
+  const solanaGatewayBalance = useMemo(() => {
+    const row = balances.find((b) => isSolanaChain(b.chainKey))
+    const val = Number.parseFloat(row?.balance || '0')
+    return Number.isFinite(val) ? val : 0
+  }, [balances])
+
+  const canUseSolanaActions = Boolean(solanaAddress && solanaProvider && solanaGatewayBalance > 0)
+
+  const handleInitiateSolanaRecovery = useCallback(async () => {
+    if (!solanaAddress || !solanaProvider || recoveryBusy) return
+    const trimmed = recoveryAmount.trim()
+    const num = Number.parseFloat(trimmed)
+    if (!trimmed || !Number.isFinite(num) || num <= 0 || num > solanaGatewayBalance) {
+      setRecoveryNotice({
+        kind: 'error',
+        text: `Enter an amount up to ${formatUsdcAmount(solanaGatewayBalance)} USDC.`,
+      })
+      return
+    }
+    setRecoveryBusy('initiate')
+    setRecoveryNotice(null)
+    try {
+      const { initiateSolanaRemoveFund } = await import('../services/solanaGatewayService')
+      const res = await initiateSolanaRemoveFund({
+        providerType: solanaProvider,
+        ownerAddress: solanaAddress,
+        amount: trimmed,
+        mode,
+      })
+      setRecoveryAmount('')
+      setRecoveryNotice({
+        kind: 'success',
+        text: `7-day trustless withdrawal initiated for ${res.amount} USDC${res.withdrawalBlock ? ` (activation slot ${res.withdrawalBlock})` : ''}.`,
+      })
+      void refresh()
+    } catch (err) {
+      setRecoveryNotice({ kind: 'error', text: normalizeAppError(err).message })
+    } finally {
+      setRecoveryBusy(null)
+    }
+  }, [solanaAddress, solanaProvider, recoveryBusy, recoveryAmount, solanaGatewayBalance, mode, refresh])
+
+  const handleCompleteSolanaRecovery = useCallback(async () => {
+    if (!solanaAddress || !solanaProvider || recoveryBusy) return
+    setRecoveryBusy('complete')
+    setRecoveryNotice(null)
+    try {
+      const { completeSolanaRemoveFund } = await import('../services/solanaGatewayService')
+      const res = await completeSolanaRemoveFund({
+        providerType: solanaProvider,
+        ownerAddress: solanaAddress,
+        mode,
+      })
+      setRecoveryNotice({
+        kind: 'success',
+        text: `Completed trustless withdrawal${res.amount ? ` of ${res.amount} USDC` : ''} back to your Solana wallet.`,
+      })
+      if (refreshSolanaBalance) void refreshSolanaBalance()
+      void refresh()
+    } catch (err) {
+      setRecoveryNotice({ kind: 'error', text: normalizeAppError(err).message })
+    } finally {
+      setRecoveryBusy(null)
+    }
+  }, [solanaAddress, solanaProvider, recoveryBusy, mode, refresh, refreshSolanaBalance])
+
+  const showBalanceSkeleton = Boolean(effectiveWalletAddress) && loading && !gatewayHasData
   const displayBalance =
-    !walletAddress || (gatewayError && !gatewayHasData) ? '—' : formatUsdcAmount(total)
+    !effectiveWalletAddress || (gatewayError && !gatewayHasData) ? '—' : formatUsdcAmount(total)
 
   return (
     <div
@@ -235,14 +353,14 @@ export default function UnifiedBalance({
               {/* Honest pending disclosure: Circle's indexer needs 20–30s to surface a fresh
                 Gateway deposit, so the total is optimistic and says so instead of silently
                 lagging behind the user's own transaction. */}
-              {walletAddress && pendingDelta > 0 && (
+              {effectiveWalletAddress && pendingDelta > 0 && (
                 <span className="ub-pending-badge">
                   +{formatUsdcAmount(pendingDelta)} USDC PENDING
                 </span>
               )}
             </div>
 
-            {walletAddress && (
+            {effectiveWalletAddress && (
               <div className="ub-quick-actions">
                 <button
                   ref={depositTriggerRef}
@@ -255,6 +373,33 @@ export default function UnifiedBalance({
                   {showDeposit ? <X size={13} aria-hidden="true" /> : <Plus size={13} aria-hidden="true" />}
                   <span>{showDeposit ? 'Close' : 'Deposit'}</span>
                 </button>
+
+                {canUseSolanaActions && onNavigate && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('send')}
+                    className="ub-action-btn"
+                  >
+                    <ArrowUpRight size={13} aria-hidden="true" />
+                    <span>Spend</span>
+                  </button>
+                )}
+
+                {canUseSolanaActions && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowDeposit(false)
+                      setShowSolanaRecovery((prev) => !prev)
+                    }}
+                    aria-expanded={showSolanaRecovery}
+                    className={`ub-action-btn ${showSolanaRecovery ? 'ub-action-btn-primary' : ''}`}
+                    title="7-day trustless withdrawal from Solana GatewayWallet"
+                  >
+                    <Clock size={13} aria-hidden="true" />
+                    <span>{showSolanaRecovery ? 'Close' : 'Withdraw (7d)'}</span>
+                  </button>
+                )}
 
                 <button
                   type="button"
@@ -332,6 +477,106 @@ export default function UnifiedBalance({
         </div>
       </div>
 
+      {isMainnet && (solanaPausedForMode || (!effectiveWalletAddress && hasPausedTestnetWallet)) && (
+        <div
+          role="status"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 10,
+            padding: '10px 14px',
+            marginBottom: 24,
+            background: 'rgba(233, 161, 63, 0.1)',
+            border: '1px solid rgba(233, 161, 63, 0.3)',
+            borderRadius: 12,
+            fontSize: 12,
+            color: 'var(--secondary-colors--blockstream-gold)',
+            fontFamily: 'var(--font-app)',
+          }}
+        >
+          <AlertTriangle size={14} style={{ flexShrink: 0 }} aria-hidden="true" />
+          <span>
+            {solanaPausedForMode
+              ? `Your ${solanaWallet?.providerName || 'Solana'} wallet is paused on Mainnet because Circle Gateway Solana signing requires Solflare. Connect Solflare or an EVM wallet for Mainnet.`
+              : 'Passkey wallets are currently Testnet-only. Connect an EVM wallet, Circle Email wallet, or Solflare to use Mainnet Unified Balance.'}
+          </span>
+        </div>
+      )}
+
+      {showSolanaRecovery && canUseSolanaActions && (
+        <div
+          className="ub-asset-card"
+          style={{ marginBottom: 24, animation: 'arc-reveal 0.25s var(--ease-out-smooth)' }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12, gap: 12 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <Clock size={15} style={{ color: 'var(--purple-1)' }} aria-hidden="true" />
+              <span className="arc-eyebrow" style={{ fontSize: 13, color: 'var(--base-colors--white)', fontWeight: 600 }}>
+                SOLANA TRUSTLESS RECOVERY (7-DAY DELAY)
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowSolanaRecovery(false)}
+              className="ub-action-btn"
+              aria-label="Close recovery panel"
+              style={{ padding: '4px 8px' }}
+            >
+              <X size={13} aria-hidden="true" />
+            </button>
+          </div>
+          <p style={{ margin: '0 0 12px', fontSize: 12, color: 'var(--fp-3)', fontFamily: 'var(--font-app)', lineHeight: 1.5 }}>
+            For instant transfers, use <strong style={{ color: 'var(--base-colors--white)' }}>Spend</strong>. Use trustless withdrawal only as a fallback to pull Solana Gateway USDC ({formatUsdcAmount(solanaGatewayBalance)} USDC available) back to your wallet after Circle&apos;s mandatory 7-day delay.
+          </p>
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+            <input
+              type="text"
+              inputMode="decimal"
+              placeholder={`Amount (max ${formatUsdcAmount(solanaGatewayBalance)})`}
+              value={recoveryAmount}
+              onChange={(e) => {
+                const sanitized = sanitizeDepositAmountInput(e.target.value)
+                if (sanitized !== null) setRecoveryAmount(sanitized)
+              }}
+              disabled={Boolean(recoveryBusy)}
+              className="ub-amount-input"
+              style={{ flex: '1 1 180px', padding: '10px 14px', fontSize: 13 }}
+            />
+            <button
+              type="button"
+              onClick={() => void handleInitiateSolanaRecovery()}
+              disabled={Boolean(recoveryBusy) || !recoveryAmount.trim()}
+              className="ub-action-btn ub-action-btn-primary"
+              style={{ padding: '10px 14px' }}
+            >
+              <span>{recoveryBusy === 'initiate' ? 'Initiating...' : 'Initiate 7d Withdraw'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleCompleteSolanaRecovery()}
+              disabled={Boolean(recoveryBusy)}
+              className="ub-action-btn"
+              style={{ padding: '10px 14px' }}
+            >
+              <span>{recoveryBusy === 'complete' ? 'Completing...' : 'Complete Ready Withdraw'}</span>
+            </button>
+          </div>
+          {recoveryNotice && (
+            <p
+              role={recoveryNotice.kind === 'error' ? 'alert' : 'status'}
+              style={{
+                margin: '10px 0 0',
+                fontSize: 12,
+                fontFamily: 'var(--font-app)',
+                color: recoveryNotice.kind === 'error' ? '#f87171' : 'var(--earned-green)',
+              }}
+            >
+              {recoveryNotice.text}
+            </p>
+          )}
+        </div>
+      )}
+
       {gatewayError && (
         <div
           role="alert"
@@ -395,7 +640,7 @@ export default function UnifiedBalance({
         </div>
       )}
 
-      {showDeposit && walletAddress && (
+      {showDeposit && effectiveWalletAddress && (
         <DepositPanel
           walletAddress={walletAddress}
           connector={connector}
@@ -407,6 +652,10 @@ export default function UnifiedBalance({
           walletBalancesLoading={walletLoading}
           walletBalancesFetching={isWalletFetching}
           walletBalancesReady={walletBalancesReady}
+          solanaAddress={solanaAddress || undefined}
+          solanaProvider={solanaProvider}
+          solanaBalances={solanaWallet?.balance}
+          onRefreshSolanaBalance={refreshSolanaBalance}
           networkMode={mode}
           onRefetchWalletBalances={refetchWalletBalances}
           onClose={() => setShowDeposit(false)}
@@ -419,7 +668,7 @@ export default function UnifiedBalance({
         total={total}
         loading={loading}
         hasError={Boolean(gatewayError)}
-        walletAddress={walletAddress}
+        walletAddress={effectiveWalletAddress}
         pendingByChain={pendingByChain}
         networkMode={mode}
         onDeposit={() => setShowDeposit(true)}
