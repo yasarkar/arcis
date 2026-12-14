@@ -25,6 +25,11 @@ describe('ucwTxHash — no placeholder is ever a transaction hash', () => {
       expect(isRealTxHash('0x' + 'AB'.repeat(32))).toBe(true)
     })
 
+    it('accepts a Base58 Solana transaction signature (87–88 chars)', () => {
+      const solSig = '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d'
+      expect(isRealTxHash(solSig)).toBe(true)
+    })
+
     it('rejects the polled-out challenge placeholder', () => {
       expect(isRealTxHash('pending_challenge-abc-123')).toBe(false)
     })

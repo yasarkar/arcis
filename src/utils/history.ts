@@ -4,11 +4,13 @@
 // All persistent records are stored and fetched exclusively via Vercel KV / Redis (/api/history).
 // LocalStorage is completely eliminated for privacy, cross-device persistence, and strict per-wallet isolation.
 
+import { getNetwork, type NetworkMode } from '../config/networks/networkRegistry'
 import {
   getCachedTokenPriceMap,
   normalizeTokenSymbol,
   type TokenPriceMap,
 } from '../services/tokenPriceService'
+import { mergeHistoryTransaction, sameHistoryTransaction } from './historyTransactionIdentity'
 
 export interface HistoryItem {
   id: string
@@ -23,15 +25,16 @@ export interface HistoryItem {
     | 'harvest'
   txHash: string
   /**
-   * Bridge only: destination (mint) transaction hash. Rows created before the
-   * destination is confirmed keep `txHash` as the SOURCE (burn) hash and fill
-   * this in when the mint resolves, so one bridge is one row — never two.
+   * Destination transaction hash for a bridge or cross-chain swap. The source
+   * hash remains in txHash so a pending row can be updated after delivery.
    */
   destTxHash?: string
   amount: string
   tokenSymbol: string
   sourceChain: string
   destChain?: string
+  /** Network environment this transaction was executed in ('testnet' | 'mainnet'). */
+  networkMode?: NetworkMode
   recipient?: string
   userAddress?: string
   timestamp: number
@@ -42,6 +45,7 @@ export interface HistoryItem {
   amountOut?: string
   tokenIn?: string
   tokenOut?: string
+  swapProvider?: string
 
   // Privacy specific
   isPrivate?: boolean
@@ -362,6 +366,22 @@ function snapshotFeeUsdAtTx(
 }
 
 /**
+ * Resolves the network environment ('testnet' | 'mainnet') for a history item.
+ * Explicit `item.networkMode` takes precedence; legacy rows fall back to the
+ * network registry lookup on `sourceChain` / `destChain`.
+ */
+export function resolveHistoryItemMode(
+  item: Pick<HistoryItem, 'networkMode' | 'sourceChain' | 'destChain'>
+): NetworkMode {
+  if (item.networkMode === 'mainnet' || item.networkMode === 'testnet') {
+    return item.networkMode
+  }
+  const net = getNetwork(item.sourceChain) || getNetwork(item.destChain)
+  if (net) return net.testnet ? 'testnet' : 'mainnet'
+  return 'testnet'
+}
+
+/**
  * Adds a new transaction record to Vercel KV database via /api/history.
  * Also updates in-memory cache for immediate UI responsiveness.
  */
@@ -372,9 +392,11 @@ export const addTransaction = (item: Omit<HistoryItem, 'id' | 'timestamp'>) => {
   const normRecipient = item.recipient ? item.recipient.toLowerCase().trim() : undefined
   const usdValueAtTx = snapshotUsdValueAtTx(item)
   const feeUsdAtTx = snapshotFeeUsdAtTx(item)
+  const resolvedMode = resolveHistoryItemMode(item)
 
   const newTx: HistoryItem = {
     ...item,
+    networkMode: resolvedMode,
     userAddress: normUser,
     recipient: normRecipient,
     ...(usdValueAtTx !== undefined ? { usdValueAtTx } : {}),
@@ -387,11 +409,11 @@ export const addTransaction = (item: Omit<HistoryItem, 'id' | 'timestamp'>) => {
   if (normUser) {
     const userItems = inMemoryWalletHistory.get(normUser) || []
     const existingIndex = newTx.txHash
-      ? userItems.findIndex((x) => x.txHash && x.txHash.toLowerCase() === newTx.txHash.toLowerCase())
+      ? userItems.findIndex((x) => sameHistoryTransaction(x, newTx))
       : -1
 
     if (existingIndex >= 0) {
-      userItems[existingIndex] = { ...userItems[existingIndex], ...newTx }
+      userItems[existingIndex] = mergeHistoryTransaction(userItems[existingIndex], newTx)
     } else {
       userItems.unshift(newTx)
       if (userItems.length > 300) {
@@ -405,11 +427,11 @@ export const addTransaction = (item: Omit<HistoryItem, 'id' | 'timestamp'>) => {
   if (normRecipient && normRecipient !== normUser) {
     const recipItems = inMemoryWalletHistory.get(normRecipient) || []
     const existingIndex = newTx.txHash
-      ? recipItems.findIndex((x) => x.txHash && x.txHash.toLowerCase() === newTx.txHash.toLowerCase())
+      ? recipItems.findIndex((x) => sameHistoryTransaction(x, newTx))
       : -1
 
     if (existingIndex >= 0) {
-      recipItems[existingIndex] = { ...recipItems[existingIndex], ...newTx }
+      recipItems[existingIndex] = mergeHistoryTransaction(recipItems[existingIndex], newTx)
     } else {
       recipItems.unshift(newTx)
       if (recipItems.length > 300) {
@@ -470,6 +492,7 @@ export const historyDisplayTxHash = (item: HistoryItem): string => item.destTxHa
  */
 export const historyDisplayChain = (item: HistoryItem): string => {
   const fallback = item.sourceChain || 'Arc_Testnet'
+  if (item.type === 'swap' && item.destTxHash && item.destChain) return item.destChain
   if (item.type !== 'bridge' || !item.destChain) return fallback
   const hashIsOnDestination = Boolean(item.destTxHash) || item.status === 'success'
   return hashIsOnDestination ? item.destChain : fallback

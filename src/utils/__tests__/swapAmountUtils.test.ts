@@ -1,11 +1,26 @@
 import { describe, it, expect } from 'vitest'
 import {
   floorToPlaces,
-  computeMaxSpendable,
   computeQuickAmount,
   clampDecimalInput,
-  ARC_GAS_BUFFER_USDC,
+  getSwapBalanceUsd,
+  sortSwapTokensByUsdValue,
 } from '../swapAmountUtils'
+
+describe('sortSwapTokensByUsdValue', () => {
+  it('uses wallet value rather than token quantity or unit price and preserves the input list', () => {
+    const tokens = [
+      { symbol: 'USDC', usdValue: getSwapBalanceUsd('20', 1) },
+      { symbol: 'ETH', usdValue: getSwapBalanceUsd('0.02', 2500) },
+      { symbol: 'WBTC', usdValue: getSwapBalanceUsd('0.00001', 100_000) },
+      { symbol: 'Unpriced', usdValue: getSwapBalanceUsd('1000') },
+      { symbol: 'EURC', usdValue: getSwapBalanceUsd('0', 1.1) },
+    ]
+    expect(sortSwapTokensByUsdValue(tokens).map((token) => token.symbol))
+      .toEqual(['ETH', 'USDC', 'WBTC', 'EURC', 'Unpriced'])
+    expect(tokens[0].symbol).toBe('USDC')
+  })
+})
 
 describe('floorToPlaces', () => {
   it('floors instead of rounding half-up (MAX must never exceed the balance)', () => {
@@ -31,29 +46,6 @@ describe('floorToPlaces', () => {
 
   it('respects higher precision tokens such as cirBTC (5 display places)', () => {
     expect(floorToPlaces(1.23456789, 5)).toBe(1.23456)
-  })
-})
-
-describe('computeMaxSpendable', () => {
-  it('returns the floored balance when no gas reserve is needed', () => {
-    expect(computeMaxSpendable('12.345678', 2, false)).toBe(12.34)
-    expect(computeMaxSpendable('10', 2, false)).toBe(10)
-    expect(computeMaxSpendable('1.23456789', 5, false)).toBe(1.23456)
-  })
-
-  it('withholds the Arc USDC gas reserve so the swap can still be paid for', () => {
-    expect(ARC_GAS_BUFFER_USDC).toBe(0.01)
-    expect(computeMaxSpendable('10', 2, true)).toBe(9.99)
-    expect(computeMaxSpendable('0.02', 2, true)).toBe(0.01)
-    expect(computeMaxSpendable('12.345678', 2, true)).toBe(12.33)
-  })
-
-  it('returns 0 when nothing spendable is left after the reserve', () => {
-    expect(computeMaxSpendable('0.01', 2, true)).toBe(0)
-    expect(computeMaxSpendable('0.005', 2, true)).toBe(0)
-    expect(computeMaxSpendable('0.00', 2, false)).toBe(0)
-    expect(computeMaxSpendable('', 2, false)).toBe(0)
-    expect(computeMaxSpendable('not-a-number', 2, false)).toBe(0)
   })
 })
 

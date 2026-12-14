@@ -15,27 +15,16 @@ export function floorToPlaces(value: number, places: number): number {
   return Math.floor(value * factor + 1e-6) / factor
 }
 
-/**
- * Arc Testnet pays gas natively in USDC, so a MAX swap on USDC must leave a reserve behind —
- * otherwise the entire balance is spent as input and the transaction can never be paid for.
- * Passkey (MSCA) swaps are paymaster-sponsored and do not need the reserve.
- */
-export const ARC_GAS_BUFFER_USDC = 0.01
+/** A wallet balance's USD value, when both the amount and a price are available. */
+export function getSwapBalanceUsd(balance?: string, price?: number): number | undefined {
+  if (!balance?.trim() || price === undefined || !Number.isFinite(price) || price <= 0) return undefined
+  const amount = Number(balance)
+  const value = amount * price
+  return Number.isFinite(value) && amount >= 0 ? value : undefined
+}
 
-/**
- * Largest spendable input amount for a swap: the floored balance minus the optional gas reserve.
- * Returns 0 when nothing usable is left (so callers show "enter an amount" instead of swapping 0).
- */
-export function computeMaxSpendable(
-  balance: string | number,
-  places: number,
-  reserveGasBuffer: boolean
-): number {
-  const parsed = typeof balance === 'number' ? balance : parseFloat(balance)
-  const floored = floorToPlaces(parsed, places)
-  if (floored <= 0) return 0
-  if (!reserveGasBuffer) return floored
-  return floorToPlaces(floored - ARC_GAS_BUFFER_USDC, places)
+export function sortSwapTokensByUsdValue<T extends { usdValue?: number }>(tokens: readonly T[]): T[] {
+  return [...tokens].sort((a, b) => (b.usdValue ?? -1) - (a.usdValue ?? -1))
 }
 
 /**

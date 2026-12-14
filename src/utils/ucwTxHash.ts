@@ -7,12 +7,14 @@
 // pools UI reported a successful harvest with an explorer link that could never exist. A placeholder is
 // never a transaction, so it is rejected here and callers must surface the pending state instead.
 
-/** 32-byte hex transaction hash. */
-const TX_HASH_RE = /^0x[0-9a-fA-F]{64}$/
+/** 32-byte EVM hex transaction hash. */
+const EVM_TX_HASH_RE = /^0x[0-9a-fA-F]{64}$/
+/** 64-byte Solana Ed25519 signature encoded in Base58 (typically 87–88 chars). */
+const SOLANA_TX_SIG_RE = /^[1-9A-HJ-NP-Za-km-z]{80,90}$/
 
-/** Narrow an unknown value to a real transaction hash. */
+/** Narrow an unknown value to a real on-chain transaction hash (EVM hex or Solana Base58). */
 export function isRealTxHash(value: unknown): value is string {
-  return typeof value === 'string' && TX_HASH_RE.test(value)
+  return typeof value === 'string' && (EVM_TX_HASH_RE.test(value) || SOLANA_TX_SIG_RE.test(value))
 }
 
 /** The shape of a finished Circle UCW contract-execution challenge (subset we depend on). */

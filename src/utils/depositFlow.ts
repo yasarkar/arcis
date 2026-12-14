@@ -2,6 +2,7 @@
 // Pure helper functions for the Unified Balance (Circle Gateway) deposit flow.
 // Kept React-free so the validation, MAX calculation and sorting logic can be unit tested.
 
+import type { NetworkMode } from '../config/networks/networkRegistry'
 import type { HistoryItem } from './history'
 
 export const MAX_DEPOSIT_DECIMALS = 6
@@ -191,7 +192,8 @@ export function formatDepositFee(fee?: DepositFee | null): string | null {
 /** Maps a confirmed Gateway deposit onto the persisted history record. */
 export function buildDepositHistoryEntry(
   outcome: DepositOutcome,
-  walletAddress: string
+  walletAddress: string,
+  networkMode?: NetworkMode
 ): Omit<HistoryItem, 'id' | 'timestamp'> {
   return {
     type: 'deposit',
@@ -199,6 +201,7 @@ export function buildDepositHistoryEntry(
     amount: outcome.amount,
     tokenSymbol: 'USDC',
     sourceChain: outcome.chainKey,
+    ...(networkMode ? { networkMode } : {}),
     recipient: walletAddress,
     userAddress: walletAddress,
     status: 'success',
