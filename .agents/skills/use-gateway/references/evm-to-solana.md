@@ -5,7 +5,7 @@ This example burns from Arc Testnet and mints on Solana Devnet. The same pattern
 Canonical runnable references:
 - Transfer unified USDC balance: https://developers.circle.com/gateway/howtos/transfer-unified-usdc-balance.md
 - Unified balance Solana quickstart: https://developers.circle.com/gateway/quickstarts/unified-balance-solana.md
-- Arc crosschain USDC tutorial: https://docs.arc.network/arc/tutorials/access-usdc-crosschain.md
+- Arc crosschain USDC tutorial: https://docs.arc.io/arc/tutorials/access-usdc-crosschain.md
 
 ## What this does
 
@@ -202,7 +202,7 @@ function randomHex32(): Hex {
 }
 
 function evmAddressToBytes32(address: Hex): Hex {
-  return pad(address.toLowerCase(), { size: 32 });
+  return pad(address.toLowerCase() as Hex, { size: 32 });
 }
 
 function solanaAddressToBytes32(address: string): Hex {
@@ -278,15 +278,7 @@ async function main() {
     domain: eip712Domain,
     types: eip712Types,
     primaryType: "BurnIntent",
-    message: {
-      ...burnIntent,
-      maxBlockHeight: burnIntent.maxBlockHeight.toString(),
-      maxFee: burnIntent.maxFee.toString(),
-      spec: {
-        ...burnIntent.spec,
-        value: burnIntent.spec.value.toString(),
-      },
-    },
+    message: burnIntent,
   });
 
   const transferResponse = await fetch(GATEWAY_API_URL, {

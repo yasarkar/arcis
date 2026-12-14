@@ -2,13 +2,15 @@
 
 Reference implementation for creating a Circle Smart Account using passkeys and sending gasless USDC transfers via user operations.
 
-**Source**: [circle-smart-account example](https://github.com/circlefin/modularwallets-web-sdk/blob/master/examples/circle-smart-account/index.tsx)
+**Source**: circle-smart-account example ([React](https://github.com/circlefin/modularwallets-web-sdk/blob/master/examples/circle-smart-account/react/index.tsx), [TypeScript](https://github.com/circlefin/modularwallets-web-sdk/blob/master/examples/circle-smart-account/typescript/main.ts))
 
 ## Environment Variables
 
+Scaffolding (Next.js vs Vite pairs and fixed Client URL) lives in `SKILL.md`. This example uses Vite:
+
 ```
-VITE_CLIENT_KEY=<your-circle-client-key>
-VITE_CLIENT_URL=<your-circle-client-url>
+VITE_CLIENT_KEY=
+VITE_CLIENT_URL=https://modular-sdk.circle.com/v1/rpc/w3s/buidl
 ```
 
 ## Setup
@@ -50,6 +52,8 @@ const bundlerClient = createBundlerClient({
   transport: modularTransport,
 })
 ```
+
+**Arc mainnet:** import `arc` instead of `arcTestnet` from `viem/chains`, use the `` `${clientUrl}/arc` `` transport path, and pass `ContractAddress.Arc_USDC` to `encodeTransfer` (the Arc USDC address is the same on Arc mainnet and testnet).
 
 ## Register a Passkey
 

@@ -5,7 +5,7 @@ This example burns from Arc Testnet and Avalanche Fuji, then mints on Sei Testne
 Canonical runnable references:
 - Transfer unified USDC balance: https://developers.circle.com/gateway/howtos/transfer-unified-usdc-balance.md
 - Unified balance EVM quickstart: https://developers.circle.com/gateway/quickstarts/unified-balance-evm.md
-- Arc crosschain USDC tutorial: https://docs.arc.network/arc/tutorials/access-usdc-crosschain.md
+- Arc crosschain USDC tutorial: https://docs.arc.io/arc/tutorials/access-usdc-crosschain.md
 
 ## What this does
 
@@ -104,7 +104,7 @@ const typedData = {
       { name: "maxFee", type: "uint256" },
       { name: "spec", type: "TransferSpec" },
     ],
-  },
+  } as const,
   primaryType: "BurnIntent" as const,
 };
 
@@ -117,7 +117,7 @@ const account = privateKeyToAccount(
 );
 
 function toBytes32(address: `0x${string}`) {
-  return pad(address.toLowerCase(), { size: 32 });
+  return pad(address.toLowerCase() as `0x${string}`, { size: 32 });
 }
 
 async function main() {
@@ -146,8 +146,8 @@ async function main() {
         sourceSigner: toBytes32(account.address),
         destinationCaller: toBytes32(zeroAddress),
         value: TRANSFER_VALUE,
-        salt: `0x${randomBytes(32).toString("hex")}`,
-        hookData: "0x",
+        salt: `0x${randomBytes(32).toString("hex")}` as const,
+        hookData: "0x" as const,
       },
     };
 

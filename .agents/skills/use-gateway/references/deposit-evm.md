@@ -5,7 +5,7 @@ This example uses Arc Testnet, but the same deposit pattern applies to any suppo
 Canonical runnable references:
 - Create unified USDC balance: https://developers.circle.com/gateway/howtos/create-unified-usdc-balance.md
 - Unified balance EVM quickstart: https://developers.circle.com/gateway/quickstarts/unified-balance-evm.md
-- Arc crosschain USDC tutorial: https://docs.arc.network/arc/tutorials/access-usdc-crosschain.md
+- Arc crosschain USDC tutorial: https://docs.arc.io/arc/tutorials/access-usdc-crosschain.md
 
 ## What this does
 
@@ -17,7 +17,7 @@ This script:
 
 ## Critical warning
 
-Do **not** send USDC directly to the Gateway Wallet contract with a normal ERC-20 transfer. The funds will not be credited to the unified balance. You must call the Gateway `deposit()` method.
+Do **not** send USDC directly to the Gateway Wallet contract with a normal ERC-20 transfer: that USDC is lost and is not credited to the unified balance. You must call the Gateway `deposit()` method.
 
 ## Runnable example
 
@@ -60,13 +60,13 @@ const account = privateKeyToAccount(
 
 const publicClient = createPublicClient({
   chain: arcTestnet,
-  transport: http(),
+  transport: http("https://rpc.testnet.arc.io"),
 });
 
 const walletClient = createWalletClient({
   account,
   chain: arcTestnet,
-  transport: http(),
+  transport: http("https://rpc.testnet.arc.io"),
 });
 
 const usdc = getContract({

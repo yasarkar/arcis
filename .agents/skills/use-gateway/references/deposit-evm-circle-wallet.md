@@ -17,7 +17,7 @@ This script:
 
 ## Critical warning
 
-Do **not** send USDC directly to the Gateway Wallet contract with a normal ERC-20 transfer. The funds will not be credited to the unified balance. You must call the Gateway `deposit()` method.
+Do **not** send USDC directly to the Gateway Wallet contract with a normal ERC-20 transfer: that USDC is lost and is not credited to the unified balance. You must call the Gateway `deposit()` method.
 
 ## Runnable example
 
@@ -52,18 +52,18 @@ function parseBalance(value: string): string {
 async function waitForTxCompletion(txId: string, label: string) {
   const terminalStates = new Set([
     "COMPLETE",
-    "CONFIRMED",
     "FAILED",
     "DENIED",
     "CANCELLED",
   ]);
 
-  while (true) {
+  const deadline = Date.now() + 5 * 60_000;
+  while (Date.now() < deadline) {
     const { data } = await client.getTransaction({ id: txId });
     const state = data?.transaction?.state;
 
     if (state && terminalStates.has(state)) {
-      if (state !== "COMPLETE" && state !== "CONFIRMED") {
+      if (state !== "COMPLETE") {
         throw new Error(`${label} did not complete successfully (state=${state})`);
       }
       return data.transaction;
@@ -71,6 +71,8 @@ async function waitForTxCompletion(txId: string, label: string) {
 
     await new Promise((resolve) => setTimeout(resolve, 3000));
   }
+
+  throw new Error(`${label} did not reach COMPLETE within 5 minutes`);
 }
 
 async function main() {

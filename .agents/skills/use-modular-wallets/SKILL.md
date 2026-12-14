@@ -1,6 +1,9 @@
 ---
 name: use-modular-wallets
 description: "Build crypto wallets using Circle Modular Wallets SDK with passkey authentication, gasless transactions, and extensible module architecture. Use when: creating crypto wallets with passkey-based (WebAuthn) registration and login, sending gasless transactions using Circle Gas Station paymaster, batching multiple transactions into a single user operation, implementing passkey recovery using BIP-39 mnemonic phrases, building advanced onchain wallets with custom modules (multisig, subscriptions, session keys). Triggers on: MSCA, passkey authentication, WebAuthn, paymaster, Gas Station, ERC-4337, ERC-6900, toCircleSmartAccount, toModularTransport, sendUserOperation, 2D nonce, passkey recovery, EIP-1193 provider."
+requirements:
+  runtimes: []
+  connectors: []
 ---
 
 ## Overview
@@ -12,35 +15,41 @@ Modular Wallets are flexible smart contract accounts (MSCAs) that extend functio
 ### Installation
 
 ```bash
-npm install @circle-fin/modular-wallets-core viem
-```
-
-For passkey recovery, also install:
-
-```bash
+npm install @circle-fin/modular-wallets-core viem@2.55.11
+# Passkey recovery also needs bip39:
 npm install bip39
 ```
 
+Install the exact `viem` version the SDK pins (`2.55.11` for `@circle-fin/modular-wallets-core@1.0.16`) so the app and SDK share one viem copy. After an SDK upgrade, re-check with `npm view @circle-fin/modular-wallets-core dependencies`.
+
 ### Environment Variables
 
-```
-CLIENT_KEY=     # Circle Console client key for app identification
-CLIENT_URL=     # Circle Client URL (e.g., https://modular-sdk.circle.com/v1/rpc/w3s/buidl)
+Write or merge into the project's env file when scaffolding Modular Wallets:
+
+```bash
+# .env.local (Next.js) or .env (Vite)
+# Paste your Client Key from Console → Keys → Client Keys (shown once; starts with TEST_CLIENT_KEY:)
+NEXT_PUBLIC_CLIENT_KEY=
+NEXT_PUBLIC_CLIENT_URL=https://modular-sdk.circle.com/v1/rpc/w3s/buidl
+VITE_CLIENT_KEY=
+VITE_CLIENT_URL=https://modular-sdk.circle.com/v1/rpc/w3s/buidl
 ```
 
-Before using the SDK, complete the [Console Setup](https://developers.circle.com/wallets/modular/console-setup.md):
+Use the `NEXT_PUBLIC_*` pair for Next.js or the `VITE_*` pair for Vite — not both. Client URL is fixed — do not ask the user to copy it from Console. Chain paths (e.g. `/arcTestnet`) are appended in code via `toModularTransport`, not in the env var.
 
-1. Create a Client Key in the Circle Console
-2. Configure the Passkey Domain (passkeys are domain-bound)
-3. Retrieve the Client URL
+Before using the SDK, complete setup (see [Console Setup](https://developers.circle.com/wallets/modular/console-setup.md)):
+
+1. Install the SDK and set the client env vars (see Installation and Environment Variables above).
+2. In Console → Keys → Client Keys, create a Client Key.
+3. Configure the Passkey Domain (passkeys are domain-bound).
 
 ## Quick Reference
 
 ### Supported Chains
 
 | Chain | Mainnet | Testnet |
-|-------|---------|---------|
-| Arc | No | Yes |
+| --- | --- | --- |
+| Arc | Yes | Yes |
 | Arbitrum | Yes | Yes |
 | Avalanche | Yes | Yes |
 | Base | Yes | Yes |
@@ -49,16 +58,16 @@ Before using the SDK, complete the [Console Setup](https://developers.circle.com
 | Polygon | Yes | Yes |
 | Unichain | Yes | Yes |
 
-For the latest supported blockchains: https://developers.circle.com/wallets/account-types.md (MSCA chain restrictions are in Rules below.)
+For the latest supported blockchains: https://developers.circle.com/wallets/supported-blockchains.md (MSCA chain restrictions are in Rules below.)
 
 ### Transport URL Path Segments
 
 The `toModularTransport` URL requires the chain path segment appended to the client URL:
 
 | Chain | Mainnet Path | Testnet Path |
-|-------|-------------|-------------|
+| --- | --- | --- |
 | Arbitrum | `/arbitrum` | `/arbitrumSepolia` |
-| Arc | -- | `/arcTestnet` |
+| Arc | `/arc` | `/arcTestnet` |
 | Avalanche | `/avalanche` | `/avalancheFuji` |
 | Base | `/base` | `/baseSepolia` |
 | Monad | `/monad` | `/monadTestnet` |
@@ -106,13 +115,13 @@ User operations submitted via `sendUserOperation` follow an asynchronous state m
 ## Error Handling
 
 | Error Code | Meaning | Action |
-|------------|---------|--------|
+| --- | --- | --- |
 | `NotAllowedError` | User cancelled the passkey prompt or timed out | Re-prompt the user; for login, confirm a credential exists for this domain |
 | `SecurityError` | Passkey domain mismatch -- bound to a different origin | Verify app domain matches Passkey Domain in Circle Console |
 | `InvalidStateError` | Credential already registered (duplicate registration) | Switch to `WebAuthnMode.Login` instead of `Register` |
 | 155203 | User op nonce cannot be >0 when smart contract wallet hasn't been deployed | Send the first user operation with nonce 0; the MSCA deploys lazily on the first transaction |
 | 155505 | SCA wallet needs to wait for first-time transaction to be queued | Wait for the initial deployment transaction to complete before sending additional operations |
-| 155507 | SCA account not supported on the given blockchain | Use a [supported chain](https://developers.circle.com/wallets/account-types.md); MSCAs are not available on Ethereum mainnet, Solana, Aptos, or NEAR |
+| 155507 | SCA account not supported on the given blockchain | Use a [supported chain](https://developers.circle.com/wallets/supported-blockchains.md); MSCAs are not available on Ethereum (mainnet or Sepolia), Solana, Aptos, or NEAR |
 | 155509 | Paymaster policy required on mainnet before SCA account creation | Configure a Gas Station paymaster policy in Circle Console before creating mainnet accounts |
 | 155512 | Owner of the SCA wallet cannot be found | Verify the passkey credential or EOA owner is valid and accessible |
 | AA21 | Sender didn't pay prefund | Verify `paymaster: true` is set, or fund the smart account with native tokens for gas (USDC on Arc) |
@@ -140,15 +149,15 @@ Passkey errors (`NotAllowedError`, `SecurityError`, `InvalidStateError`) are sta
 ### Best Practices
 
 - ALWAYS read the correct reference files before implementing.
-- NEVER use Modular Wallets on Ethereum mainnet, Solana, Aptos, or NEAR -- MSCAs are only supported on select EVM chains (Arbitrum, Avalanche, Base, Monad, Optimism, Polygon, Unichain, Arc Testnet).
+- NEVER use Modular Wallets on Ethereum (mainnet or Sepolia), Solana, Aptos, or NEAR -- MSCAs are only supported on select EVM chains (Arbitrum, Avalanche, Base, Monad, Optimism, Polygon, Unichain, Arc).
 - ALWAYS append the chain-specific path segment to the client URL for `toModularTransport` (e.g., `${clientUrl}/polygonAmoy`).
 - ALWAYS use `parseUnits(value, 6)` for USDC amounts (6 decimals, not 18).
 - ALWAYS pass `paymaster: true` to sponsor gas via Circle Gas Station.
-- ALWAYS complete Circle Console Setup (client key, passkey domain, client URL) before using the SDK.
+- ALWAYS complete Circle Console Setup (Client Key + Passkey Domain) before using the SDK. Client URL is fixed in env — do not ask the user to retrieve it from Console.
 - ALWAYS default to testnet. Require explicit user confirmation before targeting mainnet.
 - ALWAYS configure a Gas Station paymaster policy in Circle Console before sending sponsored transactions on mainnet.
 - ALWAYS update transport URLs from testnet path segments (e.g., `/polygonAmoy`) to mainnet equivalents (e.g., `/polygon`) when migrating to production.
-- ALWAYS update the API key prefix from `TEST_API_KEY:` to `LIVE_API_KEY:` when migrating to mainnet. Testnet keys cannot be used with mainnets.
+- ALWAYS switch to a mainnet client key (`LIVE_CLIENT_KEY:` instead of `TEST_CLIENT_KEY:`) when migrating to mainnet. Testnet keys cannot be used with mainnets.
 - ALWAYS verify the passkey domain in Circle Console matches the production domain before deploying -- passkeys created on `localhost` or testnet domains will not work on the production domain.
 
 ## Alternatives

@@ -2,6 +2,9 @@
 name: accept-agent-payments
 description: "Use when a developer wants to monetize an API, endpoint, service, model, dataset, tool, or agent-facing resource with Circle USDC pay-per-call payments, Gateway Nanopayments, x402, HTTP 402, or Agent Marketplace listing. Triggers on: charge agents, sell to agents, paid API, monetize endpoint, micropayments, nanopayments seller, x402 seller, accept USDC, service listing."
 allowed-tools: ["Read", "Glob", "Grep", "Edit", "Write", "Bash(npm view @circle-fin/x402-batching version)", "Bash(curl -s https://developers.circle.com/llms.txt)", "Bash(curl -s https://agents.circle.com/services)", "Bash(circle --version)", "Bash(command -v circle)"]
+requirements:
+  runtimes: []
+  connectors: []
 ---
 
 # Accept Agent Payments
@@ -29,7 +32,7 @@ Those are generic x402 seller instincts, not this Circle seller path. The defaul
 Use Circle Gateway Nanopayments unless the user explicitly needs vanilla x402 compatibility or a non-Gateway facilitator. Generic x402.org examples, FastAPI middleware, Bazaar metadata, and Base-mainnet vanilla `exact` are not Circle's default seller path for agent nanopayments.
 
 | Situation | Path |
-|---|---|
+| --- | --- |
 | Sub-cent, cent-level, high-frequency, or agentic API calls | Gateway Nanopayments |
 | Existing Express or Node API | Add `@circle-fin/x402-batching` middleware |
 | FastAPI, Rails, Go, or other non-Node API | Prefer a thin Express payment proxy for Circle Gateway unless current Circle docs provide a native library |
@@ -56,9 +59,10 @@ If `circle` is not installed, hand off to `use-circle-cli` for install and setup
 
 Read:
 
-- `https://developers.circle.com/gateway/nanopayments`
-- `https://developers.circle.com/gateway/nanopayments/quickstarts/seller`
-- `https://developers.circle.com/gateway/nanopayments/references/supported-networks`
+- `https://developers.circle.com/gateway-nanopayments`
+- `https://developers.circle.com/gateway-nanopayments/quickstarts/seller`
+- `https://developers.circle.com/gateway-nanopayments/supported-networks`
+- `https://developers.circle.com/agent-stack/agent-marketplace/get-listed`
 - `https://agents.circle.com/services`
 
 Current seller docs use Arc Testnet in examples and the middleware can discover supported networks. Do not hardcode `BASE`, `MATIC`, Polygon, or Arc from memory; use the docs, 402 `accepts[]`, and CLI hints.
@@ -80,27 +84,7 @@ Collect:
 - Public HTTPS URL for the paid service
 - Marketplace name, category, support/contact URL, and example prompts
 
-For Express:
-
-```bash
-npm install @circle-fin/x402-batching @x402/core @x402/evm viem express
-```
-
-```ts
-import express from "express";
-import { createGatewayMiddleware } from "@circle-fin/x402-batching/server";
-
-const app = express();
-app.use(express.json());
-
-const gateway = createGatewayMiddleware({
-  sellerAddress: process.env.SELLER_ADDRESS!,
-});
-
-app.post("/summarize", gateway.require("$0.01"), async (req, res) => {
-  res.json({ summary: "paid result" });
-});
-```
+For Express, READ `references/express-integration.md` for the dependency install and the Gateway middleware setup (`createGatewayMiddleware` + `gateway.require`), including the testnet `facilitatorUrl` — the middleware defaults to mainnet.
 
 Use environment variables for addresses and provider config. Never commit private keys, API keys, OTPs, or wallet session material.
 
@@ -136,35 +120,7 @@ Do not add `circle services pay` to `allowed-tools`. Paid calls must go through 
 
 ## Testing
 
-Prove the full seller flow:
-
-```bash
-# Unpaid request must return 402 and payment requirements.
-curl -i "https://service.example.com/summarize"
-
-# Inspect should show method, price, schema, accepted chains, and payment scheme.
-circle services inspect "https://service.example.com/summarize" --output json
-
-# Confirm whether accepted chains are testnet or mainnet before paying.
-# Mainnet paid calls move real USDC and cannot be reversed.
-
-# Estimate before paying when cost, chain, or method is unclear.
-circle services pay "https://service.example.com/summarize" \
-  -X POST \
-  --address <buyer-wallet-address> \
-  --chain <CHAIN-FROM-INSPECT-OR-402> \
-  --max-amount 0.01 \
-  --estimate
-
-# Paid request must return the protected payload.
-circle services pay "https://service.example.com/summarize" \
-  -X POST \
-  --address <buyer-wallet-address> \
-  --chain <CHAIN-FROM-INSPECT-OR-402> \
-  --max-amount 0.01 \
-  --data '{"text":"hello"}' \
-  --output json
-```
+Prove the full seller flow. READ `references/testing.md` for the full command sequence: the unpaid `402` check, `circle services inspect`, the `--estimate` dry run, and the paid `circle services pay` call.
 
 Always pass `-X` from inspect output. If the buyer wallet is not ready, hand off to `use-agent-wallet` or `fund-agent-wallet`; come back when the paid endpoint needs verification.
 
@@ -172,7 +128,7 @@ Always pass `-X` from inspect output. If the buyer wallet is not ready, hand off
 
 There may not be a self-serve publish command. Treat marketplace listing as a submission package unless current docs expose a registry API. Phrases like "register the service" or "list it with the CLI" are too strong unless you have found the current seller workflow that actually does that.
 
-Use the current seller path from `https://agents.circle.com/services`. The marketplace seller section currently links to "Talk to us" for intake; include the current form URL from that page in the handoff and make clear it is a submission request, not instant publication.
+Use the seller path in `https://developers.circle.com/agent-stack/agent-marketplace/get-listed`: listings are reviewed manually through the intake form linked there (endpoint URL, payout wallet address, short description; a published OpenAPI spec is a prerequisite). Make clear it is a submission request, not instant publication.
 
 Prepare:
 
@@ -183,12 +139,12 @@ Prepare:
 - Category, description, and example agent prompts
 - Support/contact URL and health check URL
 - Evidence: unpaid request returns 402; paid request returns 200
-- Current marketplace intake or "Talk to us" form URL from the seller path
+- Intake form URL from the "Get listed" doc
 
 ## Common Mistakes
 
 | Mistake | Fix |
-|---|---|
+| --- | --- |
 | Building a buyer-wallet tutorial instead of monetizing the seller endpoint | Keep buyer setup to final verification only |
 | Defaulting to vanilla x402 because the user said "x402" | Use Gateway Nanopayments unless they need vanilla compatibility |
 | Hardcoding `BASE`, `MATIC`, Polygon, or Arc from older docs or habits | Verify current docs and use inspect/402 accepted chains |
