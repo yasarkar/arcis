@@ -1,4 +1,6 @@
 import { describe, it, expect } from 'vitest'
+import { MAINNET_NETWORKS } from '../networks/networkRegistry'
+import { getMainnetSwapTokensForChain } from '../../services/mainnetSwapService'
 import {
   EthIcon,
   WethIcon,
@@ -11,6 +13,7 @@ import {
   OkbIcon,
   XLayerIcon,
   TOKEN_ICON_MAP,
+  getTokenIcon,
   TokenETH,
   NetworkSonic,
   TokenXPL,
@@ -19,6 +22,24 @@ import {
 } from '../tokenIcons'
 
 describe('tokenIcons configuration', () => {
+  it('resolves an SVG for every registered Mainnet token and native currency', () => {
+    for (const [key, network] of Object.entries(MAINNET_NETWORKS)) {
+      const symbols = new Set([
+        network.nativeCurrency.symbol,
+        ...Object.keys(network.tokens),
+        ...getMainnetSwapTokensForChain(key).map(({ symbol }) => symbol),
+      ])
+      for (const symbol of symbols) {
+        expect(getTokenIcon(symbol), `${key} ${symbol}`).toMatch(/(?:^data:image\/svg\+xml|\.svg(?:\?|$))/)
+      }
+    }
+  })
+
+  it('keeps the brands of cbBTC, cirBTC, and WBTC distinct', () => {
+    expect(new Set(['cbBTC', 'cirBTC', 'WBTC'].map(getTokenIcon)).size).toBe(3)
+    expect(getTokenIcon('cbbtc')).toBe(getTokenIcon('cbBTC'))
+    expect(getTokenIcon('cirbtc')).toBe(getTokenIcon('cirBTC'))
+  })
   it('provides official @web3icons ETH SVG data URI for EthIcon and WethIcon', () => {
     expect(EthIcon).toBeDefined()
     expect(typeof EthIcon).toBe('string')

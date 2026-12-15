@@ -9,6 +9,12 @@ import TokenXDC, { __iconNode as xdcIconNode } from '@web3icons/react/icons/toke
 import TokenMON, { __iconNode as monIconNode } from '@web3icons/react/icons/tokens/TokenMON'
 import TokenINJ, { __iconNode as injIconNode } from '@web3icons/react/icons/tokens/TokenINJ'
 import TokenHYPE, { __iconNode as hypeIconNode } from '@web3icons/react/icons/tokens/TokenHYPE'
+import { __iconNode as daiIconNode } from '@web3icons/react/icons/tokens/TokenDAI'
+import { __iconNode as plumeIconNode } from '@web3icons/react/icons/tokens/TokenPLUME'
+import { __iconNode as pyusdIconNode } from '@web3icons/react/icons/tokens/TokenPYUSD'
+import { __iconNode as usdeIconNode } from '@web3icons/react/icons/tokens/TokenUSDE'
+import { __iconNode as usdtIconNode } from '@web3icons/react/icons/tokens/TokenUSDT'
+import { __iconNode as wbtcIconNode } from '@web3icons/react/icons/tokens/TokenWBTC'
 import NetworkSonic, { __iconNode as sonicNetworkNode } from '@web3icons/react/icons/networks/NetworkSonic'
 import TokenXPL, { __iconNode as xplTokenNode } from '@web3icons/react/icons/tokens/TokenXPL'
 import TokenOKB, { __iconNode as okbTokenNode } from '@web3icons/react/icons/tokens/TokenOKB'
@@ -17,11 +23,11 @@ import UsdcIcon from '../assets/Token-Icon/USDC Token.svg'
 import EurcIcon from '../assets/Token-Icon/EURC Token.svg'
 import CircleIcon from '../assets/Token-Icon/CIRCLE Token.svg'
 import CirBtcIcon from '../assets/Token-Icon/cirBTC Token.svg'
+import CbBtcIcon from '../assets/Token-Icon/cbBTC Token.svg'
 import PhrsIcon from '../assets/Token-Icon/PHRS Token.svg'
 
 /**
- * Web3Icon ETH node serialization to SVG data URI.
- * Generates an optimized, standalone SVG data URL from @web3icons/react TokenETH icon definition.
+ * Serializes a pinned Web3 Icons definition to an SVG data URL.
  */
 const SVG_CAMEL_ATTRS = new Set([
   'gradientUnits',
@@ -32,8 +38,11 @@ const SVG_CAMEL_ATTRS = new Set([
   'viewBox',
 ])
 
-function serializeIconNodes(nodes: Array<[string, Record<string, string>, any[]?]>): string {
-  const render = (list: Array<[string, Record<string, string>, any[]?]>): string =>
+type TokenIconNodes = NonNullable<typeof ethIconNode.branded>
+
+function serializeIconNodes(nodes: TokenIconNodes | undefined): string {
+  if (!nodes) throw new Error('Pinned token icon data is missing.')
+  const render = (list: TokenIconNodes): string =>
     list
       .map(([tag, attrs, children]) => {
         const attrStr = Object.entries(attrs || {})
@@ -53,17 +62,24 @@ function serializeIconNodes(nodes: Array<[string, Record<string, string>, any[]?
   return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`
 }
 
-export const EthIcon: string = serializeIconNodes(ethIconNode.branded as any)
+function whiteMonochromeIcon(nodes: TokenIconNodes | undefined): string {
+  return serializeIconNodes(nodes?.map(([tag, attrs, children]): TokenIconNodes[number] => {
+    const white = { ...attrs, fill: '#ffffff' }
+    return children ? [tag, white, children] : [tag, white]
+  }))
+}
+
+export const EthIcon: string = serializeIconNodes(ethIconNode.branded)
 export const WethIcon: string = EthIcon
-export const AvaxIcon: string = serializeIconNodes(avaxIconNode.branded as any)
-export const PolIcon: string = serializeIconNodes(polIconNode.branded as any)
-export const SolIcon: string = serializeIconNodes(solIconNode.branded as any)
-export const SeiIcon: string = serializeIconNodes(seiIconNode.branded as any)
-export const CroIcon: string = serializeIconNodes(croIconNode.branded as any)
-export const XdcIcon: string = serializeIconNodes(xdcIconNode.branded as any)
-export const MonIcon: string = serializeIconNodes(monIconNode.branded as any)
-export const InjIcon: string = serializeIconNodes(injIconNode.branded as any)
-export const HypeIcon: string = serializeIconNodes(hypeIconNode.branded as any)
+export const AvaxIcon: string = serializeIconNodes(avaxIconNode.branded)
+export const PolIcon: string = serializeIconNodes(polIconNode.branded)
+export const SolIcon: string = serializeIconNodes(solIconNode.branded)
+export const SeiIcon: string = serializeIconNodes(seiIconNode.branded)
+export const CroIcon: string = serializeIconNodes(croIconNode.branded)
+export const XdcIcon: string = serializeIconNodes(xdcIconNode.branded)
+export const MonIcon: string = serializeIconNodes(monIconNode.branded)
+export const InjIcon: string = serializeIconNodes(injIconNode.branded)
+export const HypeIcon: string = serializeIconNodes(hypeIconNode.branded)
 export {
   TokenETH,
   TokenAVAX,
@@ -80,42 +96,21 @@ export {
 // Sonic (S) token white SVG icon:
 // In web3icons, Sonic's branded variant is pure black (#000), which appears dark/invisible on dark themes.
 // We map its mono path with a brilliant white (#ffffff) fill so the S token is crisp and clearly visible.
-const sonicWhiteNodes: Array<[string, Record<string, string>, any[]?]> = (sonicNetworkNode.mono as any).map(
-  ([tag, attrs, children]: [string, Record<string, string>, any[]?]) => [
-    tag,
-    { ...attrs, fill: '#ffffff' },
-    children,
-  ]
-)
-export const SonicIcon: string = serializeIconNodes(sonicWhiteNodes)
+export const SonicIcon: string = whiteMonochromeIcon(sonicNetworkNode.mono)
 export const SIcon: string = SonicIcon
 export { NetworkSonic }
 
 // Plasma (XPL) token white SVG icon:
 // In web3icons, XPL's branded variant is pure black (#000), which appears dark/invisible on dark themes.
 // We map its mono path with a brilliant white (#ffffff) fill so the XPL token is crisp and clearly visible.
-const xplWhiteNodes: Array<[string, Record<string, string>, any[]?]> = (xplTokenNode.mono as any).map(
-  ([tag, attrs, children]: [string, Record<string, string>, any[]?]) => [
-    tag,
-    { ...attrs, fill: '#ffffff' },
-    children,
-  ]
-)
-export const XplIcon: string = serializeIconNodes(xplWhiteNodes)
+export const XplIcon: string = whiteMonochromeIcon(xplTokenNode.mono)
 export const PlasmaIcon: string = XplIcon
 export { TokenXPL }
 
 // OKB / X Layer token white SVG icon:
 // In web3icons, TokenOKB only provides a mono variant (branded is undefined).
 // We map its mono path with a brilliant white (#ffffff) fill so OKB is crisp and clearly visible.
-const okbWhiteNodes: Array<[string, Record<string, string>, any[]?]> = (okbTokenNode.mono as any).map(
-  ([tag, attrs, children]: [string, Record<string, string>, any[]?]) => [
-    tag,
-    { ...attrs, fill: '#ffffff' },
-    children,
-  ]
-)
-export const OkbIcon: string = serializeIconNodes(okbWhiteNodes)
+export const OkbIcon: string = whiteMonochromeIcon(okbTokenNode.mono)
 export const XLayerIcon: string = OkbIcon
 export { TokenOKB, NetworkXLayer }
 
@@ -125,11 +120,19 @@ export { PhrsIcon }
 
 export const TOKEN_ICON_MAP: Record<string, string> = {
   USDC: UsdcIcon,
+  USDT: serializeIconNodes(usdtIconNode.branded),
   EURC: EurcIcon,
+  DAI: serializeIconNodes(daiIconNode.branded),
+  PYUSD: serializeIconNodes(pyusdIconNode.branded),
+  USDE: serializeIconNodes(usdeIconNode.branded),
   cirBTC: CirBtcIcon,
+  CIRBTC: CirBtcIcon,
   BTC: CirBtcIcon,
-  WBTC: CirBtcIcon,
+  WBTC: serializeIconNodes(wbtcIconNode.branded),
+  cbBTC: CbBtcIcon,
+  CBBTC: CbBtcIcon,
   CIRCLE: CircleIcon,
+  CRCL: CircleIcon,
   WETH: WethIcon,
   wETH: WethIcon,
   ETH: EthIcon,
@@ -148,6 +151,7 @@ export const TOKEN_ICON_MAP: Record<string, string> = {
   INJECTIVE: InjIcon,
   HYPE: HypeIcon,
   HYPEREVM: HypeIcon,
+  PLUME: serializeIconNodes(plumeIconNode.branded),
   S: SonicIcon,
   SONIC: SonicIcon,
   XPL: XplIcon,
@@ -160,6 +164,13 @@ export const TOKEN_ICON_MAP: Record<string, string> = {
   'af-USDC': UsdcIcon,
   'af-USDC-EURC': EurcIcon,
   'af-USDC-cirBTC': CirBtcIcon,
+}
+
+export function getTokenIcon(symbol?: string): string | undefined {
+  const key = symbol?.trim()
+  if (!key) return undefined
+  const icon = TOKEN_ICON_MAP[key] ?? TOKEN_ICON_MAP[key.toUpperCase()]
+  return typeof icon === 'string' ? icon : undefined
 }
 
 export { UsdcIcon, EurcIcon, CircleIcon, CirBtcIcon }
