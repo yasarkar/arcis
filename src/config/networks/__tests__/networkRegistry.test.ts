@@ -77,6 +77,17 @@ describe('Centralized Master Network Registry', () => {
       }
     })
 
+    it('provides at least 2 fallback RPCs for every Gateway EVM mainnet network', () => {
+      const gatewayMainnetEvm = getNetworksByCapability('unifiedBalance', false).filter(
+        (net) => !net.ui.isSolana
+      )
+      expect(gatewayMainnetEvm).toHaveLength(12)
+      for (const net of gatewayMainnetEvm) {
+        expect(net.rpcUrls.primary).toBeTruthy()
+        expect(net.rpcUrls.fallbacks.length).toBeGreaterThanOrEqual(2)
+      }
+    })
+
     it('contains all 26 testnet networks matching official Arc documentation', () => {
       const expectedKeys = [
         'Arc_Testnet',
@@ -360,6 +371,15 @@ describe('Centralized Master Network Registry', () => {
       expect(arcTestResolved.chain.id).toBe(5042002)
       expect(arcTestResolved.poolKey).toBe(5042002)
       expect(arcTestResolved.rpcUrls.some((u) => u.includes('testnet'))).toBe(true)
+    })
+
+    it('attaches OP-Stack receipt formatters to custom OP-Stack mainnets so l1Fee parses as bigint', () => {
+      for (const key of ['Unichain', 'World_Chain', 'Ink'] as const) {
+        const receiptFormatter = MAINNET_NETWORKS[key].viemChain.formatters?.transactionReceipt?.format
+        expect(receiptFormatter, `${key} receipt formatter`).toBeTypeOf('function')
+        const formatted = receiptFormatter!({ l1Fee: '0x3e8' } as any) as { l1Fee?: bigint | null }
+        expect(formatted.l1Fee, `${key} l1Fee`).toBe(1000n)
+      }
     })
   })
 })

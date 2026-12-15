@@ -27,6 +27,12 @@ export const customArcMainnetRpc = (
   ''
 ).trim()
 
+export const customSolanaMainnetRpc = (
+  (typeof process !== 'undefined' && process.env && process.env.VITE_SOLANA_MAINNET_RPC_URL) ||
+  (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_SOLANA_MAINNET_RPC_URL) ||
+  ''
+).trim()
+
 export const CIRCLE_ENDPOINTS = {
   iris: {
     testnet: 'https://iris-api-sandbox.circle.com',

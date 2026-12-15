@@ -2,6 +2,7 @@
 // Isolated Mainnet Viem Chain Definitions & Master Mainnet Registry (26 Circle/Arc chains).
 // Contract addresses, chain IDs, and CCTP/Gateway domains aligned with @circle-fin/app-kit.
 import { defineChain } from 'viem'
+import { chainConfig as opStackChainConfig } from 'viem/op-stack'
 import {
   arbitrum,
   avalanche,
@@ -11,11 +12,22 @@ import {
   polygon,
 } from 'viem/chains'
 import type { NetworkConfig } from './types.js'
-import { customArcMainnetRpc, GATEWAY_CONTRACTS, MULTICALL3_CONTRACTS } from './shared.js'
+import { customArcMainnetRpc, customSolanaMainnetRpc, GATEWAY_CONTRACTS, MULTICALL3_CONTRACTS } from './shared.js'
 
 // ─────────────────────────────────────────────────────────────
 // 1. CUSTOM MAINNET VIEM CHAIN DEFINITIONS
 // ─────────────────────────────────────────────────────────────
+
+const ARC_MAINNET_PUBLIC_RPCS = [
+  'https://rpc.mainnet.arc.io',
+  'https://rpc.blockdaemon.mainnet.arc.io',
+  'https://rpc.drpc.mainnet.arc.io',
+  'https://rpc.quicknode.mainnet.arc.io',
+] as const
+
+const ARC_MAINNET_HTTP_RPCS: readonly string[] = customArcMainnetRpc
+  ? [customArcMainnetRpc, ...ARC_MAINNET_PUBLIC_RPCS]
+  : [...ARC_MAINNET_PUBLIC_RPCS]
 
 export const arcMainnet = defineChain({
   id: 5042,
@@ -23,16 +35,12 @@ export const arcMainnet = defineChain({
   nativeCurrency: { name: 'USDC', symbol: 'USDC', decimals: 18 },
   rpcUrls: {
     default: {
-      http: customArcMainnetRpc
-        ? [customArcMainnetRpc, 'https://rpc.mainnet.arc.io', 'https://rpc.arc.io']
-        : ['https://rpc.mainnet.arc.io', 'https://rpc.arc.io'],
-      webSocket: ['wss://rpc.arc.io'],
+      http: ARC_MAINNET_HTTP_RPCS,
+      webSocket: [] as readonly string[],
     },
     public: {
-      http: customArcMainnetRpc
-        ? [customArcMainnetRpc, 'https://rpc.mainnet.arc.io', 'https://rpc.arc.io']
-        : ['https://rpc.mainnet.arc.io', 'https://rpc.arc.io'],
-      webSocket: ['wss://rpc.arc.io'],
+      http: ARC_MAINNET_HTTP_RPCS,
+      webSocket: [] as readonly string[],
     },
   },
   blockExplorers: {
@@ -47,8 +55,8 @@ export const hyperEVMMainnet = defineChain({
   name: 'HyperEVM',
   nativeCurrency: { name: 'Hype', symbol: 'HYPE', decimals: 18 },
   rpcUrls: {
-    default: { http: ['https://rpc.hyperliquid.xyz/evm'] },
-    public: { http: ['https://rpc.hyperliquid.xyz/evm'] },
+    default: { http: ['https://rpc.hyperliquid.xyz/evm', 'https://hyperliquid.drpc.org', 'https://rpc.hyperlend.finance'] },
+    public: { http: ['https://rpc.hyperliquid.xyz/evm', 'https://hyperliquid.drpc.org', 'https://rpc.hyperlend.finance'] },
   },
   blockExplorers: {
     default: { name: 'HyperEVMScan', url: 'https://hyperevmscan.io' },
@@ -62,8 +70,8 @@ export const seiMainnet = defineChain({
   name: 'Sei',
   nativeCurrency: { name: 'Sei', symbol: 'SEI', decimals: 18 },
   rpcUrls: {
-    default: { http: ['https://evm-rpc.sei-apis.com'] },
-    public: { http: ['https://evm-rpc.sei-apis.com'] },
+    default: { http: ['https://evm-rpc.sei-apis.com', 'https://sei-evm-rpc.publicnode.com', 'https://sei.drpc.org'] },
+    public: { http: ['https://evm-rpc.sei-apis.com', 'https://sei-evm-rpc.publicnode.com', 'https://sei.drpc.org'] },
   },
   blockExplorers: {
     default: { name: 'SeiScan', url: 'https://seiscan.io' },
@@ -77,8 +85,8 @@ export const sonicMainnet = defineChain({
   name: 'Sonic',
   nativeCurrency: { name: 'Sonic', symbol: 'S', decimals: 18 },
   rpcUrls: {
-    default: { http: ['https://rpc.soniclabs.com'] },
-    public: { http: ['https://rpc.soniclabs.com'] },
+    default: { http: ['https://rpc.soniclabs.com', 'https://sonic-rpc.publicnode.com', 'https://sonic.drpc.org'] },
+    public: { http: ['https://rpc.soniclabs.com', 'https://sonic-rpc.publicnode.com', 'https://sonic.drpc.org'] },
   },
   blockExplorers: {
     default: { name: 'SonicScan', url: 'https://sonicscan.org' },
@@ -92,13 +100,14 @@ export const unichainMainnet = defineChain({
   name: 'Unichain',
   nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 },
   rpcUrls: {
-    default: { http: ['https://mainnet.unichain.org'] },
-    public: { http: ['https://mainnet.unichain.org'] },
+    default: { http: ['https://mainnet.unichain.org', 'https://unichain-rpc.publicnode.com', 'https://unichain.drpc.org'] },
+    public: { http: ['https://mainnet.unichain.org', 'https://unichain-rpc.publicnode.com', 'https://unichain.drpc.org'] },
   },
   blockExplorers: {
     default: { name: 'Uniscan', url: 'https://unichain.blockscout.com' },
   },
   contracts: MULTICALL3_CONTRACTS,
+  formatters: opStackChainConfig.formatters,
   testnet: false,
 })
 
@@ -107,13 +116,14 @@ export const worldChainMainnet = defineChain({
   name: 'World Chain',
   nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 },
   rpcUrls: {
-    default: { http: ['https://worldchain-mainnet.g.alchemy.com/public'] },
-    public: { http: ['https://worldchain-mainnet.g.alchemy.com/public'] },
+    default: { http: ['https://worldchain-mainnet.g.alchemy.com/public', 'https://worldchain.drpc.org', 'https://480.rpc.thirdweb.com'] },
+    public: { http: ['https://worldchain-mainnet.g.alchemy.com/public', 'https://worldchain.drpc.org', 'https://480.rpc.thirdweb.com'] },
   },
   blockExplorers: {
     default: { name: 'Worldscan', url: 'https://worldscan.org' },
   },
   contracts: MULTICALL3_CONTRACTS,
+  formatters: opStackChainConfig.formatters,
   testnet: false,
 })
 
@@ -122,8 +132,8 @@ export const monadMainnet = defineChain({
   name: 'Monad',
   nativeCurrency: { name: 'Monad', symbol: 'MON', decimals: 18 },
   rpcUrls: {
-    default: { http: ['https://rpc.monad.xyz'] },
-    public: { http: ['https://rpc.monad.xyz'] },
+    default: { http: ['https://rpc.monad.xyz', 'https://rpc1.monad.xyz', 'https://rpc3.monad.xyz', 'https://monad-mainnet.drpc.org'] },
+    public: { http: ['https://rpc.monad.xyz', 'https://rpc1.monad.xyz', 'https://rpc3.monad.xyz', 'https://monad-mainnet.drpc.org'] },
   },
   blockExplorers: {
     default: { name: 'MonadScan', url: 'https://monadscan.com' },
@@ -137,13 +147,14 @@ export const inkMainnet = defineChain({
   name: 'Ink',
   nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 },
   rpcUrls: {
-    default: { http: ['https://rpc-gel.inkonchain.com', 'https://rpc-qnd.inkonchain.com'] },
-    public: { http: ['https://rpc-gel.inkonchain.com', 'https://rpc-qnd.inkonchain.com'] },
+    default: { http: ['https://rpc-gel.inkonchain.com', 'https://rpc-qnd.inkonchain.com', 'https://ink.drpc.org'] },
+    public: { http: ['https://rpc-gel.inkonchain.com', 'https://rpc-qnd.inkonchain.com', 'https://ink.drpc.org'] },
   },
   blockExplorers: {
     default: { name: 'Ink Explorer', url: 'https://explorer.inkonchain.com' },
   },
   contracts: MULTICALL3_CONTRACTS,
+  formatters: opStackChainConfig.formatters,
   testnet: false,
 })
 
@@ -152,8 +163,8 @@ export const lineaMainnet = defineChain({
   name: 'Linea',
   nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 },
   rpcUrls: {
-    default: { http: ['https://rpc.linea.build'] },
-    public: { http: ['https://rpc.linea.build'] },
+    default: { http: ['https://rpc.linea.build', 'https://linea-rpc.publicnode.com', 'https://1rpc.io/linea', 'https://linea.drpc.org'] },
+    public: { http: ['https://rpc.linea.build', 'https://linea-rpc.publicnode.com', 'https://1rpc.io/linea', 'https://linea.drpc.org'] },
   },
   blockExplorers: {
     default: { name: 'LineaScan', url: 'https://lineascan.build' },
@@ -167,8 +178,8 @@ export const plumeMainnet = defineChain({
   name: 'Plume',
   nativeCurrency: { name: 'Plume', symbol: 'PLUME', decimals: 18 },
   rpcUrls: {
-    default: { http: ['https://rpc.plume.org'] },
-    public: { http: ['https://rpc.plume.org'] },
+    default: { http: ['https://rpc.plume.org', 'https://plume.drpc.org'] },
+    public: { http: ['https://rpc.plume.org', 'https://plume.drpc.org'] },
   },
   blockExplorers: {
     default: { name: 'Plume Explorer', url: 'https://explorer.plume.org' },
@@ -197,8 +208,8 @@ export const xdcMainnet = defineChain({
   name: 'XDC',
   nativeCurrency: { name: 'XDC', symbol: 'XDC', decimals: 18 },
   rpcUrls: {
-    default: { http: ['https://erpc.xdcrpc.com', 'https://erpc.xinfin.network'] },
-    public: { http: ['https://erpc.xdcrpc.com', 'https://erpc.xinfin.network'] },
+    default: { http: ['https://xdc.drpc.org', 'https://rpc.ankr.com/xdc', 'https://xdc.public-rpc.com'] },
+    public: { http: ['https://xdc.drpc.org', 'https://rpc.ankr.com/xdc', 'https://xdc.public-rpc.com'] },
   },
   blockExplorers: {
     default: { name: 'XDCScan', url: 'https://xdcscan.io' },
@@ -227,8 +238,8 @@ export const cronosMainnet = defineChain({
   name: 'Cronos',
   nativeCurrency: { name: 'Cronos', symbol: 'CRO', decimals: 18 },
   rpcUrls: {
-    default: { http: ['https://evm.cronos.org'] },
-    public: { http: ['https://evm.cronos.org'] },
+    default: { http: ['https://evm.cronos.org', 'https://cronos-evm-rpc.publicnode.com', 'https://1rpc.io/cro', 'https://cronos.drpc.org'] },
+    public: { http: ['https://evm.cronos.org', 'https://cronos-evm-rpc.publicnode.com', 'https://1rpc.io/cro', 'https://cronos.drpc.org'] },
   },
   blockExplorers: {
     default: { name: 'CronoScan', url: 'https://cronoscan.com' },
@@ -257,8 +268,8 @@ export const morphMainnet = defineChain({
   name: 'Morph',
   nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 },
   rpcUrls: {
-    default: { http: ['https://rpc.morphl2.io'] },
-    public: { http: ['https://rpc.morphl2.io'] },
+    default: { http: ['https://rpc.morphl2.io', 'https://rpc-quicknode.morphl2.io', 'https://morph.drpc.org'] },
+    public: { http: ['https://rpc.morphl2.io', 'https://rpc-quicknode.morphl2.io', 'https://morph.drpc.org'] },
   },
   blockExplorers: {
     default: { name: 'Morph Explorer', url: 'https://explorer.morph.network' },
@@ -312,13 +323,23 @@ export const xLayerMainnet = defineChain({
   testnet: false,
 })
 
+const SOLANA_MAINNET_PUBLIC_RPCS = [
+  'https://solana-rpc.publicnode.com',
+  'https://api.mainnet-beta.solana.com',
+  'https://solana-mainnet.rpc.extrnode.com',
+] as const
+
+const SOLANA_MAINNET_HTTP_RPCS: readonly string[] = customSolanaMainnetRpc
+  ? [customSolanaMainnetRpc, ...SOLANA_MAINNET_PUBLIC_RPCS]
+  : [...SOLANA_MAINNET_PUBLIC_RPCS]
+
 const solanaMainnetChain = defineChain({
   id: 999000,
   name: 'Solana',
   nativeCurrency: { name: 'SOL', symbol: 'SOL', decimals: 9 },
   rpcUrls: {
-    default: { http: ['https://api.mainnet-beta.solana.com'] },
-    public: { http: ['https://api.mainnet-beta.solana.com'] },
+    default: { http: SOLANA_MAINNET_HTTP_RPCS },
+    public: { http: SOLANA_MAINNET_HTTP_RPCS },
   },
   blockExplorers: {
     default: { name: 'Solana Explorer', url: 'https://explorer.solana.com' },
@@ -347,7 +368,7 @@ export const MAINNET_NETWORKS: Record<string, NetworkConfig> = {
       gateway: true,
       unifiedBalance: true,
       ucw: true,
-      modular: true,
+      modular: false,
       onramp: true,
       earn: true,
       borrow: true,
@@ -357,16 +378,16 @@ export const MAINNET_NETWORKS: Record<string, NetworkConfig> = {
     adapters: { viem: true, ethers: true, circleWallets: true, solana: false },
     nativeCurrency: { name: 'USDC', symbol: 'USDC', decimals: 18 },
     rpcUrls: {
-      primary: customArcMainnetRpc || 'https://rpc.mainnet.arc.io',
-      fallbacks: ['https://rpc.arc.io', 'https://rpc.arc.network'],
-      ws: 'wss://rpc.arc.io',
+      primary: ARC_MAINNET_HTTP_RPCS[0],
+      fallbacks: ARC_MAINNET_HTTP_RPCS.slice(1),
     },
     blockExplorers: { name: 'ArcScan', url: 'https://arcscan.app' },
     tokens: {
       USDC: '0x3600000000000000000000000000000000000000',
       EURC: '0xbEf5f6d51CB62b58e6A8f77868681825C6fe21c1',
+      cirBTC: '0x171A4217b86A807A64eB94757Db6849fb4bDbAA0',
     },
-    tokenDecimals: { USDC: 6, EURC: 6 },
+    tokenDecimals: { USDC: 6, EURC: 6, cirBTC: 8 },
     gatewayContracts: GATEWAY_CONTRACTS.mainnet,
     ui: {
       iconId: 'arc',
@@ -399,15 +420,18 @@ export const MAINNET_NETWORKS: Record<string, NetworkConfig> = {
     nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 },
     rpcUrls: {
       primary: 'https://ethereum-rpc.publicnode.com',
-      fallbacks: ['https://eth.llamarpc.com', 'https://1rpc.io/eth'],
+      fallbacks: ['https://eth.drpc.org', 'https://1rpc.io/eth'],
     },
     blockExplorers: { name: 'Etherscan', url: 'https://etherscan.io' },
     tokens: {
       USDC: '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48',
+      USDT: '0xdAC17F958D2ee523a2206206994597C13D831ec7',
       EURC: '0x1aBaEA1f7C830bD89Acc67eC4af516284b1bC33c',
       WETH: '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2',
+      WBTC: '0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599',
+      DAI: '0x6B175474E89094C44Da98b954EedeAC495271d0F',
     },
-    tokenDecimals: { USDC: 6, EURC: 6, WETH: 18 },
+    tokenDecimals: { USDC: 6, USDT: 6, EURC: 6, WETH: 18, WBTC: 8, DAI: 18 },
     gatewayContracts: GATEWAY_CONTRACTS.mainnet,
     ui: {
       iconId: 'ethereum',
@@ -445,10 +469,13 @@ export const MAINNET_NETWORKS: Record<string, NetworkConfig> = {
     blockExplorers: { name: 'BaseScan', url: 'https://basescan.org' },
     tokens: {
       USDC: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913',
+      USDT: '0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2',
       EURC: '0x60a3E35Cc302bFA44Cb288Bc5a4F316Fdb1adb42',
       WETH: '0x4200000000000000000000000000000000000006',
+      cbBTC: '0xcbB7C0000aB88B473b1f5aFd9ef808440eed33Bf',
+      DAI: '0x50c5725949A6F0c72E6C4a641F24049A917DB0Cb',
     },
-    tokenDecimals: { USDC: 6, EURC: 6, WETH: 18 },
+    tokenDecimals: { USDC: 6, USDT: 6, EURC: 6, WETH: 18, cbBTC: 8, DAI: 18 },
     gatewayContracts: GATEWAY_CONTRACTS.mainnet,
     ui: {
       iconId: 'base-sepolia',
@@ -481,14 +508,17 @@ export const MAINNET_NETWORKS: Record<string, NetworkConfig> = {
     nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 },
     rpcUrls: {
       primary: 'https://arb1.arbitrum.io/rpc',
-      fallbacks: ['https://arbitrum.llamarpc.com', 'https://1rpc.io/arb'],
+      fallbacks: ['https://arbitrum-one-rpc.publicnode.com', 'https://1rpc.io/arb'],
     },
     blockExplorers: { name: 'Arbiscan', url: 'https://arbiscan.io' },
     tokens: {
       USDC: '0xaf88d065e77c8cC2239327C5EDb3A432268e5831',
+      USDT: '0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9',
       WETH: '0x82aF49447D8a07e3bd95BD0d56f35241523fBab1',
+      WBTC: '0x2f2a2543B76A4166549F7aaB2e75Bef0aefC5B0f',
+      DAI: '0xDA10009cBd5D07dd0CeCc66161FC93D7c9000da1',
     },
-    tokenDecimals: { USDC: 6, WETH: 18 },
+    tokenDecimals: { USDC: 6, USDT: 6, WETH: 18, WBTC: 8, DAI: 18 },
     gatewayContracts: GATEWAY_CONTRACTS.mainnet,
     ui: {
       iconId: 'arbitrum-sepolia',
@@ -521,14 +551,17 @@ export const MAINNET_NETWORKS: Record<string, NetworkConfig> = {
     nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 },
     rpcUrls: {
       primary: 'https://mainnet.optimism.io',
-      fallbacks: ['https://optimism.llamarpc.com', 'https://1rpc.io/op'],
+      fallbacks: ['https://optimism-rpc.publicnode.com', 'https://optimism.drpc.org'],
     },
     blockExplorers: { name: 'Optimism Explorer', url: 'https://optimistic.etherscan.io' },
     tokens: {
       USDC: '0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85',
+      USDT: '0x94b008aA00579c1307B0EF2c499aD98a8ce58e58',
       WETH: '0x4200000000000000000000000000000000000006',
+      WBTC: '0x68f180fcCe6836688e9084f035309E29Bf0A2095',
+      DAI: '0xDA10009cBd5D07dd0CeCc66161FC93D7c9000da1',
     },
-    tokenDecimals: { USDC: 6, WETH: 18 },
+    tokenDecimals: { USDC: 6, USDT: 6, WETH: 18, WBTC: 8, DAI: 18 },
     gatewayContracts: GATEWAY_CONTRACTS.mainnet,
     ui: {
       iconId: 'optimism-sepolia',
@@ -561,13 +594,17 @@ export const MAINNET_NETWORKS: Record<string, NetworkConfig> = {
     nativeCurrency: { name: 'POL', symbol: 'POL', decimals: 18 },
     rpcUrls: {
       primary: 'https://polygon.publicnode.com',
-      fallbacks: ['https://polygon-rpc.com', 'https://polygon.drpc.org'],
+      fallbacks: ['https://polygon.drpc.org', 'https://1rpc.io/matic'],
     },
     blockExplorers: { name: 'PolygonScan', url: 'https://polygonscan.com' },
     tokens: {
       USDC: '0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359',
+      USDT: '0xc2132D05D31c914a87C6611C10748AEb04B58e8F',
+      WETH: '0x7ceB23fD6bC0adD59E62ac25578270cFf1b9f619',
+      WBTC: '0x1BFD67037B42Cf73acF2047067bd4F2C47D9BfD6',
+      DAI: '0x8f3Cf7ad23Cd3CaDbD9735AFf958023239c6A063',
     },
-    tokenDecimals: { USDC: 6 },
+    tokenDecimals: { USDC: 6, USDT: 6, WETH: 18, WBTC: 8, DAI: 18 },
     gatewayContracts: GATEWAY_CONTRACTS.mainnet,
     ui: {
       iconId: 'polygon-amoy',
@@ -600,14 +637,17 @@ export const MAINNET_NETWORKS: Record<string, NetworkConfig> = {
     nativeCurrency: { name: 'AVAX', symbol: 'AVAX', decimals: 18 },
     rpcUrls: {
       primary: 'https://api.avax.network/ext/bc/C/rpc',
-      fallbacks: ['https://avalanche.public-rpc.com', 'https://1rpc.io/avax/c'],
+      fallbacks: ['https://avalanche-c-chain-rpc.publicnode.com', 'https://1rpc.io/avax/c'],
     },
     blockExplorers: { name: 'SnowTrace', url: 'https://snowtrace.io' },
     tokens: {
       USDC: '0xB97EF9Ef8734C71904D8002F8b6Bc66Dd9c48a6E',
+      USDT: '0x9702230A8Ea53601f5cD2dc00fDBc13d4dF4A8c7',
       EURC: '0xC891EB4cbdEFf6e073e859e987815Ed1505c2ACD',
+      WETH: '0x49D5c2BdFfac6CE2BFdB6640F4F80f226bc10bAB',
+      WBTC: '0x50b7545627a5162F82A992c33b87aDc75187B218',
     },
-    tokenDecimals: { USDC: 6, EURC: 6 },
+    tokenDecimals: { USDC: 6, USDT: 6, EURC: 6, WETH: 18, WBTC: 8 },
     gatewayContracts: GATEWAY_CONTRACTS.mainnet,
     ui: {
       iconId: 'avalanche-fuji',
@@ -629,7 +669,7 @@ export const MAINNET_NETWORKS: Record<string, NetworkConfig> = {
     capabilities: {
       send: true,
       bridge: true,
-      swap: false,
+      swap: true,
       gateway: true,
       unifiedBalance: true,
       ucw: false,
@@ -640,7 +680,7 @@ export const MAINNET_NETWORKS: Record<string, NetworkConfig> = {
     nativeCurrency: { name: 'Hype', symbol: 'HYPE', decimals: 18 },
     rpcUrls: {
       primary: 'https://rpc.hyperliquid.xyz/evm',
-      fallbacks: [],
+      fallbacks: ['https://hyperliquid.drpc.org', 'https://rpc.hyperlend.finance'],
     },
     blockExplorers: { name: 'HyperEVMScan', url: 'https://hyperevmscan.io' },
     tokens: {
@@ -668,7 +708,7 @@ export const MAINNET_NETWORKS: Record<string, NetworkConfig> = {
     capabilities: {
       send: true,
       bridge: true,
-      swap: false,
+      swap: true,
       gateway: true,
       unifiedBalance: true,
       ucw: false,
@@ -679,7 +719,7 @@ export const MAINNET_NETWORKS: Record<string, NetworkConfig> = {
     nativeCurrency: { name: 'Sei', symbol: 'SEI', decimals: 18 },
     rpcUrls: {
       primary: 'https://evm-rpc.sei-apis.com',
-      fallbacks: [],
+      fallbacks: ['https://sei-evm-rpc.publicnode.com', 'https://sei.drpc.org'],
     },
     blockExplorers: { name: 'SeiScan', url: 'https://seiscan.io' },
     tokens: {
@@ -707,7 +747,7 @@ export const MAINNET_NETWORKS: Record<string, NetworkConfig> = {
     capabilities: {
       send: true,
       bridge: true,
-      swap: false,
+      swap: true,
       gateway: true,
       unifiedBalance: true,
       ucw: false,
@@ -718,7 +758,7 @@ export const MAINNET_NETWORKS: Record<string, NetworkConfig> = {
     nativeCurrency: { name: 'Sonic', symbol: 'S', decimals: 18 },
     rpcUrls: {
       primary: 'https://rpc.soniclabs.com',
-      fallbacks: [],
+      fallbacks: ['https://sonic-rpc.publicnode.com', 'https://sonic.drpc.org'],
     },
     blockExplorers: { name: 'SonicScan', url: 'https://sonicscan.org' },
     tokens: {
@@ -746,7 +786,7 @@ export const MAINNET_NETWORKS: Record<string, NetworkConfig> = {
     capabilities: {
       send: true,
       bridge: true,
-      swap: false,
+      swap: true,
       gateway: true,
       unifiedBalance: true,
       ucw: true,
@@ -757,7 +797,7 @@ export const MAINNET_NETWORKS: Record<string, NetworkConfig> = {
     nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 },
     rpcUrls: {
       primary: 'https://mainnet.unichain.org',
-      fallbacks: [],
+      fallbacks: ['https://unichain-rpc.publicnode.com', 'https://unichain.drpc.org'],
     },
     blockExplorers: { name: 'Uniscan', url: 'https://unichain.blockscout.com' },
     tokens: {
@@ -785,7 +825,7 @@ export const MAINNET_NETWORKS: Record<string, NetworkConfig> = {
     capabilities: {
       send: true,
       bridge: true,
-      swap: false,
+      swap: true,
       gateway: true,
       unifiedBalance: true,
       ucw: false,
@@ -796,14 +836,14 @@ export const MAINNET_NETWORKS: Record<string, NetworkConfig> = {
     nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 },
     rpcUrls: {
       primary: 'https://worldchain-mainnet.g.alchemy.com/public',
-      fallbacks: [],
+      fallbacks: ['https://worldchain.drpc.org', 'https://480.rpc.thirdweb.com'],
     },
     blockExplorers: { name: 'Worldscan', url: 'https://worldscan.org' },
     tokens: {
       USDC: '0x79A02482A880bCE3F13e09Da970dC34db4CD24d1',
       EURC: '0x1C60ba0A0eD1019e8Eb035E6daF4155A5cE2380B',
     },
-    tokenDecimals: { USDC: 6, EURC: 6 },
+    tokenDecimals: { USDC: 6, EURC: 6, cirBTC: 8 },
     gatewayContracts: GATEWAY_CONTRACTS.mainnet,
     ui: {
       iconId: 'world',
@@ -828,15 +868,15 @@ export const MAINNET_NETWORKS: Record<string, NetworkConfig> = {
       swap: true,
       gateway: true,
       unifiedBalance: true,
-      ucw: false,
+      ucw: true,
       faucet: false,
       privacy: false,
     },
     adapters: { viem: false, ethers: false, circleWallets: true, solana: true },
     nativeCurrency: { name: 'SOL', symbol: 'SOL', decimals: 9 },
     rpcUrls: {
-      primary: 'https://api.mainnet-beta.solana.com',
-      fallbacks: ['https://solana-mainnet.rpc.extrnode.com'],
+      primary: SOLANA_MAINNET_HTTP_RPCS[0],
+      fallbacks: SOLANA_MAINNET_HTTP_RPCS.slice(1),
     },
     blockExplorers: { name: 'Solana Explorer', url: 'https://explorer.solana.com' },
     tokens: {
@@ -866,7 +906,7 @@ export const MAINNET_NETWORKS: Record<string, NetworkConfig> = {
     capabilities: {
       send: true,
       bridge: true,
-      swap: false,
+      swap: true,
       gateway: false,
       unifiedBalance: false,
       ucw: true,
@@ -877,7 +917,7 @@ export const MAINNET_NETWORKS: Record<string, NetworkConfig> = {
     nativeCurrency: { name: 'Monad', symbol: 'MON', decimals: 18 },
     rpcUrls: {
       primary: 'https://rpc.monad.xyz',
-      fallbacks: [],
+      fallbacks: ['https://rpc1.monad.xyz', 'https://rpc3.monad.xyz', 'https://monad-mainnet.drpc.org'],
     },
     blockExplorers: { name: 'MonadScan', url: 'https://monadscan.com' },
     tokens: {
@@ -904,7 +944,7 @@ export const MAINNET_NETWORKS: Record<string, NetworkConfig> = {
     capabilities: {
       send: true,
       bridge: true,
-      swap: false,
+      swap: true,
       gateway: false,
       unifiedBalance: false,
       ucw: false,
@@ -915,7 +955,7 @@ export const MAINNET_NETWORKS: Record<string, NetworkConfig> = {
     nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 },
     rpcUrls: {
       primary: 'https://rpc-gel.inkonchain.com',
-      fallbacks: ['https://rpc-qnd.inkonchain.com'],
+      fallbacks: ['https://rpc-qnd.inkonchain.com', 'https://ink.drpc.org'],
     },
     blockExplorers: { name: 'Ink Explorer', url: 'https://explorer.inkonchain.com' },
     tokens: {
@@ -942,7 +982,7 @@ export const MAINNET_NETWORKS: Record<string, NetworkConfig> = {
     capabilities: {
       send: true,
       bridge: true,
-      swap: false,
+      swap: true,
       gateway: false,
       unifiedBalance: false,
       ucw: false,
@@ -953,7 +993,7 @@ export const MAINNET_NETWORKS: Record<string, NetworkConfig> = {
     nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 },
     rpcUrls: {
       primary: 'https://rpc.linea.build',
-      fallbacks: [],
+      fallbacks: ['https://linea-rpc.publicnode.com', 'https://1rpc.io/linea', 'https://linea.drpc.org'],
     },
     blockExplorers: { name: 'LineaScan', url: 'https://lineascan.build' },
     tokens: {
@@ -980,7 +1020,7 @@ export const MAINNET_NETWORKS: Record<string, NetworkConfig> = {
     capabilities: {
       send: true,
       bridge: true,
-      swap: false,
+      swap: true,
       gateway: false,
       unifiedBalance: false,
       ucw: false,
@@ -991,7 +1031,7 @@ export const MAINNET_NETWORKS: Record<string, NetworkConfig> = {
     nativeCurrency: { name: 'Plume', symbol: 'PLUME', decimals: 18 },
     rpcUrls: {
       primary: 'https://rpc.plume.org',
-      fallbacks: [],
+      fallbacks: ['https://plume.drpc.org'],
     },
     blockExplorers: { name: 'Plume Explorer', url: 'https://explorer.plume.org' },
     tokens: {
@@ -1056,7 +1096,7 @@ export const MAINNET_NETWORKS: Record<string, NetworkConfig> = {
     capabilities: {
       send: true,
       bridge: true,
-      swap: false,
+      swap: true,
       gateway: false,
       unifiedBalance: false,
       ucw: false,
@@ -1066,8 +1106,8 @@ export const MAINNET_NETWORKS: Record<string, NetworkConfig> = {
     adapters: { viem: true, ethers: true, circleWallets: false, solana: false },
     nativeCurrency: { name: 'XDC', symbol: 'XDC', decimals: 18 },
     rpcUrls: {
-      primary: 'https://erpc.xdcrpc.com',
-      fallbacks: ['https://erpc.xinfin.network'],
+      primary: 'https://xdc.drpc.org',
+      fallbacks: ['https://rpc.ankr.com/xdc', 'https://xdc.public-rpc.com'],
     },
     blockExplorers: { name: 'XDCScan', url: 'https://xdcscan.io' },
     tokens: {
@@ -1132,7 +1172,7 @@ export const MAINNET_NETWORKS: Record<string, NetworkConfig> = {
     capabilities: {
       send: true,
       bridge: true,
-      swap: false,
+      swap: true,
       gateway: false,
       unifiedBalance: false,
       ucw: false,
@@ -1143,7 +1183,7 @@ export const MAINNET_NETWORKS: Record<string, NetworkConfig> = {
     nativeCurrency: { name: 'Cronos', symbol: 'CRO', decimals: 18 },
     rpcUrls: {
       primary: 'https://evm.cronos.org',
-      fallbacks: [],
+      fallbacks: ['https://cronos-evm-rpc.publicnode.com', 'https://1rpc.io/cro', 'https://cronos.drpc.org'],
     },
     blockExplorers: { name: 'CronoScan', url: 'https://cronoscan.com' },
     tokens: {
@@ -1209,7 +1249,7 @@ export const MAINNET_NETWORKS: Record<string, NetworkConfig> = {
     capabilities: {
       send: true,
       bridge: true,
-      swap: false,
+      swap: true,
       gateway: false,
       unifiedBalance: false,
       ucw: false,
@@ -1220,7 +1260,7 @@ export const MAINNET_NETWORKS: Record<string, NetworkConfig> = {
     nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 },
     rpcUrls: {
       primary: 'https://rpc.morphl2.io',
-      fallbacks: [],
+      fallbacks: ['https://rpc-quicknode.morphl2.io', 'https://morph.drpc.org'],
     },
     blockExplorers: { name: 'Morph Explorer', url: 'https://explorer.morph.network' },
     tokens: {

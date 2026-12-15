@@ -27,10 +27,12 @@ import {
 const loadSolanaService = () => import('../services/solanaWalletService')
 const loadInjectiveService = () => import('../services/injectiveWalletService')
 import { clearAllAppInputs } from '../utils/inputClearer'
+import { useNetworkMode } from './NetworkModeContext'
 
 export const MultiChainWalletContext = createContext<MultiChainWalletContextValue | null>(null)
 
 export const MultiChainWalletProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const { mode: networkMode } = useNetworkMode()
   // ─────────────────────────────────────────────────────────────
   // 1. SOLANA STATE
   // ─────────────────────────────────────────────────────────────
@@ -80,10 +82,25 @@ export const MultiChainWalletProvider: React.FC<{ children: React.ReactNode }> =
               address: res.address!,
               providerName: storedSol.provider,
             }))
+          } else {
+            // Do not keep a stale localStorage session marked connected when the extension refuses trusted reconnect.
+            clearStoredSolanaWallet()
+            setSolana((prev) => ({
+              ...prev,
+              isConnected: false,
+              address: '',
+              balance: { sol: '0.0000', usdc: '0.00', isLoading: false },
+            }))
           }
         })
         .catch(() => {
-          // ignore silent fail
+          if (!mounted) return
+          setSolana((prev) => ({
+            ...prev,
+            isConnected: false,
+            address: '',
+            balance: { sol: '0.0000', usdc: '0.00', isLoading: false },
+          }))
         })
     }
 
@@ -164,7 +181,7 @@ export const MultiChainWalletProvider: React.FC<{ children: React.ReactNode }> =
     }))
     try {
       const { fetchSolanaBalances } = await loadSolanaService()
-      const balances = await fetchSolanaBalances(solana.address)
+      const balances = await fetchSolanaBalances(solana.address, networkMode)
       setSolana((prev) => ({
         ...prev,
         balance: { sol: balances.sol, usdc: balances.usdc, isLoading: false },
@@ -175,13 +192,13 @@ export const MultiChainWalletProvider: React.FC<{ children: React.ReactNode }> =
         balance: { ...prev.balance, isLoading: false },
       }))
     }
-  }, [solana.address])
+  }, [solana.address, networkMode])
 
   useEffect(() => {
     if (solana.isConnected && solana.address) {
       void refreshSolanaBalance()
     }
-  }, [solana.isConnected, solana.address, refreshSolanaBalance])
+  }, [solana.isConnected, solana.address, networkMode, refreshSolanaBalance])
 
   const connectSolana = useCallback(async (provider: SolanaWalletProvider) => {
     setSolana((prev) => ({ ...prev, isConnecting: true, error: null }))
@@ -196,8 +213,8 @@ export const MultiChainWalletProvider: React.FC<{ children: React.ReactNode }> =
         error: null,
         balance: { sol: '0.0000', usdc: '0.00', isLoading: true },
       })
-      // Immediately fetch balances post-connection
-      fetchSolanaBalances(res.address).then((bal) => {
+      // Immediately fetch balances post-connection for the active network mode
+      fetchSolanaBalances(res.address, networkMode).then((bal) => {
         setSolana((prev) => ({
           ...prev,
           balance: { sol: bal.sol, usdc: bal.usdc, isLoading: false },
@@ -218,7 +235,7 @@ export const MultiChainWalletProvider: React.FC<{ children: React.ReactNode }> =
       }))
       return { success: false, error: err }
     }
-  }, [])
+  }, [networkMode])
 
   const disconnectSolana = useCallback(() => {
     // Fire-and-forget: storage cleanup below runs regardless of service load.

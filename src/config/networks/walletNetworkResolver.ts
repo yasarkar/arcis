@@ -102,7 +102,7 @@ export function isChainSupportedByWallet(
   }
 
   if (authSource === 'ucw') {
-    return !isSolana && Boolean(net.capabilities.ucw) && isCircleUcwChain(chainKey)
+    return (!isSolana || Boolean(options?.allowSolana)) && Boolean(net.capabilities.ucw) && isCircleUcwChain(chainKey)
   }
 
   return true
@@ -146,7 +146,14 @@ export function getWalletSupportedChains(params: GetWalletSupportedChainsParams)
         ? getGatewaySupportedChainsForMode(isTestnet ? 'testnet' : 'mainnet')
         : getNetworksByCapability('send', isTestnet).map((net) => net.key)
 
-    const allowSolana = authSource !== 'ucw' && authSource !== 'passkey'
+    // UCW supports Direct Solana Mainnet transfers (via Circle SOL EOA wallet);
+    // UCW Gateway remains EVM-only (EIP-712 burn intent).
+    const allowSolana =
+      authSource === 'passkey'
+        ? false
+        : authSource === 'ucw'
+          ? mode === 'direct'
+          : true
     const filtered = base.filter((key) =>
       isChainSupportedByWallet(key, authSource, { allowSolana, isTestnet })
     )
