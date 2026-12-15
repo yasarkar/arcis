@@ -21,7 +21,11 @@ import { requestFullWalletConnect } from './config/walletConfigStore'
 import { logger } from './utils/logger'
 import { getActiveArcChain } from './config/networks/networkRegistry'
 import { useNetworkMode } from './context/NetworkModeContext'
-import { resolveActiveAuthSource } from './config/walletAuthPolicy'
+import {
+  fetchUcwMainnetServerConfigured,
+  isUcwMainnetConfigured,
+  resolveActiveAuthSource,
+} from './config/walletAuthPolicy'
 import type { CopilotUcwHandlers } from './services/copilotExecutionService'
 import type { SwapPrefillIntent, TabNavigationOptions } from './types/marketplace'
 
@@ -180,6 +184,7 @@ export default function App() {
   // 2. Circle UCW Integration
   const {
     ucwAddress,
+    userToken: ucwSwapUserToken,
     isUcwConnected,
     isLoading: isUcwLoading,
     authPhase: ucwAuthPhase,
@@ -251,6 +256,20 @@ export default function App() {
 
   const { mode } = useNetworkMode()
   const activeArcChain = getActiveArcChain(mode)
+  const [ucwServerMainnetReady, setUcwServerMainnetReady] = useState(true)
+
+  useEffect(() => {
+    if (mode !== 'mainnet' || !isUcwMainnetConfigured()) return
+    let mounted = true
+    fetchUcwMainnetServerConfigured().then((ready) => {
+      if (mounted) setUcwServerMainnetReady(ready)
+    })
+    return () => {
+      mounted = false
+    }
+  }, [mode])
+
+  const ucwMainnetAvailable = isUcwMainnetConfigured() && ucwServerMainnetReady
 
   // Compute effective active auth source based on active connection states and runtime network mode.
   // In Mainnet mode, Testnet-only Circle UCW/Passkey sessions are paused (not logged out) so
@@ -264,6 +283,7 @@ export default function App() {
     ucwAddress,
     isPasskeyConnected,
     mscaAddress,
+    ucwMainnetConfigured: ucwMainnetAvailable,
   })
 
   // Active wallet address based on resolved auth source
@@ -296,13 +316,13 @@ export default function App() {
     queryClient.invalidateQueries({ queryKey: ['userPoolPositions'] })
     queryClient.invalidateQueries({ queryKey: ['portfolioSnapshot'] })
     if (walletAddress) {
-      prefetchAllWalletData(queryClient, walletAddress).catch((err) => {
+      prefetchAllWalletData(queryClient, walletAddress, mode).catch((err) => {
         // Best-effort prefetch: the panels fetch their own data, so a failed warm-up only costs the
         // first paint's latency and must not surface as an error to the user.
         log.debug('Wallet data prefetch failed; panels will fetch on demand:', err)
       })
     }
-  }, [queryClient, walletAddress])
+  }, [queryClient, walletAddress, mode])
 
   // Eager background prefetch for global pool metrics (TVL, 24h Vol, Vaults) and token prices on app launch
   useEffect(() => {
@@ -319,7 +339,7 @@ export default function App() {
   useEffect(() => {
     if (!walletAddress || !walletAddress.trim()) return
     const address = walletAddress
-    prefetchEssentialWalletData(queryClient, address).catch((err) => {
+    prefetchEssentialWalletData(queryClient, address, mode).catch((err) => {
       console.warn('[App] Background essential prefetch failed:', err)
     })
 
@@ -328,7 +348,7 @@ export default function App() {
     const runDeferred = () => {
       idleHandle = null
       fallbackTimer = null
-      prefetchDeferredWalletData(queryClient, address).catch((err) => {
+      prefetchDeferredWalletData(queryClient, address, mode).catch((err) => {
         console.warn('[App] Background deferred prefetch failed:', err)
       })
     }
@@ -343,7 +363,7 @@ export default function App() {
       }
       if (fallbackTimer !== null) clearTimeout(fallbackTimer)
     }
-  }, [walletAddress, queryClient])
+  }, [walletAddress, queryClient, mode])
 
   // Track previous connection state to trigger clearing inputs on wallet disconnect
   const prevWalletConnectedRef = useRef(walletConnected)
@@ -460,6 +480,12 @@ export default function App() {
                   activeAuthSource={activeAuthSource}
                   sendModularUserOp={sendModularUserOp}
                   executeUcwContract={executeUcwContract}
+                  hasPausedTestnetWallet={
+                    mode === 'mainnet' &&
+                    !walletConnected &&
+                    ((isUcwConnected && !ucwMainnetAvailable) || isPasskeyConnected)
+                  }
+                  onNavigate={handleTabNavigate}
                 />
               </div>
             )}
@@ -513,6 +539,9 @@ export default function App() {
                   initialChainKey={chainPrefill?.chainKey}
                   initialChainNonce={chainPrefill?.timestamp}
                   executeUcwTransfer={executeUcwTransfer}
+                  signUcwTypedData={executeUcwSignTypedData}
+                  executeUcwContract={executeUcwContract}
+                  pollUcwChallengeTx={pollUcwChallengeTx}
                   onSuccess={refreshBalances}
                 />
               </div>
@@ -532,6 +561,8 @@ export default function App() {
                   initialChainKey={chainPrefill?.chainKey}
                   initialChainNonce={chainPrefill?.timestamp}
                   initialSwapPrefill={swapPrefill}
+                  ucwUserToken={ucwSwapUserToken}
+                  pollUcwChallengeTx={pollUcwChallengeTx}
                   executeUcwContract={executeUcwContract}
                   onSuccess={refreshBalances}
                 />
