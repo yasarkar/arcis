@@ -28,6 +28,56 @@ export function rescaleSwapUnits(units: bigint, from: number, to: number): bigin
   return (units + factor - 1n) / factor
 }
 
+/** Floor a higher-precision native balance (e.g. Arc 18-dec USDC) down to token base units. */
+export function floorSwapUnits(units: bigint, from: number, to: number): bigint {
+  if (units <= 0n) return 0n
+  if (from <= to) return units * 10n ** BigInt(to - from)
+  return units / 10n ** BigInt(from - to)
+}
+
+function parseFlooredDecimalUnits(raw: string, decimals: number): bigint {
+  const clean = raw.trim()
+  if (!/^\d+(?:\.\d+)?$/.test(clean)) return 0n
+  const dot = clean.indexOf('.')
+  const truncated = dot === -1 ? clean : clean.slice(0, dot + 1 + decimals)
+  return parseUnits(truncated.endsWith('.') ? truncated.slice(0, -1) : truncated, decimals)
+}
+
+export function evaluateSwapBalance(params: {
+  connected: boolean
+  amountIn: string
+  tokenBalance: string
+  decimals: number
+  paysGas: boolean
+  funding?: SwapFunding
+  overrideBalance?: string
+}): { maxSpendableUnits: bigint; isInsufficient: boolean; isShortOnlyByGasBuffer: boolean } {
+  const { connected, amountIn, tokenBalance, decimals, paysGas, funding, overrideBalance } = params
+  const balanceUnits = overrideBalance !== undefined
+    ? parseFlooredDecimalUnits(overrideBalance, decimals)
+    : paysGas && funding
+      ? floorSwapUnits(funding.nativeBalance, funding.nativeDecimals, decimals)
+      : parseFlooredDecimalUnits(tokenBalance, decimals)
+  const maxSpendableUnits = funding
+    ? swapSpendableUnits(balanceUnits, decimals, paysGas, funding)
+    : balanceUnits
+
+  const clean = amountIn.trim()
+  if (!connected || !/^\d+(?:\.\d+)?$/.test(clean)) {
+    return { maxSpendableUnits, isInsufficient: false, isShortOnlyByGasBuffer: false }
+  }
+  const fracLen = clean.includes('.') ? clean.length - clean.indexOf('.') - 1 : 0
+  const compareDecimals = Math.max(decimals, fracLen)
+  const scale = 10n ** BigInt(compareDecimals - decimals)
+  const amountUnits = parseUnits(clean, compareDecimals)
+  if (amountUnits <= 0n) {
+    return { maxSpendableUnits, isInsufficient: false, isShortOnlyByGasBuffer: false }
+  }
+  const isInsufficient = amountUnits > maxSpendableUnits * scale
+  const isShortOnlyByGasBuffer = Boolean(funding) && isInsufficient && amountUnits <= balanceUnits * scale
+  return { maxSpendableUnits, isInsufficient, isShortOnlyByGasBuffer }
+}
+
 export function swapSpendableUnits(balance: bigint, decimals: number, paysGas: boolean, funding: SwapFunding): bigint {
   const availableGas = funding.nativeBalance - funding.reserve
   if (availableGas < 0n) return 0n

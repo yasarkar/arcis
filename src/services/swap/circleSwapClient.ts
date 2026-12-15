@@ -6,7 +6,7 @@ import { normalizeCircleBlockchain } from '../../utils/circleBlockchain'
 import type { SwapExecuteParams } from '../../types/swap'
 import { getResilientPublicClient } from '../rpc'
 import { getMainnetSwapPriorityFees } from './mainnetSwapPriority'
-import { verifyMainnetSwapTransactionFunding } from './mainnetSwapFunding'
+import { arcErc20GasInputNativeUnits, verifyMainnetSwapTransactionFunding } from './mainnetSwapFunding'
 import {
   MAINNET_SWAP_CHAIN_KEYS,
   fetchMainnetSwapQuote,
@@ -171,6 +171,7 @@ export async function executeCircleSwap(params: {
   const definition = getCircleSwapChainDefinition(request.chain)
   const adapterAddress = definition.kitContracts?.adapter?.toLowerCase()
   const inputAmount = BigInt(quote.fromAmountBaseUnits)
+  const extraNativeSpend = arcErc20GasInputNativeUnits(request.chain, quote.fromToken, inputAmount)
   const verifyFunding = async (tx: {
     from: Address; to: Address; data: Hex; value?: Hex; gas?: Hex; chainId?: Hex; maxFeePerGas?: Hex; maxPriorityFeePerGas?: Hex
   }) => {
@@ -196,6 +197,7 @@ export async function executeCircleSwap(params: {
     }
     await verifyMainnetSwapTransactionFunding({
       chain: request.chain, owner: request.from, tier: params.speedTier ?? 'standard', circleWallet: Boolean(ucw),
+      extraNativeSpend,
       feeCap: !ucw && tx.maxFeePerGas && tx.maxPriorityFeePerGas
         ? { maxFeePerGas: BigInt(tx.maxFeePerGas), maxPriorityFeePerGas: BigInt(tx.maxPriorityFeePerGas) } : undefined,
     }, { to: tx.to, data: tx.data, value, gas: tx.gas ? BigInt(tx.gas) : undefined })

@@ -1,12 +1,18 @@
 import { describe, expect, it } from 'vitest'
+import { MAINNET_NETWORKS } from '../../config/networks/mainnetNetworks'
 import { getMainnetSwapTokensForChain } from '../mainnetSwapService'
 import { CIRCLE_SWAP_CHAINS, getCircleSwapChainDefinition, circleSwapParams, createCircleSwapAdapter, exactSwapUnits, SWAP_PREVIEW_ACCOUNT, circleSwapTokenAllowed } from './circleSwap'
 
 describe('Circle mainnet swap SDK contract', () => {
   it('uses the installed SDK chain matrix and exposes Arc USDC as a single six-decimal asset', () => {
-    expect(CIRCLE_SWAP_CHAINS).toEqual(expect.arrayContaining(['Arc', 'Base', 'HyperEVM', 'XDC']))
+    expect(CIRCLE_SWAP_CHAINS).toHaveLength(19)
+    expect(CIRCLE_SWAP_CHAINS).toEqual(expect.arrayContaining(['Arc', 'Base', 'HyperEVM', 'Monad', 'Morph', 'Plume', 'XDC']))
     expect(CIRCLE_SWAP_CHAINS).not.toContain('Arc_Testnet')
     expect(CIRCLE_SWAP_CHAINS).not.toContain('Solana')
+    for (const chain of CIRCLE_SWAP_CHAINS) {
+      expect(MAINNET_NETWORKS[chain]?.capabilities.swap, `${chain} capabilities.swap`).toBe(true)
+      expect(MAINNET_NETWORKS[chain]?.rpcUrls.fallbacks.length, `${chain} fallback RPCs`).toBeGreaterThanOrEqual(1)
+    }
     const arc = getMainnetSwapTokensForChain('Arc')
     expect(arc.map((token) => token.symbol)).toEqual(['USDC', 'EURC', 'cirBTC'])
     expect(arc.find((token) => token.symbol === 'USDC')).toMatchObject({ isNative: false, decimals: 6 })

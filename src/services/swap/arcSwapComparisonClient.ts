@@ -5,7 +5,7 @@ import { exactSwapUnits, SWAP_PREVIEW_ACCOUNT, type SwapProvider } from './circl
 import type { MainnetSwapQuote, MainnetSwapToken } from '../mainnetSwapService'
 import { getResilientPublicClient, resilientReadContract } from '../rpc'
 import {
-  ARC_SWAP_CHAIN_ID, ARC_SWAP_SOURCE_LABEL, DE1_ARC_ROUTER, LIFI_ARC_BASE_ROUTERS, PERMIT2_DOMAIN, PERMIT2_TYPES, UNISWAP_PERMIT2,
+  ARC_SWAP_CHAIN_ID, ARC_SWAP_SOURCE_LABEL, DE1_ARC_ROUTER, LIFI_ARC_BASE_ROUTERS, PERMIT2_DOMAIN, PERMIT2_TYPES, UNISWAP_ARC_ROUTER, UNISWAP_PERMIT2,
   type ArcBaseChain,
   type ExternalQuoteDetails, type ExternalSwapQuote, type ExternalSwapSource,
 } from './arcSwapComparison'
@@ -49,22 +49,49 @@ export async function fetchArcComparisonQuote(input: {
     amount, sender, recipient, slippageBps: input.slippageBps,
   }, input.signal)
   const chainKey = quote.request.chain || 'Arc'
+  const expectedRouter = source === 'uniswap' ? UNISWAP_ARC_ROUTER : source === 'lifi' ? LIFI_ARC_BASE_ROUTERS[chainKey] : DE1_ARC_ROUTER
+  if (!expectedRouter || quote.request.source !== source ||
+      quote.request.tokenIn.toLowerCase() !== fromToken.address.toLowerCase() ||
+      quote.request.tokenOut.toLowerCase() !== toToken.address.toLowerCase() ||
+      quote.request.sender.toLowerCase() !== sender.toLowerCase() ||
+      quote.request.recipient.toLowerCase() !== recipient.toLowerCase() ||
+      quote.request.amount !== amount || quote.request.slippageBps !== input.slippageBps ||
+      (quote.transaction && quote.transaction.to.toLowerCase() !== expectedRouter.toLowerCase())) {
+    throw new Error('The provider quote does not match the requested swap.')
+  }
   return {
     external: quote,
     chainId: MAINNET_NETWORKS[chainKey].chainId, chainKey,
     fromToken, toToken, fromAmount: formatUnits(BigInt(amount), fromToken.decimals), fromAmountBaseUnits: amount,
     toAmount: quote.expected, toAmountFormatted: formatUnits(BigInt(quote.expected), toToken.decimals),
     toAmountMin: quote.minimum, toAmountMinFormatted: formatUnits(BigInt(quote.minimum), toToken.decimals),
-    approvalAddress: getAddress(source === 'uniswap' ? UNISWAP_PERMIT2 : source === 'lifi' ? LIFI_ARC_BASE_ROUTERS[chainKey] : DE1_ARC_ROUTER),
+    approvalAddress: getAddress(source === 'uniswap' ? UNISWAP_PERMIT2 : expectedRouter),
     toolName: ARC_SWAP_SOURCE_LABEL[source], executionDurationSec: quote.deliverySeconds ?? 0,
     fromAmountUsd: 0, toAmountUsd: 0, gasCostUsd: Number(quote.gasUsdc) || 0,
   }
 }
 
+function assertComparisonTx(
+  tx: MainnetSwapQuote['transactionRequest'] | undefined,
+  expectedRouter: string | undefined,
+  expectedValue: bigint,
+) {
+  if (!tx || !expectedRouter || tx.to?.toLowerCase() !== expectedRouter.toLowerCase() ||
+      !/^0x[\da-f]{8}(?:[\da-f]{2})*$/i.test(tx.data) || BigInt(tx.value || '0') !== expectedValue) {
+    throw new Error('The prepared swap transaction does not match the verified router or value.')
+  }
+  return tx
+}
+
 export async function buildArcComparisonTransaction(quote: ExternalSwapQuote, provider: SwapProvider) {
   const { expiresAt, request, ticket, transaction, permit } = quote.external
   if (expiresAt <= Date.now()) throw new Error('Quote expired. Review a fresh quote.')
-  if ((request.source === 'de1' || request.source === 'lifi') && transaction) return transaction
+  const expectedValue = quote.fromToken.isNative ? BigInt(quote.fromAmountBaseUnits) : 0n
+  if (request.source === 'de1') return assertComparisonTx(transaction, DE1_ARC_ROUTER, expectedValue)
+  if (request.source === 'lifi') {
+    const chainKey = request.chain || (quote.chainKey as ArcBaseChain)
+    return assertComparisonTx(transaction, LIFI_ARC_BASE_ROUTERS[chainKey], expectedValue)
+  }
   if (request.source !== 'uniswap' || !ticket) throw new Error('This quote has no executable swap.')
   const chainId = await provider.request({ method: 'eth_chainId' })
   const accounts = await provider.request({ method: 'eth_accounts' })
@@ -73,13 +100,21 @@ export async function buildArcComparisonTransaction(quote: ExternalSwapQuote, pr
     throw new Error('The connected network or wallet changed.')
   }
   if (permit) {
+    const expiration = BigInt(permit.details.expiration)
+    const permitNonce = BigInt(permit.details.nonce)
+    if (permit.spender.toLowerCase() !== UNISWAP_ARC_ROUTER.toLowerCase() ||
+        permit.details.token.toLowerCase() !== quote.fromToken.address.toLowerCase() ||
+        BigInt(permit.details.amount) !== BigInt(quote.fromAmountBaseUnits) ||
+        expiration >= 1n << 48n || permitNonce >= 1n << 48n) {
+      throw new Error('The Permit2 approval does not match the quoted swap.')
+    }
     const [, , nonce] = await resilientReadContract(getResilientPublicClient(arcMainnet), {
       address: UNISWAP_PERMIT2, abi: permit2Allowance, functionName: 'allowance',
       args: [request.sender, permit.details.token, permit.spender],
     }) as readonly [bigint, number, number]
     const now = BigInt(Math.floor(Date.now() / 1000))
-    if (BigInt(nonce) !== BigInt(permit.details.nonce) || BigInt(permit.sigDeadline) <= now ||
-        BigInt(permit.details.expiration) <= now || Date.now() >= expiresAt) {
+    if (BigInt(nonce) !== permitNonce || BigInt(permit.sigDeadline) <= now ||
+        expiration <= now || Date.now() >= expiresAt) {
       throw new Error('The Permit2 approval changed or expired. Review a fresh quote.')
     }
   }
@@ -102,7 +137,7 @@ export async function buildArcComparisonTransaction(quote: ExternalSwapQuote, pr
   const result = await requestRoute<{ transaction: MainnetSwapQuote['transactionRequest'] }>({
     action: 'build', source: 'uniswap', ticket, signature,
   })
-  return result.transaction
+  return assertComparisonTx(result.transaction, UNISWAP_ARC_ROUTER, expectedValue)
 }
 
 export async function readLifiComparisonStatus(chain: string, destination: string, txHash: string, bridge: string, tokenOut: string, recipient: string) {

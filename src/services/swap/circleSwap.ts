@@ -6,7 +6,10 @@ import { getResilientPublicClient } from '../rpc/index.js'
 
 export const circleSwapKit = new AppKit()
 const CHAIN_DEFINITIONS = circleSwapKit.getSupportedChains('swap')
-  .filter((chain): chain is EVMChainDefinition => chain.type === 'evm' && !chain.isTestnet && Boolean(MAINNET_NETWORKS[chain.chain]?.viemChain))
+  .filter((chain): chain is EVMChainDefinition =>
+    chain.type === 'evm'
+    && !chain.isTestnet
+    && Boolean(MAINNET_NETWORKS[chain.chain]?.viemChain && MAINNET_NETWORKS[chain.chain]?.capabilities.swap))
 export const CIRCLE_SWAP_CHAINS = CHAIN_DEFINITIONS.map(({ chain }) => chain as SwapParams['from']['chain'] & string)
 
 export function getCircleSwapChainDefinition(chain: string): EVMChainDefinition {

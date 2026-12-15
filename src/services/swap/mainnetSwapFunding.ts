@@ -2,9 +2,10 @@ import { encodeFunctionData, erc20Abi, formatUnits, parseAbi, parseUnits, type A
 import { estimateL1Fee } from 'viem/op-stack'
 import type { SpeedTier } from '../../config/feeTiers'
 import { MAINNET_NETWORKS } from '../../config/networks/networkRegistry'
-import type { MainnetSwapQuote } from '../mainnetSwapService'
+import { isZeroResetApprovalToken, type MainnetSwapQuote, type MainnetSwapToken } from '../mainnetSwapService'
 import { getResilientPublicClient, resilientGetBalance, resilientReadContract } from '../rpc'
 import type { SwapTabQuote } from './arcSwapComparison'
+import { getCircleSwapChainDefinition, isCircleSwapChain } from './circleSwap'
 import { estimateMainnetSwapPriorityTiers } from './mainnetSwapPriority'
 import { SWAP_GAS_UNAVAILABLE, rescaleSwapUnits, type SwapFunding } from './swapFunding'
 
@@ -13,7 +14,24 @@ const opStack = new Set(['Base', 'Optimism', 'Unichain', 'World_Chain', 'Ink'])
 
 type Transaction = { to: Address; data: Hex; value: bigint; gas?: bigint }
 type FeeCap = { maxFeePerGas: bigint; maxPriorityFeePerGas: bigint }
-type FundingOptions = { chain: string; owner: Address; tier: SpeedTier; circleWallet?: boolean; feeCap?: FeeCap }
+type FundingOptions = {
+  chain: string
+  owner: Address
+  tier: SpeedTier
+  circleWallet?: boolean
+  feeCap?: FeeCap
+  extraNativeSpend?: bigint
+}
+
+/** On Arc Mainnet, ERC-20 USDC (6 dec) shares the 18-dec native gas balance without using msg.value. */
+export function arcErc20GasInputNativeUnits(
+  chain: string,
+  token: Pick<MainnetSwapToken, 'symbol' | 'isNative' | 'decimals'>,
+  amountBaseUnits: bigint,
+): bigint {
+  if (chain !== 'Arc' || token.isNative || token.symbol !== 'USDC' || amountBaseUnits <= 0n) return 0n
+  return rescaleSwapUnits(amountBaseUnits, token.decimals, MAINNET_NETWORKS.Arc.nativeCurrency.decimals)
+}
 
 async function readFundingContext({ chain, owner, tier, circleWallet, feeCap }: FundingOptions) {
   const network = MAINNET_NETWORKS[chain]
@@ -103,23 +121,43 @@ function quotedNativeFee(quote: SwapTabQuote, chain: string, decimals: number, s
   return 0n
 }
 
-async function approvalTransaction(
+async function estimateApprovalReserve(
   ctx: Awaited<ReturnType<typeof readFundingContext>>,
+  options: FundingOptions,
   quote: SwapTabQuote,
-  owner: Address,
-): Promise<Transaction | undefined> {
-  if (quote.fromToken.isNative || 'request' in quote) return undefined
+): Promise<bigint> {
+  if (quote.fromToken.isNative) return 0n
+  if ('request' in quote && quote.request.allowanceStrategy !== 'approve') return 0n
+  const spender = ('request' in quote
+    ? (isCircleSwapChain(quote.chainKey) ? getCircleSwapChainDefinition(quote.chainKey).kitContracts?.adapter : undefined)
+    : quote.approvalAddress) as Address | undefined
+  if (!spender) return 0n
   const amount = BigInt(quote.fromAmountBaseUnits)
   const token = quote.fromToken.address
-  const spender = quote.approvalAddress
   const allowance = await resilientReadContract(ctx.client, {
-    address: token, abi: erc20Abi, functionName: 'allowance', args: [owner, spender],
+    address: token, abi: erc20Abi, functionName: 'allowance', args: [options.owner, spender],
   }) as bigint
-  if (allowance >= amount) return undefined
-  return {
+  if (allowance >= amount) return 0n
+  const resetTx: Transaction = {
+    to: token,
+    data: encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [spender, 0n] }),
+    value: 0n,
+  }
+  const directTx: Transaction = {
     to: token,
     data: encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [spender, amount] }),
     value: 0n,
+  }
+  if (allowance > 0n && isZeroResetApprovalToken(ctx.network.chainId, token)) {
+    return 2n * await estimateTransactionReserve(ctx, options, resetTx)
+  }
+  try {
+    return await estimateTransactionReserve(ctx, options, directTx)
+  } catch (err) {
+    if (allowance > 0n) {
+      return 2n * await estimateTransactionReserve(ctx, options, resetTx)
+    }
+    throw err
   }
 }
 
@@ -130,8 +168,7 @@ export async function estimateMainnetSwapFunding(quote: SwapTabQuote, options: F
   const funding = { nativeBalance: ctx.nativeBalance, nativeSymbol: symbol, nativeDecimals: decimals }
   const tx: MainnetSwapQuote['transactionRequest'] | undefined = 'request' in quote
     ? undefined : 'external' in quote ? quote.external.transaction : quote.transactionRequest
-  const approval = await approvalTransaction(ctx, quote, options.owner)
-  const approvalReserve = approval ? await estimateTransactionReserve(ctx, options, approval) : 0n
+  const approvalReserve = await estimateApprovalReserve(ctx, options, quote)
   let attachedFee = 0n
   let swapParts: Awaited<ReturnType<typeof estimateTransactionReserveParts>> | undefined
   if (tx) {
@@ -178,7 +215,8 @@ export async function estimateMainnetSwapFunding(quote: SwapTabQuote, options: F
 export async function verifyMainnetSwapTransactionFunding(options: FundingOptions, tx: Transaction) {
   const ctx = await readFundingContext(options)
   const reserve = await estimateTransactionReserve(ctx, options, tx)
-  if (ctx.nativeBalance < reserve + tx.value) {
+  const extra = options.extraNativeSpend && options.extraNativeSpend > 0n ? options.extraNativeSpend : 0n
+  if (ctx.nativeBalance < reserve + tx.value + extra) {
     throw new Error(`Not enough ${ctx.network.nativeCurrency.symbol} for the updated network fee. Review the amount or select Max again.`)
   }
 }
