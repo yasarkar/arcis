@@ -10,13 +10,16 @@ import {
 import {
   ACTIVE_CIRCLE_IRIS_URL,
   CCTP_CONTRACTS,
+  CIRCLE_ENDPOINTS,
   getNetwork,
   IS_TESTNET,
   TESTNET_NETWORKS,
+  type NetworkMode,
 } from '../config/networks/networkRegistry.js'
 import { getResilientPublicClient, resilientReadContract, resilientWaitForReceipt } from './rpc/index.js'
 import {
   GATEWAY_DOMAINS,
+  getGatewayDomainsForMode,
   USDC_ADDRESSES,
   EURC_ADDRESSES,
   CIRBTC_ADDRESSES,
@@ -45,6 +48,12 @@ const bridgeLog = logger.createScope('bridgeUcwService')
  */
 export function getBridgeTokenAddress(chainKey: string, tokenSymbol?: string): Address | undefined {
   const symbol = normalizeMatrixToken(tokenSymbol ?? 'USDC')
+  const net = getNetwork(chainKey)
+  if (net?.testnet === false && net.tokens) {
+    const tokenAddr = net.tokens[symbol]
+    if (tokenAddr && tokenAddr.startsWith('0x')) return tokenAddr as Address
+    return undefined
+  }
   if (symbol === 'EURC') return EURC_ADDRESSES[chainKey]
   if (symbol === 'WETH') return WETH_ADDRESSES[chainKey]
   if (symbol === 'cirBTC') return CIRBTC_ADDRESSES[chainKey]
@@ -129,6 +138,10 @@ export function getCctpMessageTransmitter(chainKey?: string): Address {
  * Resolves the official USDC contract address for a given network key.
  */
 export function getSourceUsdcAddress(chainKey: string): Address {
+  const net = getNetwork(chainKey)
+  if (net?.tokens?.USDC && net.tokens.USDC.startsWith('0x')) {
+    return net.tokens.USDC as Address
+  }
   const configured = USDC_ADDRESSES[chainKey]
   if (configured) return configured as Address
   if (chainKey === 'Arc_Testnet') return ARC_USDC_ADDRESS
@@ -296,19 +309,20 @@ export const CCTP_IRIS_V2_BASE = ACTIVE_CIRCLE_IRIS_URL
 export async function fetchCctpFastFeeBps(
   sourceChain: string,
   destChain: string,
-  options: { fresh?: boolean } = {}
+  options: { fresh?: boolean; mode?: NetworkMode } = {}
 ): Promise<number | null> {
-  const sourceDomain = GATEWAY_DOMAINS[sourceChain]
-  const destDomain = GATEWAY_DOMAINS[destChain]
+  const srcNet = getNetwork(sourceChain)
+  const effectiveMode: NetworkMode = options.mode ?? (srcNet?.testnet === false ? 'mainnet' : 'testnet')
+  const domains = getGatewayDomainsForMode(effectiveMode)
+  const sourceDomain = domains[sourceChain] ?? srcNet?.cctpDomain
+  const destDomain = domains[destChain] ?? getNetwork(destChain)?.cctpDomain
   if (sourceDomain === undefined || destDomain === undefined) return null
 
+  const irisBase = CIRCLE_ENDPOINTS.iris[effectiveMode]
   try {
-    // One request per route: concurrent previews share the in-flight call, and a
-    // 429 parks the route briefly instead of hammering Iris. `fresh` (used by
-    // execution) skips the park so a burn can always attempt its own quote.
-    return await singleFlightWithBackoff(`cctp-fast-fee:${sourceDomain}:${destDomain}`, async () => {
+    return await singleFlightWithBackoff(`cctp-fast-fee:${effectiveMode}:${sourceDomain}:${destDomain}`, async () => {
       const response = await fetch(
-        `${CCTP_IRIS_V2_BASE}/v2/burn/USDC/fees/${sourceDomain}/${destDomain}`,
+        `${irisBase}/v2/burn/USDC/fees/${sourceDomain}/${destDomain}`,
         { signal: AbortSignal.timeout(8000) }
       )
       if (!response.ok) throw new Error(`CCTP fees endpoint answered HTTP ${response.status}`)
@@ -358,21 +372,22 @@ export async function fetchCctpForwardQuote(
   sourceChain: string,
   destChain: string,
   finalityThreshold: number = 1000,
-  options: { fresh?: boolean } = {}
+  options: { fresh?: boolean; mode?: NetworkMode } = {}
 ): Promise<CctpForwardQuote | null> {
-  const sourceDomain = GATEWAY_DOMAINS[sourceChain]
-  const destDomain = GATEWAY_DOMAINS[destChain]
+  const srcNet = getNetwork(sourceChain)
+  const effectiveMode: NetworkMode = options.mode ?? (srcNet?.testnet === false ? 'mainnet' : 'testnet')
+  const domains = getGatewayDomainsForMode(effectiveMode)
+  const sourceDomain = domains[sourceChain] ?? srcNet?.cctpDomain
+  const destDomain = domains[destChain] ?? getNetwork(destChain)?.cctpDomain
   if (sourceDomain === undefined || destDomain === undefined) return null
 
+  const irisBase = CIRCLE_ENDPOINTS.iris[effectiveMode]
   try {
-    // Forwarding fees gate whether a burn may happen at all (fail-closed), so
-    // one request per route: concurrent callers share the in-flight quote and a
-    // 429 parks the route briefly rather than repeating the same question.
     return await singleFlightWithBackoff(
-      `cctp-forward-quote:${sourceDomain}:${destDomain}:${finalityThreshold}`,
+      `cctp-forward-quote:${effectiveMode}:${sourceDomain}:${destDomain}:${finalityThreshold}`,
       async () => {
         const response = await fetch(
-          `${CCTP_IRIS_V2_BASE}/v2/burn/USDC/fees/${sourceDomain}/${destDomain}?forward=true`,
+          `${irisBase}/v2/burn/USDC/fees/${sourceDomain}/${destDomain}?forward=true`,
           { signal: AbortSignal.timeout(8000) }
         )
         if (!response.ok) throw new Error(`CCTP forward fees endpoint answered HTTP ${response.status}`)
@@ -455,6 +470,8 @@ export interface UcwBridgeParams {
   destChain: string
   recipientAddress: string
   connectedAddress: string
+  /** Runtime network mode; inferred from `sourceChain` when omitted. */
+  mode?: NetworkMode
   /**
    * Token to burn, as a symbol or alias (`USDC` default, or `EURC`).
    *
@@ -562,16 +579,13 @@ export async function checkUcwAllowanceSufficient(
 export async function executeUcwBridgeTransfer(
   params: UcwBridgeParams
 ): Promise<UcwBridgeResult> {
-  if (!IS_TESTNET) {
-    throw new Error('Mainnet execution is disabled until deployments and signing routes are verified.')
-  }
-
   const {
     amount,
     sourceChain,
     destChain,
     recipientAddress,
     connectedAddress,
+    mode,
     destinationCaller,
     maxFee,
     minFinalityThreshold,
@@ -593,7 +607,11 @@ export async function executeUcwBridgeTransfer(
     throw new Error('Source and destination networks cannot be the same.')
   }
 
-  const destDomain = GATEWAY_DOMAINS[destChain]
+  const srcNet = getNetwork(sourceChain)
+  const destNet = getNetwork(destChain)
+  const effectiveMode: NetworkMode = mode ?? (srcNet?.testnet === false ? 'mainnet' : 'testnet')
+  const modeDomains = getGatewayDomainsForMode(effectiveMode)
+  const destDomain = modeDomains[destChain] ?? destNet?.cctpDomain
   if (destDomain === undefined) {
     throw new Error(
       `No valid CCTP domain found for destination chain: ${destChain}`
@@ -842,7 +860,7 @@ export async function executeUcwBridgeTransfer(
   }
   onStepProgress?.('completed')
 
-  const sourceExplorerUrl = getExplorerTxUrl(sourceChain, burnTxHash)
+  const sourceExplorerUrl = getExplorerTxUrl(sourceChain, burnTxHash, effectiveMode)
   // destExplorerUrl must remain undefined until the real mint transaction is confirmed on the destination chain
   const destExplorerUrl = undefined
 
@@ -953,15 +971,19 @@ export async function pollCctpDestinationTx(
     return { status: 'invalid_recipient' }
   }
 
-  const sourceDomain = GATEWAY_DOMAINS[sourceChain]
-  const destDomain = GATEWAY_DOMAINS[destChain]
+  const srcNet = getNetwork(sourceChain)
+  const destNet = getNetwork(destChain)
+  const effectiveMode: NetworkMode = srcNet?.testnet === false ? 'mainnet' : 'testnet'
+  const modeDomains = getGatewayDomainsForMode(effectiveMode)
+  const sourceDomain = modeDomains[sourceChain] ?? srcNet?.cctpDomain
+  const destDomain = modeDomains[destChain] ?? destNet?.cctpDomain
   const sourceToken = getBridgeTokenAddress(sourceChain, tokenSymbol)
   const destToken = getBridgeTokenAddress(destChain, tokenSymbol)
   if (sourceDomain === undefined || destDomain === undefined || !sourceToken || !destToken) {
     return { status: 'unsupported_chain' }
   }
 
-  const irisBase = `${ACTIVE_CIRCLE_IRIS_URL}/v2/messages`
+  const irisBase = `${CIRCLE_ENDPOINTS.iris[effectiveMode]}/v2/messages`
 
   const decimals = getBridgeTokenDecimals(tokenSymbol)
   const cleanRecipient = recipientAddress.toLowerCase() as Address

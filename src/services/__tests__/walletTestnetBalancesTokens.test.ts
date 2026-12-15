@@ -18,7 +18,8 @@ import {
   fetchWalletTestnetBalancesData,
   TESTNET_CHAINS,
 } from '../../hooks/useWalletTestnetBalances'
-import { USDC_ADDRESSES } from '../../config/gatewayConfig'
+import { getGatewaySupportedChainsForMode, USDC_ADDRESSES } from '../../config/gatewayConfig'
+import { isSolanaChain } from '../../config/chainMeta'
 
 const WALLET = '0x0000000000000000000000000000000000000001'
 
@@ -75,5 +76,16 @@ describe('fetchWalletTestnetBalancesData batching', () => {
     const chainCount = Object.keys(TESTNET_CHAINS).length
     // Arc's native gas is USDC itself, so it does not need an eth_getBalance read.
     expect(vi.mocked(resilientGetBalance).mock.calls.length).toBe(chainCount - 1)
+  })
+
+  it('scopes mainnet balance reads to the requested chainKeys subset (e.g. 12 Gateway EVM chains)', async () => {
+    const gatewayMainnetEvm = getGatewaySupportedChainsForMode('mainnet').filter((c) => !isSolanaChain(c))
+    const record = await fetchWalletTestnetBalancesData(WALLET, ['USDC'], 'mainnet', gatewayMainnetEvm)
+
+    expect(gatewayMainnetEvm).toHaveLength(12)
+    expect(Object.keys(record)).toHaveLength(12)
+    expect(vi.mocked(resilientMulticall).mock.calls.length).toBe(12)
+    expect(record.Arc?.usdc).toBe('0.00')
+    expect(record.Cronos).toBeUndefined()
   })
 })

@@ -11,6 +11,9 @@ import { fetchLatency } from './latencyClient'
 import { fetchHistoryResult } from '../utils/history'
 import { getLivePortfolioSnapshot } from './portfolioContextService'
 import { normalizeWalletAddress } from '../utils/address'
+import { isSolanaChain } from '../config/chainMeta'
+import { getGatewaySupportedChainsForMode } from '../config/gatewayConfig'
+import type { NetworkMode } from '../config/networks/networkRegistry'
 import {
   X402_PLATFORM_STATS_QUERY_KEY,
   X402_RUNTIME_CONFIG_QUERY_KEY,
@@ -69,20 +72,36 @@ export const ESSENTIAL_BALANCE_TOKENS = ['USDC'] as const
  */
 export async function prefetchEssentialWalletData(
   queryClient: QueryClient,
-  walletAddress: string
+  walletAddress: string,
+  mode: NetworkMode = 'testnet'
 ): Promise<void> {
   const normalizedAddress = normalizeWalletAddress(walletAddress)
   if (!normalizedAddress) return
 
+  const gatewayEvmChains = getGatewaySupportedChainsForMode(mode).filter(
+    (chainKey) => !isSolanaChain(chainKey)
+  )
+
   await Promise.allSettled([
     queryClient.prefetchQuery({
-      queryKey: gatewayBalancesQueryKey(normalizedAddress),
-      queryFn: () => fetchGatewayBalancesData(normalizedAddress),
+      queryKey: gatewayBalancesQueryKey(normalizedAddress, mode),
+      queryFn: () => fetchGatewayBalancesData(normalizedAddress, mode),
       staleTime: 10_000,
     }),
     queryClient.prefetchQuery({
-      queryKey: walletTestnetBalancesQueryKey(normalizedAddress, [...ESSENTIAL_BALANCE_TOKENS]),
-      queryFn: () => fetchWalletTestnetBalancesData(normalizedAddress, [...ESSENTIAL_BALANCE_TOKENS]),
+      queryKey: walletTestnetBalancesQueryKey(
+        normalizedAddress,
+        [...ESSENTIAL_BALANCE_TOKENS],
+        mode,
+        gatewayEvmChains
+      ),
+      queryFn: () =>
+        fetchWalletTestnetBalancesData(
+          normalizedAddress,
+          [...ESSENTIAL_BALANCE_TOKENS],
+          mode,
+          gatewayEvmChains
+        ),
       staleTime: 15_000,
     }),
   ])
@@ -95,7 +114,8 @@ export async function prefetchEssentialWalletData(
  */
 export async function prefetchDeferredWalletData(
   queryClient: QueryClient,
-  walletAddress: string
+  walletAddress: string,
+  mode: NetworkMode = 'testnet'
 ): Promise<void> {
   const normalizedAddress = normalizeWalletAddress(walletAddress)
   if (!normalizedAddress) return
@@ -107,8 +127,8 @@ export async function prefetchDeferredWalletData(
       staleTime: 15_000,
     }),
     queryClient.prefetchQuery({
-      queryKey: walletTestnetBalancesQueryKey(normalizedAddress),
-      queryFn: () => fetchWalletTestnetBalancesData(normalizedAddress),
+      queryKey: walletTestnetBalancesQueryKey(normalizedAddress, undefined, mode),
+      queryFn: () => fetchWalletTestnetBalancesData(normalizedAddress, undefined, mode),
       staleTime: 15_000,
     }),
     prefetchUserWalletPoolsData(queryClient, normalizedAddress),
@@ -122,7 +142,8 @@ export async function prefetchDeferredWalletData(
 
 export async function prefetchAllWalletData(
   queryClient: QueryClient,
-  walletAddress: string
+  walletAddress: string,
+  mode: NetworkMode = 'testnet'
 ): Promise<void> {
   const normalizedAddress = normalizeWalletAddress(walletAddress)
   if (!normalizedAddress) return
@@ -137,15 +158,15 @@ export async function prefetchAllWalletData(
 
     // 2. Gateway unified cross-chain balances
     queryClient.prefetchQuery({
-      queryKey: gatewayBalancesQueryKey(normalizedAddress),
-      queryFn: () => fetchGatewayBalancesData(normalizedAddress),
+      queryKey: gatewayBalancesQueryKey(normalizedAddress, mode),
+      queryFn: () => fetchGatewayBalancesData(normalizedAddress, mode),
       staleTime: 10_000,
     }),
 
-    // 3. Multi-chain testnet balances
+    // 3. Multi-chain wallet balances for the active network mode
     queryClient.prefetchQuery({
-      queryKey: walletTestnetBalancesQueryKey(normalizedAddress),
-      queryFn: () => fetchWalletTestnetBalancesData(normalizedAddress),
+      queryKey: walletTestnetBalancesQueryKey(normalizedAddress, undefined, mode),
+      queryFn: () => fetchWalletTestnetBalancesData(normalizedAddress, undefined, mode),
       staleTime: 15_000,
     }),
 

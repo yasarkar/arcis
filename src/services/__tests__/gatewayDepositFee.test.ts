@@ -195,7 +195,8 @@ describe('depositToGateway exact approval', () => {
       WALLET,
       'USDC',
       10,
-      APPROVE_HASH
+      APPROVE_HASH,
+      'testnet'
     )
   })
 })

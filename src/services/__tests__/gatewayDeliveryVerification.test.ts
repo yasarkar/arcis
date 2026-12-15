@@ -7,7 +7,7 @@ import {
   gatewayDeliveredUsdc,
 } from '../gatewayService'
 import * as rpcModule from '../rpc'
-import { USDC_ADDRESSES } from '../../config/gatewayConfig'
+import { USDC_ADDRESSES, getUsdcAddressesForMode } from '../../config/gatewayConfig'
 
 // Destination-delivery proof must accept a delivery that is a hair short (slip
 // margin) without ever accepting one short by more than the documented 0.005%
@@ -145,6 +145,28 @@ describe('resolveDestinationUsdcMintAmount', () => {
   it('returns null for malformed input', async () => {
     await expect(resolveDestinationUsdcMintAmount(chainKey, '0x123', recipient)).resolves.toBeNull()
     await expect(resolveDestinationUsdcMintAmount(chainKey, txHash, '0x123')).resolves.toBeNull()
+  })
+
+  it('verifies mainnet USDC mint logs using mainnet USDC addresses (not build-time testnet)', async () => {
+    const mainnetBaseUsdc = getUsdcAddressesForMode('mainnet').Base
+    const topics = encodeEventTopics({
+      abi: TRANSFER_ABI,
+      eventName: 'Transfer',
+      args: { from: zeroAddress, to: recipient as `0x${string}` },
+    })
+    const data = encodeAbiParameters([{ type: 'uint256' }], [parseUnits('42', 6)])
+    vi.spyOn(rpcModule, 'getResilientPublicClient').mockReturnValue({
+      getTransactionReceipt: vi.fn().mockResolvedValue({
+        status: 'success',
+        transactionHash: txHash,
+        logs: [{ address: mainnetBaseUsdc, topics, data }],
+      }),
+    } as any)
+
+    await expect(resolveDestinationUsdcMintAmount('Base', txHash, recipient, 'mainnet')).resolves.toBe(
+      parseUnits('42', 6)
+    )
+    await expect(verifyDestinationUsdcMint('Base', txHash, recipient, '42', 0n, 'mainnet')).resolves.toBe(true)
   })
 })
 

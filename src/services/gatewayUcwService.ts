@@ -4,15 +4,14 @@ import {
   type Address,
 } from 'viem'
 import {
-  ACTIVE_GATEWAY_API,
-  ACTIVE_GATEWAY_CONTRACTS,
-  GATEWAY_DOMAINS,
   GATEWAY_EIP712_DOMAIN,
   GATEWAY_EIP712_TYPES,
-  USDC_ADDRESSES,
+  getGatewayApiUrl,
+  getGatewayContractsForMode,
+  getGatewayDomainsForMode,
+  getUsdcAddressesForMode,
 } from '../config/gatewayConfig.js'
-import { IS_TESTNET } from '../config/arcChain.js'
-import { getNetwork } from '../config/networks/networkRegistry.js'
+import { getNetwork, type NetworkMode } from '../config/networks/networkRegistry.js'
 import { getResilientPublicClient } from './rpc/index.js'
 import {
   getGatewayBalances,
@@ -38,6 +37,8 @@ export interface UcwGatewayTransferParams {
   destChain: string
   recipientAddress?: string
   connectedAddress: string
+  /** Runtime network mode; inferred from `sourceChain` when omitted. */
+  mode?: NetworkMode
   /**
    * Uses Circle's Gateway Forwarding Service (`?enableForwarder=true`).
    *
@@ -112,17 +113,22 @@ function randomHex32(): `0x${string}` {
  */
 export async function pollForwardedGatewayTransfer(
   transferId: string,
-  options: { maxAttempts?: number; intervalMs?: number; destChain?: string; recipient?: string; amount?: string; signal?: AbortSignal } = {}
+  options: { maxAttempts?: number; intervalMs?: number; destChain?: string; recipient?: string; amount?: string; mode?: NetworkMode; signal?: AbortSignal } = {}
 ): Promise<{ status: string; txHash?: string; failureReason?: string }> {
-  const { maxAttempts = 40, intervalMs = 3000, destChain, recipient, amount, signal } = options
+  const { maxAttempts = 40, intervalMs = 3000, destChain, recipient, amount, mode, signal } = options
   if (!transferId || !/^[a-zA-Z0-9_-]{1,160}$/.test(transferId)) return { status: 'invalid_transfer_id' }
   if (signal?.aborted) return { status: 'aborted' }
+
+  const destNet = destChain ? getNetwork(destChain) : undefined
+  const effectiveMode: NetworkMode = mode ?? (destNet?.testnet === false ? 'mainnet' : 'testnet')
+  const gatewayApiUrl = getGatewayApiUrl(effectiveMode)
+  const usdcAddresses = getUsdcAddressesForMode(effectiveMode)
 
   let lastStatus = 'pending'
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     if (signal?.aborted) return { status: 'aborted' }
     try {
-      const res = await fetch(`${ACTIVE_GATEWAY_API}/transfer/${transferId}`, signal ? { signal } : undefined)
+      const res = await fetch(`${gatewayApiUrl}/transfer/${transferId}`, signal ? { signal } : undefined)
       if (res.ok) {
         const details: any = await res.json()
         lastStatus = details?.status || lastStatus
@@ -135,12 +141,12 @@ export async function pollForwardedGatewayTransfer(
           if (typeof txHash !== 'string' || !/^0x[0-9a-fA-F]{64}$/.test(txHash) || !destChain || !recipient || !amount) return { status: 'pending' }
 
           const network = getNetwork(destChain)
-          if (!network?.viemChain || !USDC_ADDRESSES[destChain]) return { status: 'pending' }
+          if (!network?.viemChain || !usdcAddresses[destChain]) return { status: 'pending' }
           const publicClient = getResilientPublicClient(network.viemChain)
           const receipt = await publicClient.getTransactionReceipt({ hash: txHash as `0x${string}` })
           if (receipt.status !== 'success' || receipt.transactionHash.toLowerCase() !== txHash.toLowerCase()) return { status: 'pending' }
 
-          const hasExactMint = await verifyDestinationUsdcMint(destChain, txHash, recipient, amount, gatewayTransferFeeCeiling(amount))
+          const hasExactMint = await verifyDestinationUsdcMint(destChain, txHash, recipient, amount, gatewayTransferFeeCeiling(amount), effectiveMode)
           return hasExactMint ? { status: lastStatus, txHash } : { status: 'pending' }
         }
 
@@ -204,6 +210,7 @@ export async function executeUcwGatewayTransfer(
     destChain,
     recipientAddress,
     connectedAddress,
+    mode,
     useForwarder = true,
     signTypedData,
     executeUcwContract,
@@ -211,22 +218,25 @@ export async function executeUcwGatewayTransfer(
     onStepProgress,
   } = params
 
-  if (!IS_TESTNET) {
-    throw new Error('Mainnet execution is disabled until deployments and signing routes are verified.')
-  }
-
   if (!connectedAddress) {
     throw new Error('Circle UCW wallet address was not found. Please check your session.')
   }
 
-  const sourceDomain = GATEWAY_DOMAINS[sourceChain]
-  const destinationDomain = GATEWAY_DOMAINS[destChain]
+  const sourceNetwork = getNetwork(sourceChain)
+  const effectiveMode: NetworkMode = mode ?? (sourceNetwork?.testnet === false ? 'mainnet' : 'testnet')
+  const gatewayDomains = getGatewayDomainsForMode(effectiveMode)
+  const usdcAddresses = getUsdcAddressesForMode(effectiveMode)
+  const gatewayContracts = getGatewayContractsForMode(effectiveMode)
+  const gatewayApiUrl = getGatewayApiUrl(effectiveMode)
+
+  const sourceDomain = gatewayDomains[sourceChain]
+  const destinationDomain = gatewayDomains[destChain]
   if (sourceDomain === undefined || destinationDomain === undefined) {
     throw new Error(`Unsupported network selected: ${sourceChain} or ${destChain}`)
   }
 
-  const sourceUsdc = USDC_ADDRESSES[sourceChain]
-  const destUsdc = USDC_ADDRESSES[destChain]
+  const sourceUsdc = usdcAddresses[sourceChain]
+  const destUsdc = usdcAddresses[destChain]
   if (!sourceUsdc || !destUsdc) {
     throw new Error(`USDC contract address is not configured for ${sourceChain} or ${destChain}.`)
   }
@@ -237,8 +247,8 @@ export async function executeUcwGatewayTransfer(
   const sourceBlockchainCircle = mapChainKeyToCircleBlockchain(sourceChain)
   const destBlockchainCircle = mapChainKeyToCircleBlockchain(destChain)
 
-  const gatewayWallet = ACTIVE_GATEWAY_CONTRACTS.gatewayWallet
-  const gatewayMinter = ACTIVE_GATEWAY_CONTRACTS.gatewayMinter
+  const gatewayWallet = gatewayContracts.gatewayWallet
+  const gatewayMinter = gatewayContracts.gatewayMinter
   const destRecipient = (recipientAddress?.trim() || connectedAddress) as Address
 
   if (!/^\d+(?:\.\d{1,6})?$/.test(amount) || parseUnits(amount, 6) <= 0n) {
@@ -275,7 +285,7 @@ export async function executeUcwGatewayTransfer(
   let maxBlockHeight = MAX_BLOCK_HEIGHT
 
   if (!isSameChain) {
-    const estimate = await estimateGatewayMaxFee(spec, useForwarder)
+    const estimate = await estimateGatewayMaxFee(spec, useForwarder, effectiveMode)
     if (!estimate) {
       throw new Error('Circle Gateway fee estimate is unavailable. Transfer was not signed; retry when the fee quote is available.')
     }
@@ -292,7 +302,7 @@ export async function executeUcwGatewayTransfer(
   // A burn requires `value + fee` on the source domain. When the balance is short we
   // fail loudly instead of silently shrinking the requested transfer amount.
   try {
-    const balancesResp = await getGatewayBalances(connectedAddress, IS_TESTNET ? 'testnet' : 'mainnet')
+    const balancesResp = await getGatewayBalances(connectedAddress, effectiveMode)
     const sourceItem = balancesResp.balances?.find((b) => b.domain === sourceDomain)
 
     if (sourceItem) {
@@ -362,7 +372,7 @@ export async function executeUcwGatewayTransfer(
 
   // Step 4: Submit to Circle Gateway API
   onStepProgress?.('gateway_api')
-  const transferUrl = `${ACTIVE_GATEWAY_API}/transfer?enableForwarder=${useForwarder ? 'true' : 'false'}`
+  const transferUrl = `${gatewayApiUrl}/transfer?enableForwarder=${useForwarder ? 'true' : 'false'}`
   gatewayLog.debug(`[executeUcwGatewayTransfer] Submitting to Gateway API: ${transferUrl}...`)
 
   const apiResponse = await fetch(transferUrl, {
@@ -410,6 +420,7 @@ export async function executeUcwGatewayTransfer(
       destChain,
       recipient: destRecipient,
       amount,
+      mode: effectiveMode,
     })
 
     if (forwarded.status === 'failed' || forwarded.status === 'expired') {
@@ -434,7 +445,7 @@ export async function executeUcwGatewayTransfer(
       destChain,
       amount,
       recipient: destRecipient,
-      destExplorerUrl: forwardedTxHash ? getExplorerTxUrl(destChain, forwardedTxHash) : undefined,
+      destExplorerUrl: forwardedTxHash ? getExplorerTxUrl(destChain, forwardedTxHash, effectiveMode) : undefined,
       forwarded: true,
       transferId,
       status: forwarded.status,
@@ -480,7 +491,7 @@ export async function executeUcwGatewayTransfer(
   }
 
   if (!/^0x[0-9a-fA-F]{64}$/.test(mintTxHash)) throw new Error('Gateway mint challenge did not return a valid destination transaction hash.')
-  if (!await verifyDestinationUsdcMint(destChain, mintTxHash, destRecipient, amount, gatewayTransferFeeCeiling(amount))) {
+  if (!await verifyDestinationUsdcMint(destChain, mintTxHash, destRecipient, amount, gatewayTransferFeeCeiling(amount), effectiveMode)) {
     throw new Error('Gateway mint receipt did not prove the exact USDC delivery to the requested recipient.')
   }
   onStepProgress?.('completed')
@@ -491,7 +502,7 @@ export async function executeUcwGatewayTransfer(
     destChain,
     amount,
     recipient: destRecipient,
-    destExplorerUrl: mintTxHash ? getExplorerTxUrl(destChain, mintTxHash) : undefined,
+    destExplorerUrl: mintTxHash ? getExplorerTxUrl(destChain, mintTxHash, effectiveMode) : undefined,
     attestation,
     challengeId,
     forwarded: false,

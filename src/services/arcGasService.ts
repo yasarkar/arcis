@@ -90,10 +90,11 @@ export function extractBaseFeeFromHeaderExtraData(extraData?: string | null): bi
  */
 export async function getObservedArcPriorityFee(
   blockCount: number = 10,
-  rewardPercentile: number = 50
+  rewardPercentile: number = 50,
+  client?: any
 ): Promise<bigint | null> {
   try {
-    const publicClient: any = getArcPublicClient()
+    const publicClient: any = client || getArcPublicClient()
     if (!publicClient) return null
     const transport = (publicClient as any).transport
     const request = transport?.request?.bind(transport)
@@ -205,7 +206,7 @@ export async function getDynamicArcGasOptions(
       rewardPercentile = 75
     }
 
-    const observedPriorityFee = await getObservedArcPriorityFee(10, rewardPercentile)
+    const observedPriorityFee = await getObservedArcPriorityFee(10, rewardPercentile, publicClient)
     const priorityTip = observedPriorityFee ?? fallbackTip
 
     const maxFeePerGas = (effectiveBaseFee * multiplier) / 100n + priorityTip

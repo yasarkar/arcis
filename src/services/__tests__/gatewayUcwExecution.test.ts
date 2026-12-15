@@ -65,7 +65,7 @@ describe('Gateway UCW Execution & Multi-Chain Tests', () => {
       // transfers for Sei/Sonic/Unichain/... on the wrong blockchain.
       expect(() => mapChainKeyToCircleBlockchain('Unknown_Chain')).toThrow(/not supported/i)
       expect(() => mapChainKeyToCircleBlockchain('Sei_Testnet')).toThrow(/not supported/i)
-      expect(() => mapChainKeyToCircleBlockchain('Unichain_Sepolia')).toThrow(/not supported/i)
+      expect(() => mapChainKeyToCircleBlockchain('Sonic_Testnet')).toThrow(/not supported/i)
       expect(() => mapChainKeyToCircleBlockchain('')).toThrow(/network selection/i)
     })
   })

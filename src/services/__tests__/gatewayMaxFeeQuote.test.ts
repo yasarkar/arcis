@@ -12,7 +12,14 @@ vi.mock('../rpc', async (importOriginal) => {
 
 import { transferFromGateway } from '../gatewayService'
 import { getNetwork } from '../../config/networks/networkRegistry'
-import { USDC_ADDRESSES, GATEWAY_DOMAINS } from '../../config/gatewayConfig'
+import {
+  USDC_ADDRESSES,
+  GATEWAY_DOMAINS,
+  GATEWAY_API,
+  GATEWAY_CONTRACTS,
+  getUsdcAddressesForMode,
+  getGatewayDomainsForMode,
+} from '../../config/gatewayConfig'
 import * as rpcModule from '../rpc'
 
 // The injected-wallet path must share the UCW path's fee source of truth:
@@ -186,5 +193,93 @@ describe('transferFromGateway canonical maxFee', () => {
 
     expect(result.mintTxHash).toBe(mintTxHash)
     expect(signedMaxFee(fetchMock)).toBe(localFloorMaxFee)
+  })
+
+  it('routes mainnet transfers to mainnet Gateway API, contracts, domains, and USDC addresses', async () => {
+    const mainnetSource = 'Arc'
+    const mainnetDest = 'Base'
+    const mainnetSourceDef = getNetwork(mainnetSource)!.viemChain!
+    const mainnetDestDef = getNetwork(mainnetDest)!.viemChain!
+    const mainnetUsdc = getUsdcAddressesForMode('mainnet')
+    const mainnetDomains = getGatewayDomainsForMode('mainnet')
+
+    const topics = encodeEventTopics({
+      abi: TRANSFER_ABI,
+      eventName: 'Transfer',
+      args: { from: zeroAddress, to: account },
+    })
+    const data = encodeAbiParameters([{ type: 'uint256' }], [parseUnits(amount, 6)])
+    vi.spyOn(rpcModule, 'getResilientPublicClient').mockReturnValue({
+      estimateContractGas: vi.fn().mockResolvedValue(60_000n),
+      getTransactionReceipt: vi.fn().mockResolvedValue({
+        status: 'success',
+        transactionHash: mintTxHash,
+        logs: [{ address: mainnetUsdc[mainnetDest], topics, data }],
+      }),
+    } as any)
+
+    const calledUrls: string[] = []
+    const fetchMock = vi.fn(async (url: any, _init?: any) => {
+      const u = String(url)
+      calledUrls.push(u)
+      if (u.includes('/estimate')) {
+        return okJson([{ burnIntent: { maxBlockHeight: '70000000', maxFee: '1500000' } }])
+      }
+      if (u.includes('/balances')) {
+        return okJson({ balances: [{ domain: mainnetDomains[mainnetSource], balance: '500.000000' }] })
+      }
+      if (u.endsWith('/transfer')) {
+        return okJson({ attestation: `0x${'ab'.repeat(128)}`, signature: `0x${'ef'.repeat(65)}` })
+      }
+      throw new Error(`Unexpected fetch in mainnet test: ${u}`)
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const provider = makeProvider()
+    provider.currentChainId = mainnetSourceDef.id
+
+    const result = await transferFromGateway({
+      provider,
+      sourceChain: mainnetSource,
+      destinationChain: mainnetDest,
+      amount,
+      recipient: account,
+      sourceChainDef: mainnetSourceDef as any,
+      destinationChainDef: mainnetDestDef as any,
+      mode: 'mainnet',
+    })
+
+    expect(result.mintTxHash).toBe(mintTxHash)
+    // Every Gateway HTTP call must hit mainnet API, never testnet
+    expect(calledUrls.length).toBeGreaterThanOrEqual(3)
+    for (const u of calledUrls) {
+      expect(u.startsWith(GATEWAY_API.mainnet)).toBe(true)
+      expect(u).not.toContain('testnet')
+    }
+
+    const transferCall = fetchMock.mock.calls.find(([u]) => String(u).endsWith('/transfer'))
+    const body = JSON.parse(String(transferCall![1].body))
+    const spec = body[0].burnIntent.spec
+    expect(spec.sourceDomain).toBe(26)
+    expect(spec.destinationDomain).toBe(6)
+    expect(spec.sourceContract).toContain(GATEWAY_CONTRACTS.mainnet.gatewayWallet.slice(2).toLowerCase())
+    expect(spec.destinationContract).toContain(GATEWAY_CONTRACTS.mainnet.gatewayMinter.slice(2).toLowerCase())
+    expect(spec.sourceToken).toContain(mainnetUsdc[mainnetSource].slice(2).toLowerCase())
+    expect(spec.destinationToken).toContain(mainnetUsdc[mainnetDest].slice(2).toLowerCase())
+  })
+
+  it('fails closed when a testnet chain key is passed with mode: mainnet', async () => {
+    await expect(
+      transferFromGateway({
+        provider: makeProvider(),
+        sourceChain: 'Arc_Testnet',
+        destinationChain: 'Base_Sepolia',
+        amount,
+        recipient: account,
+        sourceChainDef: sourceChainDef as any,
+        destinationChainDef: destChainDef as any,
+        mode: 'mainnet',
+      })
+    ).rejects.toThrow(/Unsupported mainnet chain/)
   })
 })

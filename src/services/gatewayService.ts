@@ -21,23 +21,17 @@ import { logger } from '../utils/logger.js'
 /** Scoped logger: gateway diagnostics must not be raw console output in production. */
 const gatewayLog = logger.createScope('gatewayService')
 import {
-  ACTIVE_GATEWAY_API,
-  ACTIVE_GATEWAY_CONTRACTS,
   GATEWAY_API,
-  GATEWAY_CONTRACTS,
-  GATEWAY_DOMAINS,
   GATEWAY_EIP712_DOMAIN,
   GATEWAY_EIP712_TYPES,
   GATEWAY_GAS_LIMITS,
   GATEWAY_MINTER_ABI,
   GATEWAY_WALLET_ABI,
-  USDC_ADDRESSES,
-  EURC_ADDRESSES,
+  getGatewayApiUrl,
   getGatewayContractsForMode,
   getGatewayDomainsForMode,
   getUsdcAddressesForMode,
 } from '../config/gatewayConfig.js'
-import { IS_TESTNET } from '../config/arcChain.js'
 import { getNetwork, type NetworkMode } from '../config/networks/networkRegistry.js'
 
 // ── Types ────────────────────────────────────────────────────────────────────
@@ -85,6 +79,8 @@ export interface GatewayTransferParams {
   recipient?: string
   sourceChainDef: Chain
   destinationChainDef: Chain
+  /** Runtime network mode; inferred from sourceChainDef.testnet when omitted. */
+  mode?: NetworkMode
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -140,11 +136,13 @@ export function gatewayTransferFeeCeiling(amount: string): bigint {
 export async function resolveDestinationUsdcMintAmount(
   chainKey: string,
   txHash: string,
-  recipient: string
+  recipient: string,
+  mode?: NetworkMode
 ): Promise<bigint | null> {
   if (!/^0x[0-9a-fA-F]{64}$/.test(txHash) || !/^0x[0-9a-fA-F]{40}$/.test(recipient)) return null
   const network = getNetwork(chainKey)
-  const tokenAddress = USDC_ADDRESSES[chainKey]
+  const effectiveMode: NetworkMode = mode ?? (network?.testnet === false ? 'mainnet' : 'testnet')
+  const tokenAddress = getUsdcAddressesForMode(effectiveMode)[chainKey]
   if (!network?.viemChain || !tokenAddress) return null
 
   try {
@@ -194,10 +192,11 @@ export async function verifyDestinationUsdcMint(
   txHash: string,
   recipient: string,
   amount: string,
-  feeTolerance: bigint = 0n
+  feeTolerance: bigint = 0n,
+  mode?: NetworkMode
 ): Promise<boolean> {
   if (!/^\d+(?:\.\d{1,6})?$/.test(amount)) return false
-  const minted = await resolveDestinationUsdcMintAmount(chainKey, txHash, recipient)
+  const minted = await resolveDestinationUsdcMintAmount(chainKey, txHash, recipient, mode)
   if (minted === null) return false
   const expectedAmount = parseUnits(amount, 6)
   const minReceived = expectedAmount > feeTolerance ? expectedAmount - feeTolerance : 0n
@@ -483,7 +482,7 @@ export async function depositToGateway(
         throw new Error(approveRes.status === 'reverted' ? 'Token approval reverted on-chain.' : 'Token approval receipt is not confirmed; deposit was not submitted.')
       }
       approvalFee = paidNetworkFeeFromReceipt(approveRes.receipt, chainKey)
-      setSpendingCeiling(address, tokenSymbol, Number(amount), approveTxHash)
+      setSpendingCeiling(address, tokenSymbol, Number(amount), approveTxHash, effectiveMode)
       gatewayLog.debug(`[Gateway Deposit] Approve confirmed in block ${approveRes.blockNumber}, approved amount recorded: ${amount} ${tokenSymbol}`)
     } catch (err: any) {
       gatewayLog.error(`[Gateway Deposit] Approve failed:`, err)
@@ -673,11 +672,13 @@ export interface GatewayTransferSpecPayload {
  */
 export async function estimateGatewayMaxFee(
   spec: GatewayTransferSpecPayload,
-  useForwarder: boolean = false
+  useForwarder: boolean = false,
+  mode?: NetworkMode
 ): Promise<{ maxFee: bigint; maxBlockHeight: bigint } | null> {
   try {
+    const gatewayApiUrl = getGatewayApiUrl(mode)
     const response = await fetch(
-      `${ACTIVE_GATEWAY_API}/estimate?enableForwarder=${useForwarder ? 'true' : 'false'}`,
+      `${gatewayApiUrl}/estimate?enableForwarder=${useForwarder ? 'true' : 'false'}`,
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -733,6 +734,7 @@ export async function transferFromGateway(
     recipient,
     sourceChainDef,
     destinationChainDef,
+    mode,
   } = params
 
   const accounts = (await provider.request({
@@ -749,20 +751,27 @@ export async function transferFromGateway(
   if (!/^\d+(?:\.\d{1,6})?$/.test(amount) || parseUnits(amount, 6) <= 0n) {
     throw new Error('Gateway transfer amount must be greater than zero and have at most 6 decimal places.')
   }
-  const sourceDomain = GATEWAY_DOMAINS[sourceChain]
-  const destinationDomain = GATEWAY_DOMAINS[destinationChain]
+
+  const effectiveMode: NetworkMode = mode ?? (sourceChainDef?.testnet === false ? 'mainnet' : 'testnet')
+  const gatewayDomains = getGatewayDomainsForMode(effectiveMode)
+  const usdcAddresses = getUsdcAddressesForMode(effectiveMode)
+  const gatewayContracts = getGatewayContractsForMode(effectiveMode)
+  const gatewayApiUrl = getGatewayApiUrl(effectiveMode)
+
+  const sourceDomain = gatewayDomains[sourceChain]
+  const destinationDomain = gatewayDomains[destinationChain]
   if (sourceDomain === undefined || destinationDomain === undefined) {
-    throw new Error(`Unsupported chain: ${sourceChain} or ${destinationChain}`)
+    throw new Error(`Unsupported ${effectiveMode} chain: ${sourceChain} or ${destinationChain}`)
   }
 
-  const sourceUsdc = USDC_ADDRESSES[sourceChain]
-  const destUsdc = USDC_ADDRESSES[destinationChain]
+  const sourceUsdc = usdcAddresses[sourceChain]
+  const destUsdc = usdcAddresses[destinationChain]
   if (!sourceUsdc || !destUsdc) {
-    throw new Error(`No USDC address configured for ${sourceChain} or ${destinationChain}`)
+    throw new Error(`No USDC address configured for ${sourceChain} or ${destinationChain} (${effectiveMode})`)
   }
 
-  const gatewayWallet = ACTIVE_GATEWAY_CONTRACTS.gatewayWallet
-  const gatewayMinter = ACTIVE_GATEWAY_CONTRACTS.gatewayMinter
+  const gatewayWallet = gatewayContracts.gatewayWallet
+  const gatewayMinter = gatewayContracts.gatewayMinter
 
   // Step 1: Switch to source chain and sign the burn intent
   await ensureChain(provider, sourceChainDef)
@@ -814,7 +823,7 @@ export async function transferFromGateway(
   // not rejected when Circle's real fee grows beyond the approximation.
   let maxFee = localMaxFee
   if (!isSameChain) {
-    const quote = await estimateGatewayMaxFee(spec, false)
+    const quote = await estimateGatewayMaxFee(spec, false, effectiveMode)
     if (quote) {
       if (quote.maxFee > maxFee) {
         gatewayLog.debug(`[transferFromGateway] Adopting canonical /estimate maxFee ${quote.maxFee} (local floor was ${localMaxFee})`)
@@ -827,7 +836,7 @@ export async function transferFromGateway(
 
   // Pre-flight check: Ensure user balance on source domain covers burnValue + maxFee
   try {
-    const balancesResp = await getGatewayBalances(account, IS_TESTNET ? 'testnet' : 'mainnet')
+    const balancesResp = await getGatewayBalances(account, effectiveMode)
     const sourceItem = balancesResp.balances?.find((b) => b.domain === sourceDomain)
     if (!sourceItem) {
       throw new Error(`No confirmed Gateway balance was found for ${sourceChain}; transfer was not signed.`)
@@ -867,7 +876,7 @@ export async function transferFromGateway(
   })
 
   // Step 2: Submit to the Gateway API
-  const apiResponse = await fetch(`${ACTIVE_GATEWAY_API}/transfer`, {
+  const apiResponse = await fetch(`${gatewayApiUrl}/transfer`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(
@@ -941,7 +950,7 @@ export async function transferFromGateway(
   if (mintRes.status !== 'success' || !mintRes.receipt || mintRes.receipt.transactionHash.toLowerCase() !== mintTxHash.toLowerCase()) {
     throw new Error(mintRes.status === 'reverted' ? 'Gateway mint transaction reverted on-chain.' : 'Gateway mint receipt is not confirmed; destination delivery remains pending.')
   }
-  if (!await verifyDestinationUsdcMint(destinationChain, mintTxHash, destRecipient, formatUnits(burnValue, 6), transferFee)) {
+  if (!await verifyDestinationUsdcMint(destinationChain, mintTxHash, destRecipient, formatUnits(burnValue, 6), transferFee, effectiveMode)) {
     throw new Error('Gateway mint receipt did not prove the exact USDC delivery to the requested recipient.')
   }
 

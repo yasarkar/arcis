@@ -225,6 +225,7 @@ describe('getDynamicArcGasOptions — honest expected-cost pricing', () => {
     }
     const client = {
       getBlock: async () => ({ baseFeePerGas: 20_000_000_000n, extraData: '0x' }),
+      transport: rpcState.transport,
     }
 
     const gas = await getDynamicArcGasOptions(client, 'fast', ARC_GAS_LIMITS.nativeTransfer)
@@ -248,6 +249,7 @@ describe('getDynamicArcGasOptions — honest expected-cost pricing', () => {
   it('falls back to the tier tip constant when the chain cannot be listened to', async () => {
     const client = {
       getBlock: async () => ({ baseFeePerGas: 20_000_000_000n, extraData: '0x' }),
+      transport: rpcState.transport,
     }
 
     const gas = await getDynamicArcGasOptions(client, 'fast', ARC_GAS_LIMITS.nativeTransfer)

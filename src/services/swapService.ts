@@ -33,7 +33,8 @@ import { recordClientSwapVolumeForPair } from '../utils/poolVolumeUtils.js'
 import { ensureHealthyWalletRpc, ensureNetwork } from './chainSwitchService.js'
 import { getActiveSmartAccount, restoreSmartAccount, sendModularUserOperation } from './modularWalletService.js'
 import { buildPoolSwapCall, buildRouterSwapCall, buildRouterSwapUcwCall } from './pools/poolDeadline.js'
-import { getArcPublicClient, getResilientPublicClient, resilientReadContract, resilientWaitForReceipt } from './rpc/index.js'
+import { getArcPublicClient, getResilientPublicClient, resilientGetBalance, resilientReadContract, resilientWaitForReceipt } from './rpc/index.js'
+import { assertSwapFunding, SWAP_GAS_UNAVAILABLE, type SwapFunding } from './swap/swapFunding.js'
 import { setSpendingCeiling } from './spendingCeilingService.js'
 
 import { exactApprovalAmount } from '../utils/approvalUtils.js'
@@ -314,7 +315,7 @@ async function buildSwapTo(
 
 /**
  * Dynamic Chain Loading — defaults to the active app environment (IS_TESTNET)
- * so testnet builds never expose mainnet swap chains in the UI.
+ * so testnet builds never expose swap chains in the UI.
  */
 export function getSupportedSwapChains(isTestnet: boolean = IS_TESTNET): ChainDefinition[] {
   const chains = kit.getSupportedChains('swap')
@@ -350,7 +351,7 @@ export async function getSwapEstimate(params: SwapExecuteParams): Promise<SwapQu
   // Audit #10: a testnet build must refuse mainnet chains explicitly (IS_TESTNET only protects
   // a mainnet-configured build, it does not stop someone quoting a mainnet pool here).
   if (isMainnetSwapChain(params.fromChain) || isMainnetSwapChain(params.toChain)) {
-    throw new Error('Mainnet swaps are disabled until deployments and signing routes are verified.')
+    throw new Error('Mainnet swaps are disabled in the Testnet swap service. Open Swap in Mainnet mode.')
   }
 
   // Check if this is an internal Arc Testnet swap
@@ -545,6 +546,50 @@ export async function getSwapEstimate(params: SwapExecuteParams): Promise<SwapQu
   }
 }
 
+export async function estimateArcTestnetSwapFunding(params: Pick<SwapExecuteParams,
+  'tokenIn' | 'tokenOut' | 'amountIn' | 'customFee' | 'minimumOutput' | 'senderAddress' | 'speedTier'>): Promise<SwapFunding> {
+  const route = resolveArcNativeRoute(params.tokenIn, params.tokenOut)
+  const account = params.senderAddress as Address | undefined
+  if (!route || !account || !/^0x[\da-f]{40}$/i.test(account)) throw new Error(SWAP_GAS_UNAVAILABLE)
+
+  const client = getResilientPublicClient('Arc_Testnet')
+  const router = POOL_CONTRACTS.ARCIS_SWAP_ROUTER
+  const amount = parseUnits(params.amountIn, route.decIn)
+  const [nativeBalance, allowance, fees] = await Promise.all([
+    resilientGetBalance(client, { address: account }),
+    resilientReadContract(client, { address: route.tokenInAddr, abi: ERC20_ABI, functionName: 'allowance', args: [account, router] }) as Promise<bigint>,
+    getDynamicArcGasOptions(client, params.speedTier ?? 'fast', ARC_GAS_LIMITS.contractInteraction),
+  ])
+  if (!fees.isDynamic) throw new Error(SWAP_GAS_UNAVAILABLE)
+
+  const needsApproval = allowance < amount
+  const approvalGas = needsApproval ? await client.estimateContractGas({
+    address: route.tokenInAddr, abi: ERC20_ABI, functionName: 'approve', args: [router, exactApprovalAmount(amount)], account,
+  }) : 0n
+  const routerCall = buildRouterSwapCall({
+    pool: route.poolAddress, tokenIn: route.tokenInAddr, tokenOut: route.tokenOutAddr, amountIn: amount,
+    minOut: params.minimumOutput ? exactSwapOutputUnits(params.minimumOutput, route.decOut) : 0n,
+    treasury: (params.customFee?.recipientAddress || zeroAddress) as Address,
+    feeBps: BigInt(params.customFee?.percentageBps ?? 0),
+  })
+  // With no allowance, use the execution path's gas limit until the contract can be simulated.
+  const swapData = routerCall.functionName === 'swapWithFeeAndDeadline'
+    ? encodeFunctionData({ abi: ARCIS_SWAP_ROUTER_ABI, ...routerCall })
+    : encodeFunctionData({ abi: ARCIS_SWAP_ROUTER_ABI, ...routerCall })
+  const measuredSwapGas = needsApproval ? undefined : await client.estimateGas({
+    to: router, data: swapData, account,
+  }).catch(() => undefined)
+  const swapGas = measuredSwapGas ?? ARC_GAS_LIMITS.contractInteraction
+  const limit = (approvalGas * 125n + 99n) / 100n +
+    (measuredSwapGas ? (measuredSwapGas * 125n + 99n) / 100n : swapGas)
+  return {
+    nativeBalance,
+    nativeSymbol: 'USDC',
+    nativeDecimals: 18,
+    reserve: limit * fees.maxFeePerGas,
+  }
+}
+
 /**
  * Executes a same-chain or cross-chain swap transaction.
  * For Arc Testnet internal swaps, executes directly against Arcis liquidity pools.
@@ -561,7 +606,7 @@ export async function executeSwap(params: SwapExecuteParams): Promise<SwapExecut
   if (isMainnetSwapChain(params.fromChain) || isMainnetSwapChain(params.toChain)) {
     return {
       status: 'FAILED',
-      errorMessage: 'Mainnet swaps are disabled until deployments and signing routes are verified.',
+      errorMessage: 'Mainnet swaps are disabled in the Testnet swap service. Open Swap in Mainnet mode.',
     }
   }
   let submittedTxHash: string | undefined = undefined
@@ -755,6 +800,7 @@ export async function executeSwap(params: SwapExecuteParams): Promise<SwapExecut
         }
 
         const routerAddress = POOL_CONTRACTS.ARCIS_SWAP_ROUTER
+        const feeLevel = ({ standard: 'LOW', fast: 'MEDIUM', turbo: 'HIGH' } as const)[params.speedTier ?? 'fast']
 
         // 1. Check on-chain allowance against ArcisSwapRouter
         let currentAllowance = 0n
@@ -781,6 +827,7 @@ export async function executeSwap(params: SwapExecuteParams): Promise<SwapExecut
             abiFunctionSignature: 'approve(address,uint256)',
             abiParameters: [routerAddress, exactApprovalAmount(amountInUnits).toString()],
             blockchain: 'ARC-TESTNET',
+            ...(params.validateFunding ? { feeLevel } : {}),
           })
 
           if (!approveRes.success) {
@@ -819,6 +866,10 @@ export async function executeSwap(params: SwapExecuteParams): Promise<SwapExecut
         // 3. Request swapWithFee challenge on ArcisSwapRouter via Circle UCW
         const treasuryRecipient = (params.customFee?.recipientAddress || zeroAddress) as Address
         const feeBps = BigInt(params.customFee?.percentageBps || 0)
+        if (params.validateFunding) {
+          const funding = await estimateArcTestnetSwapFunding({ ...params, senderAddress: userAddress })
+          assertSwapFunding(funding, amountInUnits, arcRoute.decIn, params.tokenIn.toUpperCase() === 'USDC')
+        }
 
         console.log('[swapService UCW] Requesting swapWithFee challenge on ARC-TESTNET...')
         const swapRes = await executeUcwContract({
@@ -833,6 +884,7 @@ export async function executeSwap(params: SwapExecuteParams): Promise<SwapExecut
             feeBps,
           }),
           blockchain: 'ARC-TESTNET',
+          ...(params.validateFunding ? { feeLevel } : {}),
         })
 
         if (!swapRes.success) {
@@ -956,6 +1008,14 @@ export async function executeSwap(params: SwapExecuteParams): Promise<SwapExecut
           } catch {
             approveGas = 100_000n
           }
+          if (params.validateFunding) {
+            if (!gasOptions.isDynamic) throw new Error(SWAP_GAS_UNAVAILABLE)
+            assertSwapFunding({
+              nativeBalance: await resilientGetBalance(arcPublicClient, { address: account }),
+              nativeDecimals: 18, nativeSymbol: 'USDC',
+              reserve: approveGas * gasOptions.maxFeePerGas,
+            }, amountInUnits, arcRoute.decIn, params.tokenIn.toUpperCase() === 'USDC')
+          }
 
           const approveTx = await walletClient.writeContract({
             address: arcRoute.tokenInAddr,
@@ -1030,14 +1090,25 @@ export async function executeSwap(params: SwapExecuteParams): Promise<SwapExecut
         } catch {
           swapGas = BigInt(ARC_GAS_LIMITS.contractInteraction)
         }
+        const swapFees = params.validateFunding
+          ? await getDynamicArcGasOptions(arcPublicClient, params.speedTier ?? 'fast', swapGas)
+          : gasOptions
+        if (params.validateFunding) {
+          if (!swapFees.isDynamic) throw new Error(SWAP_GAS_UNAVAILABLE)
+          assertSwapFunding({
+            nativeBalance: await resilientGetBalance(arcPublicClient, { address: account }),
+            nativeDecimals: 18, nativeSymbol: 'USDC',
+            reserve: swapGas * swapFees.maxFeePerGas,
+          }, amountInUnits, arcRoute.decIn, params.tokenIn.toUpperCase() === 'USDC')
+        }
         const routerTxOptions = {
           address: routerAddress,
           abi: ARCIS_SWAP_ROUTER_ABI,
           chain: arcTestnet,
           account,
           gas: swapGas,
-          maxFeePerGas: gasOptions.maxFeePerGas,
-          maxPriorityFeePerGas: gasOptions.maxPriorityFeePerGas,
+          maxFeePerGas: swapFees.maxFeePerGas,
+          maxPriorityFeePerGas: swapFees.maxPriorityFeePerGas,
         } as const
         const swapTx =
           routerCall.functionName === 'swapWithFeeAndDeadline'

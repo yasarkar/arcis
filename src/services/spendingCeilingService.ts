@@ -8,6 +8,7 @@
 // rights, because its allowance is already consumed on-chain.
 
 import { useState, useEffect } from 'react'
+import type { NetworkMode } from '../config/networks/networkRegistry.js'
 
 export const SPENDING_CEILING_UPDATED_EVENT = 'arcis_spending_ceiling_updated'
 const STORAGE_PREFIX = 'arcis_spending_ceiling_v1_'
@@ -28,11 +29,20 @@ export interface CeilingCheckResult {
   suggestedCeiling: number
 }
 
-function getStorageKey(walletAddress: string, tokenSymbol: string): string {
-  return `${STORAGE_PREFIX}${walletAddress.toLowerCase()}_${tokenSymbol.toUpperCase()}`
+export function getSpendingCeilingStorageKey(
+  walletAddress: string,
+  tokenSymbol: string,
+  mode: NetworkMode = 'testnet'
+): string {
+  return `${STORAGE_PREFIX}${mode}_${walletAddress.toLowerCase()}_${tokenSymbol.toUpperCase()}`
 }
 
-function dispatchCeilingUpdate(walletAddress: string, tokenSymbol: string, ceiling: number): void {
+function dispatchCeilingUpdate(
+  walletAddress: string,
+  tokenSymbol: string,
+  ceiling: number,
+  mode: NetworkMode = 'testnet'
+): void {
   if (typeof window !== 'undefined') {
     try {
       window.dispatchEvent(
@@ -41,6 +51,7 @@ function dispatchCeilingUpdate(walletAddress: string, tokenSymbol: string, ceili
             walletAddress: walletAddress.toLowerCase(),
             tokenSymbol: tokenSymbol.toUpperCase(),
             ceiling,
+            networkMode: mode,
           },
         })
       )
@@ -51,16 +62,17 @@ function dispatchCeilingUpdate(walletAddress: string, tokenSymbol: string, ceili
 }
 
 /**
- * Returns the full ceiling record for a given wallet and token.
+ * Returns the full ceiling record for a given wallet, token, and network mode.
  */
 export function getSpendingCeilingRecord(
   walletAddress: string,
-  tokenSymbol: string
+  tokenSymbol: string,
+  mode: NetworkMode = 'testnet'
 ): TokenSpendingCeiling | null {
   if (!walletAddress || !tokenSymbol) return null
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
-      const raw = localStorage.getItem(getStorageKey(walletAddress, tokenSymbol))
+      const raw = localStorage.getItem(getSpendingCeilingStorageKey(walletAddress, tokenSymbol, mode))
       if (raw) {
         return JSON.parse(raw) as TokenSpendingCeiling
       }
@@ -72,22 +84,27 @@ export function getSpendingCeilingRecord(
 }
 
 /**
- * Returns the current spending ceiling for a given wallet and token.
+ * Returns the current spending ceiling for a given wallet, token, and network mode.
  * Defaults to 0 if never set.
  */
-export function getSpendingCeiling(walletAddress: string, tokenSymbol: string): number {
-  const record = getSpendingCeilingRecord(walletAddress, tokenSymbol)
+export function getSpendingCeiling(
+  walletAddress: string,
+  tokenSymbol: string,
+  mode: NetworkMode = 'testnet'
+): number {
+  const record = getSpendingCeilingRecord(walletAddress, tokenSymbol, mode)
   return record ? Number(record.ceilingAmount) || 0 : 0
 }
 
 /**
- * Sets or elevates the spending ceiling for a given wallet and token.
+ * Sets or elevates the spending ceiling for a given wallet, token, and network mode.
  */
 export function setSpendingCeiling(
   walletAddress: string,
   tokenSymbol: string,
   newCeiling: number,
-  txHash?: string
+  txHash?: string,
+  mode: NetworkMode = 'testnet'
 ): void {
   if (!walletAddress || !tokenSymbol) return
   const safeCeiling = Math.max(0, Number(newCeiling) || 0)
@@ -99,8 +116,8 @@ export function setSpendingCeiling(
         updatedAt: Date.now(),
         lastTxHash: txHash,
       }
-      localStorage.setItem(getStorageKey(walletAddress, tokenSymbol), JSON.stringify(data))
-      dispatchCeilingUpdate(walletAddress, tokenSymbol, safeCeiling)
+      localStorage.setItem(getSpendingCeilingStorageKey(walletAddress, tokenSymbol, mode), JSON.stringify(data))
+      dispatchCeilingUpdate(walletAddress, tokenSymbol, safeCeiling, mode)
     }
   } catch (err) {
     console.warn('[spendingCeilingService] Failed to save ceiling:', err)
@@ -117,11 +134,12 @@ export function setSpendingCeiling(
 export function checkCeilingStatus(
   walletAddress: string,
   tokenSymbol: string,
-  amount: number | string
+  amount: number | string,
+  mode: NetworkMode = 'testnet'
 ): CeilingCheckResult {
   const numAmount = typeof amount === 'number' ? amount : parseFloat(amount || '0')
   const validAmount = isNaN(numAmount) ? 0 : numAmount
-  const currentCeiling = getSpendingCeiling(walletAddress, tokenSymbol)
+  const currentCeiling = getSpendingCeiling(walletAddress, tokenSymbol, mode)
   const isFirstApproval = currentCeiling <= 0
   const isWithinCeiling = !isFirstApproval && validAmount <= currentCeiling
 
@@ -129,7 +147,7 @@ export function checkCeilingStatus(
     isWithinCeiling,
     currentCeiling,
     requestedAmount: validAmount,
-    requiresApproval: !isWithinCeiling,
+    requiresApproval: !isFirstApproval ? !isWithinCeiling : true,
     isFirstApproval,
     // Exact approval policy: the amount to authorize is this transaction's own amount, never
     // an elevated standing ceiling carried over from a previous approval.
@@ -140,12 +158,16 @@ export function checkCeilingStatus(
 /**
  * Resets the spending ceiling to 0 (Security Revoke).
  */
-export function resetSpendingCeiling(walletAddress: string, tokenSymbol: string): void {
+export function resetSpendingCeiling(
+  walletAddress: string,
+  tokenSymbol: string,
+  mode: NetworkMode = 'testnet'
+): void {
   if (!walletAddress || !tokenSymbol) return
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
-      localStorage.removeItem(getStorageKey(walletAddress, tokenSymbol))
-      dispatchCeilingUpdate(walletAddress, tokenSymbol, 0)
+      localStorage.removeItem(getSpendingCeilingStorageKey(walletAddress, tokenSymbol, mode))
+      dispatchCeilingUpdate(walletAddress, tokenSymbol, 0, mode)
     }
   } catch (err) {
     console.warn('[spendingCeilingService] Failed to reset ceiling:', err)
@@ -153,14 +175,17 @@ export function resetSpendingCeiling(walletAddress: string, tokenSymbol: string)
 }
 
 /**
- * Retrieves all stored ceilings for a specific wallet address.
+ * Retrieves all stored ceilings for a specific wallet address in the given network mode.
  */
-export function getAllSpendingCeilings(walletAddress: string): Record<string, number> {
+export function getAllSpendingCeilings(
+  walletAddress: string,
+  mode: NetworkMode = 'testnet'
+): Record<string, number> {
   const result: Record<string, number> = {}
   if (!walletAddress || typeof window === 'undefined' || !window.localStorage) return result
 
   try {
-    const prefix = `${STORAGE_PREFIX}${walletAddress.toLowerCase()}_`
+    const prefix = `${STORAGE_PREFIX}${mode}_${walletAddress.toLowerCase()}_`
     for (let i = 0; i < localStorage.length; i++) {
       const key = localStorage.key(i)
       if (key && key.startsWith(prefix)) {
@@ -187,26 +212,28 @@ export interface UseSpendingCeilingResult {
 }
 
 /**
- * Reactive React hook to observe spending ceiling updates for a wallet and token.
+ * Reactive React hook to observe spending ceiling updates for a wallet, token, and network mode.
  */
 export function useSpendingCeiling(
   walletAddress: string,
-  tokenSymbol: string
+  tokenSymbol: string,
+  mode: NetworkMode = 'testnet'
 ): UseSpendingCeilingResult {
   const [record, setRecord] = useState<TokenSpendingCeiling | null>(() =>
-    getSpendingCeilingRecord(walletAddress, tokenSymbol)
+    getSpendingCeilingRecord(walletAddress, tokenSymbol, mode)
   )
 
   useEffect(() => {
-    setRecord(getSpendingCeilingRecord(walletAddress, tokenSymbol))
+    setRecord(getSpendingCeilingRecord(walletAddress, tokenSymbol, mode))
 
     const handleUpdate = (e: Event) => {
       const customEvent = e as CustomEvent
       if (
         customEvent.detail?.walletAddress === walletAddress?.toLowerCase() &&
-        customEvent.detail?.tokenSymbol === tokenSymbol?.toUpperCase()
+        customEvent.detail?.tokenSymbol === tokenSymbol?.toUpperCase() &&
+        (customEvent.detail?.networkMode ?? 'testnet') === mode
       ) {
-        setRecord(getSpendingCeilingRecord(walletAddress, tokenSymbol))
+        setRecord(getSpendingCeilingRecord(walletAddress, tokenSymbol, mode))
       }
     }
 
@@ -214,17 +241,17 @@ export function useSpendingCeiling(
       window.addEventListener(SPENDING_CEILING_UPDATED_EVENT, handleUpdate)
       return () => window.removeEventListener(SPENDING_CEILING_UPDATED_EVENT, handleUpdate)
     }
-  }, [walletAddress, tokenSymbol])
+  }, [walletAddress, tokenSymbol, mode])
 
   const ceiling = record?.ceilingAmount || 0
   const lastApprovedTx = record?.lastTxHash
 
   const resetCeiling = () => {
-    resetSpendingCeiling(walletAddress, tokenSymbol)
+    resetSpendingCeiling(walletAddress, tokenSymbol, mode)
   }
 
   const updateCeiling = (newCeiling: number, txHash?: string) => {
-    setSpendingCeiling(walletAddress, tokenSymbol, newCeiling, txHash)
+    setSpendingCeiling(walletAddress, tokenSymbol, newCeiling, txHash, mode)
   }
 
   return {

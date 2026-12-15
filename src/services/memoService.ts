@@ -1,5 +1,5 @@
-// Official Arc Testnet Transaction Memo Service.
-// Enables sending USDC on Arc Testnet with on-chain metadata (memos, invoice refs)
+// Official Arc (Mainnet & Testnet) Transaction Memo Service.
+// Enables sending USDC / ERC-20 on Arc with on-chain metadata (memos, invoice refs)
 // via the pre-deployed Memo contract (0x5294E9927c3306DcBaDb03fe70b92e01cCede505).
 import {
   createWalletClient,
@@ -17,8 +17,17 @@ import {
   type Address,
   type PublicClient,
 } from 'viem'
-import { arcTestnet } from '../config/arcChain'
-import { getArcPublicClient as getCentralArcPublicClient, resilientWaitForReceipt } from './rpc'
+import {
+  getActiveArcChain,
+  getActiveArcKey,
+  getTokenAddress,
+  type NetworkMode,
+} from '../config/networks/networkRegistry'
+import {
+  getArcPublicClient as getCentralArcPublicClient,
+  getResilientPublicClient,
+  resilientWaitForReceipt,
+} from './rpc'
 import {
   MEMO_ABI,
   MEMO_CONTRACT_ADDRESS,
@@ -32,10 +41,10 @@ import {
 } from '../config/feeTiers'
 
 /**
- * Returns the shared singleton Resilient PublicClient for Arc Testnet.
+ * Returns the shared singleton Resilient PublicClient for Arc (Mainnet or Testnet).
  */
-export function getArcPublicClient(): PublicClient {
-  return getCentralArcPublicClient()
+export function getArcPublicClient(mode?: NetworkMode): PublicClient {
+  return mode ? getResilientPublicClient(getActiveArcKey(mode)) : getCentralArcPublicClient()
 }
 
 /**
@@ -77,17 +86,17 @@ export function decodeMemoData(memoHex: string): string {
 import { assertNetwork } from './chainSwitchService'
 
 /**
- * Ensures the wallet is switched to Arc Testnet (5042002).
+ * Ensures the wallet is switched to the active Arc network (5042 Mainnet or 5042002 Testnet).
  */
-async function ensureArcChain(provider: any) {
-  await assertNetwork(arcTestnet, provider)
+async function ensureArcChain(provider: any, mode: NetworkMode = 'testnet') {
+  await assertNetwork(getActiveArcChain(mode), provider)
 }
 
 /**
- * Sends USDC on Arc Testnet with an attached on-chain Memo metadata.
+ * Sends USDC on Arc (Mainnet or Testnet) with an attached on-chain Memo metadata.
  *
  * Flow:
- * 1. Checks that Memo contract is active on Arc Testnet.
+ * 1. Checks that Memo contract is active on the target Arc chain.
  * 2. Encodes the inner ERC-20 transfer(recipient, amount) calldata.
  * 3. Builds memoId (32-byte hash) and memoData (UTF-8 hex).
  * 4. Calls Memo.memo(target, data, memoId, memoData) from the user's EOA.
@@ -99,7 +108,8 @@ export async function sendUsdcWithMemo(
   amount: string,
   memoText: string,
   customMemoId?: string,
-  tier: SpeedTier = 'fast'
+  tier: SpeedTier = 'fast',
+  mode: NetworkMode = 'testnet'
 ): Promise<MemoSendResult> {
   if (!provider) {
     throw new Error('No browser wallet provider found. Please connect your wallet.')
@@ -115,13 +125,16 @@ export async function sendUsdcWithMemo(
 
   const senderAddress = getAddress(accounts[0] as Address)
   const recipientAddress = getAddress(recipient as Address)
+  const arcChain = getActiveArcChain(mode)
+  const arcKey = getActiveArcKey(mode)
+  const usdcAddress = (getTokenAddress(arcKey, 'USDC') || ARC_USDC_CONTRACT_ADDRESS) as Address
 
-  await ensureArcChain(provider)
+  await ensureArcChain(provider, mode)
 
-  const publicClient = getArcPublicClient()
+  const publicClient = getArcPublicClient(mode)
   const walletClient = createWalletClient({
     account: senderAddress,
-    chain: arcTestnet,
+    chain: arcChain,
     transport: custom(provider),
   })
 
@@ -163,7 +176,7 @@ export async function sendUsdcWithMemo(
     address: MEMO_CONTRACT_ADDRESS,
     abi: MEMO_ABI,
     functionName: 'memo',
-    args: [ARC_USDC_CONTRACT_ADDRESS, transferCalldata, memoId, memoBytes],
+    args: [usdcAddress, transferCalldata, memoId, memoBytes],
     account: senderAddress,
     maxFeePerGas: gasOptions.maxFeePerGas,
     maxPriorityFeePerGas: gasOptions.maxPriorityFeePerGas,
@@ -175,7 +188,7 @@ export async function sendUsdcWithMemo(
   const receiptResult = await resilientWaitForReceipt(publicClient, txHash, 'Memo transaction', 60_000)
 
   if (receiptResult.status === 'reverted') {
-    throw new Error(`Memo transaction reverted on Arc Testnet (tx: ${txHash})`)
+    throw new Error(`Memo transaction reverted on ${arcChain.name} (tx: ${txHash})`)
   }
 
   const receipt = receiptResult.receipt
@@ -218,7 +231,7 @@ export async function sendUsdcWithMemo(
     memoText,
     callDataHash: memoArgs?.callDataHash || callDataHash,
     sender: senderAddress,
-    target: ARC_USDC_CONTRACT_ADDRESS,
+    target: usdcAddress,
     gasFeeUsdc,
   }
 }
@@ -232,6 +245,7 @@ export interface TokenMemoTransferParams {
   memoText: string
   customMemoId?: string
   tier?: SpeedTier
+  mode?: NetworkMode
 }
 
 /**
@@ -288,12 +302,14 @@ export async function sendTokenWithMemo(
   }
 
   const senderAddress = getAddress(accounts[0] as Address)
-  await ensureArcChain(provider)
+  const mode: NetworkMode = params.mode ?? 'testnet'
+  const arcChain = getActiveArcChain(mode)
+  await ensureArcChain(provider, mode)
 
-  const publicClient = getArcPublicClient()
+  const publicClient = getArcPublicClient(mode)
   const walletClient = createWalletClient({
     account: senderAddress,
-    chain: arcTestnet,
+    chain: arcChain,
     transport: custom(provider),
   })
 
@@ -328,7 +344,7 @@ export async function sendTokenWithMemo(
 
   const receiptResult = await resilientWaitForReceipt(publicClient, txHash, 'Memo transaction', 60_000)
   if (receiptResult.status === 'reverted') {
-    throw new Error(`Memo transaction reverted on Arc Testnet (tx: ${txHash})`)
+    throw new Error(`Memo transaction reverted on ${arcChain.name} (tx: ${txHash})`)
   }
   const receipt = receiptResult.receipt
   if (!receipt) {
@@ -361,9 +377,10 @@ export async function sendTokenWithMemo(
 export async function getMemoLogsByMemoId(
   memoId: `0x${string}`,
   fromBlock?: bigint,
-  toBlock?: bigint
+  toBlock?: bigint,
+  mode?: NetworkMode
 ) {
-  const publicClient = getArcPublicClient()
+  const publicClient = getArcPublicClient(mode)
   const memoEvent = parseAbiItem(
     'event Memo(address indexed sender, address indexed target, bytes32 callDataHash, bytes32 indexed memoId, bytes memo, uint256 memoIndex)'
   )

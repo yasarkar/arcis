@@ -67,6 +67,10 @@ export function sanitizeWalletSettings(raw: any): WalletTransactionSettings {
     ? raw.swapSpeedTier
     : DEFAULT_WALLET_TRANSACTION_SETTINGS.swapSpeedTier
 
+  const mainnetSwapSpeedTier: SpeedTier = VALID_SPEED_TIERS.has(raw.mainnetSwapSpeedTier)
+    ? raw.mainnetSwapSpeedTier
+    : DEFAULT_WALLET_TRANSACTION_SETTINGS.mainnetSwapSpeedTier
+
   const swapSlippageType: SlippagePreset = VALID_SLIPPAGE_PRESETS.has(raw.swapSlippageType)
     ? raw.swapSlippageType
     : DEFAULT_WALLET_TRANSACTION_SETTINGS.swapSlippageType
@@ -119,6 +123,7 @@ export function sanitizeWalletSettings(raw: any): WalletTransactionSettings {
   return {
     sendSpeedTier,
     swapSpeedTier,
+    mainnetSwapSpeedTier,
     swapSlippageType,
     swapCustomSlippage,
     bridgeSpeedTier,

@@ -3,7 +3,14 @@ import { createViemAdapterFromProvider, createViemAdapterFromPrivateKey } from '
 import { createPublicClient, createWalletClient, defineChain, http, erc20Abi, formatUnits } from 'viem'
 import type { SendParams } from '@circle-fin/app-kit'
 import { arcTestnet, ARC_METADATA, ARC_TESTNET_TOKENS, IS_TESTNET } from '../config/arcChain'
-import { getNetworkRpcUrls, MAINNET_NETWORKS, TESTNET_NETWORKS } from '../config/networks/networkRegistry'
+import {
+  ALL_NETWORKS,
+  arcMainnet,
+  getNetworkRpcUrls,
+  getTokenAddress,
+  MAINNET_NETWORKS,
+  TESTNET_NETWORKS,
+} from '../config/networks/networkRegistry'
 import { CHAIN_DEFS } from '../config/chainMeta'
 import { getResilientPublicClient, resilientReadContract } from './rpc'
 import { setSpendingCeiling } from './spendingCeilingService'
@@ -13,7 +20,6 @@ import {
   increaseAllowanceShortfall,
 } from '../utils/approvalUtils'
 import { ensureNetwork } from './chainSwitchService'
-import { USDC_ADDRESSES, EURC_ADDRESSES, WETH_ADDRESSES, CIRBTC_ADDRESSES } from '../config/gatewayConfig'
 import { CHAIN_NATIVE_MAP } from '../utils/tokenUtils'
 
 // Single instance of AppKit to be used for Send operations
@@ -28,12 +34,24 @@ export function resolveViemChainAndRpc(chain: any): { viemChain: any; rpcUrl: st
   const chainId = chain?.chainId || chain?.id
   const chainName = chain?.name || chain?.chain || ''
 
-  // 1. Arc Testnet check
+  // 1a. Explicit Arc Mainnet check (must never be hijacked to Arc Testnet)
+  if (
+    chainId === arcMainnet.id ||
+    chainName === 'Arc' ||
+    chain?.chain === 'Arc'
+  ) {
+    return {
+      viemChain: arcMainnet,
+      rpcUrl: getNetworkRpcUrls('Arc')[0] || arcMainnet.rpcUrls.default.http[0],
+    }
+  }
+
+  // 1b. Explicit Arc Testnet check
   if (
     chainId === arcTestnet.id ||
     chainName === arcTestnet.name ||
     chainName === 'Arc_Testnet' ||
-    String(chainName).toLowerCase().includes('arc')
+    chain?.chain === 'Arc_Testnet'
   ) {
     return {
       viemChain: arcTestnet,
@@ -41,7 +59,7 @@ export function resolveViemChainAndRpc(chain: any): { viemChain: any; rpcUrl: st
     }
   }
 
-  // 2. Check in CHAIN_DEFS
+  // 2. Check in CHAIN_DEFS (covers both Testnet and Mainnet registries)
   for (const [key, def] of Object.entries(CHAIN_DEFS)) {
     if (
       def &&
@@ -50,9 +68,10 @@ export function resolveViemChainAndRpc(chain: any): { viemChain: any; rpcUrl: st
         key.toLowerCase() === String(chainName).toLowerCase().replace(/[\s-]/g, '_'))
     ) {
       const rpc =
+        getNetworkRpcUrls(key)[0] ||
         def.rpcUrls?.default?.http?.[0] ||
         chain?.rpcEndpoints?.[0] ||
-        getNetworkRpcUrls(IS_TESTNET ? 'Ethereum_Sepolia' : 'Ethereum')[0] ||
+        getNetworkRpcUrls(def.testnet === false ? 'Ethereum' : 'Ethereum_Sepolia')[0] ||
         ARC_METADATA.rpcHttpUrl
       return {
         viemChain: def,
@@ -62,7 +81,8 @@ export function resolveViemChainAndRpc(chain: any): { viemChain: any; rpcUrl: st
   }
 
   // 3. Fallback: construct a valid Viem Chain via defineChain
-  const fallbackNet = IS_TESTNET ? TESTNET_NETWORKS.Ethereum_Sepolia : MAINNET_NETWORKS.Ethereum
+  const isTargetMainnet = chain?.testnet === false || !IS_TESTNET
+  const fallbackNet = isTargetMainnet ? MAINNET_NETWORKS.Ethereum : TESTNET_NETWORKS.Ethereum_Sepolia
   const rpc =
     chain?.rpcEndpoints?.[0] ||
     chain?.rpcUrls?.default?.http?.[0] ||
@@ -232,15 +252,22 @@ export function patchViemAdapterAllowanceCeiling(adapter: any): any {
         let tokenDecimals = 6
         const tokenCandidate = (params?.tokenAddress || params?.token || '').toLowerCase()
         if (tokenCandidate) {
-          if (Object.values(EURC_ADDRESSES).some((a) => a.toLowerCase() === tokenCandidate)) {
-            tokenSymbol = 'EURC'
-            tokenDecimals = 6
-          } else if (Object.values(WETH_ADDRESSES).some((a) => a.toLowerCase() === tokenCandidate)) {
-            tokenSymbol = 'WETH'
-            tokenDecimals = 18
-          } else if (Object.values(CIRBTC_ADDRESSES).some((a) => a.toLowerCase() === tokenCandidate)) {
-            tokenSymbol = 'cirBTC'
-            tokenDecimals = 8
+          for (const net of Object.values(ALL_NETWORKS)) {
+            if (net.tokens.EURC?.toLowerCase() === tokenCandidate) {
+              tokenSymbol = 'EURC'
+              tokenDecimals = net.tokenDecimals?.EURC ?? 6
+              break
+            }
+            if (net.tokens.WETH?.toLowerCase() === tokenCandidate) {
+              tokenSymbol = 'WETH'
+              tokenDecimals = net.tokenDecimals?.WETH ?? 18
+              break
+            }
+            if (net.tokens.cirBTC?.toLowerCase() === tokenCandidate) {
+              tokenSymbol = 'cirBTC'
+              tokenDecimals = net.tokenDecimals?.cirBTC ?? 8
+              break
+            }
           }
         }
 
@@ -284,10 +311,11 @@ export function patchViemAdapterAllowanceCeiling(adapter: any): any {
               params?.chain?.usdcAddress ||
               ctx?.chain?.usdcAddress ||
               (chainId === arcTestnet.id ? ARC_TESTNET_TOKENS.USDC : undefined) ||
-              USDC_ADDRESSES[chainKey] ||
-              USDC_ADDRESSES[normalizedKey] ||
-              (viemChain?.name ? USDC_ADDRESSES[viemChain.name] : undefined) ||
-              (normalizedViem ? USDC_ADDRESSES[normalizedViem] : undefined)
+              (chainId === arcMainnet.id ? MAINNET_NETWORKS.Arc.tokens.USDC : undefined) ||
+              getTokenAddress(chainKey, 'USDC') ||
+              getTokenAddress(normalizedKey, 'USDC') ||
+              (viemChain?.name ? getTokenAddress(viemChain.name, 'USDC') : undefined) ||
+              (normalizedViem ? getTokenAddress(normalizedViem, 'USDC') : undefined)
 
             if (tokenAddr && spender && publicClient) {
               onChainAllowance = await resilientReadContract(publicClient, {
@@ -334,7 +362,8 @@ export function patchViemAdapterAllowanceCeiling(adapter: any): any {
               const txHash = await originalExecute(overrides)
               if (txHash && txHash !== '0xnoop') {
                 try {
-                  setSpendingCeiling(walletAddress, tokenSymbol, amountNum, txHash)
+                  const approvalMode = ctx?.chain?.testnet === false ? 'mainnet' : 'testnet'
+                  setSpendingCeiling(walletAddress, tokenSymbol, amountNum, txHash, approvalMode)
                   console.log(
                     `[ViemAdapter Approval] Recorded approved amount: ${amountNum} ${tokenSymbol} (tx: ${txHash})`
                   )
@@ -432,10 +461,10 @@ export function resolveSendTokenIdentifier(chain: string, token: string): string
   }
   const clean = token.trim()
   if (clean === 'cirBTC' || clean === 'BTC') {
-    return CIRBTC_ADDRESSES[chain] || token
+    return getTokenAddress(chain, 'cirBTC') || token
   }
   if (clean === 'WETH') {
-    return WETH_ADDRESSES[chain] || token
+    return getTokenAddress(chain, 'WETH') || token
   }
   const nativeSymbol = CHAIN_NATIVE_MAP[chain]?.symbol
   if (clean === 'NATIVE' || (nativeSymbol && clean === nativeSymbol && nativeSymbol !== 'USDC')) {
@@ -481,9 +510,6 @@ export async function sendToken(
   recipientAddress: string,
   amount: string
 ) {
-  if (!IS_TESTNET) {
-    throw new Error('Mainnet execution is disabled until deployments and signing routes are verified.')
-  }
   const adapter = await createViemAdapter(provider)
   const resolvedToken = resolveSendTokenIdentifier(chain, token)
   const sendParams: SendParams = {
