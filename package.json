@@ -29,6 +29,7 @@
   },
   "dependencies": {
     "@circle-fin/adapter-circle-wallets": "^1.5.0",
+    "@circle-fin/adapter-solana": "^1.8.5",
     "@circle-fin/adapter-viem-v2": "^1.19.0",
     "@circle-fin/app-kit": "^1.16.0",
     "@circle-fin/modular-wallets-core": "^1.0.15",

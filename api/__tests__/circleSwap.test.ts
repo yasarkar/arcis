@@ -3,25 +3,34 @@ import { SWAP_PREVIEW_ACCOUNT } from '../../src/services/swap/circleSwap'
 import { getMainnetSwapTokensForChain } from '../../src/services/mainnetSwapService'
 import { GET } from '../circle-swap'
 
-const mocks = vi.hoisted(() => ({ estimate: vi.fn(), status: vi.fn(), wait: vi.fn() }))
-vi.mock('../_utils/rateLimiter.js', () => ({ checkRateLimit: vi.fn(async () => ({ allowed: true })) }))
+const mocks = vi.hoisted(() => ({
+  estimate: vi.fn(),
+  status: vi.fn(),
+  wait: vi.fn(),
+  checkRateLimit: vi.fn(async () => ({ allowed: true, remaining: 89, retryAfterSeconds: 60 })),
+}))
+vi.mock('../_utils/rateLimiter.js', () => ({ checkRateLimit: mocks.checkRateLimit }))
 vi.mock('../../src/services/swap/circleSwap.js', async (original) => ({
   ...await original<typeof import('../../src/services/swap/circleSwap')>(),
   circleSwapKit: { estimateSwap: mocks.estimate, getSwapStatus: mocks.status, waitForSwap: mocks.wait },
   createCircleSwapAdapter: vi.fn(async () => ({})),
 }))
 
-function estimateRequest() {
+function estimateRequest(overrides: Record<string, string> = {}) {
   const [usdc, eurc] = getMainnetSwapTokensForChain('Arc')
   return new Request('http://localhost/api/circle-swap?' + new URLSearchParams({
     action: 'estimate', chain: 'Arc', destination: 'Arc', from: SWAP_PREVIEW_ACCOUNT,
     recipient: SWAP_PREVIEW_ACCOUNT, tokenIn: usdc.address, tokenOut: eurc.address,
     amount: '1', slippageBps: '50', allowanceStrategy: 'approve',
+    ...overrides,
   }))
 }
 
 describe('Circle mainnet swap API', () => {
-  beforeEach(() => vi.stubEnv('VITE_CIRCLE_MAINNET_SWAP_ENABLED', 'true'))
+  beforeEach(() => {
+    vi.stubEnv('VITE_CIRCLE_MAINNET_SWAP_ENABLED', 'true')
+    mocks.checkRateLimit.mockResolvedValue({ allowed: true, remaining: 89, retryAfterSeconds: 60 })
+  })
   afterEach(() => {
     vi.resetAllMocks()
     vi.unstubAllEnvs()
@@ -54,7 +63,30 @@ describe('Circle mainnet swap API', () => {
     mocks.estimate.mockRejectedValue({ code: 7001 })
     const response = await GET(estimateRequest())
     expect(response.status).toBe(429)
+    expect(response.headers.get('Cache-Control')).toBe('no-store')
+    expect(response.headers.get('Retry-After')).toBe('60')
     expect(await response.json()).toMatchObject({ code: 'RATE_LIMITED' })
+  })
+
+  it('enforces the 5-500 bps slippage range, Cache-Control: no-store, and local Retry-After headers', async () => {
+    for (const badBps of ['0', '4', '501']) {
+      const res = await GET(estimateRequest({ slippageBps: badBps }))
+      expect(res.status, `slippageBps=${badBps}`).toBe(400)
+      expect(res.headers.get('Cache-Control')).toBe('no-store')
+      expect(await res.json()).toMatchObject({ code: 'INVALID_QUOTE' })
+    }
+    expect(mocks.estimate).not.toHaveBeenCalled()
+
+    mocks.estimate.mockResolvedValue({ estimatedOutput: { amount: '0.99', token: 'EURC' } })
+    const okRes = await GET(estimateRequest({ slippageBps: '5' }))
+    expect(okRes.status).toBe(200)
+    expect(okRes.headers.get('Cache-Control')).toBe('no-store')
+
+    mocks.checkRateLimit.mockResolvedValueOnce({ allowed: false, remaining: 0, retryAfterSeconds: 17 })
+    const limitedRes = await GET(estimateRequest())
+    expect(limitedRes.status).toBe(429)
+    expect(limitedRes.headers.get('Cache-Control')).toBe('no-store')
+    expect(limitedRes.headers.get('Retry-After')).toBe('17')
   })
 
   it('resumes destination status by source hash and both chain identifiers', async () => {

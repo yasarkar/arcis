@@ -1,0 +1,5 @@
+[mcp_servers.arc-docs]
+url = "https://docs.arc.io/mcp"
+
+[mcp_servers.circle]
+url = "https://api.circle.com/v1/codegen/mcp"

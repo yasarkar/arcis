@@ -15,6 +15,12 @@
     "api/swap.ts": {
       "maxDuration": 30
     },
+    "api/swap-routes.ts": {
+      "maxDuration": 30
+    },
+    "api/circle-swap.ts": {
+      "maxDuration": 30
+    },
     "api/relayer.ts": {
       "maxDuration": 30
     },

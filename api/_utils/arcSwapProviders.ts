@@ -12,6 +12,8 @@ import {
 import { verifySwapCalldata } from '../../src/services/swap/swapCalldataGuard.js'
 
 const EXPIRES_MS = 30_000
+const MAX_PERMIT_SIG_TTL_SEC = 3_600n
+const MAX_PERMIT_EXPIRATION_SEC = 35n * 86_400n
 const UINT = /^\d{1,78}$/
 
 export class SwapProviderError extends Error {
@@ -119,8 +121,12 @@ function readPermit(value: any, request: ExternalSwapRequest): PermitDetails | u
   const expiration = uint(values.details.expiration)
   const nonce = uint(values.details.nonce)
   const sigDeadline = uint(values.sigDeadline)
-  if (BigInt(expiration) >= 1n << 48n || BigInt(nonce) >= 1n << 48n ||
-      Number(sigDeadline) <= Date.now() / 1000 || Number(expiration) <= Date.now() / 1000) return inputMismatch()
+  const nowSec = BigInt(Math.floor(Date.now() / 1000))
+  const expBig = BigInt(expiration)
+  const sigBig = BigInt(sigDeadline)
+  if (expBig >= 1n << 48n || BigInt(nonce) >= 1n << 48n ||
+      sigBig <= nowSec || sigBig > nowSec + MAX_PERMIT_SIG_TTL_SEC ||
+      expBig <= nowSec || expBig > nowSec + MAX_PERMIT_EXPIRATION_SEC) return inputMismatch()
   return {
     details: { token: request.tokenIn, amount: request.amount, expiration, nonce },
     spender: getAddress(UNISWAP_ARC_ROUTER), sigDeadline,
@@ -198,7 +204,7 @@ export async function buildUniswapTransaction(ticket: string, signature?: Hex) {
     sender: request.sender,
     recipient: request.recipient,
   })
-  if (calldataCheck.status === 'mismatch') return inputMismatch()
+  if (calldataCheck.status !== 'verified') return inputMismatch()
   return tx
 }
 
@@ -231,7 +237,7 @@ export async function getDe1Quote(request: ExternalSwapRequest): Promise<Externa
     sender: request.sender,
     recipient: request.recipient,
   })
-  if (calldataCheck.status === 'mismatch') return inputMismatch()
+  if (calldataCheck.status !== 'verified') return inputMismatch()
   const quotedAt = Date.now()
   const steps = Array.isArray(data.dexes)
     ? data.dexes.map((dex: any) => dex.dexCode).filter((name: unknown): name is string => typeof name === 'string') : []
@@ -274,6 +280,19 @@ export async function getLifiCrossQuote(request: ExternalSwapRequest): Promise<E
   if (BigInt(minimum) < 1n || BigInt(expected) < BigInt(minimum)) return noRoute()
   const tx = transaction(result.transactionRequest, router, request.sender, chainId,
     request.tokenIn === zeroAddress ? request.amount : '0')
+  const calldataCheck = verifySwapCalldata({
+    provider: 'lifi',
+    data: tx.data,
+    tokenIn: request.tokenIn,
+    tokenOut: request.tokenOut,
+    amountIn: BigInt(request.amount),
+    minAmountOut: BigInt(minimum),
+    sender: request.sender,
+    recipient: request.recipient,
+    destinationChainId,
+    bridge: result.tool,
+  })
+  if (calldataCheck.status !== 'verified') return inputMismatch()
   const segments = Array.isArray(result.includedSteps) ? result.includedSteps.filter((step: any) =>
     typeof step.tool === 'string' && step.tool.toLowerCase() !== 'feecollection') : []
   const tools = segments.length ? segments.map((step: any) => step.tool.toLowerCase()) : [result.tool.toLowerCase()]

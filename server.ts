@@ -27,6 +27,8 @@ import * as vaultHandler from './api/vault'
 import * as earnHandler from './api/earn'
 import * as borrowHandler from './api/borrow'
 import * as swapQuoteHandler from './api/swap-quote'
+import * as circleSwapHandler from './api/circle-swap'
+import * as swapRoutesHandler from './api/swap-routes'
 import { startVaultKeeper } from './api/_utils/vaultKeeper'
 import { startX402Reconciler } from './api/_utils/x402Reconciler'
 import { signInternalClientIpHeaders } from './api/_utils/trustedIp'
@@ -172,6 +174,8 @@ app.get('/api/borrow', adapt(borrowHandler.GET))
 
 // Non-Custodial Mainnet DEX Swap Quote Proxy (Read-Only, Unsigned Calldata)
 app.get('/api/swap-quote', adapt(swapQuoteHandler.GET))
+app.get('/api/circle-swap', adapt(circleSwapHandler.GET))
+app.post('/api/swap-routes', adapt(swapRoutesHandler.POST))
 
 // ─────────────────────────────────────────────────────────────
 // 4. STATIC FRONTEND SPA SERVING

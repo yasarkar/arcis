@@ -142,6 +142,9 @@ export async function GET(req: Request): Promise<Response> {
     if (calldataCheck.status === 'mismatch') {
       return apiError(calldataCheck.reason, 'INVALID_PROVIDER_QUOTE', 502)
     }
+    if (calldataCheck.status !== 'verified' && chainId === MAINNET_NETWORKS.Arc.chainId) {
+      return apiError('Unrecognized LI.FI calldata selector on Arc.', 'INVALID_PROVIDER_QUOTE', 502)
+    }
 
     const gasUsd = Array.isArray(parsed.estimate.gasCosts)
       ? parsed.estimate.gasCosts.reduce(

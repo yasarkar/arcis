@@ -29,7 +29,21 @@ function readAmount(value: string) {
   return value.length <= 100 && /^\d+(\.\d+)?$/.test(value) && /[1-9]/.test(value)
 }
 
+function withNoStore(res: Response, retryAfterSeconds?: number): Response {
+  res.headers.set('Cache-Control', 'no-store')
+  if (retryAfterSeconds !== undefined) {
+    res.headers.set('Retry-After', String(Math.max(1, Math.ceil(retryAfterSeconds))))
+  }
+  return res
+}
+
 export async function GET(req: Request): Promise<Response> {
+  const res = await handleGet(req)
+  if (!res.headers.has('Cache-Control')) res.headers.set('Cache-Control', 'no-store')
+  return res
+}
+
+async function handleGet(req: Request): Promise<Response> {
   const input = new URL(req.url).searchParams
   const action = input.get('action')
   const chain = input.get('chain') || ''
@@ -50,7 +64,12 @@ export async function GET(req: Request): Promise<Response> {
       action === 'rates' ? 40 : 90,
       60_000,
     )
-    if (!quota.allowed) return apiError('Too many swap requests. Try again shortly.', 'RATE_LIMITED', 429)
+    if (!quota.allowed) {
+      return withNoStore(
+        apiError('Too many swap requests. Try again shortly.', 'RATE_LIMITED', 429),
+        quota.retryAfterSeconds ?? 60,
+      )
+    }
     const apiKey = process.env.CIRCLE_MAINNET_SWAP_API_KEY?.trim() || undefined
 
     if (action === 'status') {
@@ -89,7 +108,7 @@ export async function GET(req: Request): Promise<Response> {
         !circleSwapTokenAllowed(chain, tokenIn) || !circleSwapTokenAllowed(destination, tokenOut) ||
         (chain === destination && tokenIn.toLowerCase() === tokenOut.toLowerCase()) ||
         !readAmount(amount) || (stopLimit !== undefined && !readAmount(stopLimit)) ||
-        !/^\d+$/.test(rawBps) || slippageBps > 500 ||
+        !/^\d+$/.test(rawBps) || slippageBps < 5 || slippageBps > 500 ||
         (allowanceStrategy !== 'approve' && allowanceStrategy !== 'permit')) {
       return apiError('Invalid swap quote parameters.', 'INVALID_QUOTE', 400)
     }
@@ -113,7 +132,10 @@ export async function GET(req: Request): Promise<Response> {
     if (code === '1003') return apiError('Circle found no executable route for this pair and amount.', 'NO_ROUTE', 422)
     if (code === '1009') return apiError('No Circle route meets your minimum received amount.', 'MINIMUM_NOT_MET', 422)
     if (code === '7001' || [failure?.code, failure?.status, failure?.statusCode].some((value) => String(value) === '429')) {
-      return apiError('Circle swap request limit reached. Try again shortly.', 'RATE_LIMITED', 429)
+      return withNoStore(
+        apiError('Circle swap request limit reached. Try again shortly.', 'RATE_LIMITED', 429),
+        60,
+      )
     }
     if (action === 'status' && input.get('wait') === '1' && failure && 'recoverability' in failure && failure.recoverability === 'RETRYABLE') {
       return apiSuccess({ status: { progress: { status: 'PENDING' } } })
