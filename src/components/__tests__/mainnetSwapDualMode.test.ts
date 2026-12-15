@@ -8,6 +8,13 @@ vi.mock('wagmi', () => ({
 }))
 
 import SwapModal from '../SwapModal'
+import { AssetInputPanel } from '../fintech/AssetInputPanel'
+import { isMainnetSwapDestinationAllowed } from '../swap/MainnetSwapView'
+import {
+  DEFAULT_STARRED_CHAINS,
+  toggleStarredChain,
+  validateCustomErc20Metadata,
+} from '../fintech/TokenSelectorModal'
 import { SpeedFeeSelector } from '../common/SpeedFeeSelector'
 import { SwapErrorAlert } from '../swap/SwapAlerts'
 import { USER_CANCELED_MESSAGE } from '../../config/errorMessages'
@@ -255,6 +262,24 @@ describe('Mainnet DeFi Step 3: Non-Custodial Mainnet Swap', () => {
         fetch.mockResolvedValueOnce(Response.json(quote))
         expect(await (await swapQuoteGet(request)).json()).toMatchObject({ code: 'INVALID_PROVIDER_QUOTE' })
       }
+
+      // Arc Mainnet RPC lacks eth_simulateV1, so unrecognized LI.FI selectors must fail closed on Arc
+      const arcRouter = LIFI_SAME_CHAIN_ROUTERS.get(5042)
+      const arcUsdc = MAINNET_NETWORKS.Arc.tokens.USDC
+      const arcEurc = MAINNET_NETWORKS.Arc.tokens.EURC
+      fetch.mockResolvedValueOnce(Response.json({
+        action: {
+          fromChainId: 5042, toChainId: 5042, fromToken: { address: arcUsdc }, toToken: { address: arcEurc },
+          fromAmount: '1000000', fromAddress: TEST_WALLET, toAddress: TEST_WALLET, slippage: 0.005,
+        },
+        estimate: { toAmount: '950000', toAmountMin: '945000', approvalAddress: arcRouter },
+        transactionRequest: { chainId: 5042, from: TEST_WALLET, to: arcRouter, data: '0xdeadbeef00000000', value: '0x0' },
+      }))
+      const arcRes = await swapQuoteGet(new Request(
+        `http://127.0.0.1/api/swap-quote?chainId=5042&fromToken=${arcUsdc}&toToken=${arcEurc}&fromAmount=1000000&fromAddress=${TEST_WALLET}`
+      ))
+      expect(arcRes.status).toBe(502)
+      expect(await arcRes.json()).toMatchObject({ code: 'INVALID_PROVIDER_QUOTE' })
     } finally {
       vi.unstubAllGlobals()
     }
@@ -275,9 +300,12 @@ describe('Mainnet DeFi Step 3: Non-Custodial Mainnet Swap', () => {
           initialSwapPrefill: amount ? { chainKey, amount, nonce: 1 } : undefined,
         }))))
       const html = render()
-      expect(html).toContain('Select Network. Current: Arc')
-      expect(html.indexOf('Select Network. Current: Arc')).toBeLessThan(html.indexOf('YOU PAY'))
+      expect(html).not.toContain('Select Network. Current:')
+      expect(html).not.toContain('Destination ·')
       expect(html).not.toContain('Receive on Arc')
+      expect(html).toContain('Select pay token and network. Current: USDC on Arc')
+      expect(html).toContain('Select receive token and network. Current:')
+      expect(html).toContain('on Arc')
       expect(html).not.toContain('SWAP ROUTES')
       const withAmount = render('5')
       expect(withAmount).not.toMatch(/Show routes|Hide routes|Close SWAP ROUTES/)
@@ -289,7 +317,7 @@ describe('Mainnet DeFi Step 3: Non-Custodial Mainnet Swap', () => {
       expect(render('0')).not.toContain('SWAP ROUTES')
       for (const chainKey of MAINNET_SWAP_CHAIN_KEYS) {
         const markup = render('5', chainKey)
-        expect(markup).toContain(`Select Network. Current: ${MAINNET_NETWORKS[chainKey].name}`)
+        expect(markup).toContain(`on ${MAINNET_NETWORKS[chainKey].name}"`)
         expect(markup).toContain('SWAP ROUTES')
       }
     } finally {
@@ -328,10 +356,43 @@ describe('Mainnet DeFi Step 3: Non-Custodial Mainnet Swap', () => {
     expect(html).toContain('SWAP')
     expect(html).toContain('aria-label="Swap Settings"')
     expect(html).not.toContain('LIVE DEX ROUTER')
-    expect(html).toContain('Select Network. Current: Base')
+    expect(html).not.toContain('Select Network. Current:')
+    expect(html).toContain('Select pay token and network. Current: USDC on Base')
     expect(html).toContain('USDC')
     expect(html).not.toContain('Arc Testnet')
     expect(html).not.toContain('Base Sepolia')
+  })
+
+  it('renders a composite token + chain badge pill only when chainKey is provided and enforces cross-chain destination rules', () => {
+    const withChain = renderToStaticMarkup(React.createElement(AssetInputPanel, {
+      label: 'YOU PAY',
+      amount: '10',
+      tokenSymbol: 'USDC',
+      chainKey: 'Arc',
+      chainName: 'Arc',
+      onSelectToken: () => {},
+    }))
+    const withoutChain = renderToStaticMarkup(React.createElement(AssetInputPanel, {
+      label: 'YOU PAY',
+      amount: '10',
+      tokenSymbol: 'USDC',
+      onSelectToken: () => {},
+    }))
+
+    expect(withChain).toContain('USDC')
+    expect(withChain).toContain('>Arc<')
+    expect(withChain).toContain('lucide-chevron-right')
+    expect(withoutChain).toContain('lucide-chevron-down')
+    expect(withoutChain).not.toContain('lucide-chevron-right')
+
+    expect(isMainnetSwapDestinationAllowed('Arbitrum', 'Arbitrum', { ucwActive: false, circleEnabled: false, crossComparisonEnabled: true })).toBe(true)
+    expect(isMainnetSwapDestinationAllowed('Arbitrum', 'Base', { ucwActive: false, circleEnabled: false, crossComparisonEnabled: true })).toBe(false)
+    expect(isMainnetSwapDestinationAllowed('Arc', 'Base', { ucwActive: false, circleEnabled: false, crossComparisonEnabled: true })).toBe(true)
+    expect(isMainnetSwapDestinationAllowed('Arc', 'Base', { ucwActive: true, circleEnabled: false, crossComparisonEnabled: true })).toBe(false)
+
+    const withOptimism = toggleStarredChain(DEFAULT_STARRED_CHAINS, 'Optimism')
+    expect(withOptimism).toContain('Optimism')
+    expect(toggleStarredChain(withOptimism, 'Optimism')).toEqual(DEFAULT_STARRED_CHAINS)
   })
 
   it('blocks non-EVM signers (passkey/ucw) with a clear browser wallet notice on Mainnet Swap', () => {
@@ -393,5 +454,18 @@ describe('Mainnet DeFi Step 3: Non-Custodial Mainnet Swap', () => {
     )
 
     expect(html).toBe('')
+  })
+
+  it('rejects custom ERC-20 contracts with invalid decimals or empty symbol (MSW-17)', () => {
+    expect(validateCustomErc20Metadata('USDC', 6)).toEqual({ symbol: 'USDC', decimals: 6 })
+    expect(validateCustomErc20Metadata('  DAI ', 18)).toEqual({ symbol: 'DAI', decimals: 18 })
+    expect(validateCustomErc20Metadata('NFT', 0)).toEqual({ symbol: 'NFT', decimals: 0 })
+    expect(validateCustomErc20Metadata('', 18)).toBeNull()
+    expect(validateCustomErc20Metadata('   ', 6)).toBeNull()
+    expect(validateCustomErc20Metadata('BAD', 19)).toBeNull()
+    expect(validateCustomErc20Metadata('BAD', 255)).toBeNull()
+    expect(validateCustomErc20Metadata('BAD', -1)).toBeNull()
+    expect(validateCustomErc20Metadata('BAD', 6.5)).toBeNull()
+    expect(validateCustomErc20Metadata('BAD', Number.NaN)).toBeNull()
   })
 })

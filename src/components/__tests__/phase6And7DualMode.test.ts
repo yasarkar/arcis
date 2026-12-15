@@ -25,12 +25,15 @@ import { POST as ucwPost } from '../../../api/ucw'
 import {
   isAuthSourceAllowedInMode,
   resolveActiveAuthSource,
+  setServerUcwMainnetConfigured,
   validateCircleBlockchainForApiKey,
 } from '../../config/walletAuthPolicy'
 
 describe('Phase 6 & 7 Dual-Mode Guards: AI Services (x402), Copilot, and Circle Auth', () => {
   afterEach(() => {
     vi.restoreAllMocks()
+    vi.unstubAllEnvs()
+    setServerUcwMainnetConfigured(null)
   })
 
   it('shows the x402 Testnet-Only banner and disables provider actions in MarketplaceTab on Mainnet', () => {
@@ -129,7 +132,7 @@ describe('Phase 6 & 7 Dual-Mode Guards: AI Services (x402), Copilot, and Circle 
     }
   })
 
-  it('hides Passkey options and shows the Circle UCW Testnet-Only guard banner in CircleAuthModal on Mainnet', () => {
+  it('hides Passkey options while keeping Email/Social Circle UCW login available in CircleAuthModal on Mainnet', () => {
     const origDocument = globalThis.document
     ;(globalThis as any).document = { body: {} }
     try {
@@ -147,8 +150,7 @@ describe('Phase 6 & 7 Dual-Mode Guards: AI Services (x402), Copilot, and Circle 
         )
       )
 
-      expect(mainnetHtml).toContain('Circle UCW · Testnet Only')
-      expect(mainnetHtml).toContain('Switch to Testnet')
+      expect(mainnetHtml).toContain('Continue with Google')
       expect(mainnetHtml).not.toContain('Continue with Passkey')
       expect(mainnetHtml).not.toContain('Create new Passkey')
 
@@ -166,14 +168,16 @@ describe('Phase 6 & 7 Dual-Mode Guards: AI Services (x402), Copilot, and Circle 
         )
       )
 
-      expect(testnetHtml).not.toContain('Circle UCW · Testnet Only')
       expect(testnetHtml).toContain('Continue with Passkey')
+      expect(testnetHtml).toContain('Create new Passkey')
     } finally {
       ;(globalThis as any).document = origDocument
     }
   })
 
   it('pauses Circle UCW/Passkey in Mainnet mode and falls back to EVM or null without disconnecting', () => {
+    vi.stubEnv('VITE_CIRCLE_APP_ID_MAINNET', '')
+    setServerUcwMainnetConfigured(false)
     expect(isAuthSourceAllowedInMode('evm', 'mainnet')).toBe(true)
     expect(isAuthSourceAllowedInMode('ucw', 'mainnet')).toBe(false)
     expect(isAuthSourceAllowedInMode('passkey', 'mainnet')).toBe(false)

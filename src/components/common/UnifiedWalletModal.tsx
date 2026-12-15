@@ -1,43 +1,44 @@
-import React, { useState, useEffect, useMemo, useSyncExternalStore, useRef, useCallback } from 'react'
+import { AlertCircle, ArrowLeft, ArrowRight, CheckCircle2, ChevronRight, ExternalLink, Loader2, QrCode, Wallet, X } from 'lucide-react'
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
-import { useConnect, useAccount } from 'wagmi'
-import { X, ArrowLeft, ArrowRight, Loader2, QrCode, ChevronRight, ExternalLink, AlertCircle, CheckCircle2, Wallet } from 'lucide-react'
-import { useBodyScrollLock } from '../../hooks/useBodyScrollLock'
+import { useAccount, useConnect } from 'wagmi'
+import { getActiveArcChain } from '../../config/networks/networkRegistry'
+import { isSolanaProviderAllowedInMode, isUcwMainnetConfigured } from '../../config/walletAuthPolicy'
 import {
   closeWalletModal,
   getIsWalletModalOpen,
   subscribeWalletConfig,
 } from '../../config/walletConfigStore'
+import { useNetworkMode } from '../../context/NetworkModeContext'
+import { useBodyScrollLock } from '../../hooks/useBodyScrollLock'
+import {
+  findEip6963Provider,
+  useEip6963,
+  WALLET_RDNS_MAP,
+  type EIP6963ProviderDetail,
+} from '../../hooks/useEip6963'
 import { useMultiChainWallet } from '../../hooks/useMultiChainWallet'
+import { ensureNetwork } from '../../services/chainSwitchService'
 import {
   SOLANA_WALLET_INSTALL_URLS,
 } from '../../services/solanaWalletStorage'
 import type { SolanaWalletProvider } from '../../types/multiChainWallet'
 import { isUserCanceledError } from '../../utils/errorNormalizer'
 import { PinnedNetworkIcon } from './PinnedIcons'
-import {
-  useEip6963,
-  findEip6963Provider,
-  WALLET_RDNS_MAP,
-  type EIP6963ProviderDetail,
-} from '../../hooks/useEip6963'
-import { getActiveArcChain } from '../../config/networks/networkRegistry'
-import { ensureNetwork } from '../../services/chainSwitchService'
-import { useNetworkMode } from '../../context/NetworkModeContext'
 
 // Official wallet SVG icons from src/assets/wallets/
+import backpackSvg from '../../assets/wallets/backpack.svg'
+import binanceSvg from '../../assets/wallets/binance.svg'
+import coinbaseSvg from '../../assets/wallets/coinbase.svg'
 import metamaskSvg from '../../assets/wallets/metamask.svg'
 import okxSvg from '../../assets/wallets/okx.svg'
 import phantomSvg from '../../assets/wallets/phantom.svg'
 import rabbySvg from '../../assets/wallets/rabby.svg'
-import coinbaseSvg from '../../assets/wallets/coinbase.svg'
-import binanceSvg from '../../assets/wallets/binance.svg'
-import trustSvg from '../../assets/wallets/trust.svg'
 import rainbowSvg from '../../assets/wallets/rainbow.svg'
-import zerionSvg from '../../assets/wallets/zerion.svg'
-import walletconnectSvg from '../../assets/wallets/walletconnect.svg'
 import solflareSvg from '../../assets/wallets/solflare.svg'
-import backpackSvg from '../../assets/wallets/backpack.svg'
+import trustSvg from '../../assets/wallets/trust.svg'
+import walletconnectSvg from '../../assets/wallets/walletconnect.svg'
+import zerionSvg from '../../assets/wallets/zerion.svg'
 
 interface UnifiedWalletModalProps {
   onOpenCircleAuth?: () => void
@@ -747,6 +748,10 @@ export const UnifiedWalletModal: React.FC<UnifiedWalletModalProps> = ({
 
   const handleSolanaConnect = async (provider: SolanaWalletProvider) => {
     setSolanaError(null)
+    if (!isSolanaProviderAllowedInMode(provider, mode)) {
+      setSolanaError('On Mainnet, only Solflare is supported for Solana Circle Gateway signing.')
+      return
+    }
     setSolanaConnecting(provider)
     try {
       const res = await connectSolana(provider)
@@ -893,37 +898,37 @@ export const UnifiedWalletModal: React.FC<UnifiedWalletModalProps> = ({
     name: string
     icon: React.ReactNode
   }> = [
-    {
-      id: 'phantom',
-      name: 'Phantom',
-      icon: <WalletIcon src={phantomSvg} alt="Phantom" />,
-    },
-    {
-      id: 'solflare',
-      name: 'Solflare',
-      icon: <WalletIcon src={solflareSvg} alt="Solflare" />,
-    },
-    {
-      id: 'backpack',
-      name: 'Backpack',
-      icon: <WalletIcon src={backpackSvg} alt="Backpack" />,
-    },
-    {
-      id: 'okx',
-      name: 'OKX Wallet',
-      icon: <WalletIcon src={okxSvg} alt="OKX Wallet" />,
-    },
-    {
-      id: 'coinbase',
-      name: 'Coinbase Wallet',
-      icon: <WalletIcon src={coinbaseSvg} alt="Coinbase Wallet" />,
-    },
-    {
-      id: 'trust',
-      name: 'Trust Wallet',
-      icon: <WalletIcon src={trustSvg} alt="Trust Wallet" />,
-    },
-  ]
+      {
+        id: 'phantom',
+        name: 'Phantom',
+        icon: <WalletIcon src={phantomSvg} alt="Phantom" />,
+      },
+      {
+        id: 'solflare',
+        name: 'Solflare',
+        icon: <WalletIcon src={solflareSvg} alt="Solflare" />,
+      },
+      {
+        id: 'backpack',
+        name: 'Backpack',
+        icon: <WalletIcon src={backpackSvg} alt="Backpack" />,
+      },
+      {
+        id: 'okx',
+        name: 'OKX Wallet',
+        icon: <WalletIcon src={okxSvg} alt="OKX Wallet" />,
+      },
+      {
+        id: 'coinbase',
+        name: 'Coinbase Wallet',
+        icon: <WalletIcon src={coinbaseSvg} alt="Coinbase Wallet" />,
+      },
+      {
+        id: 'trust',
+        name: 'Trust Wallet',
+        icon: <WalletIcon src={trustSvg} alt="Trust Wallet" />,
+      },
+    ]
 
   // Priority order for EVM:
   // On mobile: 1) WalletConnect, 2) Recent (if not WC), 3) Detected (installed), 4) Other options, 5) Other Wallets navigation
@@ -988,8 +993,10 @@ export const UnifiedWalletModal: React.FC<UnifiedWalletModalProps> = ({
   }, [otherWallets, recentWallet, isMobile])
 
   // Priority order for Solana: 1) Recent, 2) Detected, 3) Install
+  // Mainnet exposes only Gateway-verified Solana wallets (Solflare) so unsupported wallets cannot connect.
   const sortedSolanaWallets = useMemo(() => {
-    return [...solanaWallets].sort((a, b) => {
+    const allowed = solanaWallets.filter((w) => isSolanaProviderAllowedInMode(w.id, mode))
+    return [...allowed].sort((a, b) => {
       const aRecent = recentWallet === `solana_${a.id}` || recentWallet === a.id
       const bRecent = recentWallet === `solana_${b.id}` || recentWallet === b.id
       if (aRecent && !bRecent) return -1
@@ -1002,7 +1009,7 @@ export const UnifiedWalletModal: React.FC<UnifiedWalletModalProps> = ({
 
       return 0
     })
-  }, [solanaWallets, solanaInstalledState, recentWallet])
+  }, [solanaWallets, solanaInstalledState, recentWallet, mode])
 
   const renderWalletRow = (wallet: ModalWalletItem) => {
     const isConnecting = isEvmPending && connectingWalletKey === wallet.id
@@ -1139,11 +1146,10 @@ export const UnifiedWalletModal: React.FC<UnifiedWalletModalProps> = ({
             <button
               type="button"
               onClick={() => setActiveTab('evm')}
-              className={`flex-1 flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
-                activeTab === 'evm'
+              className={`flex-1 flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl text-xs font-semibold transition-all cursor-pointer ${activeTab === 'evm'
                   ? 'bg-white/[0.1] text-white shadow-sm border border-white/[0.08]'
                   : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.02]'
-              }`}
+                }`}
             >
               <PinnedNetworkIcon name="ethereum" size={18} variant="branded" />
               <span>EVM</span>
@@ -1152,11 +1158,10 @@ export const UnifiedWalletModal: React.FC<UnifiedWalletModalProps> = ({
             <button
               type="button"
               onClick={() => setActiveTab('solana')}
-              className={`flex-1 flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
-                activeTab === 'solana'
+              className={`flex-1 flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl text-xs font-semibold transition-all cursor-pointer ${activeTab === 'solana'
                   ? 'bg-white/[0.1] text-white shadow-sm border border-white/[0.08]'
                   : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.02]'
-              }`}
+                }`}
             >
               <PinnedNetworkIcon name="solana" size={18} variant="branded" />
               <span>Solana</span>
@@ -1183,8 +1188,8 @@ export const UnifiedWalletModal: React.FC<UnifiedWalletModalProps> = ({
           </div>
         )}
 
-        {/* Solana Already Connected Banner */}
-        {activeTab === 'solana' && solana.isConnected && (
+        {/* Solana Already Connected Banner (or Testnet-only pause notice on Mainnet) */}
+        {activeTab === 'solana' && solana.isConnected && isSolanaProviderAllowedInMode(solana.providerName, mode) && (
           <div className="mb-2.5 p-2.5 rounded-2xl bg-purple-500/15 border border-purple-500/30 flex items-center justify-between text-xs text-purple-200">
             <div className="flex items-center gap-2">
               <CheckCircle2 size={14} className="text-emerald-400 shrink-0" />
@@ -1200,6 +1205,19 @@ export const UnifiedWalletModal: React.FC<UnifiedWalletModalProps> = ({
               Done
             </button>
           </div>
+        )}
+        {activeTab === 'solana' && solana.isConnected && !isSolanaProviderAllowedInMode(solana.providerName, mode) && (
+          <div className="mb-2.5 p-2.5 rounded-2xl bg-amber-500/10 border border-amber-500/25 flex items-start gap-2 text-xs text-amber-200">
+            <AlertCircle size={14} className="text-amber-400 shrink-0 mt-0.5" />
+            <span className="leading-snug">
+              Your {solana.providerName} session is paused on Mainnet. Connect Solflare below for Mainnet Solana Unified Balance.
+            </span>
+          </div>
+        )}
+        {activeTab === 'solana' && isMainnet && (
+          <p className="mb-2 px-1 text-[11px] text-slate-400 leading-snug">
+            Mainnet Solana Unified Balance requires Circle Gateway raw message signing, currently supported by Solflare.
+          </p>
         )}
 
         {/* WALLETS LIST */}
@@ -1287,36 +1305,49 @@ export const UnifiedWalletModal: React.FC<UnifiedWalletModalProps> = ({
           <div className="border-t border-white/[0.08] w-full" />
         </div>
 
-        {/* Web2 / Passkey Log In / Sign Up Button (Testnet-only while Circle UCW/Passkey keys are testnet-scoped) */}
-        <button
-          type="button"
-          disabled={isMainnet}
-          title={isMainnet ? 'Circle Email & Passkey wallets are currently Testnet-only. Connect an EVM wallet above for Mainnet.' : undefined}
-          onClick={() => {
-            if (isMainnet) return
-            closeWalletModal()
-            onOpenCircleAuth?.()
-          }}
-          className={`w-full py-3.5 px-6 rounded-full font-semibold text-xs sm:text-sm tracking-wide transition-all duration-200 flex items-center justify-center gap-2 select-none uppercase text-white shadow-lg ${
-            isMainnet
-              ? 'opacity-45 cursor-not-allowed'
-              : 'hover:scale-[1.01] hover:brightness-110 active:scale-[0.98] cursor-pointer'
-          }`}
-          style={{
-            fontFamily: 'var(--font-app)',
-            background: 'linear-gradient(135deg, #9896ff 0%, #7c3aed 100%)',
-            boxShadow: '0 6px 24px rgba(152, 150, 255, 0.3)',
-          }}
-          aria-label="Log In / Sign Up"
-        >
-          <span>{isMainnet ? 'Log In / Sign Up (Testnet Only)' : 'Log In / Sign Up'}</span>
-          <ArrowRight className="w-3.5 h-3.5 text-white shrink-0 ml-0.5" />
-        </button>
-        {isMainnet && (
-          <p className="text-[10px] text-amber-300/85 text-center leading-relaxed mt-2 px-2 font-mono">
-            Circle Email & Passkey wallets are Testnet-only. Use an EVM browser wallet above for Mainnet.
-          </p>
-        )}
+        {/* Web2 / Passkey Log In / Sign Up Button (enabled on Mainnet when VITE_CIRCLE_APP_ID_MAINNET is configured) */}
+        {(() => {
+          const ucwMainnetReady = isUcwMainnetConfigured()
+          const circleAuthBlockedOnMainnet = isMainnet && !ucwMainnetReady
+          return (
+            <>
+              <button
+                type="button"
+                disabled={circleAuthBlockedOnMainnet}
+                title={
+                  circleAuthBlockedOnMainnet
+                    ? 'Circle Email & Passkey wallets are currently Testnet-only. Connect an EVM wallet or Solflare above for Mainnet.'
+                    : undefined
+                }
+                onClick={() => {
+                  if (circleAuthBlockedOnMainnet) return
+                  closeWalletModal()
+                  onOpenCircleAuth?.()
+                }}
+                className={`w-full py-3.5 px-6 rounded-full font-semibold text-xs sm:text-sm tracking-wide transition-all duration-200 flex items-center justify-center gap-2 select-none uppercase text-white shadow-lg ${circleAuthBlockedOnMainnet
+                    ? 'opacity-45 cursor-not-allowed'
+                    : 'hover:scale-[1.01] hover:brightness-110 active:scale-[0.98] cursor-pointer'
+                  }`}
+                style={{
+                  fontFamily: 'var(--font-app)',
+                  background: 'linear-gradient(135deg, #9896ff 0%, #7c3aed 100%)',
+                  boxShadow: '0 6px 24px rgba(152, 150, 255, 0.3)',
+                }}
+                aria-label="Log In / Sign Up"
+              >
+                <span>
+                  Log In / Sign Up
+                </span>
+                <ArrowRight className="w-3.5 h-3.5 text-white shrink-0 ml-0.5" />
+              </button>
+              {circleAuthBlockedOnMainnet && (
+                <p className="text-[10px] text-amber-300/85 text-center leading-relaxed mt-2 px-2 font-mono">
+                  Circle Email & Passkey wallets are Testnet-only until Mainnet credentials are enabled. Use an EVM wallet or Solflare above.
+                </p>
+              )}
+            </>
+          )
+        })()}
 
         {/* Legal Disclaimer */}
         <p className="text-[11px] text-slate-400 text-center leading-relaxed mt-3.5 px-2">

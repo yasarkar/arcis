@@ -2,7 +2,12 @@
 // Reusable UI component designed for BridgeModal, SwapModal, and SendModal.
 import React from 'react'
 import { Zap, Rocket, Gauge } from 'lucide-react'
+import { formatGwei } from 'viem'
 import { SPEED_TIERS, type SpeedTier } from '../../config/feeTiers'
+import type { estimateMainnetSwapPriorityTiers } from '../../services/swap/mainnetSwapPriority'
+import { ChainIcon } from './ChainIcon'
+
+export type MainnetFeePreview = Awaited<ReturnType<typeof estimateMainnetSwapPriorityTiers>> | 'unavailable'
 
 interface SpeedFeeSelectorProps {
   selectedTier: SpeedTier
@@ -11,6 +16,9 @@ interface SpeedFeeSelectorProps {
   disabled?: boolean
   className?: string
   showFeeBreakdown?: boolean
+  mainnetPriority?: 'evm' | 'circle'
+  sourceNetwork?: { key: string; name: string }
+  mainnetFeePreview?: MainnetFeePreview
 }
 
 export const SpeedFeeSelector: React.FC<SpeedFeeSelectorProps> = ({
@@ -20,10 +28,20 @@ export const SpeedFeeSelector: React.FC<SpeedFeeSelectorProps> = ({
   disabled = false,
   className = '',
   showFeeBreakdown = true,
+  mainnetPriority,
+  sourceNetwork,
+  mainnetFeePreview,
 }) => {
-  const tiers: SpeedTier[] = ['standard', 'fast', 'turbo']
+  const tiers: SpeedTier[] = mainnetPriority === 'circle'
+    ? ['standard', 'fast']
+    : ['standard', 'fast', 'turbo']
 
-  const getContextTime = (tier: SpeedTier) => {
+  const getTierSubtitle = (tier: SpeedTier) => {
+    if (mainnetPriority === 'circle') return tier === 'standard' ? 'Medium fee' : 'High fee'
+    if (mainnetPriority === 'evm') {
+      return { standard: 'Wallet default', fast: 'Higher tip', turbo: 'Highest tip' }[tier]
+    }
+
     const config = SPEED_TIERS[tier]
     switch (context) {
       case 'bridge':
@@ -37,6 +55,31 @@ export const SpeedFeeSelector: React.FC<SpeedFeeSelectorProps> = ({
   }
 
   const getFeeInfo = (tier: SpeedTier) => {
+    if (mainnetPriority === 'circle') {
+      return tier === 'standard'
+        ? { tag: 'MEDIUM', desc: 'Circle’s standard fee for the source network.', amount: 'At signing' }
+        : { tag: 'HIGH', desc: 'Circle’s higher fee for priority on the source network.', amount: 'At signing' }
+    }
+    if (mainnetPriority === 'evm') {
+      const desc = {
+        standard: 'Network reference. Your wallet sets the final fee.',
+        fast: 'Higher tip for source network priority.',
+        turbo: 'Highest tip for source network priority.',
+      }[tier]
+      if (mainnetFeePreview === 'unavailable') {
+        return { desc, amount: tier === 'standard' ? 'At signing' : 'Unavailable' }
+      }
+      if (!mainnetFeePreview) {
+        return { desc, amount: 'Estimating…' }
+      }
+      const fees = mainnetFeePreview[tier]
+      if (!fees) return { desc, amount: 'Unavailable' }
+      return {
+        tag: `+${formatGwei(fees.maxPriorityFeePerGas)} Gwei tip`,
+        desc,
+        amount: `${formatGwei(fees.maxFeePerGas)} Gwei cap`,
+      }
+    }
     if (context === 'bridge') {
       const tierConfig = SPEED_TIERS[tier]
       const maxFeeGwei = tierConfig.arcGas.maxFeePerGasGwei
@@ -132,7 +175,7 @@ export const SpeedFeeSelector: React.FC<SpeedFeeSelectorProps> = ({
 
       {/* 3-Tier Buttons Grid */}
       <div
-        className="grid grid-cols-3 gap-3 p-2 rounded-2xl"
+        className={`grid ${tiers.length === 2 ? 'grid-cols-2' : 'grid-cols-3'} gap-3 p-2 rounded-2xl`}
         style={{
           backdropFilter: 'blur(16px)',
         }}
@@ -140,21 +183,27 @@ export const SpeedFeeSelector: React.FC<SpeedFeeSelectorProps> = ({
         {tiers.map((tier) => {
           const config = SPEED_TIERS[tier]
           const isSelected = selectedTier === tier
+          const isUnavailable = mainnetPriority === 'evm' && tier !== 'standard' &&
+            (mainnetFeePreview === 'unavailable' || mainnetFeePreview?.[tier] === null)
+          const badge = mainnetPriority
+            ? { standard: 'Default', fast: 'Priority', turbo: 'High tip' }[tier]
+            : config.badge
 
           return (
             <button
               key={tier}
               type="button"
-              disabled={disabled}
+              disabled={disabled || isUnavailable}
+              aria-pressed={isSelected}
               onClick={() => onSelectTier(tier)}
-              className={`relative flex flex-col items-center justify-center py-3.5 px-3 rounded-xl transition-all duration-200 cursor-pointer text-center group ${
+              className={`relative flex flex-col items-center justify-center py-3.5 px-3 rounded-xl transition-all duration-200 cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 text-center group ${
                 isSelected
                   ? 'bg-white/[0.09] border border-indigo-500/40 shadow-[0_0_16px_rgba(99,102,241,0.18)] scale-[1.02]'
                   : 'bg-white/[0.02] hover:bg-white/[0.05] border border-white/[0.04] text-slate-400 hover:text-white'
               }`}
             >
               {/* Optional Top Badge */}
-              {config.badge && (
+              {badge && (
                 <span
                   className={`absolute -top-2.5 px-2 py-0.5 rounded-full font-bold tracking-wider uppercase border ${
                     isSelected
@@ -163,7 +212,7 @@ export const SpeedFeeSelector: React.FC<SpeedFeeSelectorProps> = ({
                   }`}
                   style={{ fontSize: '10px', lineHeight: '12px' }}
                 >
-                  {config.badge}
+                  {badge}
                 </span>
               )}
 
@@ -186,7 +235,7 @@ export const SpeedFeeSelector: React.FC<SpeedFeeSelectorProps> = ({
                   isSelected ? 'text-indigo-400 font-medium' : 'text-slate-400'
                 }`}
               >
-                {getContextTime(tier)}
+                {getTierSubtitle(tier)}
               </span>
             </button>
           )
@@ -197,10 +246,18 @@ export const SpeedFeeSelector: React.FC<SpeedFeeSelectorProps> = ({
       {showFeeBreakdown && (
         <div className="space-y-2 mb-5">
           {/* Section Header */}
-          <div className="flex items-center justify-between px-1">
-            <div className="flex items-center gap-1.5 text-[12px] font-semibold tracking-wide text-slate-300 ml-2 mt-4">
+          <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-3 pt-4">
+            <div className="text-[12px] font-semibold tracking-wide text-slate-300">
               <span style={{ fontFamily: 'var(--font-app)' }}>NETWORK GAS & PRIORITY (GWEI)</span>
             </div>
+            {sourceNetwork && (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--color-brand-border)] px-2 py-0.5 text-[11px] font-mono text-[var(--secondary-colors--sky-sync)]">
+                <span aria-hidden="true" className="inline-flex shrink-0">
+                  <ChainIcon chainKeyOrIconId={sourceNetwork.key} name={sourceNetwork.name} size={14} />
+                </span>
+                {sourceNetwork.name}
+              </span>
+            )}
           </div>
 
           <div
@@ -210,7 +267,7 @@ export const SpeedFeeSelector: React.FC<SpeedFeeSelectorProps> = ({
               backdropFilter: 'blur(12px)',
             }}
           >
-            <div className="space-y-2 text-[11px]">
+            <div className="space-y-2 text-[11px]" aria-live={mainnetPriority === 'evm' ? 'polite' : undefined}>
               {tiers.map((tier) => {
                 const feeInfo = getFeeInfo(tier)
                 const isSelected = selectedTier === tier
@@ -224,7 +281,7 @@ export const SpeedFeeSelector: React.FC<SpeedFeeSelectorProps> = ({
                     }`}
                   >
                     <div className="space-y-1">
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <span className={`font-semibold capitalize ${isSelected ? 'text-white' : 'text-slate-300'}`}>
                           {tier}
                         </span>

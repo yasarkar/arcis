@@ -53,7 +53,7 @@ import NetworkOptimismSepolia from '@web3icons/react/icons/networks/NetworkOptim
 import NetworkPolygonAmoy from '@web3icons/react/icons/networks/NetworkPolygonAmoy'
 import NetworkAvalancheFuji from '@web3icons/react/icons/networks/NetworkAvalancheFuji'
 import NetworkMonadTestnet from '@web3icons/react/icons/networks/NetworkMonadTestnet'
-import { TOKEN_ICON_MAP } from '../../config/tokenIcons'
+import { getTokenIcon } from '../../config/tokenIcons'
 import { GenericChainFallbackIcon } from './ChainIcon'
 
 type IconVariant = 'branded' | 'mono' | 'background'
@@ -113,7 +113,7 @@ export function PinnedTokenIcon({ symbol, variant = 'branded', size = 24, classN
   const key = (symbol || '').toLowerCase().trim()
 
   // App-issued data-URL icons (USDC/EURC/cirBTC/…) resolve without web3icons.
-  const dataUrl = TOKEN_ICON_MAP[symbol] || TOKEN_ICON_MAP[key.toUpperCase()] || TOKEN_ICON_MAP[key]
+  const dataUrl = getTokenIcon(symbol)
   if (dataUrl) {
     return <img src={dataUrl} alt={symbol} width={size} height={size} className={`object-contain ${className || ''}`} />
   }
