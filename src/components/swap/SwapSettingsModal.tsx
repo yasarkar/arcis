@@ -1,7 +1,7 @@
 import React from 'react'
 import { createPortal } from 'react-dom'
 import { Settings, X, AlertTriangle, Save } from 'lucide-react'
-import { SpeedFeeSelector } from '../common/SpeedFeeSelector'
+import { SpeedFeeSelector, type MainnetFeePreview } from '../common/SpeedFeeSelector'
 import type { SpeedTier } from '../../config/feeTiers'
 import { POOL_MAX_SLIPPAGE_BPS } from '../../config/poolsConfig'
 import type { SlippagePreset } from '../../types/walletSettings'
@@ -16,8 +16,12 @@ export interface SwapSettingsModalProps {
   onSelectPreset: (type: '0.1' | '0.5' | '1.0' | '2.0') => void
   onToggleCustom: () => void
   onChangeCustom: (e: React.ChangeEvent<HTMLInputElement>) => void
-  speedTier: SpeedTier
-  onSelectTier: (tier: SpeedTier) => void
+  customSlippageBounds?: { min: number; max: number; step: number }
+  speedTier?: SpeedTier
+  onSelectTier?: (tier: SpeedTier) => void
+  mainnetPriority?: 'evm' | 'circle'
+  sourceNetwork?: React.ComponentProps<typeof SpeedFeeSelector>['sourceNetwork']
+  mainnetFeePreview?: MainnetFeePreview
   onSave: () => void
   disabled?: boolean
 }
@@ -32,20 +36,29 @@ export const SwapSettingsModal: React.FC<SwapSettingsModalProps> = ({
   onSelectPreset,
   onToggleCustom,
   onChangeCustom,
+  customSlippageBounds,
   speedTier,
   onSelectTier,
+  mainnetPriority,
+  sourceNetwork,
+  mainnetFeePreview,
   onSave,
   disabled = false,
 }) => {
   if (!isOpen || typeof document === 'undefined') return null
 
+  const hasSpeedSettings = speedTier !== undefined && onSelectTier !== undefined
+
   return createPortal(
     <div
-      className="fixed inset-0 z-[250] flex items-center justify-center p-4 bg-black/70 backdrop-blur-md animate-fade-in overscroll-contain touch-none"
+      className="fixed inset-0 z-[250] flex items-center justify-center p-4 bg-black/70 backdrop-blur-md animate-fade-in overscroll-contain"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-[480px] rounded-3xl p-6 sm:p-7 shadow-2xl relative border space-y-5 animate-scale-in"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Swap Settings"
+        className="w-full max-w-[480px] max-h-full overflow-y-auto touch-pan-y rounded-3xl p-6 sm:p-7 shadow-2xl relative border space-y-5 animate-scale-in"
         style={{
           background: 'linear-gradient(180deg, rgba(16, 20, 36, 0.98) 0%, rgba(10, 12, 22, 0.99) 100%)',
           borderColor: 'rgba(255, 255, 255, 0.1)',
@@ -57,20 +70,23 @@ export const SwapSettingsModal: React.FC<SwapSettingsModalProps> = ({
         {/* Header */}
         <div className="flex items-center justify-between pb-3.5 border-b border-white/[0.06]">
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-xl flex items-center justify-center bg-indigo-500/10 border border-indigo-500/20 text-indigo-400">
+            <div className="w-8 h-8 rounded-xl flex items-center justify-center bg-[var(--purple-1)]/10 border border-[var(--purple-1)]/20 text-[var(--purple-1)]">
               <Settings className="w-4 h-4" />
             </div>
             <div>
-              <h3 className="text-base font-semibold text-white tracking-wide">
+              <h3 className="text-base font-semibold text-[var(--base-colors--white)] tracking-wide">
                 Swap Settings
               </h3>
-              <p className="text-[11px] text-slate-400">Slippage and execution preferences</p>
+              <p className="text-[11px] text-[var(--fp-3)]">
+                {hasSpeedSettings ? 'Slippage and execution preferences' : 'Slippage preferences'}
+              </p>
             </div>
           </div>
           <button
             type="button"
+            aria-label="Close Swap Settings"
             onClick={onClose}
-            className="w-8 h-8 rounded-full flex items-center justify-center text-slate-400 hover:text-white bg-white/[0.04] hover:bg-white/[0.1] border border-white/[0.06] transition-all cursor-pointer"
+            className="w-8 h-8 rounded-full flex items-center justify-center text-[var(--fp-3)] hover:text-[var(--base-colors--white)] bg-white/[0.04] hover:bg-white/[0.1] border border-white/[0.06] transition-all cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -79,11 +95,11 @@ export const SwapSettingsModal: React.FC<SwapSettingsModalProps> = ({
         {/* Slippage Tolerance */}
         <div>
           <div className="flex items-center justify-between">
-            <div className="flex items-center gap-1 text-[12px] font-semibold tracking-wide text-slate-300 ml-3">
+            <div className="flex items-center gap-1 text-[12px] font-semibold tracking-wide text-[var(--secondary-colors--static-ether)] ml-3">
               <span style={{ fontFamily: 'var(--font-app)' }}>SLIPPAGE TOLERANCE</span>
             </div>
-            <span className="text-xs text-indigo-400 font-semibold font-mono px-2 py-0.5 rounded-full bg-indigo-500/10 border border-indigo-500/20 mr-3">
-              {(slippageTolerance * 100).toFixed(1)}%
+            <span className="text-xs text-[var(--purple-1)] font-semibold font-mono px-2 py-0.5 rounded-full bg-[var(--purple-1)]/10 border border-[var(--purple-1)]/20 mr-3">
+              {(slippageTolerance * 100).toFixed(customSlippageBounds ? 2 : 1)}%
             </span>
           </div>
 
@@ -93,11 +109,12 @@ export const SwapSettingsModal: React.FC<SwapSettingsModalProps> = ({
                 <button
                   key={type}
                   type="button"
+                  disabled={disabled}
                   onClick={() => onSelectPreset(type)}
                   className={`py-2 px-1.5 sm:px-2.5 rounded-xl text-xs font-semibold transition-all text-center cursor-pointer ${
                     selectedSlippageType === type
-                      ? 'text-white border border-[rgba(152,150,255,0.6)] shadow-sm'
-                      : 'text-slate-400 hover:text-white bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.06]'
+                      ? 'text-[var(--base-colors--white)] border border-[rgba(152,150,255,0.6)] shadow-sm'
+                      : 'text-[var(--fp-3)] hover:text-[var(--base-colors--white)] bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.06]'
                   }`}
                   style={
                     selectedSlippageType === type
@@ -113,6 +130,7 @@ export const SwapSettingsModal: React.FC<SwapSettingsModalProps> = ({
               ))}
               <button
                 type="button"
+                disabled={disabled}
                 onClick={onToggleCustom}
                 className={`py-2 px-2.5 rounded-xl text-xs font-semibold transition-all text-center cursor-pointer ${
                   selectedSlippageType === 'custom'
@@ -137,21 +155,23 @@ export const SwapSettingsModal: React.FC<SwapSettingsModalProps> = ({
                 <div className="relative">
                   <input
                     type="number"
-                    step="0.1"
-                    min="0.01"
-                    max={POOL_MAX_SLIPPAGE_BPS / 100}
+                    step={customSlippageBounds?.step ?? 0.1}
+                    min={customSlippageBounds?.min ?? 0.01}
+                    max={customSlippageBounds?.max ?? POOL_MAX_SLIPPAGE_BPS / 100}
+                    aria-label="Custom slippage tolerance (%)"
+                    disabled={disabled}
                     placeholder="e.g. 1.5"
                     value={customSlippage}
                     onChange={onChangeCustom}
                     autoFocus
-                    className="w-full rounded-xl px-3.5 py-2 text-xs text-white focus:outline-none transition-all pr-8 bg-white/[0.04] border border-indigo-500/40 focus:border-indigo-500"
+                    className="w-full rounded-xl px-3.5 py-2 text-xs text-[var(--base-colors--white)] focus:outline-none transition-all pr-8 bg-white/[0.04] border border-[var(--purple-1)]/40 focus:border-[var(--purple-1)]"
                   />
-                  <span className="absolute right-3.5 top-1/2 -translate-y-1/2 text-xs font-semibold text-slate-400">
+                  <span className="absolute right-3.5 top-1/2 -translate-y-1/2 text-xs font-semibold text-[var(--fp-3)]">
                     %
                   </span>
                 </div>
                 {isHighSlippageWarning && (
-                  <div className="flex gap-2 text-xs text-amber-400 bg-amber-500/10 border border-amber-500/20 p-2 rounded-xl">
+                  <div className="flex gap-2 text-xs text-[var(--secondary-colors--token-sand)] bg-[var(--secondary-colors--blockstream-gold)]/10 border border-[var(--secondary-colors--blockstream-gold)]/20 p-2 rounded-xl">
                     <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
                     <span>High slippage may result in frontrunning or poor execution.</span>
                   </div>
@@ -162,14 +182,19 @@ export const SwapSettingsModal: React.FC<SwapSettingsModalProps> = ({
         </div>
 
         {/* Speed Priority Section */}
-        <div className="space-y-2 pt-1">
-          <SpeedFeeSelector
-            selectedTier={speedTier}
-            onSelectTier={onSelectTier}
-            context="swap"
-            disabled={disabled}
-          />
-        </div>
+        {hasSpeedSettings && (
+          <div className="space-y-2 pt-1">
+            <SpeedFeeSelector
+              selectedTier={speedTier}
+              onSelectTier={onSelectTier}
+              context="swap"
+              mainnetPriority={mainnetPriority}
+              sourceNetwork={sourceNetwork}
+              mainnetFeePreview={mainnetFeePreview}
+              disabled={disabled}
+            />
+          </div>
+        )}
 
         {/* Save button */}
         <button

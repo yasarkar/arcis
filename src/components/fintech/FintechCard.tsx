@@ -2,6 +2,7 @@ import React from 'react'
 
 interface FintechCardProps {
   title: string
+  titleId?: string
   icon?: React.ReactNode
   subtitle?: string
   pill?: React.ReactNode
@@ -15,6 +16,7 @@ interface FintechCardProps {
 
 export const FintechCard: React.FC<FintechCardProps> = ({
   title,
+  titleId,
   icon,
   subtitle,
   pill,
@@ -72,7 +74,7 @@ export const FintechCard: React.FC<FintechCardProps> = ({
           )}
           <div>
             <div className="flex items-center gap-2">
-              <h2 className="text-base font-semibold tracking-wide text-white" style={{ fontFamily: 'var(--font-app)' }}>
+              <h2 id={titleId} className="text-base font-semibold tracking-wide text-white" style={{ fontFamily: 'var(--font-app)' }}>
                 {title}
               </h2>
               {pill}

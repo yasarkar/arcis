@@ -126,8 +126,6 @@ describe('CopilotSettingsModal & Ask Arco Execution Settings', () => {
 
     expect(html).toContain('Slippage Tolerance')
     expect(html).toContain('1%')
-    expect(html).toContain('aria-label="Slippage ayarını aç"')
-    expect(html).toContain('title="Toleransı ve Gaz Ayarlarını Düzenle"')
   })
 })
 

@@ -22,6 +22,7 @@ import {
   getUsdcAddressesForMode,
 } from '../../config/gatewayConfig'
 import { getActiveArcKey, type NetworkMode } from '../../config/networks/networkRegistry'
+import { isAuthSourceAllowedInMode, isSolanaProviderAllowedInMode } from '../../config/walletAuthPolicy'
 import { useNetworkMode } from '../../context/NetworkModeContext'
 import {
   getWalletSupportedChains,
@@ -30,6 +31,7 @@ import {
 import { setAutoSwitchPaused } from '../../hooks/useAutoSwitchArcChain'
 import type { ExecuteContractCallParams } from '../../hooks/useUserControlledWallet'
 import type { WalletBalancesRecord } from '../../hooks/useWalletTestnetBalances'
+import type { SolanaWalletProvider } from '../../types/multiChainWallet'
 import { ensureHealthyWalletRpc, ensureNetwork } from '../../services/chainSwitchService'
 import { depositToGateway, resolvePaidNetworkFee } from '../../services/gatewayService'
 import { mapChainKeyToCircleBlockchain } from '../../services/gatewayUcwService'
@@ -75,6 +77,10 @@ interface DepositPanelProps {
   walletBalancesLoading: boolean
   walletBalancesFetching: boolean
   walletBalancesReady: boolean
+  solanaAddress?: string
+  solanaProvider?: SolanaWalletProvider
+  solanaBalances?: { sol: string; usdc: string; isLoading: boolean }
+  onRefreshSolanaBalance?: () => Promise<void>
   networkMode?: NetworkMode
   onRefetchWalletBalances: () => void
   onClose: () => void
@@ -92,6 +98,10 @@ export default function DepositPanel({
   walletBalancesLoading,
   walletBalancesFetching,
   walletBalancesReady,
+  solanaAddress,
+  solanaProvider,
+  solanaBalances,
+  onRefreshSolanaBalance,
   networkMode,
   onRefetchWalletBalances,
   onClose,
@@ -103,13 +113,20 @@ export default function DepositPanel({
   const usdcAddresses = useMemo(() => getUsdcAddressesForMode(effectiveMode), [effectiveMode])
   const gatewayContracts = useMemo(() => getGatewayContractsForMode(effectiveMode), [effectiveMode])
   const activeArcChainKey = getActiveArcKey(effectiveMode)
-  const depositChainOptions = useMemo(
-    () =>
-      getGatewaySupportedChainsForMode(effectiveMode).filter(
-        (chainKey) => !isSolanaChain(chainKey) && Boolean(usdcAddresses[chainKey])
-      ),
-    [effectiveMode, usdcAddresses]
+  const activeSolanaChainKey = effectiveMode === 'mainnet' ? 'Solana' : 'Solana_Devnet'
+  const isSolanaProviderBlockedForMode = Boolean(
+    solanaAddress && !isSolanaProviderAllowedInMode(solanaProvider, effectiveMode)
   )
+  const hasSolanaWallet = Boolean(solanaAddress && !isSolanaProviderBlockedForMode)
+  const hasEvmWallet = Boolean(walletAddress)
+  const depositChainOptions = useMemo(() => {
+    const evmOptions = hasEvmWallet
+      ? getGatewaySupportedChainsForMode(effectiveMode).filter(
+          (chainKey) => !isSolanaChain(chainKey) && Boolean(usdcAddresses[chainKey])
+        )
+      : []
+    return hasSolanaWallet ? [...evmOptions, activeSolanaChainKey] : evmOptions
+  }, [effectiveMode, usdcAddresses, hasEvmWallet, hasSolanaWallet, activeSolanaChainKey])
   const defaultDepositChain = depositChainOptions.includes(activeArcChainKey)
     ? activeArcChainKey
     : depositChainOptions[0] || activeArcChainKey
@@ -197,16 +214,43 @@ export default function DepositPanel({
     return () => window.cancelAnimationFrame(frame)
   }, [showChainDropdown])
 
-  const walletDepositChains = useMemo(
-    () =>
-      getWalletSupportedChains({
-        surface: 'deposit',
-        authSource: activeAuthSource,
-        mode: 'gateway',
-        isTestnet: isTestnetMode,
-      }).filter((chainKey) => Boolean(usdcAddresses[chainKey])),
-    [activeAuthSource, isTestnetMode, usdcAddresses]
-  )
+  const walletDepositChains = useMemo(() => {
+    const evmChains = hasEvmWallet
+      ? getWalletSupportedChains({
+          surface: 'deposit',
+          authSource: activeAuthSource,
+          mode: 'gateway',
+          isTestnet: isTestnetMode,
+        }).filter((chainKey) => Boolean(usdcAddresses[chainKey]))
+      : []
+    return hasSolanaWallet ? [...evmChains, activeSolanaChainKey] : evmChains
+  }, [activeAuthSource, isTestnetMode, usdcAddresses, hasEvmWallet, hasSolanaWallet, activeSolanaChainKey])
+
+  // Merge connected Solana wallet's live SOL + USDC balances into the deposit balance lookup
+  const effectiveWalletBalances = useMemo<WalletBalancesRecord>(() => {
+    if (!hasSolanaWallet) return walletBalances
+    const solBal = solanaBalances?.sol || '0.0000'
+    const solUsdc = solanaBalances?.usdc || '0.00'
+    return {
+      ...walletBalances,
+      [activeSolanaChainKey]: {
+        chainKey: activeSolanaChainKey,
+        chainName: getChainDisplayName(activeSolanaChainKey),
+        usdc: solUsdc,
+        nativeAmount: solBal,
+        nativeSymbol: 'SOL',
+        nativeName: 'Solana',
+        nativeToken: {
+          symbol: 'SOL',
+          name: 'Solana',
+          amount: solBal,
+          decimals: 9,
+          isArcGas: false,
+        },
+        loading: Boolean(solanaBalances?.isLoading),
+      },
+    }
+  }, [walletBalances, hasSolanaWallet, activeSolanaChainKey, solanaBalances])
 
   // Clamp depositChain whenever connected wallet or network mode changes
   useEffect(() => {
@@ -228,29 +272,45 @@ export default function DepositPanel({
     }
   }, [depositChain, lastDepositStorageKey])
 
+  const isSolanaDeposit = isSolanaChain(depositChain)
   const targetChainDef = CHAIN_DEFS[depositChain]
   const isWrongDepositChain = Boolean(
+    !isSolanaDeposit &&
     activeAuthSource === 'evm' &&
     targetChainDef &&
     chainId &&
     chainId !== targetChainDef.id
   )
 
-  const selectedWalletItem = walletBalances[depositChain]
+  const selectedWalletItem = effectiveWalletBalances[depositChain]
   const selectedWalletTokenBalance = selectedWalletItem?.usdc || '0.00'
-  const isBalanceLoading = !walletBalancesReady && (walletBalancesLoading || walletBalancesFetching)
+  const isSelectedBalanceReady = isSolanaDeposit
+    ? Boolean(solanaBalances && !solanaBalances.isLoading)
+    : walletBalancesReady
+  const isBalanceLoading = isSolanaDeposit
+    ? Boolean(solanaBalances?.isLoading)
+    : !walletBalancesReady && (walletBalancesLoading || walletBalancesFetching)
 
   const isInsufficientWalletBalance =
-    walletBalancesReady &&
+    isSelectedBalanceReady &&
     depositAmount !== '' &&
     Number.parseFloat(depositAmount) > Number.parseFloat(selectedWalletTokenBalance)
 
   const isEip1193Flow = activeAuthSource !== 'passkey' && activeAuthSource !== 'ucw'
+  const isAuthSourceBlockedForMode = Boolean(
+    !isSolanaDeposit &&
+    activeAuthSource &&
+    !isAuthSourceAllowedInMode(activeAuthSource, effectiveMode)
+  )
+  const authSourceBlockedMessage =
+    activeAuthSource === 'ucw'
+      ? 'Circle Email wallet Mainnet is not configured yet. Connect an EVM wallet or Solflare to deposit on Mainnet.'
+      : 'Passkey wallets are currently supported on Testnet only. Connect an EVM or Circle Email wallet to deposit on Mainnet.'
   const nativeGasToken = selectedWalletItem?.nativeToken
   const showNativeGasWarning = Boolean(
-    isEip1193Flow &&
+    (isEip1193Flow || isSolanaDeposit) &&
     !isArcChainKey(depositChain) &&
-    walletBalancesReady &&
+    isSelectedBalanceReady &&
     nativeGasToken &&
     Number.parseFloat(nativeGasToken.amount) <= 0
   )
@@ -258,11 +318,11 @@ export default function DepositPanel({
   const sortedDepositChains = useMemo(
     () => sortDepositChains(
       walletDepositChains,
-      walletBalances,
+      effectiveWalletBalances,
       getChainDisplayName,
       defaultDepositChain
     ),
-    [walletDepositChains, walletBalances, defaultDepositChain]
+    [walletDepositChains, effectiveWalletBalances, defaultDepositChain]
   )
 
   const resetDepositError = () => {
@@ -324,9 +384,23 @@ export default function DepositPanel({
 
     if (depositing || isSwitchingNetwork) return
 
-    const isConnected = Boolean(walletConnected || walletAddress || connector)
+    const isConnected = Boolean(walletConnected || walletAddress || connector || solanaAddress)
     if (!isConnected) {
       setDepositError('Wallet not connected. Please connect your wallet first.')
+      return
+    }
+
+    // Defense-in-depth: never submit a blocked wallet auth source deposit on Mainnet.
+    if (isAuthSourceBlockedForMode) {
+      setDepositError(authSourceBlockedMessage)
+      return
+    }
+
+    // Defense-in-depth: never submit a Mainnet Solana Gateway deposit from an unsupported wallet (e.g. Phantom).
+    if (isSolanaDeposit && !isSolanaProviderAllowedInMode(solanaProvider, effectiveMode)) {
+      setDepositError(
+        'Only Solflare is supported for Solana Mainnet Gateway deposits. Connect Solflare or use an EVM wallet.'
+      )
       return
     }
 
@@ -337,21 +411,21 @@ export default function DepositPanel({
     }
     const normalizedAmount = depositAmount.trim()
 
-    // Passkey wallets operate natively on Arc network
-    if (activeAuthSource === 'passkey' && !isArcChainKey(depositChain)) {
+    // Passkey wallets operate natively on Arc network (EVM deposits only)
+    if (!isSolanaDeposit && activeAuthSource === 'passkey' && !isArcChainKey(depositChain)) {
       setDepositError('Passkey wallets currently operate on Arc network. Please select Arc for deposit, or connect MetaMask for other networks.')
       return
     }
 
     // Step 1: If using EVM and wallet is not on the chosen deposit chain, switch and continue in one flow.
-    if (activeAuthSource === 'evm' && isWrongDepositChain) {
+    if (!isSolanaDeposit && activeAuthSource === 'evm' && isWrongDepositChain) {
       const switched = await handleSwitchDepositNetwork()
       if (!switched) return
     }
 
     // Step 1b: Pre-flight check: ensure the wallet's configured RPC is alive and responsive.
     // If the wallet's RPC is down (e.g. rate-limit, circuit breaker), prompt to repair with verified RPCs.
-    if (activeAuthSource === 'evm' && targetChainDef) {
+    if (!isSolanaDeposit && activeAuthSource === 'evm' && targetChainDef) {
       try {
         const provider = typeof (connector as any)?.getProvider === 'function'
           ? await (connector as any).getProvider()
@@ -393,7 +467,17 @@ export default function DepositPanel({
       let approvalFee: DepositFee | undefined
       let feeSponsored = false
 
-      if (activeAuthSource === 'passkey' && sendModularUserOp) {
+      if (isSolanaDeposit && solanaAddress) {
+        // ── SOLANA GATEWAY DEPOSIT (Phantom, Solflare, Backpack, OKX) ──
+        const { depositSolanaToGateway } = await import('../../services/solanaWalletService')
+        const res = await depositSolanaToGateway({
+          providerType: solanaProvider || 'phantom',
+          ownerAddress: solanaAddress,
+          amount: normalizedAmount,
+          mode: effectiveMode,
+        })
+        txHash = res.signature
+      } else if (activeAuthSource === 'passkey' && sendModularUserOp) {
         // ── PASSKEY MSCA DEPOSIT (Circle Modular ERC-4337) ───────────
         const tokenAddress = usdcAddresses[depositChain]
         const gatewayWallet = gatewayContracts.gatewayWallet
@@ -508,7 +592,7 @@ export default function DepositPanel({
           sourceChain: depositChain,
           network: depositChain,
           txHash,
-          recipient: walletAddress,
+          recipient: isSolanaDeposit && solanaAddress ? solanaAddress : walletAddress,
         },
       })
 
@@ -576,7 +660,10 @@ export default function DepositPanel({
   }
 
   const submitDisabled =
-    depositing || isSwitchingNetwork || (!isWrongDepositChain && isInsufficientWalletBalance)
+    depositing ||
+    isSwitchingNetwork ||
+    isAuthSourceBlockedForMode ||
+    (!isWrongDepositChain && isInsufficientWalletBalance)
   const amountErrorVisible = Boolean(depositError) && !isCanceledError && !isInsufficientWalletBalance
 
   return (
@@ -647,8 +734,9 @@ export default function DepositPanel({
             onClick={() => {
               setShowChainDropdown((prev) => {
                 const next = !prev
-                if (next && walletAddress) {
-                  onRefetchWalletBalances()
+                if (next) {
+                  if (walletAddress) onRefetchWalletBalances()
+                  if (solanaAddress && onRefreshSolanaBalance) void onRefreshSolanaBalance()
                 }
                 return next
               })
@@ -693,10 +781,12 @@ export default function DepositPanel({
             >
               {sortedDepositChains.map((c) => {
                 const isSelected = depositChain === c
-                const chainBalanceItem = walletBalances[c]
+                const chainBalanceItem = effectiveWalletBalances[c]
                 const chainUsdcBalance = chainBalanceItem?.usdc || '0.00'
-                const isChainLoading = !walletBalancesReady && (walletBalancesLoading || walletBalancesFetching)
-                const isLockedForPasskey = activeAuthSource === 'passkey' && !isArcChainKey(c)
+                const isChainLoading = isSolanaChain(c)
+                  ? Boolean(solanaBalances?.isLoading)
+                  : !walletBalancesReady && (walletBalancesLoading || walletBalancesFetching)
+                const isLockedForPasskey = !isSolanaChain(c) && activeAuthSource === 'passkey' && !isArcChainKey(c)
 
                 return (
                   <button
@@ -893,6 +983,27 @@ export default function DepositPanel({
           >
             <Ban size={14} style={{ flexShrink: 0, color: '#fbbf24' }} aria-hidden="true" />
             <span>{depositError}</span>
+          </div>
+        )}
+
+        {isAuthSourceBlockedForMode && (
+          <div
+            role="alert"
+            style={{
+              padding: '10px 14px',
+              background: 'rgba(239, 68, 68, 0.1)',
+              border: '1px solid rgba(239, 68, 68, 0.25)',
+              borderRadius: 12,
+              fontSize: 12,
+              color: '#f87171',
+              fontFamily: 'var(--font-app)',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
+            }}
+          >
+            <AlertTriangle size={14} style={{ flexShrink: 0 }} aria-hidden="true" />
+            <span>{authSourceBlockedMessage}</span>
           </div>
         )}
 

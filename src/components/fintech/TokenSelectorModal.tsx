@@ -2,16 +2,20 @@ import React, { useState, useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { useClearOnWalletDisconnect } from '../../hooks/useClearOnWalletDisconnect'
 import { useBodyScrollLock } from '../../hooks/useBodyScrollLock'
-import { Search, X, Check, Plus, ArrowLeft, Loader2, AlertCircle, Trash2 } from 'lucide-react'
+import { Search, X, Check, Plus, ArrowLeft, Loader2, AlertCircle, Trash2, Star } from 'lucide-react'
 import { PinnedTokenIcon, PinnedNetworkIcon } from '../common/PinnedIcons'
 import { ChainIcon } from '../common/ChainIcon'
+import type { ChainItem } from './ChainSelectorModal'
 import { formatUnits, erc20Abi, isAddress } from 'viem'
 import { getResilientPublicClient, resilientReadContract } from '../../services/rpc'
+import { sortSwapTokensByUsdValue } from '../../utils/swapAmountUtils'
 import {
   getStoredCustomTokens,
   saveCustomToken,
   type StoredCustomToken,
 } from '../../utils/customTokensStorage'
+
+import type { TokenAmountDisplay } from '../../utils/tokenAmountDisplay'
 
 export interface TokenItem {
   symbol: string
@@ -19,8 +23,15 @@ export interface TokenItem {
   icon?: string
   web3TokenSymbol?: string
   balance?: string
+  balanceDisplay?: TokenAmountDisplay
+  usdValue?: number
   address?: string
+  isNative?: boolean
+  chainKey?: string
+  chainName?: string
 }
+
+export const ALL_CHAINS_KEY = '__all__'
 
 export interface CustomTokenInfo {
   address: string
@@ -34,7 +45,8 @@ interface TokenSelectorModalProps {
   onClose: () => void
   tokens: TokenItem[]
   selectedToken: string
-  onSelectToken: (symbol: string) => void
+  sortByUsdValue?: boolean
+  onSelectToken: (symbol: string, chainKey?: string) => void
   /** Shows an "import custom ERC-20" entry that activates custom-token mode. */
   onSelectCustom?: () => void
   /** Dedicated callback when user imports and selects a custom token from within the modal */
@@ -46,6 +58,24 @@ interface TokenSelectorModalProps {
   connectedAddress?: string
   /** Currently active custom token info, if already selected */
   selectedCustomToken?: CustomTokenInfo | null
+  /** Optional network list to render an integrated chain switcher inside the modal */
+  chains?: ChainItem[]
+  selectedChain?: string
+  onSelectChain?: (chainKey: string) => void
+  /** Optional source chain key to surface a quick "Same Chain" shortcut below "All Chains" */
+  sameChainKey?: string
+}
+
+export function validateCustomErc20Metadata(
+  symbol: unknown,
+  decimals: unknown,
+): { symbol: string; decimals: number } | null {
+  const cleanSymbol = typeof symbol === 'string' ? symbol.trim() : ''
+  const dec = Number(decimals)
+  if (!cleanSymbol || cleanSymbol.length > 32 || !Number.isInteger(dec) || dec < 0 || dec > 18) {
+    return null
+  }
+  return { symbol: cleanSymbol, decimals: dec }
 }
 
 function formatTokenBalance(raw: bigint, decimals: number): string {
@@ -56,11 +86,65 @@ function formatTokenBalance(raw: bigint, decimals: number): string {
   return trimmed ? `${whole}.${trimmed}` : whole
 }
 
+function formatUsdValue(usd?: number): string | undefined {
+  if (usd === undefined || !Number.isFinite(usd) || usd <= 0) return undefined
+  if (usd < 0.01) return '< $0.01'
+  return `$${usd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+}
+
+function formatShortAddress(address?: string, isNative?: boolean): string | undefined {
+  if (address && address.length >= 10) return `${address.slice(0, 4)}...${address.slice(-4)}`
+  if (isNative) return '0x00...0000'
+  return undefined
+}
+
+function hasPositiveBalance(balance?: string): boolean {
+  if (!balance) return false
+  const cleaned = balance.replace(/,/g, '').replace(/^</, '').trim()
+  const num = Number.parseFloat(cleaned)
+  return Number.isFinite(num) && num > 0
+}
+
+const STARRED_CHAINS_STORAGE_KEY = 'arcis:swap:starred-chains:v1'
+export const DEFAULT_STARRED_CHAINS = ['Arc', 'Base', 'Ethereum', 'Arbitrum']
+const QUICK_TOKEN_ORDER = ['ETH', 'USDC', 'USDT', 'WETH', 'EURC', 'WBTC', 'cirBTC']
+
+export function toggleStarredChain(list: string[], chainKey: string): string[] {
+  return list.includes(chainKey)
+    ? list.filter((c) => c !== chainKey)
+    : [...list, chainKey]
+}
+
+function loadStarredChains(): string[] {
+  if (typeof window === 'undefined') return DEFAULT_STARRED_CHAINS
+  try {
+    const raw = window.localStorage.getItem(STARRED_CHAINS_STORAGE_KEY)
+    if (!raw) return DEFAULT_STARRED_CHAINS
+    const parsed = JSON.parse(raw)
+    if (Array.isArray(parsed) && parsed.every((item) => typeof item === 'string')) {
+      return parsed
+    }
+  } catch {
+    // Ignore storage access or malformed JSON errors
+  }
+  return DEFAULT_STARRED_CHAINS
+}
+
+function saveStarredChains(chains: string[]): void {
+  if (typeof window === 'undefined') return
+  try {
+    window.localStorage.setItem(STARRED_CHAINS_STORAGE_KEY, JSON.stringify(chains))
+  } catch {
+    // Ignore storage quota or private-mode errors
+  }
+}
+
 export const TokenSelectorModal: React.FC<TokenSelectorModalProps> = ({
   isOpen,
   onClose,
   tokens,
   selectedToken,
+  sortByUsdValue = false,
   onSelectToken,
   onSelectCustom,
   onSelectCustomToken,
@@ -68,9 +152,21 @@ export const TokenSelectorModal: React.FC<TokenSelectorModalProps> = ({
   chainKey = 'Arc_Testnet',
   connectedAddress,
   selectedCustomToken,
+  chains,
+  selectedChain,
+  onSelectChain,
+  sameChainKey,
 }) => {
   const [view, setView] = useState<'list' | 'custom'>('list')
   const [search, setSearch] = useState('')
+  const [chainSearch, setChainSearch] = useState('')
+  const [starredChains, setStarredChains] = useState<string[]>(() => loadStarredChains())
+  const [chainContextMenu, setChainContextMenu] = useState<{
+    chain: string
+    section: 'popular' | 'all'
+    x: number
+    y: number
+  } | null>(null)
   const searchInputRef = useRef<HTMLInputElement>(null)
   const customInputRef = useRef<HTMLInputElement>(null)
 
@@ -144,11 +240,15 @@ export const TokenSelectorModal: React.FC<TokenSelectorModalProps> = ({
     setInspectionResult(null)
     setInspectionError(null)
     setView('list')
+    setChainSearch('')
+    setChainContextMenu(null)
   })
 
   useEffect(() => {
     if (isOpen) {
       setSearch('')
+      setChainSearch('')
+      setChainContextMenu(null)
       setView('list')
       setInspectionError(null)
       if (selectedCustomToken) {
@@ -170,11 +270,25 @@ export const TokenSelectorModal: React.FC<TokenSelectorModalProps> = ({
     }
   }, [view])
 
+  // Close chain context menu on outside click
+  useEffect(() => {
+    if (!chainContextMenu) return
+    const closeMenu = () => setChainContextMenu(null)
+    window.addEventListener('click', closeMenu)
+    window.addEventListener('resize', closeMenu)
+    return () => {
+      window.removeEventListener('click', closeMenu)
+      window.removeEventListener('resize', closeMenu)
+    }
+  }, [chainContextMenu])
+
   // ESC key to close
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && isOpen) {
-        if (view === 'custom') {
+        if (chainContextMenu) {
+          setChainContextMenu(null)
+        } else if (view === 'custom') {
           setView('list')
         } else {
           onClose()
@@ -183,7 +297,7 @@ export const TokenSelectorModal: React.FC<TokenSelectorModalProps> = ({
     }
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [isOpen, onClose, view])
+  }, [isOpen, onClose, view, chainContextMenu])
 
   // Custom ERC-20 live inspection effect
   useEffect(() => {
@@ -233,12 +347,18 @@ export const TokenSelectorModal: React.FC<TokenSelectorModalProps> = ({
         ])
 
         if (isMounted) {
-          const dec = Number(decimals)
-          const formattedBal = formatTokenBalance(balance as bigint, dec)
+          const valid = validateCustomErc20Metadata(symbol, decimals)
+          if (!valid) {
+            setInspectionResult(null)
+            setInspectionError('Token contract returned an invalid symbol or decimals (must be 0–18).')
+            setIsInspecting(false)
+            return
+          }
+          const formattedBal = formatTokenBalance(balance as bigint, valid.decimals)
           setInspectionResult({
             address: trimmed,
-            symbol: String(symbol),
-            decimals: dec,
+            symbol: valid.symbol,
+            decimals: valid.decimals,
             balance: formattedBal,
           })
           setIsInspecting(false)
@@ -264,7 +384,8 @@ export const TokenSelectorModal: React.FC<TokenSelectorModalProps> = ({
   const trimmedSearch = search.trim()
   const isSearchAddress = isAddress(trimmedSearch)
 
-  const filteredTokens = tokens.filter((t) => {
+  const orderedTokens = sortByUsdValue ? sortSwapTokensByUsdValue(tokens) : tokens
+  const filteredTokens = orderedTokens.filter((t) => {
     const query = trimmedSearch.toLowerCase()
     return (
       t.symbol.toLowerCase().includes(query) ||
@@ -272,11 +393,77 @@ export const TokenSelectorModal: React.FC<TokenSelectorModalProps> = ({
     )
   })
 
-  const chainDisplayName = chainKey.replace(/_/g, ' ')
-  const supportsCustom = Boolean(onSelectCustomToken || onSelectCustom)
+  const activeChainKey = selectedChain || chainKey
+  const isAllChains = activeChainKey === ALL_CHAINS_KEY
+  const activeChainName = isAllChains
+    ? 'All Chains'
+    : (chains?.find((c) => c.chain === activeChainKey)?.name || activeChainKey.replace(/_/g, ' '))
+  const hasChainSwitcher = Boolean(chains && chains.length > 0 && onSelectChain)
+  const chainQuery = chainSearch.trim().toLowerCase()
+  const showAllChainsOption = !chainQuery || 'all chains'.includes(chainQuery)
+  const sameChainItem = sameChainKey ? chains?.find((c) => c.chain === sameChainKey) : undefined
+  const showSameChainOption = Boolean(
+    sameChainItem &&
+    (!chainQuery ||
+      'same chain'.includes(chainQuery) ||
+      sameChainItem.name.toLowerCase().includes(chainQuery) ||
+      Boolean(sameChainItem.shortName && sameChainItem.shortName.toLowerCase().includes(chainQuery)))
+  )
+  const filteredChains = (chains || []).filter((c) => {
+    if (!chainQuery) return true
+    return (
+      c.name.toLowerCase().includes(chainQuery) ||
+      c.chain.toLowerCase().includes(chainQuery) ||
+      Boolean(c.shortName && c.shortName.toLowerCase().includes(chainQuery))
+    )
+  })
+  const featuredChains = starredChains
+    .map((key) => filteredChains.find((c) => c.chain === key))
+    .filter((c): c is ChainItem => Boolean(c))
+
+  const openChainContextMenu = (
+    e: React.MouseEvent<HTMLElement>,
+    chain: string,
+    section: 'popular' | 'all',
+  ) => {
+    e.preventDefault()
+    e.stopPropagation()
+    const rect = e.currentTarget.getBoundingClientRect()
+    const menuHeight = 46
+    const y = rect.bottom + 6 + menuHeight > window.innerHeight
+      ? Math.max(8, rect.top - menuHeight - 6)
+      : rect.bottom + 6
+    setChainContextMenu({ chain, section, x: rect.left, y })
+  }
+
+  const handleToggleStarChain = (chain: string) => {
+    setStarredChains((prev) => {
+      const next = toggleStarredChain(prev, chain)
+      saveStarredChains(next)
+      return next
+    })
+    setChainContextMenu(null)
+  }
+  const alphabeticalChains = [...filteredChains].sort((a, b) => {
+    if (Boolean(a.disabled) !== Boolean(b.disabled)) return a.disabled ? 1 : -1
+    return a.name.localeCompare(b.name)
+  })
+  const quickTokens = hasChainSwitcher
+    ? [
+        ...QUICK_TOKEN_ORDER
+          .map((sym) => tokens.find((t) => t.symbol.toUpperCase() === sym.toUpperCase()))
+          .filter((t): t is TokenItem => Boolean(t)),
+        ...tokens.filter((t) => !QUICK_TOKEN_ORDER.some((sym) => sym.toUpperCase() === t.symbol.toUpperCase())),
+      ].slice(0, 4)
+    : []
+  const ownedTokens = hasChainSwitcher ? filteredTokens.filter((t) => hasPositiveBalance(t.balance)) : []
+  const otherTokens = hasChainSwitcher ? filteredTokens.filter((t) => !hasPositiveBalance(t.balance)) : filteredTokens
+  const chainDisplayName = activeChainName
+  const supportsCustom = Boolean((onSelectCustomToken || onSelectCustom) && !isAllChains)
 
   const filteredStoredTokens = supportsCustom
     ? storedTokens.filter((st) => {
+        if (sortByUsdValue && tokens.some((token) => token.address?.toLowerCase() === st.address.toLowerCase())) return false
         const query = trimmedSearch.toLowerCase()
         return (
           st.symbol.toLowerCase().includes(query) ||
@@ -286,13 +473,118 @@ export const TokenSelectorModal: React.FC<TokenSelectorModalProps> = ({
       })
     : []
 
+  const customTokenRows = (
+    <>
+      {/* Stored Custom Tokens */}
+      {supportsCustom &&
+        filteredStoredTokens.map((st) => {
+          const isSelected =
+            (selectedCustomToken &&
+              selectedCustomToken.address.toLowerCase() === st.address.toLowerCase()) ||
+            selectedToken === st.symbol
+          const bal =
+            storedBalances[st.address] ||
+            (selectedCustomToken?.address.toLowerCase() === st.address.toLowerCase()
+              ? selectedCustomToken.balance
+              : '0.00')
+
+          return (
+            <div
+              key={st.address}
+              onClick={() => {
+                if (onSelectCustomToken) {
+                  onSelectCustomToken({
+                    address: st.address,
+                    symbol: st.symbol,
+                    decimals: st.decimals,
+                    balance: bal,
+                  })
+                } else {
+                  onSelectToken(st.symbol)
+                }
+                onClose()
+              }}
+              className={`group w-full text-left px-3.5 py-2.5 rounded-xl transition-all flex items-center justify-between cursor-pointer ${
+                isSelected
+                  ? 'bg-indigo-500/15 border border-indigo-500/30 text-white'
+                  : 'hover:bg-white/[0.05] border border-transparent text-slate-300 hover:text-white'
+              }`}
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-7 h-7 rounded-full bg-indigo-500/20 border border-indigo-500/40 flex items-center justify-center font-bold text-xs text-indigo-300 shrink-0">
+                  T
+                </div>
+                <div className="min-w-0">
+                  <div className="font-semibold text-xs text-white flex items-center gap-1.5 truncate">
+                    <span>{st.symbol}</span>
+                    <span className="text-[9px] px-1.5 py-0.5 rounded bg-indigo-500/25 text-indigo-300 font-normal shrink-0">
+                      Custom
+                    </span>
+                  </div>
+                  <div className="text-[10px] text-slate-400 font-mono truncate">
+                    {st.address.slice(0, 6)}...{st.address.slice(-4)}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )
+        })}
+
+      {/* In-flight selected custom token if not in stored list */}
+      {supportsCustom &&
+        selectedCustomToken &&
+        !storedTokens.some(
+          (st) => st.address.toLowerCase() === selectedCustomToken.address.toLowerCase()
+        ) && (
+          <button
+            type="button"
+            onClick={() => {
+              onSelectToken(selectedCustomToken.symbol)
+              onClose()
+            }}
+            className={`w-full text-left px-3.5 py-2.5 rounded-xl transition-all flex items-center justify-between cursor-pointer ${
+              selectedToken === selectedCustomToken.symbol
+                ? 'bg-indigo-500/15 border border-indigo-500/30 text-white'
+                : 'hover:bg-white/[0.05] border border-transparent text-slate-300 hover:text-white'
+            }`}
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-7 h-7 rounded-full bg-indigo-500/20 border border-indigo-500/40 flex items-center justify-center font-bold text-xs text-indigo-300 shrink-0">
+                T
+              </div>
+              <div className="min-w-0">
+                <div className="font-semibold text-xs text-white flex items-center gap-1.5 truncate">
+                  <span>{selectedCustomToken.symbol}</span>
+                  <span className="text-[9px] px-1.5 py-0.5 rounded bg-indigo-500/25 text-indigo-300 font-normal shrink-0">
+                    Custom
+                  </span>
+                </div>
+                <div className="text-[10px] text-slate-400 font-mono truncate">
+                  {selectedCustomToken.address.slice(0, 6)}...{selectedCustomToken.address.slice(-4)}
+                </div>
+              </div>
+            </div>
+
+            <div className="text-right flex items-center gap-2 shrink-0 ml-2">
+              <div className="tabular-nums text-xs font-medium text-slate-300">
+                {selectedCustomToken.balance}
+              </div>
+              {selectedToken === selectedCustomToken.symbol && (
+                <Check className="w-4 h-4 text-indigo-400" />
+              )}
+            </div>
+          </button>
+        )}
+    </>
+  )
+
   return createPortal(
     <div
       className="fixed inset-0 z-[300] flex items-center justify-center p-4 bg-black/75 backdrop-blur-md animate-fade-in overscroll-contain touch-none"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-[400px] rounded-3xl p-5 shadow-2xl relative border flex flex-col space-y-4 animate-scale-in"
+        className={`w-full ${hasChainSwitcher && view === 'list' ? 'max-w-[780px]' : 'max-w-[400px]'} rounded-3xl p-5 shadow-2xl relative border flex flex-col space-y-4 animate-scale-in`}
         style={{
           background: 'linear-gradient(180deg, rgba(16, 20, 36, 0.98) 0%, rgba(10, 12, 22, 0.99) 100%)',
           borderColor: 'rgba(255, 255, 255, 0.1)',
@@ -467,235 +759,449 @@ export const TokenSelectorModal: React.FC<TokenSelectorModalProps> = ({
               </button>
             </div>
 
-            {/* Search Input */}
-            <div className="relative">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-              <input
-                ref={searchInputRef}
-                type="text"
-                placeholder="Search by name, symbol, or paste address..."
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                className="w-full rounded-xl pl-9.5 pr-4 py-2.5 text-xs text-white bg-white/[0.04] hover:bg-white/[0.06] focus:bg-white/[0.08] border border-white/[0.08] focus:border-indigo-500/50 focus:outline-none transition-all"
-              />
-            </div>
+            <div className={hasChainSwitcher ? 'flex flex-col sm:flex-row gap-4 min-h-0' : 'flex flex-col space-y-4'}>
+              {/* Left Pane: Chains Sidebar */}
+              {hasChainSwitcher && onSelectChain && (
+                <div className="sm:w-[260px] shrink-0 rounded-2xl bg-white/[0.03] border border-white/[0.06] p-2.5 flex flex-col gap-2">
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      placeholder="Search chains"
+                      value={chainSearch}
+                      onChange={(e) => setChainSearch(e.target.value)}
+                      className="w-full rounded-xl pl-8 pr-3 py-2 text-xs text-white bg-white/[0.04] hover:bg-white/[0.06] focus:bg-white/[0.08] border border-white/[0.08] focus:border-indigo-500/50 focus:outline-none transition-all placeholder-slate-500"
+                    />
+                  </div>
 
-            {/* Fast detected contract card when address is pasted in search */}
-            {isSearchAddress && supportsCustom && (
-              <div className="p-3 rounded-2xl bg-indigo-500/10 border border-indigo-500/25 flex items-center justify-between animate-fade-in">
-                <div className="min-w-0 pr-2">
-                  <div className="text-xs font-semibold text-white">ERC-20 Address Detected</div>
-                  <div className="text-[10px] text-indigo-300 font-mono truncate">{trimmedSearch}</div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCustomAddress(trimmedSearch)
-                    setView('custom')
-                  }}
-                  className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium shrink-0 transition-all cursor-pointer"
-                >
-                  Inspect
-                </button>
-              </div>
-            )}
-
-            {/* Custom ERC-20 import entry */}
-            {supportsCustom && (
-              <button
-                type="button"
-                onClick={() => {
-                  setView('custom')
-                  setInspectionError(null)
-                }}
-                className="w-full px-5 py-2.5 rounded-xl border border-dashed border-white/[0.12] hover:border-indigo-500/40 hover:bg-white/[0.04] text-[11px] text-slate-400 hover:text-indigo-300 transition-all cursor-pointer flex items-center justify-between group"
-              >
-                <div className="flex items-center gap-3">
-                  <Plus className="w-4 h-4 text-indigo-400 group-hover:rotate-90 transition-transform" />
-                  <span>Import custom ERC-20 contract…</span>
-                </div>
-              </button>
-            )}
-
-            {/* Token List */}
-            <div className="max-h-[300px] overflow-y-auto overscroll-contain space-y-1 pr-1">
-              {/* Stored Custom Tokens */}
-              {supportsCustom &&
-                filteredStoredTokens.map((st) => {
-                  const isSelected =
-                    (selectedCustomToken &&
-                      selectedCustomToken.address.toLowerCase() === st.address.toLowerCase()) ||
-                    selectedToken === st.symbol
-                  const bal =
-                    storedBalances[st.address] ||
-                    (selectedCustomToken?.address.toLowerCase() === st.address.toLowerCase()
-                      ? selectedCustomToken.balance
-                      : '0.00')
-
-                  return (
-                    <div
-                      key={st.address}
-                      onClick={() => {
-                        if (onSelectCustomToken) {
-                          onSelectCustomToken({
-                            address: st.address,
-                            symbol: st.symbol,
-                            decimals: st.decimals,
-                            balance: bal,
-                          })
-                        } else {
-                          onSelectToken(st.symbol)
-                        }
-                        onClose()
-                      }}
-                      className={`group w-full text-left px-3.5 py-2.5 rounded-xl transition-all flex items-center justify-between cursor-pointer ${
-                        isSelected
-                          ? 'bg-indigo-500/15 border border-indigo-500/30 text-white'
-                          : 'hover:bg-white/[0.05] border border-transparent text-slate-300 hover:text-white'
-                      }`}
-                    >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <div className="w-7 h-7 rounded-full bg-indigo-500/20 border border-indigo-500/40 flex items-center justify-center font-bold text-xs text-indigo-300 shrink-0">
-                          T
+                  <div
+                    onScroll={() => chainContextMenu && setChainContextMenu(null)}
+                    className="max-h-[200px] sm:max-h-[450px] overflow-y-auto overscroll-contain space-y-1 pr-0.5"
+                  >
+                    {showAllChainsOption && (
+                      <button
+                        type="button"
+                        onClick={() => onSelectChain(ALL_CHAINS_KEY)}
+                        className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left transition-all border cursor-pointer ${
+                          isAllChains
+                            ? 'bg-white/[0.1] border-white/[0.14] text-white'
+                            : 'border-transparent hover:bg-white/[0.05] text-slate-200 hover:text-white'
+                        }`}
+                      >
+                        <div
+                          aria-hidden="true"
+                          className="w-6 h-6 rounded-md bg-white/[0.06] border border-white/[0.08] p-[1px] grid grid-cols-2 grid-rows-2 shrink-0 overflow-hidden"
+                        >
+                          <span className="flex items-center justify-center rounded-[2px] overflow-hidden">
+                            <ChainIcon chainKeyOrIconId="Arc" name="Arc" size={12} className="rounded-[2px]" />
+                          </span>
+                          <span className="flex items-center justify-center rounded-[2px] overflow-hidden">
+                            <ChainIcon chainKeyOrIconId="Ethereum" name="Ethereum" size={12} className="rounded-[2px]" />
+                          </span>
+                          <span className="flex items-center justify-center rounded-[2px] overflow-hidden">
+                            <ChainIcon chainKeyOrIconId="Base" name="Base" size={12} className="rounded-[2px]" />
+                          </span>
+                          <span className="flex items-center justify-center rounded-[2px] overflow-hidden">
+                            <ChainIcon chainKeyOrIconId="Solana" name="Solana" size={12} className="rounded-[2px]" />
+                          </span>
                         </div>
-                        <div className="min-w-0">
-                          <div className="font-semibold text-xs text-white flex items-center gap-1.5 truncate">
-                            <span>{st.symbol}</span>
-                            <span className="text-[9px] px-1.5 py-0.5 rounded bg-indigo-500/25 text-indigo-300 font-normal shrink-0">
-                              Custom
-                            </span>
+                        <span className="text-[14px] font-medium truncate">All Chains</span>
+                      </button>
+                    )}
+
+                    {showSameChainOption && sameChainItem && (
+                      <button
+                        type="button"
+                        title={`${sameChainItem.name} (Same Chain)`}
+                        onClick={() => onSelectChain(sameChainItem.chain)}
+                        className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-left transition-all border cursor-pointer ${
+                          activeChainKey === sameChainItem.chain
+                            ? 'bg-white/[0.1] border-white/[0.14] text-white'
+                            : 'border-transparent hover:bg-white/[0.05] text-slate-200 hover:text-white'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <div className="w-5 h-5 rounded-full overflow-hidden flex items-center justify-center shrink-0">
+                            <ChainIcon
+                              chainKeyOrIconId={sameChainItem.chain}
+                              name={sameChainItem.name}
+                              size={20}
+                              className="rounded-full"
+                            />
                           </div>
-                          <div className="text-[10px] text-slate-400 font-mono truncate">
-                            {st.address.slice(0, 6)}...{st.address.slice(-4)}
-                          </div>
+                          <span className="text-[14px] font-medium truncate">Same Chain</span>
+                        </div>
+                        <span className="text-[10px] text-slate-400 truncate max-w-[60px] shrink-0">
+                          {sameChainItem.shortName || sameChainItem.name}
+                        </span>
+                      </button>
+                    )}
+
+                    {featuredChains.length > 0 && (
+                      <div className="pb-1.5">
+                        <div className="flex items-center gap-1.5 px-2 py-1 text-[11px] font-medium text-indigo-300">
+                          <Star className="w-3 h-3 fill-indigo-400 text-indigo-400" />
+                          <span>Popular Chains</span>
+                        </div>
+                        <div className="space-y-0.5">
+                          {featuredChains.map((c) => {
+                            const isActive = activeChainKey === c.chain
+                            const isContextTarget = chainContextMenu?.chain === c.chain && chainContextMenu.section === 'popular'
+                            return (
+                              <div
+                                key={`featured-${c.chain}`}
+                                onContextMenu={(e) => openChainContextMenu(e, c.chain, 'popular')}
+                              >
+                                <button
+                                  type="button"
+                                  disabled={c.disabled}
+                                  title={c.disabled ? (c.disabledReason || `${c.name} is unavailable for this route`) : `${c.name} (Right-click to unstar)`}
+                                  onClick={() => {
+                                    if (c.disabled) return
+                                    onSelectChain(c.chain)
+                                  }}
+                                  className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left transition-all border ${
+                                    isContextTarget
+                                      ? 'bg-white/[0.08] border-indigo-400/75 ring-1 ring-indigo-400/40 text-white'
+                                      : c.disabled
+                                        ? 'opacity-40 cursor-not-allowed border-transparent text-slate-500'
+                                        : isActive
+                                          ? 'bg-white/[0.1] border-white/[0.14] text-white cursor-pointer'
+                                          : 'border-transparent hover:bg-white/[0.05] text-slate-200 hover:text-white cursor-pointer'
+                                  }`}
+                                >
+                                  <div className="w-5 h-5 rounded-full overflow-hidden flex items-center justify-center shrink-0">
+                                    <ChainIcon chainKeyOrIconId={c.chain} name={c.name} size={20} className="rounded-full" />
+                                  </div>
+                                  <span className="text-xs font-medium truncate">{c.name}</span>
+                                </button>
+                              </div>
+                            )
+                          })}
                         </div>
                       </div>
-                    </div>
-                  )
-                })}
+                    )}
 
-              {/* In-flight selected custom token if not in stored list */}
-              {supportsCustom &&
-                selectedCustomToken &&
-                !storedTokens.some(
-                  (st) => st.address.toLowerCase() === selectedCustomToken.address.toLowerCase()
-                ) && (
+                    <div>
+                      <div className="px-2 py-1 text-[11px] font-medium text-slate-400">
+                        Chains A-Z
+                      </div>
+                      <div className="space-y-0.5">
+                        {alphabeticalChains.length === 0 ? (
+                          <div className="px-2.5 py-4 text-center text-[14px] text-slate-500">
+                            No chains found.
+                          </div>
+                        ) : (
+                          alphabeticalChains.map((c) => {
+                            const isActive = activeChainKey === c.chain
+                            const isFeatured = starredChains.includes(c.chain)
+                            const isContextTarget = chainContextMenu?.chain === c.chain && chainContextMenu.section === 'all'
+                            return (
+                              <div
+                                key={c.chain}
+                                onContextMenu={(e) => openChainContextMenu(e, c.chain, 'all')}
+                              >
+                                <button
+                                  type="button"
+                                  disabled={c.disabled}
+                                  title={c.disabled ? (c.disabledReason || `${c.name} is unavailable for this route`) : `${c.name} (Right-click to ${isFeatured ? 'unstar' : 'star'})`}
+                                  onClick={() => {
+                                    if (c.disabled) return
+                                    onSelectChain(c.chain)
+                                  }}
+                                  className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-left transition-all border ${
+                                    isContextTarget
+                                      ? 'bg-white/[0.08] border-indigo-400/75 ring-1 ring-indigo-400/40 text-white'
+                                      : c.disabled
+                                        ? 'opacity-40 cursor-not-allowed border-transparent text-slate-500'
+                                        : isActive
+                                          ? 'bg-white/[0.1] border-white/[0.14] text-white cursor-pointer'
+                                          : 'border-transparent hover:bg-white/[0.05] text-slate-300 hover:text-white cursor-pointer'
+                                  }`}
+                                >
+                                  <div className="flex items-center gap-2.5 min-w-0">
+                                    <div className="w-5 h-5 rounded-full overflow-hidden flex items-center justify-center shrink-0">
+                                      <ChainIcon chainKeyOrIconId={c.chain} name={c.name} size={24} className="rounded-full" />
+                                    </div>
+                                    <span className="text-[14px] font-medium truncate">{c.name}</span>
+                                  </div>
+                                  {isFeatured && (
+                                    <Star className="w-3 h-3 shrink-0 fill-indigo-400/90 text-indigo-400/90" />
+                                  )}
+                                </button>
+                              </div>
+                            )
+                          })
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Right Pane: Token Search, Quick Pills & List */}
+              <div className={hasChainSwitcher ? 'flex-1 min-w-0 flex flex-col gap-3' : 'flex flex-col space-y-4'}>
+                {/* Search Input */}
+                <div className="relative">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    ref={searchInputRef}
+                    type="text"
+                    placeholder="Search for a token or paste address"
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    className="w-full rounded-xl pl-9.5 pr-4 py-2.5 text-xs text-white bg-white/[0.04] hover:bg-white/[0.06] focus:bg-white/[0.08] border border-white/[0.08] focus:border-indigo-500/50 focus:outline-none transition-all placeholder-slate-500"
+                  />
+                </div>
+
+                {/* Quick-Select Token Pills */}
+                {hasChainSwitcher && quickTokens.length > 0 && !trimmedSearch && (
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    {quickTokens.map((t) => {
+                      const rowChainKey = t.chainKey || (isAllChains ? 'Arc' : activeChainKey)
+                      const rowChainName = t.chainName || activeChainName
+                      const isSelected = !isAllChains && selectedToken === t.symbol
+                      return (
+                        <button
+                          key={`quick-${rowChainKey}-${t.symbol}`}
+                          type="button"
+                          onClick={() => {
+                            onSelectToken(t.symbol, t.chainKey)
+                            onClose()
+                          }}
+                          className={`inline-flex items-center gap-2 pl-1.5 pr-3 py-1 rounded-full border transition-all cursor-pointer ${
+                            isSelected
+                              ? 'bg-indigo-500/20 border-indigo-400/50 text-white'
+                              : 'bg-white/[0.04] hover:bg-white/[0.09] border-white/[0.09] text-slate-100'
+                          }`}
+                        >
+                          <span className="relative inline-flex shrink-0">
+                            {t.icon ? (
+                              <img src={t.icon} alt={t.symbol} className="w-6 h-6 object-contain rounded-full" />
+                            ) : t.web3TokenSymbol ? (
+                              <span className="w-6 h-6 rounded-full overflow-hidden flex items-center justify-center">
+                                <PinnedTokenIcon symbol={t.web3TokenSymbol} variant="branded" size={24} className="rounded-full" />
+                              </span>
+                            ) : (
+                              <span className="w-6 h-6 rounded-full bg-white/[0.08] flex items-center justify-center font-bold text-[10px]">
+                                {t.symbol.slice(0, 2)}
+                              </span>
+                            )}
+                            <span
+                              aria-hidden="true"
+                              className="absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full bg-[#121626] ring-1 ring-[#1a1f36] flex items-center justify-center overflow-hidden"
+                            >
+                              <ChainIcon chainKeyOrIconId={rowChainKey} name={rowChainName} size={12} className="rounded-full" />
+                            </span>
+                          </span>
+                          <span className="text-xs font-semibold">{t.symbol}</span>
+                        </button>
+                      )
+                    })}
+                  </div>
+                )}
+
+                {/* Fast detected contract card when address is pasted in search */}
+                {isSearchAddress && supportsCustom && (
+                  <div className="p-3 rounded-2xl bg-indigo-500/10 border border-indigo-500/25 flex items-center justify-between animate-fade-in">
+                    <div className="min-w-0 pr-2">
+                      <div className="text-xs font-semibold text-white">ERC-20 Address Detected</div>
+                      <div className="text-[10px] text-indigo-300 font-mono truncate">{trimmedSearch}</div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCustomAddress(trimmedSearch)
+                        setView('custom')
+                      }}
+                      className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium shrink-0 transition-all cursor-pointer"
+                    >
+                      Inspect
+                    </button>
+                  </div>
+                )}
+
+                {/* Custom ERC-20 import entry */}
+                {supportsCustom && (
                   <button
                     type="button"
                     onClick={() => {
-                      onSelectToken(selectedCustomToken.symbol)
-                      onClose()
+                      setView('custom')
+                      setInspectionError(null)
                     }}
-                    className={`w-full text-left px-3.5 py-2.5 rounded-xl transition-all flex items-center justify-between cursor-pointer ${
-                      selectedToken === selectedCustomToken.symbol
-                        ? 'bg-indigo-500/15 border border-indigo-500/30 text-white'
-                        : 'hover:bg-white/[0.05] border border-transparent text-slate-300 hover:text-white'
-                    }`}
+                    className="w-full px-4 py-2 rounded-xl border border-dashed border-white/[0.12] hover:border-indigo-500/40 hover:bg-white/[0.04] text-[11px] text-slate-400 hover:text-indigo-300 transition-all cursor-pointer flex items-center justify-between group"
                   >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-7 h-7 rounded-full bg-indigo-500/20 border border-indigo-500/40 flex items-center justify-center font-bold text-xs text-indigo-300 shrink-0">
-                        T
-                      </div>
-                      <div className="min-w-0">
-                        <div className="font-semibold text-xs text-white flex items-center gap-1.5 truncate">
-                          <span>{selectedCustomToken.symbol}</span>
-                          <span className="text-[9px] px-1.5 py-0.5 rounded bg-indigo-500/25 text-indigo-300 font-normal shrink-0">
-                            Custom
-                          </span>
-                        </div>
-                        <div className="text-[10px] text-slate-400 font-mono truncate">
-                          {selectedCustomToken.address.slice(0, 6)}...{selectedCustomToken.address.slice(-4)}
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="text-right flex items-center gap-2 shrink-0 ml-2">
-                      <div className="tabular-nums text-xs font-medium text-slate-300">
-                        {selectedCustomToken.balance}
-                      </div>
-                      {selectedToken === selectedCustomToken.symbol && (
-                        <Check className="w-4 h-4 text-indigo-400" />
-                      )}
+                    <div className="flex items-center gap-2.5">
+                      <Plus className="w-3.5 h-3.5 text-indigo-400 group-hover:rotate-90 transition-transform" />
+                      <span>Import custom ERC-20 contract…</span>
                     </div>
                   </button>
                 )}
 
-              {filteredTokens.length === 0 &&
-              filteredStoredTokens.length === 0 &&
-              (!selectedCustomToken || !supportsCustom) ? (
-                <div className="py-8 text-center text-xs text-slate-400">
-                  No tokens found.
-                </div>
-              ) : (
-                filteredTokens.map((t) => {
-                  const isSelected = selectedToken === t.symbol
-                  return (
-                    <button
-                      key={t.symbol}
-                      type="button"
-                      onClick={() => {
-                        onSelectToken(t.symbol)
-                        onClose()
-                      }}
-                      className={`w-full text-left px-3.5 py-2.5 rounded-xl transition-all flex items-center justify-between cursor-pointer ${
-                        isSelected
-                          ? 'bg-indigo-500/15 border border-indigo-500/30 text-white'
-                          : 'hover:bg-white/[0.05] border border-transparent text-slate-300 hover:text-white'
-                      }`}
-                    >
-                      <div className="flex items-center gap-3">
-                        {t.icon ? (
-                          <img src={t.icon} alt={t.symbol} className="w-7 h-7 object-contain rounded-full shrink-0" />
-                        ) : t.web3TokenSymbol ? (
-                          <div className="w-7 h-7 rounded-full overflow-hidden flex items-center justify-center shrink-0">
-                            {t.web3TokenSymbol === 's' || t.web3TokenSymbol === 'sonic' ? (
-                              <PinnedNetworkIcon name="sonic" variant="mono" size={24} className="text-white" />
-                            ) : t.web3TokenSymbol === 'xpl' || t.web3TokenSymbol === 'plasma' ? (
-                              <PinnedTokenIcon symbol="xpl" variant="mono" size={24} className="text-white" />
-                            ) : t.web3TokenSymbol === 'okb' || t.web3TokenSymbol === 'xlayer' || t.web3TokenSymbol === 'x-layer' ? (
-                              <PinnedTokenIcon symbol="okb" variant="mono" size={24} className="text-white" />
-                            ) : (
-                              <PinnedTokenIcon
-                                symbol={t.web3TokenSymbol}
-                                variant="branded"
-                                size={28}
-                                className="rounded-full"
-                              />
-                            )}
-                          </div>
-                        ) : (
-                          <div className="w-7 h-7 rounded-full bg-white/[0.08] flex items-center justify-center font-bold text-xs">
-                            {t.symbol.slice(0, 2)}
-                          </div>
-                        )}
-                        <div>
-                          <div className="font-semibold text-xs text-white leading-tight">
-                            {t.symbol}
-                          </div>
-                          <div className="text-[10px] text-slate-400 leading-tight">
-                            {t.name}
-                          </div>
-                        </div>
-                      </div>
+                {/* Token List */}
+                <div className={`${hasChainSwitcher ? 'max-h-[390px]' : 'max-h-[300px]'} overflow-y-auto overscroll-contain space-y-1 pr-1`}>
+                  {!sortByUsdValue && customTokenRows}
 
-                      <div className="text-right flex items-center gap-2">
-                        {t.balance !== undefined && (
-                          <div className="tabular-nums text-xs font-medium text-slate-300">
-                            {t.balance}
-                          </div>
-                        )}
-                        {isSelected && (
-                          <Check className="w-4 h-4 text-indigo-400" />
-                        )}
-                      </div>
-                    </button>
-                  )
-                })
-              )}
+                  {filteredTokens.length === 0 &&
+                  filteredStoredTokens.length === 0 &&
+                  (!selectedCustomToken || !supportsCustom) ? (
+                    <div className="py-8 text-center text-xs text-slate-400">
+                      No tokens found.
+                    </div>
+                  ) : (
+                    <>
+                      {ownedTokens.length > 0 && (
+                        <div className="px-2 pt-0.5 pb-1 text-[11px] font-medium text-slate-400">
+                          Your Tokens
+                        </div>
+                      )}
+                      {(ownedTokens.length > 0 ? [
+                        { key: 'owned', heading: null, items: ownedTokens },
+                        ...(otherTokens.length > 0 ? [{ key: 'all', heading: 'Tokens', items: otherTokens }] : []),
+                      ] : [
+                        { key: 'all', heading: hasChainSwitcher ? 'Tokens' : null, items: otherTokens },
+                      ]).map((section) => (
+                        <React.Fragment key={section.key}>
+                          {section.heading && (
+                            <div className="px-2 pt-2 pb-1 text-[11px] font-medium text-slate-400">
+                              {section.heading}
+                            </div>
+                          )}
+                          {section.items.map((t) => {
+                            const rowChainKey = t.chainKey || (isAllChains ? 'Arc' : activeChainKey)
+                            const rowChainName = t.chainName || activeChainName
+                            const isSelected = !isAllChains && selectedToken === t.symbol
+                            const usdLabel = formatUsdValue(t.usdValue)
+                            const shortAddr = hasChainSwitcher ? formatShortAddress(t.address, t.isNative) : undefined
+                            const iconSize = hasChainSwitcher ? 'w-9 h-9' : 'w-7 h-7'
+                            const iconPx = hasChainSwitcher ? 36 : 28
+                            return (
+                              <button
+                                key={`${rowChainKey}:${t.symbol}`}
+                                type="button"
+                                onClick={() => {
+                                  onSelectToken(t.symbol, t.chainKey)
+                                  onClose()
+                                }}
+                                className={`w-full text-left px-3 py-2.5 rounded-xl transition-all flex items-center justify-between gap-2 cursor-pointer ${
+                                  isSelected
+                                    ? 'bg-indigo-500/15 border border-indigo-500/30 text-white'
+                                    : 'hover:bg-white/[0.05] border border-transparent text-slate-300 hover:text-white'
+                                }`}
+                              >
+                                <div className="flex items-center gap-3 min-w-0">
+                                  <span className="relative inline-flex shrink-0">
+                                    {t.icon ? (
+                                      <img src={t.icon} alt={t.symbol} className={`${iconSize} object-contain rounded-full shrink-0`} />
+                                    ) : t.web3TokenSymbol ? (
+                                      <div className={`${iconSize} rounded-full overflow-hidden flex items-center justify-center shrink-0`}>
+                                        {t.web3TokenSymbol === 's' || t.web3TokenSymbol === 'sonic' ? (
+                                          <PinnedNetworkIcon name="sonic" variant="mono" size={24} className="text-white" />
+                                        ) : t.web3TokenSymbol === 'xpl' || t.web3TokenSymbol === 'plasma' ? (
+                                          <PinnedTokenIcon symbol="xpl" variant="mono" size={24} className="text-white" />
+                                        ) : t.web3TokenSymbol === 'okb' || t.web3TokenSymbol === 'xlayer' || t.web3TokenSymbol === 'x-layer' ? (
+                                          <PinnedTokenIcon symbol="okb" variant="mono" size={24} className="text-white" />
+                                        ) : (
+                                          <PinnedTokenIcon
+                                            symbol={t.web3TokenSymbol}
+                                            variant="branded"
+                                            size={iconPx}
+                                            className="rounded-full"
+                                          />
+                                        )}
+                                      </div>
+                                    ) : (
+                                      <div className={`${iconSize} rounded-full bg-white/[0.08] flex items-center justify-center font-bold text-xs`}>
+                                        {t.symbol.slice(0, 2)}
+                                      </div>
+                                    )}
+                                    {hasChainSwitcher && (
+                                      <span
+                                        aria-hidden="true"
+                                        className="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full bg-[#121626] ring-2 ring-[#101424] flex items-center justify-center overflow-hidden"
+                                      >
+                                        <ChainIcon chainKeyOrIconId={rowChainKey} name={rowChainName} size={14} className="rounded-full" />
+                                      </span>
+                                    )}
+                                  </span>
+                                  <div className="min-w-0">
+                                    <div className="flex items-center gap-1.5">
+                                      <span className="font-semibold text-xs sm:text-[13px] text-white leading-tight truncate">
+                                        {t.symbol}
+                                      </span>
+                                      {hasChainSwitcher && t.isNative && (
+                                        <span className="px-1.5 py-0.5 rounded-md bg-white/[0.06] border border-white/[0.08] text-[9px] font-medium text-slate-300 leading-none shrink-0">
+                                          Gas Token
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className="text-[11px] text-slate-400 leading-tight truncate mt-0.5">
+                                      {isAllChains && t.chainName ? `${t.chainName} · ` : ''}{t.name}{shortAddr ? ` · ${shortAddr}` : ''}
+                                    </div>
+                                  </div>
+                                </div>
+
+                                <div className="text-right flex items-center gap-2 shrink-0">
+                                  {(t.balanceDisplay || t.balance !== undefined) && (
+                                    <div className="flex flex-col items-end tabular-nums" title={t.balanceDisplay?.exact}>
+                                      {usdLabel && (
+                                        <span className="text-xs font-semibold text-white leading-tight">
+                                          {usdLabel}
+                                        </span>
+                                      )}
+                                      <span className={`${usdLabel ? 'text-[11px] text-slate-400' : 'text-xs font-medium text-slate-300'} leading-tight`}>
+                                        {t.balanceDisplay?.text ?? t.balance}
+                                      </span>
+                                    </div>
+                                  )}
+                                  {isSelected && (
+                                    <Check className="w-4 h-4 text-indigo-400" />
+                                  )}
+                                </div>
+                              </button>
+                            )
+                          })}
+                        </React.Fragment>
+                      ))}
+                    </>
+                  )}
+                  {sortByUsdValue && customTokenRows}
+                </div>
+              </div>
             </div>
           </>
         )}
       </div>
+
+      {/* Right-click context menu for starring/unstarring chains */}
+      {chainContextMenu && (
+        <div
+          role="menu"
+          style={{ left: chainContextMenu.x, top: chainContextMenu.y }}
+          onClick={(e) => e.stopPropagation()}
+          onContextMenu={(e) => e.preventDefault()}
+          className="fixed z-[350] min-w-[152px] rounded-2xl p-1.5 border border-white/[0.12] bg-[#161b30]/98 shadow-2xl shadow-black/70 backdrop-blur-md animate-scale-in"
+        >
+          {(() => {
+            const isStarred = starredChains.includes(chainContextMenu.chain)
+            return (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => handleToggleStarChain(chainContextMenu.chain)}
+                className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-white hover:bg-white/[0.08] transition-colors cursor-pointer"
+              >
+                <Star
+                  className={`w-3.5 h-3.5 shrink-0 ${
+                    isStarred ? 'text-slate-400' : 'fill-indigo-400 text-indigo-400'
+                  }`}
+                />
+                <span>{isStarred ? 'Unstar chain' : 'Star chain'}</span>
+              </button>
+            )
+          })()}
+        </div>
+      )}
     </div>,
     document.body
   )

@@ -4,12 +4,14 @@ import { useClearOnWalletDisconnect } from '../../hooks/useClearOnWalletDisconne
 import { useBodyScrollLock } from '../../hooks/useBodyScrollLock'
 import { Search, X } from 'lucide-react'
 import { ChainIcon } from '../common/ChainIcon'
+import type { TokenAmountDisplay } from '../../utils/tokenAmountDisplay'
 
 export interface ChainItem {
   chain: string
   name: string
   shortName?: string
   balance?: string
+  balanceDisplay?: TokenAmountDisplay
   balanceSymbol?: string
   disabled?: boolean
   disabledReason?: string
@@ -195,10 +197,10 @@ export const ChainSelectorModal: React.FC<ChainSelectorModalProps> = ({
                           {c.disabledReason}
                       </span>
                     ) : (
-                      <div className="flex items-center gap-2">
-                        {c.balance !== undefined && (
+                      <div className="flex items-center gap-2" title={c.balanceDisplay?.exact}>
+                        {(c.balanceDisplay || c.balance !== undefined) && (
                           <span className={`text-xs font-mono font-medium text-slate-300'}`}>
-                            {c.balance} {c.balanceSymbol || 'USDC'}
+                            {c.balanceDisplay?.text ?? c.balance} {c.balanceSymbol || 'USDC'}
                           </span>
                         )}
                       </div>

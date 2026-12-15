@@ -7,6 +7,7 @@ import { getGatewaySupportedNetworks } from '../../config/gatewayConfig'
 import type { NetworkMode } from '../../config/networks/networkRegistry'
 import { useNetworkMode } from '../../context/NetworkModeContext'
 import type { GatewayBalance } from '../../hooks/useGatewayBalance'
+import { isArcChainKey } from '../../utils/depositFlow'
 import { formatPercent, formatUsdcAmount } from '../../utils/formatNumber'
 
 const INITIAL_SHOW = 6
@@ -87,8 +88,8 @@ export default function AssetDistributionList({
       const balA = Number.parseFloat(a.balance || '0')
       const balB = Number.parseFloat(b.balance || '0')
       if (balB !== balA) return balB - balA
-      if (a.chainKey === 'Arc_Testnet') return -1
-      if (b.chainKey === 'Arc_Testnet') return 1
+      if (isArcChainKey(a.chainKey)) return -1
+      if (isArcChainKey(b.chainKey)) return 1
       return a.name.localeCompare(b.name)
     })
   }, [all13Balances])

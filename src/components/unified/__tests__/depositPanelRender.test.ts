@@ -77,4 +77,55 @@ describe('DepositPanel render', () => {
     expect(markup).not.toContain('&amp; DEPOSIT')
     expect(markup).not.toContain('SWITCH TO')
   })
+
+  it('blocks Passkey deposits on Mainnet with a Testnet-only alert and disabled submit button', () => {
+    const markup = renderPanel({
+      networkMode: 'mainnet',
+      activeAuthSource: 'passkey',
+      walletBalances: {
+        Arc: { chainKey: 'Arc', chainName: 'Arc', usdc: '50.00', nativeAmount: '50.00', nativeSymbol: 'USDC', nativeName: 'USDC', loading: false },
+      },
+    })
+    expect(markup).toContain('Passkey wallets are currently supported on Testnet only')
+    expect(markup).toMatch(/<button type="submit" disabled=""/)
+  })
+
+  it('blocks unconfigured Circle UCW deposits on Mainnet with a config notice, and allows UCW when VITE_CIRCLE_APP_ID_MAINNET is set', () => {
+    const prev = process.env.VITE_CIRCLE_APP_ID_MAINNET
+    try {
+      delete process.env.VITE_CIRCLE_APP_ID_MAINNET
+      const blockedMarkup = renderPanel({
+        networkMode: 'mainnet',
+        activeAuthSource: 'ucw',
+        walletBalances: {
+          Arc: { chainKey: 'Arc', chainName: 'Arc', usdc: '50.00', nativeAmount: '50.00', nativeSymbol: 'USDC', nativeName: 'USDC', loading: false },
+        },
+      })
+      expect(blockedMarkup).toContain('Circle Email wallet Mainnet is not configured yet')
+      expect(blockedMarkup).not.toContain('currently supported on Testnet only')
+      expect(blockedMarkup).toMatch(/<button type="submit" disabled=""/)
+
+      process.env.VITE_CIRCLE_APP_ID_MAINNET = 'mainnet-app-id-test'
+      const allowedMarkup = renderPanel({
+        networkMode: 'mainnet',
+        activeAuthSource: 'ucw',
+        walletBalances: {
+          Arc: { chainKey: 'Arc', chainName: 'Arc', usdc: '50.00', nativeAmount: '50.00', nativeSymbol: 'USDC', nativeName: 'USDC', loading: false },
+        },
+      })
+      expect(allowedMarkup).not.toContain('role="alert"')
+      expect(allowedMarkup).not.toMatch(/<button type="submit" disabled=""/)
+    } finally {
+      if (prev === undefined) delete process.env.VITE_CIRCLE_APP_ID_MAINNET
+      else process.env.VITE_CIRCLE_APP_ID_MAINNET = prev
+    }
+  })
+
+  it('allows EVM wallet deposits on Mainnet without the testnet-only auth warning', () => {
+    const markup = renderPanel({
+      networkMode: 'mainnet',
+      activeAuthSource: 'evm',
+    })
+    expect(markup).not.toContain('currently supported on Testnet only')
+  })
 })

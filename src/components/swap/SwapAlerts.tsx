@@ -25,6 +25,23 @@ export interface SwapAlertsProps {
   estimateError: string | null
 }
 
+export function SwapErrorAlert({ error, isCanceledError }: { error: string; isCanceledError: boolean }) {
+  const Icon = isCanceledError ? Ban : AlertTriangle
+
+  return (
+    <div
+      className={`p-3 rounded-2xl border text-xs flex items-center gap-2.5 animate-fade-in ${
+        isCanceledError
+          ? 'bg-amber-500/10 border-amber-500/25 text-amber-300/90'
+          : 'bg-rose-500/10 border-rose-500/25 text-rose-400'
+      }`}
+    >
+      <Icon className={`w-4 h-4 shrink-0 ${isCanceledError ? 'text-amber-400' : 'text-rose-400'}`} />
+      <span className="flex-1 leading-relaxed">{error}</span>
+    </div>
+  )
+}
+
 export const SwapAlerts: React.FC<SwapAlertsProps> = ({
   error,
   isCanceledError,
@@ -37,22 +54,7 @@ export const SwapAlerts: React.FC<SwapAlertsProps> = ({
   return (
     <>
       {/* Error / Rejection Alert */}
-      {error && (
-        <div
-          className={`p-3 rounded-2xl border text-xs flex items-center gap-2.5 animate-fade-in ${
-            isCanceledError
-              ? 'bg-amber-500/10 border-amber-500/25 text-amber-300/90'
-              : 'bg-rose-500/10 border-rose-500/25 text-rose-400'
-          }`}
-        >
-          {isCanceledError ? (
-            <Ban className="w-4 h-4 shrink-0 text-amber-400" />
-          ) : (
-            <AlertTriangle className="w-4 h-4 shrink-0 text-rose-400" />
-          )}
-          <span className="flex-1 leading-relaxed">{error}</span>
-        </div>
-      )}
+      {error && <SwapErrorAlert error={error} isCanceledError={isCanceledError} />}
 
       {/* Submitted Swap Awaiting Confirmation (fix #1) */}
       {pendingSwap && (

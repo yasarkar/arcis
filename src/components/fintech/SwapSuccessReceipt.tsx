@@ -4,6 +4,7 @@ import { UnifiedSuccessReceipt } from './UnifiedSuccessReceipt'
 export interface SwapSuccessReceiptProps {
   amountIn: string
   amountOut: string
+  estimatedOutput?: boolean
   tokenIn: string
   tokenOut: string
   tokenInIcon?: string
@@ -26,6 +27,7 @@ export interface SwapSuccessReceiptProps {
   fee?: string
   /** Exact network fee read from the mined receipt (gasUsed × effectiveGasPrice). */
   networkFee?: string
+  swapProvider?: string
   showMethod?: boolean
   showPriority?: boolean
 }
@@ -33,6 +35,7 @@ export interface SwapSuccessReceiptProps {
 export const SwapSuccessReceipt: React.FC<SwapSuccessReceiptProps> = ({
   amountIn,
   amountOut,
+  estimatedOutput,
   tokenIn,
   tokenOut,
   tokenInIcon,
@@ -54,6 +57,7 @@ export const SwapSuccessReceipt: React.FC<SwapSuccessReceiptProps> = ({
   speedTier,
   fee,
   networkFee,
+  swapProvider,
   showMethod = false,
   showPriority = false,
 }) => {
@@ -62,6 +66,7 @@ export const SwapSuccessReceipt: React.FC<SwapSuccessReceiptProps> = ({
       type="swap"
       amountIn={amountIn}
       amountOut={amountOut}
+      estimatedOutput={estimatedOutput}
       tokenIn={tokenIn}
       tokenOut={tokenOut}
       tokenInIcon={tokenInIcon}
@@ -80,6 +85,7 @@ export const SwapSuccessReceipt: React.FC<SwapSuccessReceiptProps> = ({
       rate={rate}
       slippage={slippage}
       showMethod={showMethod}
+      swapProvider={swapProvider}
       speedTier={showPriority ? speedTier : undefined}
       fee={fee}
       networkFee={networkFee}

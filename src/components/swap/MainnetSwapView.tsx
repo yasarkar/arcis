@@ -2,85 +2,144 @@
 // Non-custodial Mainnet DEX Swap UI backed by /api/swap-quote (LI.FI aggregator).
 // Reuses Arcis fintech primitives and adheres strictly to DESIGN.md obsidian/luxury tokens.
 
-import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react'
-import { useQueryClient } from '@tanstack/react-query'
+import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
+  AlertCircle,
   ArrowRightLeft,
-  ChevronDown,
+  Clock,
   Globe,
   RefreshCw,
+  Settings,
   ShieldCheck,
-  AlertCircle,
   X,
 } from 'lucide-react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { formatUnits, type Address } from 'viem'
+import { MAINNET_NETWORKS, getExplorerTxUrl } from '../../config/networks/networkRegistry'
+import { getTokenIcon } from '../../config/tokenIcons'
 import { useBodyScrollLock } from '../../hooks/useBodyScrollLock'
 import { useChainMismatchGuard } from '../../hooks/useChainMismatchGuard'
 import { useClearOnWalletDisconnect } from '../../hooks/useClearOnWalletDisconnect'
+import { useWalletSettings } from '../../hooks/useWalletSettings'
 import { useWalletTestnetBalances, type WalletChainBalance } from '../../hooks/useWalletTestnetBalances'
-import { useBroadcast } from '../BroadcastNotification'
-import { ChainIcon } from '../common/ChainIcon'
 import {
-  FintechCard,
-  AssetInputPanel,
-  DirectionSwitchButton,
-  TokenSelectorModal,
-  ChainSelectorModal,
-  TransactionBreakdown,
-  FintechActionButton,
-  SwapSuccessReceipt,
-  type TokenItem,
-  type ChainItem,
-  type BreakdownItem,
-} from '../fintech'
-import { MAINNET_NETWORKS, getExplorerTxUrl } from '../../config/networks/networkRegistry'
-import { getChainIconId } from '../../config/swapConfig'
-import { formatDynamicAmount } from '../../utils/formatNumber'
-import { normalizeAppError, isUserCanceledError } from '../../utils/errorNormalizer'
-import { addTransaction } from '../../utils/history'
-import { floorToPlaces } from '../../utils/swapAmountUtils'
-import UsdcIcon from '../../assets/Token-Icon/USDC Token.svg'
-import EurcIcon from '../../assets/Token-Icon/EURC Token.svg'
-import { WethIcon } from '../../config/tokenIcons'
-import {
+  MAINNET_MAX_SLIPPAGE_BPS,
+  MAINNET_MIN_SLIPPAGE_BPS,
   MAINNET_SWAP_CHAIN_KEYS,
-  getMainnetSwapTokensForChain,
-  fetchMainnetSwapQuote,
   executeMainnetSwap,
-  type MainnetSwapChainKey,
+  extractMainnetSwapReceiptActuals,
+  fetchMainnetSwapChainTokenBalances,
+  fetchMainnetSwapQuote,
+  getMainnetSwapTokensForChain,
+  isFreshQuoteWithinApprovedMinimum,
+  resolveMainnetSlippageBps,
   type MainnetSwapQuote,
   type MainnetSwapToken,
 } from '../../services/mainnetSwapService'
+import { getResilientPublicClient, resilientGetBalance } from '../../services/rpc'
+import {
+  comparisonGas, comparisonRouterName, comparisonSource,
+  externalQuoteStillApproved, isDuplicateLifiRoute, mainnetRouteSources,
+  lifiQuoteStillApproved, pickPreferredDuplicateLifi, quoteExpiresAt, type ExternalSwapQuote, type SwapTabQuote,
+  type ArcSwapSource,
+} from '../../services/swap/arcSwapComparison'
+import {
+  buildArcComparisonTransaction, crossComparisonEnabled, fetchArcComparisonQuote, mainnetSwapComparisonEnabled,
+  readLifiComparisonStatus,
+} from '../../services/swap/arcSwapComparisonClient'
+import { CIRCLE_SWAP_CHAINS, SWAP_HASH, circleSwapTokenAllowed, exactSwapUnits, swapAddress } from '../../services/swap/circleSwap'
+import { circleMainnetSwapEnabled, circleTokenIdentifier, circleUcwSwapEnabled, executeCircleSwap, fetchSwapTabQuote, readCircleSwapStatus, readCircleTokenRate, readUcwSwapWallets, usesCircleSwap, type CircleQuote } from '../../services/swap/circleSwapClient'
+import { estimateMainnetSwapPriorityTiers } from '../../services/swap/mainnetSwapPriority'
+import { estimateMainnetSwapFunding } from '../../services/swap/mainnetSwapFunding'
+import { assertSwapFunding, evaluateSwapBalance, resolveSwapMaxAmount, SWAP_GAS_UNAVAILABLE, type SwapFunding } from '../../services/swap/swapFunding'
+import {
+  checkUnminedPendingSwap,
+  isPendingMainnetSwapPollExpired,
+  isPendingMainnetSwapStale,
+  loadPendingMainnetSwap,
+  pendingSwapKey,
+  savePendingMainnetSwap,
+  type PendingMainnetSwap,
+} from '../../services/swap/pendingMainnetSwap'
+import { getVerifiedLiveTokenPrices, normalizeTokenSymbol } from '../../services/tokenPriceService'
+import type { SwapExecuteParams } from '../../types/swap'
+import type { SlippagePreset } from '../../types/walletSettings'
+import { CIRCLE_UCW_BLOCKCHAIN_MAP } from '../../utils/circleBlockchain'
+import { isUserCanceledError, normalizeAppError } from '../../utils/errorNormalizer'
+import { USER_CANCELED_MESSAGE } from '../../config/errorMessages'
+import { SwapErrorAlert } from './SwapAlerts'
+import { formatDynamicAmount } from '../../utils/formatNumber'
+import { formatTokenAmountDisplay } from '../../utils/tokenAmountDisplay'
+import { addTransaction } from '../../utils/history'
+import { getSwapBalanceUsd } from '../../utils/swapAmountUtils'
+import { SWAP_BROADCAST_STATES, useBroadcast } from '../BroadcastNotification'
+import { Tooltip } from '../common/Tooltip'
+import {
+  AssetInputPanel,
+  DirectionSwitchButton,
+  FintechActionButton,
+  FintechCard,
+  SwapSuccessReceipt,
+  TokenSelectorModal,
+  type ChainItem,
+  type CustomTokenInfo,
+  type TokenItem,
+} from '../fintech'
+import { ALL_CHAINS_KEY } from '../fintech/TokenSelectorModal'
+import { SwapRouteComparison, type RouteOffers } from './SwapRouteComparison'
+import { SwapSettingsModal } from './SwapSettingsModal'
 
-const TOKEN_ICONS: Record<string, string> = {
-  USDC: UsdcIcon,
-  EURC: EurcIcon,
-  WETH: WethIcon,
-  ETH: WethIcon,
+const SELECTABLE_CHAINS = [...new Set<string>([
+  ...MAINNET_SWAP_CHAIN_KEYS,
+  ...(circleMainnetSwapEnabled ? CIRCLE_SWAP_CHAINS : []),
+])].sort((first, second) =>
+  Number(second === 'Arc') - Number(first === 'Arc'))
+const CIRCLE_SWAP_ALLOWANCE = 'approve'
+const MAINNET_MAX_GAS_MARGIN_PERCENT = 15n
+const MAX_IDLE_AUTO_REFRESHES = 3
+
+
+function resolveMainnetSwapChain(candidate?: string): string {
+  if (candidate && (SELECTABLE_CHAINS as readonly string[]).includes(candidate)) return candidate
+  return SELECTABLE_CHAINS[0]
 }
 
-const SLIPPAGE_PRESETS_BPS = [10, 50, 100] as const // 0.1%, 0.5%, 1.0%
-
-function resolveMainnetSwapChain(candidate?: string): MainnetSwapChainKey {
-  if (candidate && (MAINNET_SWAP_CHAIN_KEYS as readonly string[]).includes(candidate)) {
-    return candidate as MainnetSwapChainKey
+export function isMainnetSwapDestinationAllowed(
+  sourceChain: string,
+  candidateChain: string,
+  options: { ucwActive: boolean; circleEnabled: boolean; crossComparisonEnabled: boolean },
+): boolean {
+  if (candidateChain === sourceChain) return true
+  if (options.circleEnabled && usesCircleSwap(sourceChain, candidateChain)) return true
+  if (
+    !options.ucwActive &&
+    options.crossComparisonEnabled &&
+    (sourceChain === 'Arc' || sourceChain === 'Base') &&
+    (candidateChain === 'Arc' || candidateChain === 'Base')
+  ) {
+    return true
   }
-  return 'Base'
+  return false
 }
 
-function getTokenBalanceFromChain(chainBal: WalletChainBalance | undefined, token: MainnetSwapToken): string {
+function getSwapTokenIcon(token: MainnetSwapToken) {
+  return token.isCustom ? undefined : getTokenIcon(token.symbol)
+}
+
+function getTokenBalanceFromChain(
+  chainBal: WalletChainBalance | undefined,
+  token: MainnetSwapToken,
+  activeChainBalances?: Record<string, string>
+): string {
+  if (token.isNative) return chainBal?.nativeAmount || '0'
+  const direct = activeChainBalances?.[token.address.toLowerCase()]
+  if (direct !== undefined) return direct
   if (!chainBal) return '0'
-  if (token.isNative) return chainBal.nativeAmount || '0'
   const sym = token.symbol.toUpperCase()
   if (sym === 'USDC') return chainBal.usdc || '0'
   if (sym === 'EURC') return chainBal.eurc || '0'
   if (sym === 'WETH') return chainBal.weth || '0'
   return '0'
-}
-
-function getNativeGasReserve(symbol: string): number {
-  const sym = symbol.toUpperCase()
-  if (sym === 'ETH') return 0.0008
-  return 0.05
 }
 
 export interface MainnetSwapViewProps {
@@ -90,6 +149,9 @@ export interface MainnetSwapViewProps {
   connectedAddress: string
   provider: any
   authSource?: 'passkey' | 'ucw' | 'evm' | null
+  ucwUserToken?: string | null
+  executeUcwContract?: SwapExecuteParams['executeUcwContract']
+  pollUcwChallengeTx?: (challengeId?: string, blockchain?: string) => Promise<string | undefined>
   initialChainKey?: string
   initialChainNonce?: number
   initialSwapPrefill?: {
@@ -109,6 +171,9 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
   connectedAddress,
   provider,
   authSource,
+  ucwUserToken,
+  executeUcwContract,
+  pollUcwChallengeTx,
   initialChainKey,
   initialChainNonce,
   initialSwapPrefill,
@@ -117,21 +182,138 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
   const queryClient = useQueryClient()
   const { addBroadcast, updateBroadcast } = useBroadcast()
 
-  const [selectedChain, setSelectedChain] = useState<MainnetSwapChainKey>(() =>
+  const [selectedChain, setSelectedChain] = useState<string>(() =>
     resolveMainnetSwapChain(initialSwapPrefill?.chainKey || initialChainKey)
   )
+  const [targetChain, setTargetChain] = useState<string | null>(null)
+  const destination = targetChain || selectedChain
+  const sameChain = destination === selectedChain
+  const crossSourceSupported = selectedChain === 'Arc' || selectedChain === 'Base'
+  const comparingCross = crossComparisonEnabled && crossSourceSupported &&
+    ((selectedChain === 'Arc' && destination === 'Base') || (selectedChain === 'Base' && destination === 'Arc'))
+  const circleRoute = usesCircleSwap(selectedChain, destination)
+  const [pendingSwap, setPendingMainnetSwap] = useState(() => loadPendingMainnetSwap(connectedAddress))
+  const [isPendingStale, setIsPendingStale] = useState(() => Boolean(pendingSwap && isPendingMainnetSwapStale(pendingSwap)))
+  const [sourceConfirmedHash, setSourceConfirmedHash] = useState<string>()
+  const pendingSwapRef = useRef(pendingSwap)
+  const swappingRef = useRef(false)
+  const currentOwnerRef = useRef(connectedAddress)
+  currentOwnerRef.current = connectedAddress
+
+  const ucwActive = authSource === 'ucw' && circleMainnetSwapEnabled && circleUcwSwapEnabled
+  const { data: ucwWallets } = useQuery({
+    queryKey: ['mainnet-swap-ucw', connectedAddress],
+    enabled: Boolean(ucwActive && connectedAddress && ucwUserToken),
+    queryFn: () => readUcwSwapWallets(ucwUserToken!),
+    staleTime: 20_000,
+  })
+  const sourceWallet = ucwActive ? ucwWallets?.find((wallet) => wallet.blockchain === CIRCLE_UCW_BLOCKCHAIN_MAP[selectedChain]) : undefined
+  const targetWallet = ucwActive ? ucwWallets?.find((wallet) => wallet.blockchain === CIRCLE_UCW_BLOCKCHAIN_MAP[destination]) : undefined
+  const sender = ucwActive ? sourceWallet?.address : connectedAddress
+  const recipient = ucwActive ? targetWallet?.address : sender
+
+  useEffect(() => {
+    const loaded = loadPendingMainnetSwap(connectedAddress)
+    pendingSwapRef.current = loaded
+    setPendingMainnetSwap(loaded)
+    setIsPendingStale(Boolean(loaded && isPendingMainnetSwapStale(loaded)))
+  }, [connectedAddress])
+
   const [tokenInSymbol, setTokenInSymbol] = useState<string>('USDC')
   const [tokenOutSymbol, setTokenOutSymbol] = useState<string>('ETH')
-  const [amountIn, setAmountIn] = useState<string>('')
-  const [slippageBps, setSlippageBps] = useState<number>(50) // 0.5%
+  const [amountIn, setAmountIn] = useState(initialSwapPrefill?.amount || '')
+  const { settings: walletSettings, updateSettings: updateWalletSettings } = useWalletSettings(connectedAddress)
+  const [showSettings, setShowSettings] = useState(false)
+  const speedTier = ucwActive && walletSettings.mainnetSwapSpeedTier === 'turbo'
+    ? 'standard'
+    : walletSettings.mainnetSwapSpeedTier
+  const sourceNetwork = MAINNET_NETWORKS[selectedChain]
+  const priorityPreview = useQuery({
+    queryKey: ['mainnet-swap-priority-tiers', sourceNetwork.chainId],
+    enabled: isOpen && showSettings && !ucwActive,
+    queryFn: () => estimateMainnetSwapPriorityTiers(
+      getResilientPublicClient(sourceNetwork.viemChain), selectedChain,
+    ),
+    refetchInterval: 15_000,
+    retry: false,
+  })
+  const [selectedSlippageType, setSelectedSlippageType] = useState<SlippagePreset>(walletSettings.swapSlippageType)
+  const [customSlippage, setCustomSlippage] = useState<string>(walletSettings.swapCustomSlippage || '')
+  const lastPresetSlippageRef = useRef<'0.1' | '0.5' | '1.0' | '2.0'>(
+    walletSettings.swapSlippageType === 'custom' ? '0.5' : walletSettings.swapSlippageType
+  )
 
-  const [quote, setQuote] = useState<MainnetSwapQuote | null>(null)
+  // Sync persisted slippage settings when switching wallets or updated elsewhere
+  useEffect(() => {
+    setSelectedSlippageType(walletSettings.swapSlippageType)
+    if (walletSettings.swapSlippageType !== 'custom') {
+      lastPresetSlippageRef.current = walletSettings.swapSlippageType
+    }
+    setCustomSlippage(walletSettings.swapCustomSlippage || '')
+  }, [walletSettings.swapSlippageType, walletSettings.swapCustomSlippage])
+
+  const slippageBps = useMemo(
+    () => resolveMainnetSlippageBps(selectedSlippageType, customSlippage),
+    [selectedSlippageType, customSlippage]
+  )
+
+  const isHighSlippageWarning = useMemo(() => {
+    if (selectedSlippageType !== 'custom') return false
+    const parsed = Number.parseFloat(customSlippage.replace(',', '.'))
+    return Number.isFinite(parsed) && parsed > 3.0
+  }, [selectedSlippageType, customSlippage])
+
+  const handleSelectSlippagePreset = useCallback(
+    (preset: '0.1' | '0.5' | '1.0' | '2.0') => {
+      lastPresetSlippageRef.current = preset
+      setSelectedSlippageType(preset)
+      setCustomSlippage('')
+      updateWalletSettings({ swapSlippageType: preset, swapCustomSlippage: '' })
+    },
+    [updateWalletSettings]
+  )
+
+  const handleToggleCustomSlippage = useCallback(() => {
+    if (selectedSlippageType === 'custom') {
+      const prev = lastPresetSlippageRef.current
+      setSelectedSlippageType(prev)
+      setCustomSlippage('')
+      updateWalletSettings({ swapSlippageType: prev, swapCustomSlippage: '' })
+    } else {
+      setSelectedSlippageType('custom')
+      updateWalletSettings({ swapSlippageType: 'custom' })
+    }
+  }, [selectedSlippageType, updateWalletSettings])
+
+  const handleCustomSlippageChange = useCallback(
+    (e: React.ChangeEvent<HTMLInputElement>) => {
+      const val = e.target.value
+      setCustomSlippage(val)
+      setSelectedSlippageType('custom')
+      updateWalletSettings({ swapCustomSlippage: val, swapSlippageType: 'custom' })
+    },
+    [updateWalletSettings]
+  )
+
+  const [quote, setQuote] = useState<SwapTabQuote | null>(null)
+  const [routeOffers, setRouteOffers] = useState<RouteOffers>({})
+  const selectedSource = quote ? comparisonSource(quote) : null
+  const selectedSourceRef = useRef<ArcSwapSource | null>(null)
+  selectedSourceRef.current = selectedSource
+  const refreshModeRef = useRef<'reset' | 'refresh'>('reset')
+  const idleAutoRefreshCountRef = useRef(0)
+  const [nowMs, setNowMs] = useState(() => Date.now())
   const [isQuoting, setIsQuoting] = useState(false)
-  const [quoteError, setQuoteError] = useState<string | null>(null)
   const [quoteRefreshNonce, setQuoteRefreshNonce] = useState(0)
+  const triggerManualRefresh = useCallback(() => {
+    idleAutoRefreshCountRef.current = 0
+    refreshModeRef.current = 'refresh'
+    setQuoteRefreshNonce((n) => n + 1)
+  }, [])
 
   const [isSwapping, setIsSwapping] = useState(false)
   const [txError, setTxError] = useState<string | null>(null)
+  const [pendingNotice, setPendingNotice] = useState<string | null>(null)
 
   const {
     targetChain: mainnetTargetChain,
@@ -148,24 +330,53 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
     tokenIn: string
     tokenOut: string
     txHash: string
+    destTxHash?: string
+    estimatedOutput?: boolean
     explorerUrl: string
     toolName: string
     rate?: string
+    networkFee?: string
+    source?: string
+    destination?: string
+    recipient?: string
   } | null>(null)
 
-  const [showChainModal, setShowChainModal] = useState(false)
+  useEffect(() => {
+    setAmountIn('')
+    setQuote(null)
+    setRouteOffers({})
+    setPendingNotice(null)
+    setTxError(null)
+    setSuccessData(null)
+  }, [connectedAddress])
+
   const [showTokenInModal, setShowTokenInModal] = useState(false)
   const [showTokenOutModal, setShowTokenOutModal] = useState(false)
+  const [pickerDraftChain, setPickerDraftChain] = useState<string | null>(null)
+  const [customTokensByChain, setCustomTokensByChain] = useState<Record<string, MainnetSwapToken[]>>({})
 
   const quoteReqIdRef = useRef(0)
 
-  useBodyScrollLock(!isInline && isOpen)
+  useBodyScrollLock(isOpen && (showSettings || !isInline))
+
+  useEffect(() => {
+    if (!isOpen) setShowSettings(false)
+  }, [isOpen])
+
+  useEffect(() => {
+    if (!showSettings || !isOpen) return
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setShowSettings(false)
+    }
+    window.addEventListener('keydown', handleEscape)
+    return () => window.removeEventListener('keydown', handleEscape)
+  }, [showSettings, isOpen])
 
   useClearOnWalletDisconnect(() => {
     setAmountIn('')
     setQuote(null)
-    setQuoteError(null)
     setTxError(null)
+    setPendingNotice(null)
     setSuccessData(null)
   })
 
@@ -176,21 +387,95 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
     }
   }, [initialChainKey, initialChainNonce])
 
-  const chainTokens = useMemo(() => getMainnetSwapTokensForChain(selectedChain), [selectedChain])
+  const chainTokens = useMemo(() => {
+    const base = getMainnetSwapTokensForChain(selectedChain)
+    const custom = customTokensByChain[selectedChain] || []
+    if (custom.length === 0) return base
+    const seenAddrs = new Set(base.map((t) => t.address.toLowerCase()))
+    return [...base, ...custom.filter((c) => !seenAddrs.has(c.address.toLowerCase()))]
+  }, [selectedChain, customTokensByChain])
+
+  const destinationTokens = useMemo(() => {
+    if (sameChain) return chainTokens
+    const base = getMainnetSwapTokensForChain(destination)
+    const custom = customTokensByChain[destination] || []
+    const seen = new Set(base.map((token) => token.address.toLowerCase()))
+    return [...base, ...custom.filter((token) => !seen.has(token.address.toLowerCase()))]
+  }, [sameChain, chainTokens, destination, customTokensByChain])
+
+  const handleImportCustomToken = useCallback(
+    (side: 'in' | 'out', info: CustomTokenInfo, chainOverride?: string) => {
+      const addr = info.address as `0x${string}`
+      const importChain = resolveMainnetSwapChain(chainOverride ?? (side === 'in' ? selectedChain : destination))
+      const base = getMainnetSwapTokensForChain(importChain)
+      const custom = customTokensByChain[importChain] || []
+      const seen = new Set(base.map((t) => t.address.toLowerCase()))
+      const tokens = custom.length === 0 ? base : [...base, ...custom.filter((c) => !seen.has(c.address.toLowerCase()))]
+      const existing = tokens.find((t) => t.address.toLowerCase() === addr.toLowerCase())
+      if (!existing && tokens.some((token) => token.symbol.toLowerCase() === info.symbol.toLowerCase())) {
+        setTxError('A token with this symbol is already listed on this network.')
+        return
+      }
+      const resolvedSymbol = existing ? existing.symbol : info.symbol
+      if (!existing) {
+        const imported: MainnetSwapToken = {
+          symbol: info.symbol,
+          name: `${info.symbol} (Custom)`,
+          address: addr,
+          decimals: info.decimals,
+          isNative: false,
+          isCustom: true,
+        }
+        setCustomTokensByChain((prev) => {
+          const list = prev[importChain] || []
+          if (list.some((t) => t.address.toLowerCase() === addr.toLowerCase())) return prev
+          return { ...prev, [importChain]: [...list, imported] }
+        })
+      }
+
+      if (side === 'in') {
+        const nextTarget = targetChain && isMainnetSwapDestinationAllowed(importChain, targetChain, {
+          ucwActive,
+          circleEnabled: circleMainnetSwapEnabled,
+          crossComparisonEnabled,
+        }) ? (targetChain === importChain ? null : targetChain) : null
+        const nextSameChain = (nextTarget || importChain) === importChain
+        setSelectedChain(importChain)
+        setTargetChain(nextTarget)
+        setTokenInSymbol(resolvedSymbol)
+        if (nextSameChain && resolvedSymbol === tokenOutSymbol) {
+          const other = tokens.find((t) => t.symbol !== resolvedSymbol)
+          if (other) setTokenOutSymbol(other.symbol)
+        }
+      } else {
+        const nextTarget = importChain === selectedChain ? null : importChain
+        const nextSameChain = importChain === selectedChain
+        setTargetChain(nextTarget)
+        setTokenOutSymbol(resolvedSymbol)
+        if (nextSameChain && resolvedSymbol === tokenInSymbol) {
+          const other = tokens.find((t) => t.symbol !== resolvedSymbol)
+          if (other) setTokenInSymbol(other.symbol)
+        }
+      }
+      setPickerDraftChain(null)
+      setQuote(null)
+    },
+    [selectedChain, destination, targetChain, ucwActive, customTokensByChain, tokenInSymbol, tokenOutSymbol]
+  )
 
   // Ensure token pair stays valid when switching chains
   useEffect(() => {
-    if (chainTokens.length < 2) return
+    if (!chainTokens.length || !destinationTokens.length) return
     const symbols = chainTokens.map((t) => t.symbol)
-    let nextIn = symbols.includes(tokenInSymbol) ? tokenInSymbol : symbols[0]
-    let nextOut = symbols.includes(tokenOutSymbol) && tokenOutSymbol !== nextIn
+    const outSymbols = destinationTokens.map((t) => t.symbol)
+    const nextIn = symbols.includes(tokenInSymbol) ? tokenInSymbol : symbols[0]
+    const nextOut = outSymbols.includes(tokenOutSymbol) && (!sameChain || tokenOutSymbol !== nextIn)
       ? tokenOutSymbol
-      : (symbols.find((s) => s !== nextIn) || symbols[1])
+      : (outSymbols.find((symbol) => !sameChain || symbol !== nextIn) || outSymbols[0])
     if (nextIn !== tokenInSymbol) setTokenInSymbol(nextIn)
     if (nextOut !== tokenOutSymbol) setTokenOutSymbol(nextOut)
     setQuote(null)
-    setQuoteError(null)
-  }, [chainTokens, tokenInSymbol, tokenOutSymbol])
+  }, [chainTokens, destinationTokens, sameChain, tokenInSymbol, tokenOutSymbol])
 
   // Apply prefill if supplied
   useEffect(() => {
@@ -216,8 +501,9 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
     [chainTokens, tokenInSymbol]
   )
   const toToken = useMemo(
-    () => chainTokens.find((t) => t.symbol === tokenOutSymbol && t.symbol !== fromToken?.symbol) || chainTokens[1],
-    [chainTokens, tokenOutSymbol, fromToken]
+    () => destinationTokens.find((t) => t.symbol === tokenOutSymbol && (!sameChain || t.symbol !== fromToken?.symbol)) ||
+      destinationTokens.find((t) => !sameChain || t.symbol !== fromToken?.symbol),
+    [destinationTokens, tokenOutSymbol, fromToken, sameChain]
   )
 
   const { walletBalances: mainnetBalances, refetch: refetchBalances } = useWalletTestnetBalances(
@@ -225,87 +511,541 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
     { networkMode: 'mainnet', enabled: Boolean(connectedAddress) }
   )
 
-  const selectedChainBalance = mainnetBalances[selectedChain]
-  const tokenInBalance = fromToken ? getTokenBalanceFromChain(selectedChainBalance, fromToken) : '0'
-  const tokenOutBalance = toToken ? getTokenBalanceFromChain(selectedChainBalance, toToken) : '0'
+  const activeChainTokenKey = useMemo(
+    () => chainTokens.filter((t) => !t.isNative).map((t) => t.address.toLowerCase()).join(','),
+    [chainTokens]
+  )
 
-  const tokenInBalanceNum = Number.parseFloat(tokenInBalance) || 0
-  const amountInNum = Number.parseFloat(amountIn) || 0
-  const maxSpendable = useMemo(() => {
-    if (!fromToken) return 0
-    if (!fromToken.isNative) return tokenInBalanceNum
-    return Math.max(0, tokenInBalanceNum - getNativeGasReserve(fromToken.symbol))
-  }, [fromToken, tokenInBalanceNum])
+  const { data: activeChainBalances, refetch: refetchActiveChainBalances } = useQuery({
+    queryKey: ['mainnetSwapChainBalances', selectedChain, sender?.toLowerCase() || '', activeChainTokenKey],
+    queryFn: () => fetchMainnetSwapChainTokenBalances(selectedChain, sender!, chainTokens, true),
+    enabled: Boolean(sender) && activeChainTokenKey.length > 0,
+    staleTime: 20_000,
+    refetchOnWindowFocus: false,
+  })
 
-  const isInsufficient = Boolean(connectedAddress) && amountInNum > 0 && amountInNum > tokenInBalanceNum + 1e-12
-  const isNonEvmWallet = Boolean(connectedAddress) && (authSource === 'passkey' || authSource === 'ucw' || !provider)
+  const { data: localNativeBalance } = useQuery({
+    queryKey: ['mainnetSwapChainBalances', selectedChain, sender?.toLowerCase(), 'native'],
+    enabled: isOpen && Boolean(sender) && chainTokens.some((token) => token.isNative),
+    queryFn: async () => formatUnits(
+      await resilientGetBalance(getResilientPublicClient(selectedChain), { address: sender as Address }),
+      MAINNET_NETWORKS[selectedChain].nativeCurrency.decimals,
+    ),
+    staleTime: 20_000,
+  })
 
-  // Debounced live quote fetch via /api/swap-quote
+  // Reset transient modal state whenever the modal is re-opened (false -> true)
+  const prevIsOpenRef = useRef(isOpen)
   useEffect(() => {
+    const wasOpen = prevIsOpenRef.current
+    prevIsOpenRef.current = isOpen
+    if (!wasOpen && isOpen) {
+      setTxError(null)
+      setPendingNotice(null)
+      setSuccessData(null)
+      setShowTokenInModal(false)
+      setShowTokenOutModal(false)
+      setPickerDraftChain(null)
+      if (!initialSwapPrefill?.amount) {
+        setAmountIn('')
+        setQuote(null)
+      }
+      if (connectedAddress) {
+        void refetchBalances()
+        void refetchActiveChainBalances()
+      }
+    }
+  }, [isOpen, initialSwapPrefill?.amount, connectedAddress, refetchBalances, refetchActiveChainBalances])
+
+  useEffect(() => {
+    if (!pendingSwap || pendingSwap.owner.toLowerCase() !== connectedAddress.toLowerCase() || isSwapping) return
+    const tracked = pendingSwap
+    let active = true
+    let timer: ReturnType<typeof setTimeout>
+    let initialStatus = true
+    const schedule = (ms: number) => { if (active) timer = setTimeout(poll, ms) }
+    const clearPending = () => {
+      savePendingMainnetSwap(tracked.owner, null)
+      pendingSwapRef.current = null
+      setPendingMainnetSwap(null)
+      setIsPendingStale(false)
+      setSourceConfirmedHash(undefined)
+    }
+    const record = (status: 'success' | 'failed', amountOut?: string, feeAmount?: string, feeSymbol?: string, destTxHash?: string) => {
+      addTransaction({
+        type: 'swap', amount: tracked.amountIn, tokenSymbol: tracked.tokenIn,
+        amountIn: tracked.amountIn, amountOut, tokenIn: tracked.tokenIn, tokenOut: tracked.tokenOut,
+        sourceChain: tracked.chainKey, destChain: tracked.destination, txHash: tracked.txHash,
+        status, recipient: tracked.recipient, userAddress: tracked.owner, feeAmount, feeSymbol, destTxHash,
+        swapProvider: tracked.toolName,
+      })
+    }
+    async function poll() {
+      try {
+        if (isPendingMainnetSwapStale(tracked)) setIsPendingStale(true)
+        if (isPendingMainnetSwapPollExpired(tracked)) return
+        if (!tracked.txHash) {
+          const hash = await pollUcwChallengeTx?.(tracked.challengeId, tracked.blockchain)
+          if (!active) return
+          if (hash && SWAP_HASH.test(hash)) {
+            const next = { ...tracked, txHash: hash, explorerUrl: getExplorerTxUrl(tracked.chainKey, hash, 'mainnet') }
+            savePendingMainnetSwap(tracked.owner, next)
+            pendingSwapRef.current = next
+            setPendingMainnetSwap(next)
+            updateBroadcast(tracked.broadcastId, {
+              details: { txHash: hash, explorerUrl: next.explorerUrl },
+            })
+            return
+          }
+          schedule(15_000)
+          return
+        }
+        const sourceClient = getResilientPublicClient(tracked.chainKey)
+        let receipt
+        try {
+          receipt = await sourceClient.getTransactionReceipt({
+            hash: tracked.txHash as `0x${string}`,
+          })
+        } catch {
+          if (!active) return
+          const check = await checkUnminedPendingSwap(sourceClient, tracked)
+          if (!active) return
+          if (check.status === 'replaced') {
+            clearPending()
+            const message = 'This transaction was replaced or canceled in your wallet. Check your wallet activity before retrying.'
+            setTxError(message)
+            updateBroadcast(tracked.broadcastId, { ...SWAP_BROADCAST_STATES.failed, message })
+            if (tracked.stage === 'swap') record('failed')
+            return
+          }
+          if (check.discoveredNonce !== undefined) {
+            const next = { ...tracked, nonce: check.discoveredNonce }
+            savePendingMainnetSwap(tracked.owner, next)
+            pendingSwapRef.current = next
+            setPendingMainnetSwap(next)
+            return
+          }
+          schedule(10_000)
+          return
+        }
+        if (!active) return
+        if (receipt.status === 'reverted') {
+          clearPending()
+          const message = tracked.stage === 'approve' ? 'Token approval reverted.' : 'The source swap reverted.'
+          setTxError(message)
+          updateBroadcast(tracked.broadcastId, { ...SWAP_BROADCAST_STATES.failed, message })
+          if (tracked.stage === 'swap') record('failed')
+          return
+        }
+        if (tracked.stage === 'approve') {
+          clearPending()
+          setPendingNotice('Token approval confirmed. Select a fresh route to complete the swap.')
+          updateBroadcast(tracked.broadcastId, {
+            ...SWAP_BROADCAST_STATES.approvalConfirmed,
+            message: 'Select a fresh route to complete the swap.',
+          })
+          return
+        }
+        setSourceConfirmedHash(tracked.txHash)
+        const actuals = extractMainnetSwapReceiptActuals({
+          receipt, chainKey: tracked.chainKey, toToken: tracked.toToken, recipientAddress: tracked.recipient,
+        })
+        const crossChain = tracked.chainKey !== tracked.destination
+        const shouldWait = crossChain && initialStatus
+        initialStatus = false
+        const status = tracked.watchKind === 'lifi' && tracked.bridge
+          ? await readLifiComparisonStatus(tracked.chainKey, tracked.destination, tracked.txHash, tracked.bridge, tracked.toToken.address, tracked.recipient)
+          : tracked.watchKind !== 'receipt' && (crossChain || !actuals.actualAmountOut)
+            ? await readCircleSwapStatus(tracked.chainKey, tracked.destination, tracked.txHash, shouldWait)
+              .catch((error) => { if (crossChain) throw error })
+            : undefined
+        if (!active) return
+        if (status?.progress.status === 'FAILED' ||
+          (status?.progress.status === 'DONE' && /refund|partial/i.test(status.progress.substatus || ''))) {
+          clearPending()
+          const substatus = status.progress.substatus || ''
+          const message = /refund/i.test(substatus) ? 'The route provider reports a refund.'
+            : /partial/i.test(substatus) ? 'The route provider reports partial delivery.'
+              : status.progress.substatusMessage || 'The destination swap did not complete.'
+          setTxError(message)
+          updateBroadcast(tracked.broadcastId, { ...SWAP_BROADCAST_STATES.failed, message })
+          record('failed')
+          return
+        }
+        const destinationHash = status?.destination?.txHash
+        if (crossChain && (status?.progress.status !== 'DONE' || !destinationHash || !SWAP_HASH.test(destinationHash))) {
+          schedule(10_000)
+          return
+        }
+        let received = actuals.actualAmountOut
+        let deliveryMined = false
+        if (destinationHash && crossChain) {
+          const delivery = await getResilientPublicClient(tracked.destination).getTransactionReceipt({ hash: destinationHash as `0x${string}` })
+          if (!active) return
+          if (delivery.status === 'reverted') {
+            clearPending()
+            const message = 'The destination delivery transaction reverted on-chain.'
+            setTxError(message)
+            updateBroadcast(tracked.broadcastId, { ...SWAP_BROADCAST_STATES.failed, message })
+            record('failed', undefined, actuals.networkFeeAmount, actuals.networkFeeSymbol, destinationHash)
+            return
+          }
+          if (delivery.status !== 'success') {
+            schedule(10_000)
+            return
+          }
+          deliveryMined = true
+          received = extractMainnetSwapReceiptActuals({
+            receipt: delivery, chainKey: tracked.destination,
+            toToken: tracked.toToken, recipientAddress: tracked.recipient
+          }).actualAmountOut
+        }
+        const reportedAmount = status?.progress.status === 'DONE' ? status.destination?.amount : undefined
+        // ERC-20 delivery must be visible at the selected recipient in the destination receipt.
+        const confirmedAmount = received ?? (!crossChain || tracked.toToken.isNative ? reportedAmount : undefined)
+        const amount = confirmedAmount ?? (!crossChain ? tracked.estimatedAmountOut : undefined)
+        if (crossChain && (!amount || !Number.isFinite(Number(amount)) || Number(amount) <= 0)) {
+          if (deliveryMined && destinationHash) {
+            const destExplorerUrl = getExplorerTxUrl(tracked.destination, destinationHash, 'mainnet')
+            clearPending()
+            setPendingNotice('Destination transaction confirmed on-chain, but token transfer logs could not be verified automatically. Check the block explorer to confirm delivery.')
+            updateBroadcast(tracked.broadcastId, {
+              ...SWAP_BROADCAST_STATES.success,
+              message: 'Destination transaction confirmed. Verify delivery on explorer.',
+              details: { txHash: destinationHash, explorerUrl: destExplorerUrl, network: tracked.destination },
+            })
+            void queryClient.invalidateQueries({ queryKey: ['walletTestnetBalances', 'mainnet'] })
+            void queryClient.invalidateQueries({ queryKey: ['mainnetSwapChainBalances'] })
+            return
+          }
+          schedule(10_000)
+          return
+        }
+        const confirmedHash = crossChain && destinationHash ? destinationHash : tracked.txHash
+        const confirmedChain = crossChain && destinationHash ? tracked.destination : tracked.chainKey
+        const explorerUrl = getExplorerTxUrl(confirmedChain, confirmedHash, 'mainnet')
+        clearPending()
+        record('success', confirmedAmount, actuals.networkFeeAmount, actuals.networkFeeSymbol, crossChain ? destinationHash : undefined)
+        updateBroadcast(tracked.broadcastId, {
+          ...SWAP_BROADCAST_STATES.success,
+          message: undefined,
+          details: { txHash: confirmedHash, explorerUrl, network: confirmedChain, toAmount: confirmedAmount },
+        })
+        setSuccessData({
+          amountIn: tracked.amountIn, amountOut: amount || '', tokenIn: tracked.tokenIn, tokenOut: tracked.tokenOut,
+          txHash: tracked.txHash, destTxHash: crossChain ? destinationHash : undefined,
+          estimatedOutput: !received && Boolean(amount),
+          explorerUrl, toolName: tracked.toolName, networkFee: actuals.networkFeeDisplay,
+          source: tracked.chainKey, destination: tracked.destination, recipient: tracked.recipient,
+        })
+        onSuccess(tracked.amountIn, confirmedAmount || '', tracked.tokenIn, tracked.tokenOut, tracked.txHash)
+        void queryClient.invalidateQueries({ queryKey: ['walletTestnetBalances', 'mainnet'] })
+        void queryClient.invalidateQueries({ queryKey: ['mainnetSwapChainBalances'] })
+      } catch {
+        schedule(10_000)
+      }
+    }
+    void poll()
+    return () => {
+      active = false
+      clearTimeout(timer)
+    }
+  }, [pendingSwap, connectedAddress, isSwapping, onSuccess, pollUcwChallengeTx, queryClient, updateBroadcast])
+
+  const selectedChainBalance = sender?.toLowerCase() === connectedAddress.toLowerCase() ? mainnetBalances[selectedChain] : undefined
+  const nativeInputBalance = fromToken?.isNative ? localNativeBalance : undefined
+  const tokenInBalance = nativeInputBalance ?? (fromToken ? getTokenBalanceFromChain(selectedChainBalance, fromToken, activeChainBalances) : '0')
+  const tokenOutBalance = sameChain && toToken && recipient?.toLowerCase() === sender?.toLowerCase()
+    ? (toToken.isNative ? localNativeBalance : undefined) ?? getTokenBalanceFromChain(selectedChainBalance, toToken, activeChainBalances)
+    : undefined
+
+  const amountInNum = Number.parseFloat(amountIn) || 0
+  const paysGasFromInput = fromToken?.isNative || (selectedChain === 'Arc' && fromToken?.symbol === 'USDC')
+  const fundingKey = [selectedChain, destination, sender, recipient, fromToken?.address, toToken?.address, authSource, speedTier, slippageBps].join(':')
+  const [maxPreview, setMaxPreview] = useState<{
+    key: string; amount: string; balance: string; funding: SwapFunding; source: ArcSwapSource; restoreSelection: boolean
+  }>()
+  const [isEstimatingMax, setIsEstimatingMax] = useState(false)
+  const maxRequest = useRef<AbortController | null>(null)
+  useEffect(() => () => {
+    maxRequest.current?.abort()
+    maxRequest.current = null
+  }, [fundingKey, amountIn, isOpen])
+  useEffect(() => { setIsEstimatingMax(false) }, [fundingKey, amountIn, isOpen])
+  const currentMax = maxPreview?.key === fundingKey && maxPreview.amount === amountIn ? maxPreview : undefined
+  const estimateFunding = useCallback((offer: SwapTabQuote) => {
+    if (!sender || !swapAddress(sender)) throw new Error(SWAP_GAS_UNAVAILABLE)
+    return estimateMainnetSwapFunding(offer, { chain: selectedChain, owner: sender, tier: speedTier, circleWallet: ucwActive })
+  }, [selectedChain, sender, speedTier, ucwActive])
+  const { data: quoteFunding, isFetching: isFundingLoading } = useQuery({
+    queryKey: ['mainnet-swap-funding', fundingKey, quote],
+    queryFn: () => estimateFunding(quote!),
+    enabled: isOpen && Boolean(sender && quote),
+    staleTime: 10_000,
+    retry: false,
+  })
+  const funding = quoteFunding ?? (currentMax && (!quote || comparisonSource(quote) === currentMax.source) ? currentMax.funding : undefined)
+  const { maxSpendableUnits, isInsufficient, isShortOnlyByGasBuffer } = fromToken
+    ? evaluateSwapBalance({
+        connected: Boolean(connectedAddress),
+        amountIn,
+        tokenBalance: tokenInBalance,
+        decimals: fromToken.decimals,
+        paysGas: Boolean(paysGasFromInput),
+        funding,
+        overrideBalance: currentMax?.balance,
+      })
+    : { maxSpendableUnits: 0n, isInsufficient: false, isShortOnlyByGasBuffer: false }
+  const isNonEvmWallet = Boolean(connectedAddress) && (ucwActive
+    ? !sourceWallet || !targetWallet || !executeUcwContract
+    : authSource === 'passkey' || authSource === 'ucw' || !provider)
+
+  const getRouteSources = useCallback(() => mainnetRouteSources({
+    chain: selectedChain, destination, circleRoute, compare: mainnetSwapComparisonEnabled,
+    compareArcBase: comparingCross, circleWallet: authSource === 'ucw',
+  }), [selectedChain, destination, circleRoute, comparingCross, authSource])
+  const requestOffer = useCallback((source: ArcSwapSource, amount: string, signal?: AbortSignal) => {
+    if (!fromToken || !toToken) throw new Error('Select the swap tokens first.')
+    const input = { chainKey: selectedChain, destination, fromToken, toToken, amount,
+      fromAddress: sender || undefined, recipient, slippageBps, signal }
+    if (source === 'circle') {
+      return fetchSwapTabQuote({ ...input, allowanceStrategy: CIRCLE_SWAP_ALLOWANCE, allowFallback: false }, true)
+    }
+    if (source === 'lifi' && sameChain) return fetchMainnetSwapQuote({ ...input, recipientAddress: recipient })
+    return fetchArcComparisonQuote({ ...input, source, chain: selectedChain, sender, recipient })
+  }, [selectedChain, destination, fromToken, toToken, sender, recipient, slippageBps, sameChain])
+
+  // Debounced live quote fetch via /api/swap-quote (flicker-free on refresh, preserves selected route)
+  useEffect(() => {
+    const mode = refreshModeRef.current
+    refreshModeRef.current = 'reset'
+    const isRefresh = mode === 'refresh'
+    if (!isRefresh) {
+      idleAutoRefreshCountRef.current = 0
+      setRouteOffers({})
+    }
     const clean = amountIn.trim()
     const num = Number.parseFloat(clean)
-    if (!fromToken || !toToken || fromToken.symbol === toToken.symbol || !clean || !Number.isFinite(num) || num <= 0) {
+    const reqId = ++quoteReqIdRef.current
+    if (!isOpen || !fromToken || !toToken || (sameChain && fromToken.address.toLowerCase() === toToken.address.toLowerCase()) ||
+      !clean || !Number.isFinite(num) || num <= 0 || (ucwActive && isNonEvmWallet)) {
+      setRouteOffers({})
       setQuote(null)
-      setQuoteError(null)
       setIsQuoting(false)
       return
     }
 
-    const reqId = ++quoteReqIdRef.current
+    if (!isRefresh) setQuote(null)
     setIsQuoting(true)
-    setQuoteError(null)
 
+    const controller = new AbortController()
     const timer = setTimeout(async () => {
-      try {
-        const res = await fetchMainnetSwapQuote({
-          chainKey: selectedChain,
-          fromToken,
-          toToken,
-          amount: clean,
-          fromAddress: connectedAddress || undefined,
-          slippageBps,
-        })
-        if (quoteReqIdRef.current !== reqId) return
-        setQuote(res)
-        setQuoteError(null)
-      } catch (err: any) {
-        if (quoteReqIdRef.current !== reqId) return
-        setQuote(null)
-        setQuoteError(err?.message || 'Unable to fetch swap quote for this pair.')
-      } finally {
-        if (quoteReqIdRef.current === reqId) {
-          setIsQuoting(false)
-        }
+      const sources = getRouteSources()
+      if (!isRefresh) {
+        setRouteOffers(Object.fromEntries(sources.map((source) => [source, { status: 'loading' }])))
       }
-    }, 420)
+      await Promise.all(sources.map(async (source) => {
+        try {
+          const offer = await requestOffer(source, clean, controller.signal)
+          if (quoteReqIdRef.current === reqId) {
+            setNowMs(Date.now())
+            setRouteOffers((current) => ({ ...current, [source]: { status: 'ready', quote: offer } }))
+            if (isRefresh && selectedSourceRef.current === source) {
+              setQuote(offer)
+            } else if (currentMax?.restoreSelection && currentMax.source === source) {
+              setQuote((current) => current ?? offer)
+            }
+          }
+        } catch (error) {
+          if (quoteReqIdRef.current === reqId) {
+            setRouteOffers((current) => ({
+              ...current, [source]: {
+                status: 'unavailable', reason: error instanceof Error ? error.message : 'Quote unavailable.',
+              },
+            }))
+            if (isRefresh && selectedSourceRef.current === source) {
+              setQuote((current) => (current && comparisonSource(current) === source ? null : current))
+            }
+          }
+        }
+      }))
+      if (quoteReqIdRef.current === reqId) setIsQuoting(false)
+    }, isRefresh ? 0 : 420)
 
-    return () => clearTimeout(timer)
-  }, [selectedChain, fromToken, toToken, amountIn, slippageBps, connectedAddress, quoteRefreshNonce])
+    return () => {
+      clearTimeout(timer)
+      ++quoteReqIdRef.current
+      controller.abort()
+    }
+  }, [isOpen, sameChain, fromToken, toToken, amountIn, ucwActive, isNonEvmWallet,
+    quoteRefreshNonce, getRouteSources, requestOffer, currentMax])
 
   const handleSwitchDirection = useCallback(() => {
     if (!fromToken || !toToken) return
+    if (!sameChain) {
+      setSelectedChain(destination)
+      setTargetChain(selectedChain)
+    }
     setTokenInSymbol(toToken.symbol)
     setTokenOutSymbol(fromToken.symbol)
     setQuote(null)
-    setQuoteError(null)
     setTxError(null)
-  }, [fromToken, toToken])
+  }, [fromToken, toToken, sameChain, selectedChain, destination])
 
-  const handleQuickPercentage = useCallback(
-    (pct: number) => {
-      if (!fromToken || maxSpendable <= 0) return
-      const target = (maxSpendable * pct) / 100
-      const places = fromToken.decimals >= 18 ? 6 : 2
-      const floored = floorToPlaces(target, places)
-      setAmountIn(formatDynamicAmount(floored, { maxDecimals: places, useGrouping: false }))
-      setTxError(null)
-    },
-    [fromToken, maxSpendable]
+  const handleQuickPercentage = async (pct: number) => {
+    if (!fromToken || !sender || !swapAddress(sender) || !recipient || isNonEvmWallet || maxRequest.current) return
+    const controller = new AbortController()
+    maxRequest.current = controller
+    setIsEstimatingMax(true)
+    setTxError(null)
+    let source = quote?.chainKey === selectedChain && quote.fromToken === fromToken && quote.toToken === toToken
+      ? comparisonSource(quote) : undefined
+    const restoreSelection = source !== undefined
+    try {
+      const balance = fromToken.isNative
+        ? formatUnits(await resilientGetBalance(getResilientPublicClient(MAINNET_NETWORKS[selectedChain].viemChain), {
+            address: sender,
+          }), fromToken.decimals)
+        : (await fetchMainnetSwapChainTokenBalances(selectedChain, sender, [fromToken], true))[fromToken.address.toLowerCase()]
+      if (balance === undefined) throw new Error('Could not read your token balance. Try Max again.')
+      const result = await resolveSwapMaxAmount({
+        balance, decimals: fromToken.decimals, places: fromToken.decimals,
+        percentage: pct, paysGas: Boolean(paysGasFromInput), currentAmount: amountIn,
+        reserveMarginPercent: pct === 100 && paysGasFromInput ? MAINNET_MAX_GAS_MARGIN_PERCENT : undefined,
+        estimate: async (amount) => {
+          const sources = getRouteSources()
+          const candidates = source ? [source]
+            : sameChain && sources.includes('lifi') ? ['lifi' as const, ...sources.filter((route) => route !== 'lifi')]
+            : sources
+          for (const candidate of candidates) {
+            if (controller.signal.aborted) throw new Error(SWAP_GAS_UNAVAILABLE)
+            try {
+              const offer = await requestOffer(candidate, amount, controller.signal)
+              const budget = await estimateFunding(offer)
+              source = candidate
+              return budget
+            } catch (error) {
+              if (source || controller.signal.aborted) throw error
+            }
+          }
+          throw new Error(SWAP_GAS_UNAVAILABLE)
+        },
+      })
+      if (!controller.signal.aborted && source) {
+        setMaxPreview({ ...result, balance, key: fundingKey, source, restoreSelection })
+        setAmountIn(result.amount)
+      }
+    } catch (error) {
+      if (!controller.signal.aborted) setTxError(error instanceof Error ? error.message : SWAP_GAS_UNAVAILABLE)
+    } finally {
+      if (maxRequest.current === controller) {
+        maxRequest.current = null
+        setIsEstimatingMax(false)
+      }
+    }
+  }
+
+  const { data: verifiedMarketPrices } = useQuery({
+    queryKey: ['verified-swap-picker-prices'],
+    enabled: isOpen,
+    queryFn: getVerifiedLiveTokenPrices,
+    staleTime: 30_000,
+  })
+  const { data: inputRate } = useQuery({
+    queryKey: ['circle-swap-rate', selectedChain, fromToken?.address],
+    queryFn: () => readCircleTokenRate(selectedChain, fromToken!).then((rate) => rate ?? null),
+    enabled: circleRoute && isOpen && Boolean(fromToken), staleTime: 60_000, retry: false,
+  })
+  const { data: outputRate } = useQuery({
+    queryKey: ['circle-swap-rate', destination, toToken?.address],
+    queryFn: () => readCircleTokenRate(destination, toToken!).then((rate) => rate ?? null),
+    enabled: circleRoute && isOpen && Boolean(toToken), staleTime: 60_000, retry: false,
+  })
+  const readyQuotes = useMemo(
+    () => Object.values(routeOffers).flatMap((offer) => (offer?.status === 'ready' ? [offer.quote] : [])),
+    [routeOffers],
   )
+  const resolveTokenUsd = useCallback((token: MainnetSwapToken | undefined, circleRate?: number | null) => {
+    if (circleRate && Number.isFinite(circleRate) && circleRate > 0) return circleRate
+    if (!token || token.isCustom) return undefined
+    const market = verifiedMarketPrices?.[normalizeTokenSymbol(token.symbol)]
+    if (market && Number.isFinite(market) && market > 0) return market
+    return token.symbol === 'USDC' ? 1 : undefined
+  }, [verifiedMarketPrices])
+  const sharedQuotedInputUsd = useMemo(() => {
+    for (const offer of readyQuotes) {
+      const amount = Number(offer.fromAmount)
+      if (offer.fromAmountUsd > 0 && Number.isFinite(amount) && amount > 0) return offer.fromAmountUsd / amount
+    }
+    return undefined
+  }, [readyQuotes])
+  const sharedQuotedOutputUsd = useMemo(() => {
+    for (const offer of readyQuotes) {
+      const amount = Number(offer.toAmountFormatted)
+      if (offer.toAmountUsd > 0 && Number.isFinite(amount) && amount > 0) return offer.toAmountUsd / amount
+    }
+    return undefined
+  }, [readyQuotes])
+  const inputUnitPrice = resolveTokenUsd(fromToken, inputRate) ?? sharedQuotedInputUsd
+  const outputUnitPrice = resolveTokenUsd(toToken, outputRate) ?? sharedQuotedOutputUsd
+  const sourceNativeSymbol = sourceNetwork.nativeCurrency.symbol
+  const nativeGasUsd = verifiedMarketPrices?.[normalizeTokenSymbol(sourceNativeSymbol)]
+    ?? (sourceNativeSymbol === 'USDC' ? 1 : undefined)
+  const visibleOffers = useMemo(() => {
+    const circle = routeOffers.circle
+    const lifi = routeOffers.lifi
+    if (circle?.status !== 'ready' || lifi?.status !== 'ready' || !('request' in circle.quote) ||
+      'request' in lifi.quote || !isDuplicateLifiRoute(circle.quote, lifi.quote)) return routeOffers
+    const keep = pickPreferredDuplicateLifi(circle.quote, lifi.quote, selectedSource, outputUnitPrice, nativeGasUsd)
+    const offers = { ...routeOffers }
+    delete offers[keep === 'lifi' ? 'circle' : 'lifi']
+    return offers
+  }, [routeOffers, selectedSource, outputUnitPrice, nativeGasUsd])
+  const earliestQuoteExpiry = useMemo(() => {
+    let min: number | undefined
+    for (const offer of readyQuotes) {
+      const exp = quoteExpiresAt(offer)
+      if (exp !== undefined && Number.isFinite(exp)) min = min === undefined ? exp : Math.min(min, exp)
+    }
+    return min
+  }, [readyQuotes])
+  const quoteSecondsLeft = earliestQuoteExpiry !== undefined
+    ? Math.max(0, Math.ceil((earliestQuoteExpiry - nowMs) / 1000))
+    : undefined
+  const isQuoteExpired = earliestQuoteExpiry !== undefined && earliestQuoteExpiry <= nowMs
 
-  const handleExecuteSwap = async (e: React.FormEvent) => {
-    e.preventDefault()
-    if (!connectedAddress || isNonEvmWallet || isSwapping || isSwitchingMainnetChain) return
+  useEffect(() => {
+    if (!isOpen || earliestQuoteExpiry === undefined || isSwapping || pendingSwap || successData) return
+    setNowMs(Date.now())
+    const interval = setInterval(() => setNowMs(Date.now()), 1_000)
+    return () => clearInterval(interval)
+  }, [isOpen, earliestQuoteExpiry, isSwapping, pendingSwap, successData])
+
+  useEffect(() => {
+    if (!isOpen || !isQuoteExpired || isQuoting || isSwapping || isEstimatingMax || pendingSwap || successData) return
+    const tryAutoRefresh = () => {
+      if (typeof document !== 'undefined' && document.hidden) return
+      if (idleAutoRefreshCountRef.current >= MAX_IDLE_AUTO_REFRESHES) return
+      idleAutoRefreshCountRef.current += 1
+      refreshModeRef.current = 'refresh'
+      setQuoteRefreshNonce((n) => n + 1)
+    }
+    tryAutoRefresh()
+    const onVisibility = () => {
+      if (!document.hidden) tryAutoRefresh()
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => document.removeEventListener('visibilitychange', onVisibility)
+  }, [isOpen, isQuoteExpired, isQuoting, isSwapping, isEstimatingMax, pendingSwap, successData])
+
+  const executeSelectedSwap = async () => {
+    if (!connectedAddress || isNonEvmWallet || swappingRef.current || maxRequest.current || isSwitchingMainnetChain || pendingSwapRef.current) return
+    const storedSwap = loadPendingMainnetSwap(connectedAddress)
+    if (storedSwap) {
+      pendingSwapRef.current = storedSwap
+      setPendingMainnetSwap(storedSwap)
+      return
+    }
 
     if (isWrongMainnetChain) {
       setTxError(null)
@@ -316,186 +1056,356 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
       return
     }
 
-    if (!provider || !quote || isInsufficient) return
-
+    if ((!provider && !ucwActive) || !quote || !fromToken || !toToken || isInsufficient || !sender || !recipient || !swapAddress(recipient)) return
+    try {
+      if (quote.chainKey !== selectedChain || quote.fromToken !== fromToken || quote.toToken !== toToken ||
+        exactSwapUnits(amountIn, fromToken.decimals).toString() !== quote.fromAmountBaseUnits) return
+    } catch { return }
+    swappingRef.current = true
     setIsSwapping(true)
     setTxError(null)
+    setPendingNotice(null)
     const broadcastId = addBroadcast({
       type: 'swap',
-      title: `Swapping ${quote.fromAmount} ${quote.fromToken.symbol}`,
-      status: 'pending',
+      ...SWAP_BROADCAST_STATES.pending,
       details: {
-        amount: quote.fromAmount,
-        tokenSymbol: quote.fromToken.symbol,
-        sourceChain: MAINNET_NETWORKS[selectedChain]?.name || selectedChain,
-        destChain: MAINNET_NETWORKS[selectedChain]?.name || selectedChain,
+        fromAmount: quote.fromAmount,
+        fromSymbol: fromToken.symbol,
+        fromIcon: getSwapTokenIcon(fromToken),
+        fromChain: selectedChain,
+        toAmount: quote.toAmountFormatted,
+        toSymbol: toToken.symbol,
+        toIcon: getSwapTokenIcon(toToken),
+        toChain: destination,
+        network: selectedChain,
+        networkMode: 'mainnet',
       },
     })
 
-    try {
-      // Refresh quote immediately before execution so calldata & slippage are fresh
-      const freshQuote = await fetchMainnetSwapQuote({
-        chainKey: selectedChain,
-        fromToken: quote.fromToken,
-        toToken: quote.toToken,
-        amount: quote.fromAmount,
-        fromAddress: connectedAddress,
-        slippageBps,
-      })
-
-      const result = await executeMainnetSwap({
-        provider,
-        quote: freshQuote,
-        walletAddress: connectedAddress,
-      })
-
-      const outDisplay = formatDynamicAmount(Number.parseFloat(result.amountOut) || 0, {
-        maxDecimals: freshQuote.toToken.decimals >= 18 ? 6 : 4,
-        useGrouping: false,
-      })
-      const rateNum =
-        (Number.parseFloat(result.amountOut) || 0) / Math.max(Number.parseFloat(result.amountIn) || 1, 1e-12)
-      const rateStr = `1 ${result.tokenIn} ≈ ${formatDynamicAmount(rateNum, { maxDecimals: 6 })} ${result.tokenOut}`
-
+    const notifySubmitted = (stage: 'approve' | 'swap', toAmount: string, txHash?: string) => {
       updateBroadcast(broadcastId, {
-        status: 'success',
-        title: `Swapped ${result.amountIn} ${result.tokenIn} → ${outDisplay} ${result.tokenOut}`,
+        ...SWAP_BROADCAST_STATES[stage === 'approve' ? 'approvalSubmitted' : 'submitted'],
         details: {
-          fromAmount: result.amountIn,
-          fromSymbol: result.tokenIn,
-          toAmount: outDisplay,
-          toSymbol: result.tokenOut,
-          fromChain: selectedChain,
-          toChain: selectedChain,
-          txHash: result.txHash,
-          explorerUrl: result.explorerUrl,
+          toAmount,
+          txHash,
+          explorerUrl: txHash ? getExplorerTxUrl(selectedChain, txHash, 'mainnet') : undefined,
         },
       })
+    }
 
-      addTransaction({
-        type: 'swap',
-        amount: result.amountIn,
-        tokenSymbol: result.tokenIn,
-        amountIn: result.amountIn,
-        tokenIn: result.tokenIn,
-        tokenOut: result.tokenOut,
-        amountOut: outDisplay,
-        sourceChain: selectedChain,
-        destChain: selectedChain,
-        txHash: result.txHash,
-        status: 'success',
-        recipient: connectedAddress,
-        userAddress: connectedAddress,
+    const acceptProposal = (proposal: SwapTabQuote) => {
+      setQuote(proposal)
+      setRouteOffers((current) => ({ ...current, [comparisonSource(proposal)]: { status: 'ready', quote: proposal } }))
+    }
+    const verifyFunding = async (offer: SwapTabQuote) => {
+      const next = await estimateFunding(offer).catch((error) => {
+        if (currentMax || quoteFunding || !('request' in offer)) throw error
+        return undefined
       })
-
-      setSuccessData({
-        amountIn: result.amountIn,
-        amountOut: outDisplay,
-        tokenIn: result.tokenIn,
-        tokenOut: result.tokenOut,
-        txHash: result.txHash,
-        explorerUrl: result.explorerUrl,
-        toolName: freshQuote.toolName,
-        rate: rateStr,
+      if (next) assertSwapFunding(next, BigInt(offer.fromAmountBaseUnits), offer.fromToken.decimals, Boolean(paysGasFromInput))
+    }
+    function capture(stage: PendingMainnetSwap['stage'], proposed: SwapTabQuote, hash?: string, challengeId?: string) {
+      const pending: PendingMainnetSwap = {
+        stage, txHash: hash || '', challengeId, blockchain: sourceWallet?.blockchain,
+        chainKey: selectedChain, destination, recipient: recipient!, owner: connectedAddress, sender: sender!,
+        createdAt: Date.now(), broadcastId,
+        estimatedAmountOut: proposed.toAmountFormatted,
+        explorerUrl: hash ? getExplorerTxUrl(selectedChain, hash, 'mainnet') : '',
+        toolName: comparisonRouterName(proposed),
+        amountIn: proposed.fromAmount, toToken: proposed.toToken,
+        tokenIn: proposed.fromToken.symbol, tokenOut: proposed.toToken.symbol,
+        ...('external' in proposed ? {
+          watchKind: proposed.external.request.source === 'lifi' ? 'lifi' : 'receipt', bridge: proposed.external.bridge,
+        } : 'request' in proposed ? {} : { watchKind: 'receipt' }),
+      }
+      notifySubmitted(stage, proposed.toAmountFormatted, hash)
+      savePendingMainnetSwap(connectedAddress, pending)
+      if (currentOwnerRef.current.toLowerCase() === connectedAddress.toLowerCase()) {
+        pendingSwapRef.current = pending
+        setPendingMainnetSwap(pending)
+        setIsPendingStale(false)
+      }
+      if (hash && stage === 'swap') addTransaction({
+        type: 'swap', amount: proposed.fromAmount, amountIn: proposed.fromAmount, tokenSymbol: proposed.fromToken.symbol,
+        tokenIn: proposed.fromToken.symbol, tokenOut: proposed.toToken.symbol,
+        sourceChain: selectedChain, destChain: destination, txHash: hash, status: 'pending',
+        recipient: recipient!, userAddress: connectedAddress, swapProvider: pending.toolName,
       })
+    }
 
-      onSuccess(result.amountIn, outDisplay, result.tokenIn, result.tokenOut, result.txHash)
-      void refetchBalances()
-      void queryClient.invalidateQueries({ queryKey: ['walletTestnetBalances', 'mainnet'] })
+    try {
+      if ('request' in quote || 'external' in quote) {
+        if ('external' in quote) {
+          if (authSource === 'ucw' || authSource === 'passkey' || !provider ||
+            quote.external.request.sender.toLowerCase() !== sender.toLowerCase() ||
+            quote.external.request.recipient.toLowerCase() !== recipient.toLowerCase() ||
+            quote.external.request.slippageBps !== slippageBps ||
+            (quote.external.request.destination ?? 'Arc') !== destination) {
+            throw new Error('The wallet, recipient, or settings changed. Select a fresh route.')
+          }
+          const refresh = () => fetchArcComparisonQuote({
+            source: quote.external.request.source, chain: selectedChain, destination, fromToken, toToken, amount: quote.fromAmount,
+            sender, recipient, slippageBps,
+          })
+          const ensureApproved = (fresh: ExternalSwapQuote) => {
+            if (!externalQuoteStillApproved(quote, fresh)) {
+              acceptProposal(fresh)
+              throw new Error('The route, fee, or minimum changed. The updated quote is shown in Swap Routes. Select Swap to continue.')
+            }
+          }
+          let fresh = await refresh()
+          ensureApproved(fresh)
+          await verifyFunding(fresh)
+          await executeMainnetSwap({
+            provider, quote: fresh, walletAddress: sender, recipientAddress: recipient,
+            speedTier,
+            validateFunding: true,
+            prepareTransaction: async (afterApproval) => {
+              if (afterApproval || Date.now() >= fresh.external.expiresAt) {
+                fresh = await refresh()
+                ensureApproved(fresh)
+              }
+              return buildArcComparisonTransaction(fresh, provider)
+            },
+            onSubmitted: (stage, hash) => capture(stage, fresh, hash),
+          })
+          return
+        }
+        if (quote.request.recipient.toLowerCase() !== recipient.toLowerCase() ||
+          quote.request.from.toLowerCase() !== sender.toLowerCase() ||
+          quote.request.destination !== destination || quote.request.allowanceStrategy !== CIRCLE_SWAP_ALLOWANCE ||
+          quote.request.slippageBps !== slippageBps) {
+          throw new Error('The swap details changed. Select a fresh route.')
+        }
+        const fresh = await fetchSwapTabQuote({
+          chainKey: selectedChain, destination, fromToken, toToken, amount: quote.fromAmount,
+          fromAddress: sender, recipient, slippageBps, stopLimit: quote.toAmountMinFormatted,
+          allowanceStrategy: CIRCLE_SWAP_ALLOWANCE, allowFallback: false,
+        }, true)
+        if (!('request' in fresh)) throw new Error('Circle has no executable route. Select another offer.')
+        const routeTools = (item: CircleQuote) => item.estimate.route?.steps.map((step) => step.tool).join('|')
+        const fees = (item: CircleQuote) => item.estimate.fees?.filter((fee) => fee.type !== 'gas')
+        const previousGas = comparisonGas(quote)
+        const freshGas = comparisonGas(fresh)
+        const gasChanged = (previousGas === null) !== (freshGas === null) || Number(freshGas) > Number(previousGas)
+        if (fresh.toolName !== quote.toolName || routeTools(fresh) !== routeTools(quote) ||
+          JSON.stringify(fresh.customFee) !== JSON.stringify(quote.customFee) ||
+          gasChanged || JSON.stringify(fees(fresh)) !== JSON.stringify(fees(quote)) ||
+          !isFreshQuoteWithinApprovedMinimum(quote, fresh) || BigInt(fresh.toAmountMin) < BigInt(quote.toAmountMin)) {
+          acceptProposal(fresh)
+          throw new Error('The route, fee, or minimum changed. The updated quote is shown in Swap Routes. Select Swap to continue.')
+        }
+
+        await verifyFunding(fresh)
+        await executeCircleSwap({
+          quote: fresh, provider, speedTier, validateFunding: true,
+          ...(ucwActive && sourceWallet && executeUcwContract ? { ucw: { wallet: sourceWallet, execute: executeUcwContract } } : {}),
+          onSubmitted: ({ stage, hash, challengeId }) => capture(stage, fresh, hash, challengeId),
+        })
+        return
+      }
+      const refresh = () => fetchMainnetSwapQuote({
+        chainKey: selectedChain, fromToken, toToken, amount: quote.fromAmount,
+        fromAddress: sender, recipientAddress: recipient, slippageBps,
+      })
+      const ensureApproved = (fresh: MainnetSwapQuote) => {
+        if (lifiQuoteStillApproved(quote, fresh)) return
+        acceptProposal(fresh)
+        throw new Error('The route, fee, or minimum changed. Review the updated quote in Swap Routes and select Swap again.')
+      }
+      let fresh = await refresh()
+      ensureApproved(fresh)
+      await verifyFunding(fresh)
+      await executeMainnetSwap({
+        provider, quote: fresh, walletAddress: sender, recipientAddress: recipient,
+        speedTier, validateFunding: true,
+        prepareTransaction: async (afterApproval) => {
+          if (afterApproval || Date.now() >= (fresh.expiresAt ?? 0)) {
+            fresh = await refresh()
+            ensureApproved(fresh)
+          }
+          return fresh.transactionRequest
+        },
+        onSubmitted: (stage, hash) => capture(stage, fresh, hash),
+      })
     } catch (err: any) {
       const normalized = normalizeAppError(err)
-      const message = normalized.message || err?.message || 'Mainnet swap failed.'
-      setTxError(message)
-      const canceled = isUserCanceledError(err)
-      updateBroadcast(broadcastId, {
-        status: canceled ? 'canceled' : 'failed',
-        title: canceled ? 'Swap cancelled in wallet' : 'Mainnet swap failed',
-      })
+      const canceled = normalized.isCanceled || isUserCanceledError(err)
+      const message = canceled ? USER_CANCELED_MESSAGE : normalized.message || err?.message || 'Swap failed.'
+      if (currentOwnerRef.current.toLowerCase() === connectedAddress.toLowerCase()) setTxError(message)
+      // A published swap is resolved by its receipt/status poller even if execution timed out.
+      if (loadPendingMainnetSwap(connectedAddress)?.stage !== 'swap') {
+        updateBroadcast(broadcastId, {
+          ...SWAP_BROADCAST_STATES[canceled ? 'canceled' : 'failed'],
+          message,
+        })
+      }
     } finally {
+      swappingRef.current = false
       setIsSwapping(false)
     }
   }
 
-  const availableChains: ChainItem[] = useMemo(
-    () =>
-      MAINNET_SWAP_CHAIN_KEYS.map((key) => {
-        const net = MAINNET_NETWORKS[key]
-        const bal = mainnetBalances[key]?.usdc
-        return {
-          chain: key,
-          name: net?.name || key.replace(/_/g, ' '),
-          shortName: net?.shortName,
-          balance: connectedAddress && bal ? bal : undefined,
-          balanceSymbol: 'USDC',
-        }
-      }),
-    [mainnetBalances, connectedAddress]
-  )
-
-  const tokenList: TokenItem[] = useMemo(
-    () =>
-      chainTokens.map((t) => ({
-        symbol: t.symbol,
-        name: t.name,
-        icon: TOKEN_ICONS[t.symbol],
-        web3TokenSymbol: TOKEN_ICONS[t.symbol] ? undefined : t.symbol,
-        balance: connectedAddress ? getTokenBalanceFromChain(selectedChainBalance, t) : undefined,
-        address: t.isNative ? undefined : t.address,
-      })),
-    [chainTokens, selectedChainBalance, connectedAddress]
-  )
-
-  const formattedOutput = useMemo(() => {
-    if (!quote) return ''
-    const num = Number.parseFloat(quote.toAmountFormatted)
-    if (!Number.isFinite(num)) return ''
-    return formatDynamicAmount(num, {
-      maxDecimals: quote.toToken.decimals >= 18 ? 6 : 4,
-      useGrouping: false,
+  const handleExecuteSwap = async (event: React.FormEvent) => {
+    event.preventDefault()
+    if (!connectedAddress) return
+    if (isQuoteExpired && !isQuoting) {
+      triggerManualRefresh()
+      return
+    }
+    if (!navigator.locks) return executeSelectedSwap()
+    await navigator.locks.request(pendingSwapKey(connectedAddress), { ifAvailable: true }, async (lock) => {
+      if (lock) await executeSelectedSwap()
+      else setTxError('A swap is already in progress for this wallet in another tab.')
     })
-  }, [quote])
+  }
 
-  const breakdownItems: BreakdownItem[] = useMemo(() => {
-    if (!quote) return []
-    const inNum = Number.parseFloat(quote.fromAmount) || 0
-    const outNum = Number.parseFloat(quote.toAmountFormatted) || 0
-    const rate = inNum > 0 ? outNum / inNum : 0
-    const minOutNum = Number.parseFloat(quote.toAmountMinFormatted) || 0
-    return [
-      {
-        label: 'Route Provider',
-        value: `${quote.toolName} (LI.FI)`,
-        category: 'route',
-      },
-      {
-        label: 'Exchange Rate',
-        value: `1 ${quote.fromToken.symbol} ≈ ${formatDynamicAmount(rate, { maxDecimals: 6 })} ${quote.toToken.symbol}`,
-        category: 'rate',
-      },
-      {
-        label: `Minimum Received (${(slippageBps / 100).toFixed(1)}% slippage)`,
-        value: `${formatDynamicAmount(minOutNum, { maxDecimals: quote.toToken.decimals >= 18 ? 6 : 4 })} ${quote.toToken.symbol}`,
-        category: 'net',
-      },
-      {
-        label: 'Estimated Network Gas',
-        value: quote.gasCostUsd > 0 ? `~$${quote.gasCostUsd.toFixed(2)}` : 'Paid in wallet',
-        category: 'gas',
-      },
-      {
-        label: 'Custody Model',
-        value: 'Non-custodial · Browser wallet',
-        category: 'protocol',
-      },
-    ]
-  }, [quote, slippageBps])
+  const networkChoices = SELECTABLE_CHAINS.flatMap((chain) => {
+    const walletAddress = ucwActive
+      ? ucwWallets?.find((wallet) => wallet.blockchain === CIRCLE_UCW_BLOCKCHAIN_MAP[chain])?.address
+      : connectedAddress
+    if (ucwActive && !walletAddress) return []
+    const network = MAINNET_NETWORKS[chain]
+    return [{ chain, name: network.name, shortName: network.shortName, walletAddress }]
+  })
+  const sourceNetworks: ChainItem[] = networkChoices.map(({ chain, name, shortName }) => ({
+    chain,
+    name,
+    shortName,
+  }))
+  const destinationNetworks: ChainItem[] = networkChoices.map(({ chain, name, shortName }) => {
+    const allowed = isMainnetSwapDestinationAllowed(selectedChain, chain, {
+      ucwActive,
+      circleEnabled: circleMainnetSwapEnabled,
+      crossComparisonEnabled,
+    })
+    return {
+      chain,
+      name,
+      shortName,
+      disabled: !allowed,
+      disabledReason: allowed ? undefined : `Cross-chain swap from ${sourceNetwork.name} to ${name} is unavailable`,
+    }
+  })
+
+  const pickerOpen = isOpen && (showTokenInModal || showTokenOutModal)
+  const receiving = showTokenOutModal
+  const pickerChain = pickerDraftChain ?? (receiving ? destination : selectedChain)
+  const isPickerAllChains = pickerChain === ALL_CHAINS_KEY
+  const pickerWallet = isPickerAllChains
+    ? undefined
+    : (ucwActive
+      ? ucwWallets?.find((wallet) => wallet.blockchain === CIRCLE_UCW_BLOCKCHAIN_MAP[pickerChain])?.address
+      : connectedAddress)
+  const pickerTokens = useMemo(() => {
+    if (isPickerAllChains) return []
+    if (pickerChain === selectedChain) return chainTokens
+    if (pickerChain === destination) return destinationTokens
+    const base = getMainnetSwapTokensForChain(pickerChain)
+    const custom = customTokensByChain[pickerChain] || []
+    if (custom.length === 0) return base
+    const seen = new Set(base.map((t) => t.address.toLowerCase()))
+    return [...base, ...custom.filter((c) => !seen.has(c.address.toLowerCase()))]
+  }, [isPickerAllChains, pickerChain, selectedChain, destination, chainTokens, destinationTokens, customTokensByChain])
+  const reusesSourceBalances = !isPickerAllChains && pickerChain === selectedChain && pickerWallet?.toLowerCase() === sender?.toLowerCase()
+  const { data: pickerBalances } = useQuery({
+    queryKey: ['mainnetSwapChainBalances', pickerChain, pickerWallet?.toLowerCase(), 'token-picker',
+      pickerTokens.map((token) => token.address.toLowerCase()).join(',')],
+    enabled: pickerOpen && !isPickerAllChains && Boolean(pickerWallet),
+    queryFn: async () => {
+      if (!pickerWallet || isPickerAllChains) return {}
+      const native = pickerTokens.find((token) => token.isNative)
+      const [erc20, gas] = await Promise.allSettled([
+        fetchMainnetSwapChainTokenBalances(pickerChain, pickerWallet, pickerTokens, true),
+        native ? resilientGetBalance(getResilientPublicClient(MAINNET_NETWORKS[pickerChain].viemChain), {
+          address: pickerWallet as Address,
+        }) : undefined,
+      ])
+      const balances = erc20.status === 'fulfilled' ? erc20.value : {}
+      if (native && gas.status === 'fulfilled' && gas.value !== undefined) {
+        return { ...balances, [native.address.toLowerCase()]: formatUnits(gas.value, native.decimals) }
+      }
+      return balances
+    },
+    staleTime: 20_000,
+    retry: false,
+  })
+  const pickerMarketPrices = verifiedMarketPrices
+  const pickerRows = pickerTokens.map((token) => {
+    const address = token.address.toLowerCase()
+    const cachedBalance = reusesSourceBalances
+      ? (token.isNative ? localNativeBalance ?? selectedChainBalance?.nativeAmount : activeChainBalances?.[address])
+      : undefined
+    return { token, balance: pickerBalances?.[address] ?? cachedBalance }
+  })
+  const pickerRates = useQueries({
+    queries: (pickerOpen && !isPickerAllChains ? pickerRows : []).map(({ token, balance }) => ({
+      queryKey: ['circle-swap-rate', pickerChain, token.address],
+      queryFn: () => readCircleTokenRate(pickerChain, token).then((rate) => rate ?? null),
+      enabled: usesCircleSwap(pickerChain) && Number(balance) > 0 && circleSwapTokenAllowed(pickerChain, circleTokenIdentifier(token)),
+      staleTime: 60_000,
+      retry: false,
+    })),
+  })
+  const pickerItems: TokenItem[] = isPickerAllChains
+    ? (receiving ? destinationNetworks.filter((c) => !c.disabled) : sourceNetworks).flatMap(({ chain, name, shortName }) => {
+        const base = getMainnetSwapTokensForChain(chain)
+        const custom = customTokensByChain[chain] || []
+        const seen = new Set(base.map((t) => t.address.toLowerCase()))
+        const list = custom.length === 0 ? base : [...base, ...custom.filter((c) => !seen.has(c.address.toLowerCase()))]
+        const chainBal = connectedAddress && !ucwActive ? mainnetBalances[chain] : undefined
+        return list.map((token) => {
+          const bal = chainBal
+            ? getTokenBalanceFromChain(chainBal, token, chain === selectedChain ? activeChainBalances : undefined)
+            : undefined
+          const marketPrice = token.isCustom ? undefined : pickerMarketPrices?.[normalizeTokenSymbol(token.symbol)]
+          const price = marketPrice ?? (token.symbol === 'USDC' && !token.isCustom ? 1 : undefined)
+          return {
+            symbol: token.symbol,
+            name: token.name,
+            icon: getSwapTokenIcon(token),
+            balance: bal,
+            balanceDisplay: bal === undefined ? undefined : formatTokenAmountDisplay(bal, {
+              decimals: token.decimals, unitPriceUsd: price, useGrouping: true,
+            }),
+            address: token.isNative ? undefined : token.address,
+            isNative: token.isNative || (chain === 'Arc' && token.symbol === 'USDC'),
+            usdValue: getSwapBalanceUsd(bal, price),
+            chainKey: chain,
+            chainName: shortName || name,
+          }
+        })
+      })
+    : pickerRows.map(({ token, balance }, index) => {
+        const rate = pickerRates[index]?.data
+        const marketPrice = token.isCustom ? undefined : pickerMarketPrices?.[normalizeTokenSymbol(token.symbol)]
+        const price = rate && rate > 0 ? rate : marketPrice ?? (token.symbol === 'USDC' && !token.isCustom ? 1 : undefined)
+        return {
+          symbol: token.symbol,
+          name: token.name,
+          icon: getSwapTokenIcon(token),
+          balance,
+          balanceDisplay: balance === undefined ? undefined : formatTokenAmountDisplay(balance, {
+            decimals: token.decimals, unitPriceUsd: price, useGrouping: true,
+          }),
+          address: token.isNative ? undefined : token.address,
+          isNative: token.isNative || (pickerChain === 'Arc' && token.symbol === 'USDC'),
+          usdValue: getSwapBalanceUsd(balance, price),
+          chainKey: pickerChain,
+          chainName: MAINNET_NETWORKS[pickerChain]?.shortName || MAINNET_NETWORKS[pickerChain]?.name,
+        }
+      })
 
   const ctaState = useMemo(() => {
+    if (isEstimatingMax) return { disabled: true, text: 'ESTIMATING NETWORK FEE…', loading: true }
     if (!connectedAddress) {
       return { disabled: true, text: 'CONNECT WALLET', loading: false }
     }
     if (isNonEvmWallet) {
-      return { disabled: true, text: 'CONNECT EVM WALLET TO SWAP', loading: false }
+      return { disabled: true, text: ucwActive ? 'CIRCLE WALLET UNAVAILABLE FOR ROUTE' : 'CONNECT EVM WALLET TO SWAP', loading: false }
+    }
+    if (pendingSwap) {
+      return { disabled: true, text: 'AWAITING CONFIRMATION...', loading: true }
     }
     if (isSwitchingMainnetChain) {
       return {
@@ -515,36 +1425,50 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
     if (!amountIn || amountInNum <= 0) {
       return { disabled: true, text: 'ENTER AN AMOUNT', loading: false }
     }
+    if (isShortOnlyByGasBuffer) {
+      return { disabled: true, text: `KEEP ${fromToken?.symbol || ''} FOR GAS`, loading: false }
+    }
     if (isInsufficient) {
       return { disabled: true, text: `INSUFFICIENT ${fromToken?.symbol || ''} BALANCE`, loading: false }
     }
-    if (isQuoting) {
-      return { disabled: true, text: 'FETCHING MAINNET QUOTE...', loading: true }
-    }
-    if (quoteError || !quote) {
-      return { disabled: true, text: 'QUOTE UNAVAILABLE', loading: false }
+    if (!quote) {
+      const available = Object.values(routeOffers).some((offer) => offer.status === 'ready')
+      return { disabled: true, text: available ? 'SELECT A ROUTE' : isQuoting ? 'FETCHING QUOTES…' : 'NO QUOTES AVAILABLE', loading: !available && isQuoting }
     }
     if (isSwapping) {
       return { disabled: true, text: 'CONFIRM IN WALLET...', loading: true }
     }
+    if (isQuoteExpired && !isQuoting) {
+      return {
+        disabled: false,
+        text: 'REFRESH QUOTES',
+        loading: false,
+        icon: <RefreshCw className="w-4 h-4" />,
+      }
+    }
     return {
       disabled: false,
-      text: `SWAP ${fromToken?.symbol} → ${toToken?.symbol}`,
+      text: 'SWAP',
       loading: false,
       icon: <ArrowRightLeft className="w-4 h-4" />,
     }
   }, [
     connectedAddress,
     isNonEvmWallet,
+    ucwActive,
+    routeOffers,
     amountIn,
     amountInNum,
     isInsufficient,
+    isShortOnlyByGasBuffer,
     fromToken,
     toToken,
     isQuoting,
-    quoteError,
+    isQuoteExpired,
     quote,
     isSwapping,
+    isEstimatingMax,
+    pendingSwap,
     isSwitchingMainnetChain,
     isWrongMainnetChain,
     mainnetTargetChain,
@@ -554,37 +1478,42 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
   if (!isOpen && !isInline) return null
 
   const activeNetName = MAINNET_NETWORKS[selectedChain]?.name || selectedChain.replace(/_/g, ' ')
+  const activeNetShort = MAINNET_NETWORKS[selectedChain]?.shortName || activeNetName
+  const destinationNetName = MAINNET_NETWORKS[destination]?.name || destination.replace(/_/g, ' ')
+  const destinationNetShort = MAINNET_NETWORKS[destination]?.shortName || destinationNetName
 
   const headerActions = (
     <>
-      <button
-        type="button"
-        disabled={isSwapping || !!successData}
-        onClick={() => setShowChainModal(true)}
-        className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] hover:border-white/[0.16] text-xs font-medium text-slate-200 transition-all cursor-pointer select-none"
-      >
-        <div className="w-4 h-4 rounded-full overflow-hidden flex items-center justify-center shrink-0">
-          <ChainIcon
-            chainKeyOrIconId={selectedChain}
-            name={activeNetName}
-            size={16}
-            className="rounded-full"
-          />
-        </div>
-        <span className="truncate max-w-[110px]">{activeNetName}</span>
-        <ChevronDown className="w-3 h-3 text-slate-400" />
-      </button>
+      {(quote || Object.keys(routeOffers).length > 0) && !successData && (
 
-      {quote && !successData && (
-        <button
-          type="button"
-          onClick={() => setQuoteRefreshNonce((n) => n + 1)}
-          disabled={isQuoting || isSwapping}
-          title="Refresh live quote"
-          className="w-8 h-8 rounded-full flex items-center justify-center text-slate-400 hover:text-white bg-white/[0.04] hover:bg-white/[0.1] border border-white/[0.06] transition-all cursor-pointer disabled:opacity-40"
-        >
-          <RefreshCw className={`w-3.5 h-3.5 ${isQuoting ? 'animate-spin' : ''}`} />
-        </button>
+        <Tooltip content="Refresh live quote" position="bottom" align='end'>
+          <button
+            type="button"
+            onClick={triggerManualRefresh}
+            disabled={isQuoting || isSwapping}
+            title="Refresh live quote"
+            aria-label="Refresh live quote"
+            className="w-8 h-8 rounded-full flex items-center justify-center text-slate-400 hover:text-white bg-white/[0.04] hover:bg-white/[0.1] border border-white/[0.06] transition-all cursor-pointer disabled:opacity-40"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${isQuoting ? 'animate-spin' : ''}`} />
+          </button>
+        </Tooltip>
+      )}
+
+      {!successData && (
+        <Tooltip content="Slippage and speed settings" position="bottom" align="end">
+          <button
+            type="button"
+            onClick={() => setShowSettings(true)}
+            disabled={isSwapping}
+            aria-label="Swap Settings"
+            aria-haspopup="dialog"
+            aria-expanded={showSettings}
+            className="w-8 h-8 rounded-full flex items-center justify-center text-slate-400 hover:text-white bg-white/[0.04] hover:bg-white/[0.1] border border-white/[0.06] transition-all cursor-pointer disabled:opacity-40"
+          >
+            <Settings className="w-4 h-4" />
+          </button>
+        </Tooltip>
       )}
 
       {!isInline && (
@@ -601,7 +1530,7 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
 
   const card = (
     <FintechCard
-      title="MAINNET SWAP"
+      title="SWAP"
       icon={<ArrowRightLeft className="w-5 h-5" />}
       isInline={isInline}
       maxWidth={isInline ? 560 : 520}
@@ -611,19 +1540,24 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
         <SwapSuccessReceipt
           amountIn={successData.amountIn}
           amountOut={successData.amountOut}
+          estimatedOutput={successData.estimatedOutput}
           tokenIn={successData.tokenIn}
           tokenOut={successData.tokenOut}
-          tokenInIcon={TOKEN_ICONS[successData.tokenIn]}
-          tokenOutIcon={TOKEN_ICONS[successData.tokenOut]}
-          fromChain={selectedChain}
-          toChain={selectedChain}
+          tokenInIcon={chainTokens.find((item) => item.symbol === successData.tokenIn)?.isCustom ? undefined : getTokenIcon(successData.tokenIn)}
+          tokenOutIcon={destinationTokens.find((item) => item.symbol === successData.tokenOut)?.isCustom ? undefined : getTokenIcon(successData.tokenOut)}
+          fromChain={successData.source || selectedChain}
+          toChain={successData.destination || destination}
           txHash={successData.txHash}
+          destTxHash={successData.destTxHash}
+          isCrossChain={Boolean(successData.destTxHash)}
           explorerUrl={successData.explorerUrl || getExplorerTxUrl(selectedChain, successData.txHash, 'mainnet')}
           isInline={isInline}
-          recipient={connectedAddress}
+          recipient={successData.recipient || connectedAddress}
           connectedAddress={connectedAddress}
           rate={successData.rate}
-          slippage={`${(slippageBps / 100).toFixed(1)}%`}
+          slippage={`${(slippageBps / 100).toFixed(2)}%`}
+          networkFee={successData.networkFee}
+          swapProvider={successData.toolName}
           onSwapAgain={() => {
             setSuccessData(null)
             setAmountIn('')
@@ -634,49 +1568,102 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
         />
       ) : (
         <form onSubmit={handleExecuteSwap} className="flex flex-col gap-4">
-          {/* Non-custodial Mainnet badge + Slippage selector */}
-          <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-white/[0.03] border border-white/[0.07]">
-            <div className="flex items-center gap-1.5 text-[11px] text-slate-300" style={{ fontFamily: 'var(--font-mono)' }}>
-              <ShieldCheck className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--earned-green)' }} />
-              <span>NON-CUSTODIAL · LIVE DEX ROUTER</span>
-            </div>
-            <div className="flex items-center gap-1">
-              {SLIPPAGE_PRESETS_BPS.map((bps) => {
-                const active = slippageBps === bps
-                return (
-                  <button
-                    key={bps}
-                    type="button"
-                    disabled={isSwapping}
-                    onClick={() => setSlippageBps(bps)}
-                    className="px-2 py-0.5 rounded-md text-[10px] font-medium transition-all cursor-pointer"
-                    style={{
-                      fontFamily: 'var(--font-mono)',
-                      background: active ? 'rgba(139, 92, 246, 0.22)' : 'rgba(255,255,255,0.04)',
-                      border: active ? '1px solid rgba(167, 139, 250, 0.45)' : '1px solid rgba(255,255,255,0.06)',
-                      color: active ? '#e9d5ff' : 'rgba(255,255,255,0.58)',
-                    }}
-                  >
-                    {(bps / 100).toFixed(1)}%
-                  </button>
-                )
-              })}
-            </div>
-          </div>
-
           {isNonEvmWallet && (
-            <div className="flex items-start gap-2.5 px-3.5 py-2.5 rounded-xl bg-amber-500/10 border border-amber-500/25 text-xs text-amber-200">
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-400" />
+            <div className="flex items-start gap-2.5 px-3.5 py-2.5 rounded-xl bg-[var(--secondary-colors--blockstream-gold)]/10 border border-[var(--secondary-colors--blockstream-gold)]/25 text-xs text-[var(--secondary-colors--token-sand)]">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-[var(--secondary-colors--blockstream-gold)]" />
               <span>
-                Mainnet DEX swaps sign aggregator calldata directly in an EVM browser wallet (MetaMask, Rabby, or Coinbase Wallet).
+                {ucwActive ? 'Choose source and destination networks with active Circle wallets.' : 'Connect an EVM browser wallet such as MetaMask, Rabby, or Coinbase Wallet.'}
               </span>
             </div>
           )}
 
-          {(txError || quoteError) && (
-            <div className="flex items-start gap-2.5 px-3.5 py-2.5 rounded-xl bg-rose-500/10 border border-rose-500/25 text-xs text-rose-200">
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-400" />
-              <span className="break-words">{txError || quoteError}</span>
+          {pendingSwap && pendingSwap.owner.toLowerCase() === connectedAddress.toLowerCase() && (
+            <div role="status" className="arc-card flex items-start justify-between gap-2 p-3 text-xs">
+              <div className="flex items-start gap-2 min-w-0">
+                <Clock aria-hidden="true" className="h-4 w-4 shrink-0" />
+                <div className="min-w-0 space-y-1">
+                  <p>{pendingSwap.stage === 'approve' ? 'Waiting for token approval confirmation.'
+                    : !pendingSwap.txHash ? 'Waiting for Circle to publish the swap transaction.'
+                      : pendingSwap.chainKey !== pendingSwap.destination && sourceConfirmedHash === pendingSwap.txHash
+                        ? 'Source confirmed. Waiting for delivery on the destination network.'
+                        : 'Waiting for source transaction confirmation.'}</p>
+                  {isPendingStale && (
+                    <p className="text-[11px] text-[var(--secondary-colors--sky-sync)]">
+                      Taking longer than expected. If you canceled or replaced this transaction in your wallet, dismiss to unlock swapping.
+                    </p>
+                  )}
+                  {pendingSwap.explorerUrl && <a className="underline focus-visible:outline-[var(--purple-1)]" href={pendingSwap.explorerUrl} target="_blank" rel="noreferrer">View source transaction</a>}
+                </div>
+              </div>
+              {!isSwapping && (
+                <button
+                  type="button"
+                  title="Only dismiss if you canceled, replaced, or already verified this transaction."
+                  onClick={() => {
+                    savePendingMainnetSwap(pendingSwap.owner, null)
+                    pendingSwapRef.current = null
+                    setPendingMainnetSwap(null)
+                    setIsPendingStale(false)
+                    setSourceConfirmedHash(undefined)
+                    setPendingNotice('Pending swap tracking dismissed. Verify your wallet or explorer before submitting again.')
+                  }}
+                  className="shrink-0 text-[11px] underline underline-offset-2 text-[var(--secondary-colors--sky-sync)] hover:text-[var(--base-colors--white)] focus-visible:outline-2 focus-visible:outline-[var(--purple-1)] cursor-pointer"
+                >
+                  Dismiss
+                </button>
+              )}
+            </div>
+          )}
+
+          {pendingNotice && (
+            <div className="flex items-start gap-2.5 px-3.5 py-2.5 rounded-xl bg-[var(--earned-green)]/10 border border-[var(--earned-green)]/25 text-xs text-[var(--earned-green)]">
+              <ShieldCheck className="w-4 h-4 shrink-0 mt-0.5 text-[var(--earned-green)]" />
+              <span className="flex-1 leading-relaxed">{pendingNotice}</span>
+              <button
+                type="button"
+                onClick={() => setPendingNotice(null)}
+                className="shrink-0 text-[11px] text-[var(--earned-green)] hover:text-[var(--base-colors--white)] underline underline-offset-2 cursor-pointer"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+
+          {txError === USER_CANCELED_MESSAGE ? (
+            <SwapErrorAlert error={txError} isCanceledError />
+          ) : txError && (
+            <div className="flex items-start gap-2.5 px-3.5 py-2.5 rounded-xl bg-[var(--secondary-colors--burnt-block)]/25 border border-[var(--secondary-colors--miner-clay)]/35 text-xs text-[var(--secondary-colors--miner-clay)]">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-[var(--secondary-colors--miner-clay)]" />
+              <span className="break-words">{txError}</span>
+            </div>
+          )}
+
+          {isShortOnlyByGasBuffer && funding && (
+            <div className="flex items-start justify-between gap-2.5 px-3.5 py-2.5 rounded-xl bg-[var(--secondary-colors--blockstream-gold)]/10 border border-[var(--secondary-colors--blockstream-gold)]/25 text-xs text-[var(--secondary-colors--token-sand)]">
+              <div className="flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-[var(--secondary-colors--blockstream-gold)]" />
+                <span>
+                  Keep {formatDynamicAmount(formatUnits(funding.reserve, funding.nativeDecimals))} {funding.nativeSymbol} for network gas.
+                </span>
+              </div>
+              {maxSpendableUnits > 0n && (
+                <button
+                  type="button"
+                  onClick={() => handleQuickPercentage(100)}
+                  className="shrink-0 text-[11px] font-medium text-[var(--secondary-colors--token-sand)] hover:text-[var(--base-colors--white)] underline underline-offset-2 cursor-pointer"
+                >
+                  Use Max
+                </button>
+              )}
+            </div>
+          )}
+
+          {(fromToken?.isCustom || toToken?.isCustom) && (
+            <div className="flex items-start gap-2.5 px-3.5 py-2.5 rounded-xl bg-[var(--secondary-colors--blockstream-gold)]/10 border border-[var(--secondary-colors--blockstream-gold)]/25 text-xs text-[var(--secondary-colors--token-sand)]">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-[var(--secondary-colors--blockstream-gold)]" />
+              <span>
+                Custom ERC-20 token selected. Always verify the token contract address before signing a mainnet swap.
+              </span>
             </div>
           )}
 
@@ -685,20 +1672,31 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
               <AssetInputPanel
                 label="YOU PAY"
                 amount={amountIn}
+                amountDisplay={formatTokenAmountDisplay(amountIn, {
+                  decimals: fromToken.decimals, unitPriceUsd: inputUnitPrice,
+                })}
                 onAmountChange={(val) => {
                   setAmountIn(val)
                   setTxError(null)
                 }}
                 tokenSymbol={fromToken.symbol}
-                tokenIcon={TOKEN_ICONS[fromToken.symbol]}
-                web3TokenSymbol={TOKEN_ICONS[fromToken.symbol] ? undefined : fromToken.symbol}
-                onSelectToken={() => setShowTokenInModal(true)}
+                tokenIcon={getSwapTokenIcon(fromToken)}
+                chainKey={selectedChain}
+                chainName={activeNetShort}
+                tokenButtonAriaLabel={`Select pay token and network. Current: ${fromToken.symbol} on ${activeNetName}`}
+                onSelectToken={() => {
+                  setPickerDraftChain(selectedChain)
+                  setShowTokenInModal(true)
+                }}
                 balance={connectedAddress ? tokenInBalance : undefined}
+                balanceDisplay={connectedAddress ? formatTokenAmountDisplay(tokenInBalance, {
+                  decimals: fromToken.decimals, unitPriceUsd: inputUnitPrice, useGrouping: true,
+                }) : undefined}
                 onMaxClick={() => handleQuickPercentage(100)}
                 maxDecimals={fromToken.decimals >= 18 ? 18 : fromToken.decimals}
                 quickPercentages={connectedAddress ? [25, 50, 75, 100] : undefined}
                 onSelectPercentage={handleQuickPercentage}
-                fiatEstimate={quote && quote.fromAmountUsd > 0 ? `~$${quote.fromAmountUsd.toFixed(2)}` : undefined}
+                fiatEstimate={inputUnitPrice && amountInNum > 0 ? `~$${(amountInNum * inputUnitPrice).toFixed(2)}` : undefined}
                 disabled={isSwapping}
                 error={isInsufficient}
               />
@@ -712,29 +1710,39 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
             {toToken && (
               <AssetInputPanel
                 label="YOU RECEIVE"
-                amount={formattedOutput}
+                amount={quote?.toAmountFormatted ?? ''}
+                amountDisplay={formatTokenAmountDisplay(quote?.toAmountFormatted ?? '', {
+                  decimals: quote?.toToken.decimals ?? toToken.decimals, unitPriceUsd: outputUnitPrice,
+                })}
                 readOnly
                 placeholder={toToken.decimals >= 18 ? '0.0000' : '0.00'}
                 tokenSymbol={toToken.symbol}
-                tokenIcon={TOKEN_ICONS[toToken.symbol]}
-                web3TokenSymbol={TOKEN_ICONS[toToken.symbol] ? undefined : toToken.symbol}
-                onSelectToken={() => setShowTokenOutModal(true)}
+                tokenIcon={getSwapTokenIcon(toToken)}
+                chainKey={destination}
+                chainName={destinationNetShort}
+                tokenButtonAriaLabel={`Select receive token and network. Current: ${toToken.symbol} on ${destinationNetName}`}
+                onSelectToken={() => {
+                  setPickerDraftChain(destination)
+                  setShowTokenOutModal(true)
+                }}
                 balance={connectedAddress ? tokenOutBalance : undefined}
-                isLoading={isQuoting}
-                fiatEstimate={quote && quote.toAmountUsd > 0 ? `~$${quote.toAmountUsd.toFixed(2)}` : undefined}
+                balanceDisplay={connectedAddress && tokenOutBalance !== undefined ? formatTokenAmountDisplay(tokenOutBalance, {
+                  decimals: toToken.decimals, unitPriceUsd: outputUnitPrice, useGrouping: true,
+                }) : undefined}
+                isLoading={isQuoting && !quote}
+                fiatEstimate={outputUnitPrice && quote ? `~$${(Number(quote.toAmountFormatted) * outputUnitPrice).toFixed(2)}` : undefined}
                 disabled={isSwapping}
               />
             )}
           </div>
 
-          {breakdownItems.length > 0 && (
-            <TransactionBreakdown
-              summaryTitle={`Best Route · ${quote?.toolName || 'DEX Aggregator'}`}
-              items={breakdownItems}
-              defaultOpen
-              context="swap"
-              showItemIcons={false}
-            />
+          {!sameChain && (
+            <div className="flex items-center justify-between gap-2 px-3.5 py-2 rounded-xl bg-white/[0.03] border border-white/[0.06] text-[11px] text-slate-400">
+              <span className="shrink-0 uppercase tracking-wider font-medium">Recipient</span>
+              <span className="font-mono text-slate-200 truncate" title={recipient || undefined}>
+                {recipient ? `${recipient.slice(0, 6)}...${recipient.slice(-4)}` : 'Connect a destination wallet'}
+              </span>
+            </div>
           )}
 
           <div className="pt-1">
@@ -752,59 +1760,131 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
 
       <TokenSelectorModal
         isOpen={showTokenInModal}
-        onClose={() => setShowTokenInModal(false)}
-        tokens={tokenList}
-        selectedToken={tokenInSymbol}
-        onSelectToken={(sym) => {
+        onClose={() => {
+          setShowTokenInModal(false)
+          setPickerDraftChain(null)
+        }}
+        tokens={pickerItems}
+        sortByUsdValue
+        selectedToken={pickerChain === selectedChain ? tokenInSymbol : ''}
+        chainKey={pickerChain}
+        chains={sourceNetworks}
+        selectedChain={pickerChain}
+        onSelectChain={(chainKey) => setPickerDraftChain(chainKey === ALL_CHAINS_KEY ? ALL_CHAINS_KEY : resolveMainnetSwapChain(chainKey))}
+        connectedAddress={pickerWallet}
+        onSelectCustomToken={isPickerAllChains || pickerChain === 'Arc' ? undefined : (info) => handleImportCustomToken('in', info, pickerChain)}
+        onSelectToken={(sym, pickedChain) => {
+          const nextSource = resolveMainnetSwapChain(pickedChain ?? (isPickerAllChains ? selectedChain : pickerChain))
+          const nextTarget = targetChain && isMainnetSwapDestinationAllowed(nextSource, targetChain, {
+            ucwActive,
+            circleEnabled: circleMainnetSwapEnabled,
+            crossComparisonEnabled,
+          }) ? (targetChain === nextSource ? null : targetChain) : null
+          const nextSameChain = (nextTarget || nextSource) === nextSource
+          setSelectedChain(nextSource)
+          setTargetChain(nextTarget)
           setTokenInSymbol(sym)
-          if (sym === tokenOutSymbol) {
-            const other = chainTokens.find((t) => t.symbol !== sym)
+          if (nextSameChain && sym === tokenOutSymbol) {
+            const candidateTokens = getMainnetSwapTokensForChain(nextSource)
+            const other = candidateTokens.find((t) => t.symbol !== sym)
             if (other) setTokenOutSymbol(other.symbol)
           }
+          setQuote(null)
+          setPickerDraftChain(null)
         }}
-        title="Pay with"
+        title="Select Token"
       />
 
       <TokenSelectorModal
         isOpen={showTokenOutModal}
-        onClose={() => setShowTokenOutModal(false)}
-        tokens={tokenList}
-        selectedToken={tokenOutSymbol}
-        onSelectToken={(sym) => {
+        onClose={() => {
+          setShowTokenOutModal(false)
+          setPickerDraftChain(null)
+        }}
+        tokens={pickerItems}
+        sortByUsdValue
+        selectedToken={pickerChain === destination ? tokenOutSymbol : ''}
+        chainKey={pickerChain}
+        chains={destinationNetworks}
+        selectedChain={pickerChain}
+        sameChainKey={selectedChain}
+        onSelectChain={(chainKey) => setPickerDraftChain(chainKey === ALL_CHAINS_KEY ? ALL_CHAINS_KEY : resolveMainnetSwapChain(chainKey))}
+        connectedAddress={pickerWallet}
+        onSelectCustomToken={isPickerAllChains || pickerChain === 'Arc' ? undefined : (info) => handleImportCustomToken('out', info, pickerChain)}
+        onSelectToken={(sym, pickedChain) => {
+          const nextDest = resolveMainnetSwapChain(pickedChain ?? (isPickerAllChains ? destination : pickerChain))
+          const nextTarget = nextDest === selectedChain ? null : nextDest
+          const nextSameChain = nextDest === selectedChain
+          setTargetChain(nextTarget)
           setTokenOutSymbol(sym)
-          if (sym === tokenInSymbol) {
-            const other = chainTokens.find((t) => t.symbol !== sym)
+          if (nextSameChain && sym === tokenInSymbol) {
+            const candidateTokens = getMainnetSwapTokensForChain(nextDest)
+            const other = candidateTokens.find((t) => t.symbol !== sym)
             if (other) setTokenInSymbol(other.symbol)
           }
+          setQuote(null)
+          setPickerDraftChain(null)
         }}
-        title="Receive"
-      />
-
-      <ChainSelectorModal
-        isOpen={showChainModal}
-        onClose={() => setShowChainModal(false)}
-        chains={availableChains}
-        selectedChain={selectedChain}
-        onSelectChain={(chainKey) => setSelectedChain(resolveMainnetSwapChain(chainKey))}
-        getChainIconId={getChainIconId}
-        title="Select Mainnet Network"
+        title="Select Token"
       />
     </FintechCard>
   )
 
-  if (isInline) {
-    return (
-      <div className="flex items-start justify-center w-full max-w-4xl mx-auto px-2 sm:px-4">
+  const showRoutes = Number.isFinite(amountInNum) && amountInNum > 0 && !successData
+  const layout = (
+    <div className="mx-auto flex w-full max-w-5xl flex-row flex-wrap items-start justify-center gap-4">
+      <div className={showRoutes ? 'min-w-0 max-w-[560px] grow basis-[480px]' : 'flex w-full max-w-[560px] justify-center'}>
         {card}
       </div>
-    )
-  }
+      {showRoutes && (
+        <SwapRouteComparison
+          isInline={isInline}
+          offers={visibleOffers}
+          selected={selectedSource}
+          inputUsd={inputUnitPrice}
+          outputUsd={outputUnitPrice}
+          nativeGasUsd={nativeGasUsd}
+          selectedFunding={funding}
+          isLoadingFunding={isFundingLoading}
+          quoteSecondsLeft={quoteSecondsLeft}
+          isExpired={isQuoteExpired}
+          isRefreshing={isQuoting && readyQuotes.length > 0}
+          onRefresh={triggerManualRefresh}
+          disabled={isSwapping || isEstimatingMax || Boolean(pendingSwap)}
+          onSelect={(offer) => {
+            idleAutoRefreshCountRef.current = 0
+            setQuote(offer)
+            setTxError(null)
+          }}
+        />
+      )}
+      <SwapSettingsModal
+        isOpen={isOpen && showSettings}
+        onClose={() => setShowSettings(false)}
+        slippageTolerance={slippageBps / 10_000}
+        selectedSlippageType={selectedSlippageType}
+        customSlippage={customSlippage}
+        isHighSlippageWarning={isHighSlippageWarning}
+        onSelectPreset={handleSelectSlippagePreset}
+        onToggleCustom={handleToggleCustomSlippage}
+        onChangeCustom={handleCustomSlippageChange}
+        customSlippageBounds={{ min: MAINNET_MIN_SLIPPAGE_BPS / 100, max: MAINNET_MAX_SLIPPAGE_BPS / 100, step: 0.05 }}
+        speedTier={speedTier}
+        onSelectTier={(tier) => updateWalletSettings({ mainnetSwapSpeedTier: tier })}
+        mainnetPriority={ucwActive ? 'circle' : 'evm'}
+        sourceNetwork={{ key: selectedChain, name: sourceNetwork.name }}
+        mainnetFeePreview={priorityPreview.isError ? 'unavailable' : priorityPreview.data}
+        onSave={() => setShowSettings(false)}
+        disabled={isSwapping}
+      />
+    </div>
+  )
+
+  if (isInline) return <div className="w-full px-2 sm:px-4">{layout}</div>
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/75 backdrop-blur-md overflow-y-auto overscroll-contain touch-none">
-      <div className="flex items-center justify-center w-full max-w-2xl mx-auto my-auto py-4">
-        {card}
-      </div>
+    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/75 backdrop-blur-md overflow-y-auto overscroll-contain">
+      <div className="my-auto w-full py-4">{layout}</div>
     </div>
   )
 }

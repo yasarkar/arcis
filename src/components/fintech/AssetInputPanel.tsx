@@ -1,11 +1,14 @@
 import React from 'react'
-import { ChevronDown } from 'lucide-react'
+import { ChevronDown, ChevronRight } from 'lucide-react'
 import { PinnedTokenIcon } from '../common/PinnedIcons'
+import { ChainIcon } from '../common/ChainIcon'
 import { clampDecimalInput } from '../../utils/swapAmountUtils'
+import type { TokenAmountDisplay } from '../../utils/tokenAmountDisplay'
 
 interface AssetInputPanelProps {
   label: string
   amount: string
+  amountDisplay?: TokenAmountDisplay
   onAmountChange?: (val: string) => void
   /** Maximum fractional digits accepted (token on-chain decimals). Without it, excess
    *  precision reaches `parseUnits` and the raw error surfaces in the UI (audit #13). */
@@ -15,9 +18,14 @@ interface AssetInputPanelProps {
   tokenSymbol: string
   tokenIcon?: string
   web3TokenSymbol?: string
+  /** Optional network key/label rendered as a corner badge + subtitle inside the token pill. */
+  chainKey?: string
+  chainName?: string
+  tokenButtonAriaLabel?: string
   onSelectToken?: () => void
   tokenListAvailable?: boolean
   balance?: string
+  balanceDisplay?: TokenAmountDisplay
   onMaxClick?: () => void
   quickPercentages?: number[]
   onSelectPercentage?: (pct: number) => void
@@ -34,6 +42,7 @@ interface AssetInputPanelProps {
 export const AssetInputPanel: React.FC<AssetInputPanelProps> = ({
   label,
   amount,
+  amountDisplay,
   onAmountChange,
   maxDecimals,
   readOnly = false,
@@ -41,9 +50,13 @@ export const AssetInputPanel: React.FC<AssetInputPanelProps> = ({
   tokenSymbol,
   tokenIcon,
   web3TokenSymbol,
+  chainKey,
+  chainName,
+  tokenButtonAriaLabel,
   onSelectToken,
   tokenListAvailable = true,
   balance,
+  balanceDisplay,
   onMaxClick,
   quickPercentages,
   onSelectPercentage,
@@ -53,6 +66,64 @@ export const AssetInputPanel: React.FC<AssetInputPanelProps> = ({
   disabled = false,
   error = false,
 }) => {
+  const [amountFocused, setAmountFocused] = React.useState(false)
+  const compactAmount = amountFocused && !disabled ? undefined : amountDisplay?.text
+
+  React.useEffect(() => {
+    if (isLoading || disabled) setAmountFocused(false)
+  }, [isLoading, disabled])
+
+  const hasChainBadge = Boolean(chainKey)
+  const iconPx = hasChainBadge ? 32 : 24
+  const iconSizeClass = hasChainBadge ? 'w-8 h-8' : 'w-6 h-6'
+
+  const renderTokenGraphic = () => {
+    const baseIcon = tokenIcon ? (
+      <img src={tokenIcon} alt={tokenSymbol} className={`${iconSizeClass} object-contain rounded-full`} />
+    ) : web3TokenSymbol ? (
+      <div className={`${iconSizeClass} rounded-full overflow-hidden flex items-center justify-center shrink-0`}>
+        {web3TokenSymbol === 'okb' || web3TokenSymbol === 'xlayer' || web3TokenSymbol === 'x-layer' || web3TokenSymbol === 'xpl' || web3TokenSymbol === 'plasma' || web3TokenSymbol === 's' || web3TokenSymbol === 'sonic' ? (
+          <PinnedTokenIcon
+            symbol={web3TokenSymbol === 'plasma' ? 'xpl' : web3TokenSymbol === 'sonic' ? 's' : (web3TokenSymbol === 'xlayer' || web3TokenSymbol === 'x-layer') ? 'okb' : web3TokenSymbol}
+            variant="mono"
+            size={iconPx}
+            className="text-white"
+          />
+        ) : (
+          <PinnedTokenIcon
+            symbol={web3TokenSymbol}
+            variant="branded"
+            size={iconPx}
+            className="rounded-full"
+          />
+        )}
+      </div>
+    ) : (
+      <div className={`${iconSizeClass} rounded-full bg-indigo-500/20 border border-indigo-500/40 flex items-center justify-center font-bold text-xs text-indigo-300 shrink-0`}>
+        T
+      </div>
+    )
+
+    if (!chainKey) return baseIcon
+
+    return (
+      <span className="relative shrink-0 inline-flex">
+        {baseIcon}
+        <span
+          aria-hidden="true"
+          className="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full bg-[#15192c] ring-2 ring-[#1c2138] flex items-center justify-center overflow-hidden"
+        >
+          <ChainIcon
+            chainKeyOrIconId={chainKey}
+            name={chainName || chainKey}
+            size={14}
+            className="rounded-full"
+          />
+        </span>
+      </span>
+    )
+  }
+
   return (
     <div
       className={`rounded-2xl p-5 sm:p-5.5 transition-all duration-200 ${
@@ -66,15 +137,18 @@ export const AssetInputPanel: React.FC<AssetInputPanelProps> = ({
         <span className="text-[12px] font-semibold tracking-wider text-slate-400 uppercase" style={{ fontFamily: 'var(--font-app)' }}>
           {label}
         </span>
-        {balance !== undefined && (
-          <div className="flex items-center gap-1.5 text-xs sm:text-[13px] text-slate-400">
+        {(balanceDisplay || balance !== undefined) && (
+          <div
+            className="flex items-center gap-1.5 text-xs sm:text-[13px] text-slate-400"
+            title={balanceDisplay ? `${balanceDisplay.exact} ${tokenSymbol}` : undefined}
+          >
             <button
               type="button"
               onClick={onMaxClick}
               disabled={disabled || readOnly}
               className="font-medium text-slate-200 hover:text-indigo-300 transition-colors cursor-pointer tabular-nums disabled:cursor-default"
             >
-              {balance} {tokenSymbol}
+              {balanceDisplay?.text ?? balance} {tokenSymbol}
             </button>
           </div>
         )}
@@ -92,9 +166,13 @@ export const AssetInputPanel: React.FC<AssetInputPanelProps> = ({
               autoComplete="off"
               autoCorrect="off"
               spellCheck="false"
-              pattern="^[0-9]*[.,]?[0-9]*$"
+              // A compact amount can contain a threshold marker such as "<0.00000001".
+              pattern={compactAmount === undefined ? '^[0-9]*[.,]?[0-9]*$' : undefined}
               placeholder={placeholder}
-              value={amount}
+              value={compactAmount ?? amount}
+              title={amountDisplay?.exact || undefined}
+              onFocus={amountDisplay ? () => setAmountFocused(true) : undefined}
+              onBlur={amountDisplay ? () => setAmountFocused(false) : undefined}
               readOnly={readOnly}
               disabled={disabled}
               onChange={(e) => {
@@ -122,60 +200,52 @@ export const AssetInputPanel: React.FC<AssetInputPanelProps> = ({
           <button
             type="button"
             disabled={disabled}
+            aria-label={tokenButtonAriaLabel}
             onClick={onSelectToken}
-            className="shrink-0 flex items-center gap-2.5 px-4 py-2 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.1] hover:border-white/[0.2] transition-all cursor-pointer shadow-sm active:scale-95 text-white"
+            className={`shrink-0 flex items-center rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.1] hover:border-white/[0.2] transition-all cursor-pointer shadow-sm active:scale-95 text-white ${
+              hasChainBadge ? 'gap-2.5 pl-2.5 pr-3 py-1.5' : 'gap-2.5 px-4 py-2'
+            }`}
           >
-            {tokenIcon ? (
-              <img src={tokenIcon} alt={tokenSymbol} className="w-6 h-6 object-contain rounded-full" />
-            ) : web3TokenSymbol ? (
-              <div className="w-6 h-6 rounded-full overflow-hidden flex items-center justify-center shrink-0">
-                {web3TokenSymbol === 'okb' || web3TokenSymbol === 'xlayer' || web3TokenSymbol === 'x-layer' || web3TokenSymbol === 'xpl' || web3TokenSymbol === 'plasma' || web3TokenSymbol === 's' || web3TokenSymbol === 'sonic' ? (
-                  <PinnedTokenIcon
-                    symbol={web3TokenSymbol === 'plasma' ? 'xpl' : web3TokenSymbol === 'sonic' ? 's' : (web3TokenSymbol === 'xlayer' || web3TokenSymbol === 'x-layer') ? 'okb' : web3TokenSymbol}
-                    variant="mono"
-                    size={24}
-                    className="text-white"
-                  />
-                ) : (
-                  <PinnedTokenIcon
-                    symbol={web3TokenSymbol}
-                    variant="branded"
-                    size={24}
-                    className="rounded-full"
-                  />
-                )}
-              </div>
+            {renderTokenGraphic()}
+            {hasChainBadge ? (
+              <span className="flex flex-col items-start text-left min-w-0 leading-tight">
+                <span className="text-sm sm:text-[15px] font-semibold tracking-wide text-white truncate max-w-[92px]" style={{ fontFamily: 'var(--font-app)' }}>
+                  {tokenSymbol}
+                </span>
+                <span className="text-[11px] font-medium text-slate-400 truncate max-w-[92px]">
+                  {chainName || chainKey}
+                </span>
+              </span>
             ) : (
-              <div className="w-6 h-6 rounded-full bg-indigo-500/20 border border-indigo-500/40 flex items-center justify-center font-bold text-xs text-indigo-300 shrink-0">
-                T
-              </div>
+              <span className="text-sm sm:text-base font-semibold tracking-wide" style={{ fontFamily: 'var(--font-app)' }}>
+                {tokenSymbol}
+              </span>
             )}
-            <span className="text-sm sm:text-base font-semibold tracking-wide" style={{ fontFamily: 'var(--font-app)' }}>
-              {tokenSymbol}
-            </span>
-            <ChevronDown className="w-4 h-4 text-slate-400" />
+            {hasChainBadge ? (
+              <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+            ) : (
+              <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />
+            )}
           </button>
         ) : (
-          <div className="shrink-0 flex items-center gap-2.5 px-4 py-2 rounded-full bg-white/[0.04] border border-white/[0.08] text-white">
-            {tokenIcon ? (
-              <img src={tokenIcon} alt={tokenSymbol} className="w-6 h-6 object-contain rounded-full" />
-            ) : web3TokenSymbol ? (
-              <div className="w-6 h-6 rounded-full overflow-hidden flex items-center justify-center shrink-0">
-                <PinnedTokenIcon
-                  symbol={web3TokenSymbol}
-                  variant="branded"
-                  size={24}
-                  className="rounded-full"
-                />
-              </div>
+          <div className={`shrink-0 flex items-center rounded-full bg-white/[0.04] border border-white/[0.08] text-white ${
+            hasChainBadge ? 'gap-2.5 pl-2.5 pr-3.5 py-1.5' : 'gap-2.5 px-4 py-2'
+          }`}>
+            {renderTokenGraphic()}
+            {hasChainBadge ? (
+              <span className="flex flex-col items-start text-left min-w-0 leading-tight">
+                <span className="text-sm sm:text-[15px] font-semibold tracking-wide text-white truncate max-w-[92px]" style={{ fontFamily: 'var(--font-app)' }}>
+                  {tokenSymbol}
+                </span>
+                <span className="text-[11px] font-medium text-slate-400 truncate max-w-[92px]">
+                  {chainName || chainKey}
+                </span>
+              </span>
             ) : (
-              <div className="w-6 h-6 rounded-full bg-indigo-500/20 border border-indigo-500/40 flex items-center justify-center font-bold text-xs text-indigo-300 shrink-0">
-                T
-              </div>
+              <span className="text-sm sm:text-base font-semibold tracking-wide" style={{ fontFamily: 'var(--font-app)' }}>
+                {tokenSymbol}
+              </span>
             )}
-            <span className="text-sm sm:text-base font-semibold tracking-wide" style={{ fontFamily: 'var(--font-app)' }}>
-              {tokenSymbol}
-            </span>
           </div>
         )}
       </div>

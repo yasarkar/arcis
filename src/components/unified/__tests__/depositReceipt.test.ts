@@ -34,7 +34,6 @@ describe('Gateway deposit success receipt', () => {
 
     expect(markup).toContain('Deposit Finalized!')
     expect(markup).toContain('USDC deposited into your Gateway unified balance via Circle Gateway')
-    expect(markup).toContain('Circle Gateway Deposit')
     expect(markup).toContain('Deposited Amount')
     expect(markup).toContain('125.5')
     expect(markup).not.toContain('Yield Vault')

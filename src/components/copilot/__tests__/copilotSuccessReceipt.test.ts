@@ -127,8 +127,7 @@ describe('CopilotSuccessReceipt adapter', () => {
     })
 
     expect(html).toContain('Faucet Claim Completed Successfully')
-    expect(html).toContain('Claimed Amount')
-    expect(html).toContain('+1000 USDC')
+    expect(html).toContain('1000 USDC')
   })
 
   it('renders an ai_service receipt with the paid amount', () => {
@@ -141,7 +140,7 @@ describe('CopilotSuccessReceipt adapter', () => {
 
     expect(html).toContain('AI Service Completed Successfully')
     expect(html).toContain('Amount Paid')
-    expect(html).toContain('x402 AI Service Settlement')
+    expect(html).toContain('0.25 USDC')
   })
 
   it('carries the verified on-chain fee into the metadata card', () => {

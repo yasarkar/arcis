@@ -14,8 +14,10 @@ import {
 import React, { useMemo, useState } from 'react'
 import { formatUnits, parseUnits } from 'viem'
 import { getChainDisplayName, getChainIconId } from '../../config/chainMeta'
+import { getActiveArcKey, type NetworkMode } from '../../config/networks/networkRegistry'
 import { getExplorerName, getExplorerTxUrl } from '../../config/sendConfig'
 import { TOKEN_ICON_MAP } from '../../config/tokenIcons'
+import { useNetworkMode } from '../../context/NetworkModeContext'
 import { formatSubscriptZero } from '../../utils/formatNumber'
 import { ChainIcon } from '../common/ChainIcon'
 
@@ -71,12 +73,14 @@ export interface UnifiedSuccessReceiptProps {
   // Swap Amounts
   amountIn?: string
   amountOut?: string
+  estimatedOutput?: boolean
   tokenIn?: string
   tokenOut?: string
   tokenInIcon?: string
   tokenOutIcon?: string
 
   // Networks & Route
+  networkMode?: NetworkMode
   network?: string
   networkIconId?: string
   sourceChain?: string
@@ -89,6 +93,7 @@ export interface UnifiedSuccessReceiptProps {
 
   // Method & Recipient
   method?: string
+  swapProvider?: string
   showMethod?: boolean
   mode?: 'direct' | 'gateway' // for bridge
   recipient?: string
@@ -160,12 +165,14 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
   tokenIcon,
   amountIn,
   amountOut,
+  estimatedOutput,
   tokenIn = 'USDC',
   tokenOut = 'USDC',
   tokenInIcon,
   tokenOutIcon,
 
   // Networks
+  networkMode,
   network,
   networkIconId,
   sourceChain,
@@ -203,6 +210,7 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
   // Verified on-chain fee + split
   actualGasUsdc,
   networkFee,
+  swapProvider,
   destinationFee,
   sourceFeeGasless = false,
   approvalFee,
@@ -223,6 +231,8 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
   txCount,
   serviceSummary,
 }) => {
+  const { mode: contextNetworkMode } = useNetworkMode()
+  const effectiveNetworkMode: NetworkMode = networkMode ?? contextNetworkMode
   const [copiedRecipient, setCopiedRecipient] = useState(false)
 
   const handleCopyRecipient = () => {
@@ -244,7 +254,7 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
 
   // Network resolution
   const isGatewayBridge = type === 'bridge' && mode === 'gateway'
-  const effectiveSourceChain = sourceChain || network || 'Arc_Testnet'
+  const effectiveSourceChain = sourceChain || network || getActiveArcKey(effectiveNetworkMode)
   const effectiveDestChain = destChain || (isCrossChain ? destChain : undefined)
 
   const fromChainDisplayName =
@@ -270,18 +280,26 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
   const primaryTxHash = isGatewayBridge ? (txHash || sourceTxHash) : (sourceTxHash || txHash)
   const secondaryTxHash = isGatewayBridge ? undefined : destTxHash
 
-  const sourceExplorerName = getExplorerName(effectiveSourceChain)
+  const sourceExplorerName = getExplorerName(effectiveSourceChain, effectiveNetworkMode)
   const effectiveSourceExplorerUrl =
     sourceExplorerUrl ||
     (!isGatewayBridge ? explorerUrl : undefined) ||
-    (primaryTxHash && !isGatewayBridge ? getExplorerTxUrl(effectiveSourceChain, primaryTxHash) : '#')
+    (primaryTxHash && !isGatewayBridge
+      ? getExplorerTxUrl(effectiveSourceChain, primaryTxHash, effectiveNetworkMode)
+      : '#')
 
-  const destExplorerName = effectiveDestChain ? getExplorerName(effectiveDestChain) : null
+  const destExplorerName = effectiveDestChain
+    ? getExplorerName(effectiveDestChain, effectiveNetworkMode)
+    : null
   const effectiveDestExplorerUrl =
     destExplorerUrl ||
     (isGatewayBridge ? explorerUrl : undefined) ||
     (effectiveDestChain && (isGatewayBridge ? primaryTxHash : secondaryTxHash)
-      ? getExplorerTxUrl(effectiveDestChain, (isGatewayBridge ? primaryTxHash : secondaryTxHash)!)
+      ? getExplorerTxUrl(
+          effectiveDestChain,
+          (isGatewayBridge ? primaryTxHash : secondaryTxHash)!,
+          effectiveNetworkMode
+        )
       : '#')
 
   // Auto Titles and Subtitles
@@ -462,7 +480,7 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
 
               {/* Swap: You Received */}
               <div className="flex items-center justify-between">
-                <div className={isInline ? 'text-[10px] text-slate-400 uppercase font-semibold' : 'text-xs sm:text-sm text-slate-400'}>You Received</div>
+                <div className={isInline ? 'text-[10px] text-slate-400 uppercase font-semibold' : 'text-xs sm:text-sm text-slate-400'}>{estimatedOutput ? 'Estimated output' : 'You Received'}</div>
                 <div className="flex items-center gap-1.5">
                   {resolvedTokenOutIcon && (
                     <img
@@ -472,7 +490,7 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
                     />
                   )}
                   <span className={`font-bold ${isInline ? 'text-xs sm:text-sm' : 'text-base sm:text-lg'} text-white tabular-nums`}>
-                    {formatSubscriptZero(amountOut)} {tokenOut}
+                    {amountOut ? <>{formatSubscriptZero(amountOut)} {tokenOut}</> : 'Amount unavailable'}
                   </span>
                 </div>
               </div>
@@ -892,6 +910,13 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
             </div>
           )}
 
+          {type === 'swap' && swapProvider && (
+            <div className="flex items-center justify-between text-slate-400 text-[11px] font-medium pt-1 border-t border-slate-800/60">
+              <span>Route Provider:</span>
+              <span className="text-slate-200 font-mono text-[11px] font-semibold">{swapProvider}</span>
+            </div>
+          )}
+
           {/* Slippage Tolerance (Swap) */}
           {slippage && (
             <div className={`flex items-center justify-between text-slate-400 ${isInline ? 'text-[11px] font-medium pt-1 border-t border-slate-800/60' : 'text-xs sm:text-[13px] pt-1.5 border-t border-white/[0.04]'}`}>
@@ -1035,7 +1060,15 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
               {primaryTxHash && primaryTxHash.startsWith('0x') ? (
                 <div className="flex items-center gap-1.5">
                   <a
-                    href={effectiveDestExplorerUrl !== '#' ? effectiveDestExplorerUrl : getExplorerTxUrl(effectiveDestChain || 'Base_Sepolia', primaryTxHash)}
+                    href={
+                      effectiveDestExplorerUrl !== '#'
+                        ? effectiveDestExplorerUrl
+                        : getExplorerTxUrl(
+                            effectiveDestChain || (effectiveNetworkMode === 'mainnet' ? 'Base' : 'Base_Sepolia'),
+                            primaryTxHash,
+                            effectiveNetworkMode
+                          )
+                    }
                     target="_blank"
                     rel="noreferrer"
                     className="group flex items-center gap-1 text-slate-200 hover:text-white transition-colors cursor-pointer ml-0.5"

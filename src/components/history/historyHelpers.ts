@@ -1,4 +1,5 @@
 import { getExplorerTxUrl, getExplorerAddressUrl } from '../../config/sendConfig'
+import { getNetwork, type NetworkMode } from '../../config/networks/networkRegistry'
 import { getChainDisplayName } from '../../config/chainMeta'
 import type { HistoryItem } from '../../utils/history'
 import { normalizeTokenSymbol, type TokenPriceMap } from '../../services/tokenPriceService'
@@ -81,12 +82,14 @@ export const formatAddress = (addr?: string) => {
 export const RECIPIENT_MATCH_HIGHLIGHT_CLASS =
   'bg-indigo-300 text-indigo-950 border border-dashed border-indigo-500 shadow-[0_0_12px_rgba(99,102,241,0.45)] font-semibold'
 
-export const getExplorerLink = (hash: string, chainKey: string) => {
-  return getExplorerTxUrl(chainKey, hash)
+export const getExplorerLink = (hash: string, chainKey: string, mode?: NetworkMode) => {
+  const effectiveMode = mode ?? (getNetwork(chainKey)?.testnet === false ? 'mainnet' : 'testnet')
+  return getExplorerTxUrl(chainKey, hash, effectiveMode)
 }
 
-export const getAddressExplorerLink = (addr?: string, chainKey?: string) => {
-  return getExplorerAddressUrl(chainKey, addr)
+export const getAddressExplorerLink = (addr?: string, chainKey?: string, mode?: NetworkMode) => {
+  const effectiveMode = mode ?? (getNetwork(chainKey)?.testnet === false ? 'mainnet' : 'testnet')
+  return getExplorerAddressUrl(chainKey, addr, effectiveMode)
 }
 
 export const formatUtcTime = (timestamp: number) => {
