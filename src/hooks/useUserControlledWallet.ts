@@ -1,5 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { getSocialProviderInfo } from '../config/socialAuthConfig';
+import type { NetworkMode } from '../config/networks/networkRegistry';
+import { useNetworkMode } from '../context/NetworkModeContext';
 import { normalizeCircleBlockchain } from '../utils/circleBlockchain';
 import { isRealTxHash } from '../utils/ucwTxHash';
 import { prepareCircleTypedData } from '../services/ucwTypedData';
@@ -89,67 +91,69 @@ export function parseCircleAuthError(err: any): string {
   if (code === 155146 || String(code) === '155146') {
     return 'Security lock applied due to 3 failed attempts. Please request a new verification code.';
   }
+  if (code === 'UCW_MAW_CAP_REACHED' || msg.includes('UCW_MAW_CAP_REACHED') || msg.includes('monthly free-tier cap')) {
+    return 'Mainnet Circle UCW monthly free-tier wallet cap reached. Connect an EVM browser wallet or Solflare for Mainnet.';
+  }
+  if (code === 'UCW_MAINNET_NOT_CONFIGURED' || msg.includes('UCW_MAINNET_NOT_CONFIGURED')) {
+    return 'Circle UCW Mainnet is not configured on this server yet. Use an EVM wallet or Solflare on Mainnet.';
+  }
   if (code === 155106 || String(code) === '155106') {
     return 'User account already exists.';
   }
   return msg || 'An error occurred during the operation.';
 }
 
-/**
- * The Circle user token for the life of this tab.
- *
- * It authorizes challenge signing on the user's wallet, so it is deliberately
- * NOT persisted in browser storage: it lives here, and the API mirrors it into a
- * signed httpOnly cookie (`/api/ucw?action=establishSession`) that no script on
- * this origin can read. Server-side wallet operations therefore resolve the token
- * from the cookie, and this memory copy is only a convenience for the calls this
- * tab makes itself.
- *
- * `encryptionKey` is different and stays in storage: Circle's own web SDK needs
- * it *in the browser* to run `setAuthentication(...)`/`execute(...)` for a user
- * challenge, so it cannot be moved behind an httpOnly cookie without replacing
- * the wallet architecture.
- */
-let ucwSessionUserToken = ''
-/**
- * Device tokens for Circle's social-login re-auth, held in this tab's memory.
- * They are credentials as well, so they follow the same rule as the user token:
- * memory plus the session cookie, never browser storage.
- */
-let ucwSessionDeviceToken = ''
-let ucwSessionDeviceEncryptionKey = ''
+function ucwStorageKey(
+  baseKey: 'address' | 'encryption_key' | 'auth_method' | 'token_expires_at' | 'device_id' | 'oauth_dt' | 'oauth_dek',
+  mode: NetworkMode
+): string {
+  return mode === 'mainnet' ? `arc_ucw_mainnet_${baseKey}` : `arc_ucw_${baseKey}`;
+}
 
-/** Mirrors the session into the API's httpOnly cookie. Never throws. */
-async function persistUcwSession(payload: {
-  userToken?: string;
-  encryptionKey?: string;
-  walletId?: string;
-  address?: string;
-  deviceToken?: string;
-  deviceEncryptionKey?: string;
-}): Promise<boolean> {
+function ucwApiUrl(action: string, mode: NetworkMode): string {
+  return `/api/ucw?action=${encodeURIComponent(action)}&networkMode=${mode}`;
+}
+
+const ucwMemorySessions: Record<
+  NetworkMode,
+  { userToken: string; deviceToken: string; deviceEncryptionKey: string }
+> = {
+  testnet: { userToken: '', deviceToken: '', deviceEncryptionKey: '' },
+  mainnet: { userToken: '', deviceToken: '', deviceEncryptionKey: '' },
+};
+
+/** Mirrors the session into the API's mode-scoped httpOnly cookie. Never throws. */
+async function persistUcwSession(
+  payload: {
+    userToken?: string;
+    encryptionKey?: string;
+    walletId?: string;
+    address?: string;
+    deviceToken?: string;
+    deviceEncryptionKey?: string;
+  },
+  mode: NetworkMode = 'testnet'
+): Promise<boolean> {
   try {
     const res = await fetch('/api/ucw?action=establishSession', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
+      body: JSON.stringify({ ...payload, networkMode: mode }),
     });
     const data = await res.json().catch(() => ({}));
     return Boolean(res.ok && data?.success)
   } catch {
-    // The cookie is an optimization over the in-memory token: a failure here must
-    // not break a login that already succeeded.
     return false
   }
 }
 
-/** Drops the server-side session cookie (best effort). */
-async function clearUcwSession(): Promise<void> {
+/** Drops the server-side session cookie for the active mode (best effort). */
+async function clearUcwSession(mode: NetworkMode = 'testnet'): Promise<void> {
   try {
     await fetch('/api/ucw?action=clearSession', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({}),
+      body: JSON.stringify({ networkMode: mode }),
     })
   } catch {
     // Ignore: the local state is cleared by the caller regardless.
@@ -158,8 +162,6 @@ async function clearUcwSession(): Promise<void> {
 
 /**
  * Removes the legacy credential keys an earlier build left in localStorage.
- * Called after the session has been re-established from them, so a returning user
- * is migrated instead of logged out.
  */
 function purgeLegacyUcwCredentials(): void {
   if (typeof window === 'undefined') return
@@ -169,43 +171,46 @@ function purgeLegacyUcwCredentials(): void {
 }
 
 /**
- * Whether this tab may restore a UCW identity on load. The token is no longer in
- * storage, so the address + expiry are the local evidence; the API's cookie is
- * the authority and `getSession` reconciles the two on mount.
+ * Whether this tab may restore a UCW identity on load for `mode`.
  */
-function isStoredTokenValid(): boolean {
+function isStoredTokenValid(mode: NetworkMode = 'testnet'): boolean {
   if (typeof window === 'undefined') return false;
-  const address = localStorage.getItem('arc_ucw_address');
-  const expiresAt = Number(localStorage.getItem('arc_ucw_token_expires_at') || 0);
+  const addrKey = ucwStorageKey('address', mode);
+  const expKey = ucwStorageKey('token_expires_at', mode);
+  const address = localStorage.getItem(addrKey);
+  const expiresAt = Number(localStorage.getItem(expKey) || 0);
   if (!address) return false;
   if (Date.now() > expiresAt) {
-    // Session expired, purge stale storage
-    localStorage.removeItem('arc_ucw_address');
-    localStorage.removeItem('arc_ucw_encryption_key');
-    localStorage.removeItem('arc_ucw_auth_method');
-    localStorage.removeItem('arc_ucw_token_expires_at');
-    purgeLegacyUcwCredentials();
+    localStorage.removeItem(addrKey);
+    localStorage.removeItem(ucwStorageKey('encryption_key', mode));
+    localStorage.removeItem(ucwStorageKey('auth_method', mode));
+    localStorage.removeItem(expKey);
+    if (mode === 'testnet') purgeLegacyUcwCredentials();
     return false;
   }
   return true;
 }
 
 export function useUserControlledWallet() {
-  const isInitialValid = isStoredTokenValid();
+  const { mode } = useNetworkMode();
+  const defaultArcBlockchain = mode === 'mainnet' ? 'ARC' : 'ARC-TESTNET';
+  const isInitialValid = isStoredTokenValid(mode);
 
   const [ucwAddress, setUcwAddress] = useState<string>(() => {
-    return isInitialValid ? localStorage.getItem('arc_ucw_address') || '' : '';
+    return isInitialValid ? localStorage.getItem(ucwStorageKey('address', mode)) || '' : '';
   });
   const [userToken, setUserToken] = useState<string>(() => {
-    return isInitialValid ? ucwSessionUserToken : '';
+    return isInitialValid ? ucwMemorySessions[mode].userToken : '';
   });
   const [encryptionKey, setEncryptionKey] = useState<string>(() => {
-    return isInitialValid ? localStorage.getItem('arc_ucw_encryption_key') || '' : '';
+    return isInitialValid ? localStorage.getItem(ucwStorageKey('encryption_key', mode)) || '' : '';
   });
   const [authMethod, setAuthMethod] = useState<AuthMethodType>(() => {
-    return isInitialValid ? ((localStorage.getItem('arc_ucw_auth_method') as AuthMethodType) || null) : null;
+    return isInitialValid
+      ? ((localStorage.getItem(ucwStorageKey('auth_method', mode)) as AuthMethodType) || null)
+      : null;
   });
-  
+
   const [otpStep, setOtpStep] = useState<'input' | 'verify'>('input');
   const [authPhase, setAuthPhase] = useState<AuthPhaseType>('idle');
   const [pendingEmail, setPendingEmail] = useState<string>('');
@@ -214,64 +219,88 @@ export function useUserControlledWallet() {
   const [sdkInstance, setSdkInstance] = useState<any>(null);
   const [deviceId, setDeviceId] = useState<string>(() => {
     if (typeof window !== 'undefined') {
-      return localStorage.getItem('arc_ucw_device_id') || '';
+      return localStorage.getItem(ucwStorageKey('device_id', mode)) || '';
     }
     return '';
   });
 
-  const circleAppId = import.meta.env.VITE_CIRCLE_APP_ID || '';
+  const circleAppId =
+    mode === 'mainnet'
+      ? (import.meta.env.VITE_CIRCLE_APP_ID_MAINNET || '').trim()
+      : (import.meta.env.VITE_CIRCLE_APP_ID || '').trim();
 
   const sdkRef = useRef<any>(null);
   const initPromiseRef = useRef<Promise<any> | null>(null);
   const onLoginCompleteRef = useRef<((err: unknown, result: unknown) => void) | null>(null);
+  const activeModeRef = useRef<NetworkMode>(mode);
+
+  // Isolate SDK instance & hydrated React state whenever runtime mode switches between Testnet and Mainnet.
+  useEffect(() => {
+    if (activeModeRef.current === mode) return;
+    activeModeRef.current = mode;
+    sdkRef.current = null;
+    initPromiseRef.current = null;
+    setSdkInstance(null);
+    setError(null);
+    setAuthPhase('idle');
+    setOtpStep('input');
+
+    const validForMode = isStoredTokenValid(mode);
+    setUcwAddress(validForMode ? localStorage.getItem(ucwStorageKey('address', mode)) || '' : '');
+    setUserToken(validForMode ? ucwMemorySessions[mode].userToken : '');
+    setEncryptionKey(validForMode ? localStorage.getItem(ucwStorageKey('encryption_key', mode)) || '' : '');
+    setAuthMethod(
+      validForMode
+        ? ((localStorage.getItem(ucwStorageKey('auth_method', mode)) as AuthMethodType) || null)
+        : null
+    );
+    setDeviceId(typeof window !== 'undefined' ? localStorage.getItem(ucwStorageKey('device_id', mode)) || '' : '');
+  }, [mode]);
 
   /**
-   * Restores this tab's UCW session on load.
-   *
-   * Two steps, in order:
-   *   1. Migration — a build before the session cookie left `arc_ucw_user_token`
-   *      in localStorage. Re-establish the cookie from it once, then delete it, so
-   *      a returning user is migrated instead of logged out.
-   *   2. Rehydration — the token itself is not in storage, so ask the API (which
-   *      reads its own httpOnly cookie) for it and keep it in memory only.
+   * Restores this tab's UCW session on load and on mode switch.
    */
   useEffect(() => {
     if (typeof window === 'undefined') return
     let cancelled = false
 
     const restoreSession = async () => {
-      const legacyToken = localStorage.getItem('arc_ucw_user_token')
-      if (legacyToken) {
-        ucwSessionUserToken = legacyToken
-        setUserToken(legacyToken)
-        await persistUcwSession({
-          userToken: legacyToken,
-          encryptionKey: localStorage.getItem('arc_ucw_encryption_key') || undefined,
-          address: localStorage.getItem('arc_ucw_address') || undefined,
-        })
-        purgeLegacyUcwCredentials()
+      if (mode === 'testnet') {
+        const legacyToken = localStorage.getItem('arc_ucw_user_token')
+        if (legacyToken) {
+          ucwMemorySessions.testnet.userToken = legacyToken
+          setUserToken(legacyToken)
+          await persistUcwSession(
+            {
+              userToken: legacyToken,
+              encryptionKey: localStorage.getItem('arc_ucw_encryption_key') || undefined,
+              address: localStorage.getItem('arc_ucw_address') || undefined,
+            },
+            'testnet'
+          )
+          purgeLegacyUcwCredentials()
+        }
       }
 
-      if (cancelled || ucwSessionUserToken) return
-      if (!isStoredTokenValid()) return
+      if (cancelled || ucwMemorySessions[mode].userToken) return
+      if (!isStoredTokenValid(mode)) return
 
       try {
         const res = await fetch('/api/ucw?action=issueSessionToken', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({}),
+          body: JSON.stringify({ networkMode: mode }),
         })
         const data = await res.json().catch(() => ({}))
         if (cancelled || !res.ok || !data?.success || typeof data.userToken !== 'string' || !data.userToken) {
           return
         }
-        ucwSessionUserToken = data.userToken
+        ucwMemorySessions[mode].userToken = data.userToken
         setUserToken(data.userToken)
         if (typeof data.encryptionKey === 'string' && data.encryptionKey) setEncryptionKey(data.encryptionKey)
         if (typeof data.address === 'string' && data.address) setUcwAddress(data.address)
       } catch {
-        // Offline: the tab keeps the identity-only state and the next request to
-        // an authenticated action will report that the session is gone.
+        // Offline: keep identity-only state; next authenticated action reports session expiration.
       }
     }
 
@@ -279,7 +308,7 @@ export function useUserControlledWallet() {
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [mode])
 
   // Circle Official Authentication Completion Callback (for Social & Email OTP)
   const onLoginComplete = useCallback(async (err: unknown, result: unknown) => {
@@ -287,9 +316,10 @@ export function useUserControlledWallet() {
     if (typeof window !== 'undefined') {
       try {
         sessionStorage.removeItem('arc_ucw_oauth_dt');
-        sessionStorage.removeItem('arc_ucw_oauth_dek');
-        localStorage.removeItem('arc_ucw_oauth_dt');
-        localStorage.removeItem('arc_ucw_oauth_dek');
+        sessionStorage.removeItem(ucwStorageKey('oauth_dt', mode));
+        sessionStorage.removeItem(ucwStorageKey('oauth_dek', mode));
+        localStorage.removeItem(ucwStorageKey('oauth_dt', mode));
+        localStorage.removeItem(ucwStorageKey('oauth_dek', mode));
       } catch {
         // Storage access fallback
       }
@@ -312,26 +342,27 @@ export function useUserControlledWallet() {
         setIsLoading(true);
         setUserToken(uToken);
         setEncryptionKey(eKey);
-        // Memory + httpOnly cookie for the token; only the SDK key (which Circle's
-        // web SDK must read in the browser) stays in storage.
-        ucwSessionUserToken = uToken;
-        void persistUcwSession({ userToken: uToken, encryptionKey: eKey });
-        localStorage.setItem('arc_ucw_encryption_key', eKey);
-        localStorage.setItem('arc_ucw_token_expires_at', String(Date.now() + UCW_TOKEN_EXPIRY_MS));
+        ucwMemorySessions[mode].userToken = uToken;
+        void persistUcwSession({ userToken: uToken, encryptionKey: eKey }, mode);
+        localStorage.setItem(ucwStorageKey('encryption_key', mode), eKey);
+        localStorage.setItem(ucwStorageKey('token_expires_at', mode), String(Date.now() + UCW_TOKEN_EXPIRY_MS));
 
         // Initialize User & Wallets
         try {
           // Allow Circle's OTP verification iframe to cleanly unmount before next challenge
           await new Promise((r) => setTimeout(r, 600));
 
-          console.log("[Circle UCW] Initializing user via backend...");
-          const initRes = await fetch('/api/ucw?action=initializeUser', {
+          console.log(`[Circle UCW] Initializing user via backend (${mode})...`);
+          const initRes = await fetch(ucwApiUrl('initializeUser', mode), {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ userToken: uToken }),
+            body: JSON.stringify({ userToken: uToken, networkMode: mode }),
           });
           const initData = await initRes.json();
           console.log("[Circle UCW] initializeUser response:", initData);
+          if (!initData.success && initData.code === 'UCW_MAW_CAP_REACHED') {
+            throw new Error(parseCircleAuthError(initData));
+          }
 
           const targetSdk = sdkRef.current || sdkInstance;
 
@@ -356,31 +387,34 @@ export function useUserControlledWallet() {
             });
           }
 
-          // Fetch user wallets and ensure an Arc Testnet wallet exists
+          // Fetch user wallets and ensure an Arc wallet exists for the active mode
           console.log("[Circle UCW] Fetching user wallets...");
-          const wRes = await fetch('/api/ucw?action=getUserWallets', {
+          const wRes = await fetch(ucwApiUrl('getUserWallets', mode), {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ userToken: uToken }),
+            body: JSON.stringify({ userToken: uToken, networkMode: mode }),
           });
           const wData = await wRes.json();
           console.log("[Circle UCW] getUserWallets response:", wData);
 
           const arcWallet = (wData.wallets || []).find((w: any) =>
-            w.blockchain?.toUpperCase().includes('ARC')
+            w.blockchain?.toUpperCase() === defaultArcBlockchain
           );
           let walletAddr = arcWallet?.address || wData.wallets?.[0]?.address;
 
-          // If user exists but has no wallet created on Arc Testnet yet, create one
+          // If user exists but has no wallet created on Arc for this mode yet, create one
           if (!arcWallet) {
-            console.log("[Circle UCW] No wallet found for user on Arc Testnet. Requesting createUserWallet on ARC-TESTNET...");
-            const cwRes = await fetch('/api/ucw?action=createUserWallet', {
+            console.log(`[Circle UCW] No wallet found for user on ${defaultArcBlockchain}. Requesting createUserWallet...`);
+            const cwRes = await fetch(ucwApiUrl('createUserWallet', mode), {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ userToken: uToken, blockchain: 'ARC-TESTNET' }),
+              body: JSON.stringify({ userToken: uToken, blockchain: defaultArcBlockchain, networkMode: mode }),
             });
             const cwData = await cwRes.json();
             console.log("[Circle UCW] createUserWallet response:", cwData);
+            if (!cwData.success && cwData.code === 'UCW_MAW_CAP_REACHED') {
+              throw new Error(parseCircleAuthError(cwData));
+            }
 
             if (cwData.success && cwData.challengeId && targetSdk) {
               targetSdk.setAuthentication({ userToken: uToken, encryptionKey: eKey });
@@ -401,26 +435,27 @@ export function useUserControlledWallet() {
             }
 
             // Refetch wallets to guarantee Arc wallet is loaded
-            const retryWRes = await fetch('/api/ucw?action=getUserWallets', {
+            const retryWRes = await fetch(ucwApiUrl('getUserWallets', mode), {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ userToken: uToken }),
+              body: JSON.stringify({ userToken: uToken, networkMode: mode }),
             });
             const retryWData = await retryWRes.json();
             const retryArcWallet = (retryWData.wallets || []).find((w: any) =>
-              w.blockchain?.toUpperCase().includes('ARC')
+              w.blockchain?.toUpperCase() === defaultArcBlockchain
             );
             walletAddr = retryArcWallet?.address || retryWData.wallets?.[0]?.address || cwData.address;
           }
 
           if (walletAddr) {
             console.log("[Circle UCW] ✅ Successfully resolved wallet address:", walletAddr);
-            const savedMethod = (localStorage.getItem('arc_ucw_auth_method') as AuthMethodType) || 'email';
+            const savedMethod =
+              (localStorage.getItem(ucwStorageKey('auth_method', mode)) as AuthMethodType) || 'email';
             setUcwAddress(walletAddr);
             setAuthMethod(savedMethod);
             setAuthPhase('success');
-            localStorage.setItem('arc_ucw_address', walletAddr);
-            localStorage.setItem('arc_ucw_auth_method', savedMethod);
+            localStorage.setItem(ucwStorageKey('address', mode), walletAddr);
+            localStorage.setItem(ucwStorageKey('auth_method', mode), savedMethod);
             if (savedMethod === 'google' || savedMethod === 'apple' || savedMethod === 'facebook' || savedMethod === 'email') {
               setLastAuthMethod(savedMethod);
             }
@@ -441,7 +476,7 @@ export function useUserControlledWallet() {
         }
       }
     }
-  }, [sdkInstance]);
+  }, [sdkInstance, mode, defaultArcBlockchain]);
 
   // Keep latest onLoginComplete callback reference
   useEffect(() => {
@@ -463,20 +498,20 @@ export function useUserControlledWallet() {
 
         // Device tokens must survive the OAuth redirect (Google/Facebook/Apple).
         // Check in-memory first, then sessionStorage / localStorage fallback.
-        let storedDeviceToken = ucwSessionDeviceToken;
-        let storedDeviceEncryptionKey = ucwSessionDeviceEncryptionKey;
+        let storedDeviceToken = ucwMemorySessions[mode].deviceToken;
+        let storedDeviceEncryptionKey = ucwMemorySessions[mode].deviceEncryptionKey;
         if (typeof window !== 'undefined') {
           try {
             if (!storedDeviceToken) {
               storedDeviceToken =
-                sessionStorage.getItem('arc_ucw_oauth_dt') ||
-                localStorage.getItem('arc_ucw_oauth_dt') ||
+                sessionStorage.getItem(ucwStorageKey('oauth_dt', mode)) ||
+                localStorage.getItem(ucwStorageKey('oauth_dt', mode)) ||
                 '';
             }
             if (!storedDeviceEncryptionKey) {
               storedDeviceEncryptionKey =
-                sessionStorage.getItem('arc_ucw_oauth_dek') ||
-                localStorage.getItem('arc_ucw_oauth_dek') ||
+                sessionStorage.getItem(ucwStorageKey('oauth_dek', mode)) ||
+                localStorage.getItem(ucwStorageKey('oauth_dek', mode)) ||
                 '';
             }
           } catch {
@@ -517,7 +552,7 @@ export function useUserControlledWallet() {
         setSdkInstance(sdk);
 
         // Preload cached deviceId if available
-        const cachedDeviceId = localStorage.getItem('arc_ucw_device_id');
+        const cachedDeviceId = localStorage.getItem(ucwStorageKey('device_id', mode));
         if (cachedDeviceId) {
           setDeviceId(cachedDeviceId);
         }
@@ -539,7 +574,7 @@ export function useUserControlledWallet() {
             const dId = await Promise.race([sdk.getDeviceId(), timeoutPromise]);
             if (dId) {
               setDeviceId(dId);
-              localStorage.setItem('arc_ucw_device_id', dId);
+              localStorage.setItem(ucwStorageKey('device_id', mode), dId);
             }
           } catch (devErr: any) {
             console.warn("[Circle UCW] Note on getDeviceId handshake:", devErr?.message || devErr);
@@ -603,7 +638,7 @@ export function useUserControlledWallet() {
       }
 
       // Obtain current deviceId (cache -> state -> sdk fallback)
-      let currentDeviceId = deviceId || localStorage.getItem('arc_ucw_device_id') || '';
+      let currentDeviceId = deviceId || localStorage.getItem(ucwStorageKey('device_id', mode)) || '';
       if (!currentDeviceId && typeof activeSdk.getDeviceId === 'function') {
         try {
           const timeoutPromise = new Promise<string>((_, reject) =>
@@ -611,7 +646,7 @@ export function useUserControlledWallet() {
           );
           currentDeviceId = await Promise.race([activeSdk.getDeviceId(), timeoutPromise]);
           if (currentDeviceId) {
-            localStorage.setItem('arc_ucw_device_id', currentDeviceId);
+            localStorage.setItem(ucwStorageKey('device_id', mode), currentDeviceId);
             setDeviceId(currentDeviceId);
           }
         } catch (e) {
@@ -628,10 +663,10 @@ export function useUserControlledWallet() {
       }
 
       // Live flow: request device token & OTP token for email login via backend
-      const res = await fetch('/api/ucw?action=requestEmailOtp', {
+      const res = await fetch(ucwApiUrl('requestEmailOtp', mode), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ deviceId: currentDeviceId, email }),
+        body: JSON.stringify({ deviceId: currentDeviceId, email, networkMode: mode }),
       });
       const data = await res.json();
       if (!data.success) {
@@ -651,11 +686,14 @@ export function useUserControlledWallet() {
 
       // Device tokens are credentials too: they go to the session cookie rather
       // than to browser storage.
-      void persistUcwSession({
-        userToken: userToken || ucwSessionUserToken,
-        deviceToken: data.deviceToken,
-        deviceEncryptionKey: data.deviceEncryptionKey,
-      });
+      void persistUcwSession(
+        {
+          userToken: userToken || ucwMemorySessions[mode].userToken,
+          deviceToken: data.deviceToken,
+          deviceEncryptionKey: data.deviceEncryptionKey,
+        },
+        mode
+      );
 
       // Launch Circle's hosted OTP input UI modal
       activeSdk.verifyOtp();
@@ -672,7 +710,7 @@ export function useUserControlledWallet() {
       setIsLoading(false);
       return { success: false, error: errMsg };
     }
-  }, [circleAppId, sdkInstance, deviceId, ensureSdk]);
+  }, [circleAppId, sdkInstance, deviceId, ensureSdk, mode, userToken]);
 
   // Step 2: Fallback Verify Email OTP Code (In-App or Hosted UI completion)
   const verifyEmailOtpCode = useCallback(async (otpCode?: string) => {
@@ -698,10 +736,10 @@ export function useUserControlledWallet() {
 
       // If userToken is already populated via callback, finalize wallet
       if (userToken) {
-        const wRes = await fetch('/api/ucw?action=getUserWallets', {
+        const wRes = await fetch(ucwApiUrl('getUserWallets', mode), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ userToken }),
+          body: JSON.stringify({ userToken, networkMode: mode }),
         });
         const wData = await wRes.json();
         const address = wData.wallets?.[0]?.address;
@@ -713,8 +751,8 @@ export function useUserControlledWallet() {
         setUcwAddress(address);
         setAuthMethod('email');
         setAuthPhase('success');
-        localStorage.setItem('arc_ucw_address', address);
-        localStorage.setItem('arc_ucw_auth_method', 'email');
+        localStorage.setItem(ucwStorageKey('address', mode), address);
+        localStorage.setItem(ucwStorageKey('auth_method', mode), 'email');
         setIsLoading(false);
         setOtpStep('input');
         return { success: true, address };
@@ -780,10 +818,10 @@ export function useUserControlledWallet() {
       }
 
       // Step 1: Create User Token
-      const res = await fetch('/api/ucw?action=createUserToken', {
+      const res = await fetch(ucwApiUrl('createUserToken', mode), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ userId: uId }),
+        body: JSON.stringify({ userId: uId, networkMode: mode }),
       });
       const data = await res.json();
       if (!data.success) {
@@ -792,10 +830,10 @@ export function useUserControlledWallet() {
 
       setUserToken(data.userToken);
       setEncryptionKey(data.encryptionKey);
-      ucwSessionUserToken = data.userToken;
-      void persistUcwSession({ userToken: data.userToken, encryptionKey: data.encryptionKey });
-      localStorage.setItem('arc_ucw_encryption_key', data.encryptionKey);
-      localStorage.setItem('arc_ucw_token_expires_at', String(Date.now() + UCW_TOKEN_EXPIRY_MS));
+      ucwMemorySessions[mode].userToken = data.userToken;
+      void persistUcwSession({ userToken: data.userToken, encryptionKey: data.encryptionKey }, mode);
+      localStorage.setItem(ucwStorageKey('encryption_key', mode), data.encryptionKey);
+      localStorage.setItem(ucwStorageKey('token_expires_at', mode), String(Date.now() + UCW_TOKEN_EXPIRY_MS));
 
       activeSdk.setAuthentication({
         userToken: data.userToken,
@@ -803,10 +841,10 @@ export function useUserControlledWallet() {
       });
 
       // Step 2: Request PIN challenge
-      const pinRes = await fetch('/api/ucw?action=createPinWallet', {
+      const pinRes = await fetch(ucwApiUrl('createPinWallet', mode), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ userToken: data.userToken }),
+        body: JSON.stringify({ userToken: data.userToken, networkMode: mode }),
       });
       const pinData = await pinRes.json();
 
@@ -821,10 +859,10 @@ export function useUserControlledWallet() {
               return;
             }
 
-            const wRes = await fetch('/api/ucw?action=getUserWallets', {
+            const wRes = await fetch(ucwApiUrl('getUserWallets', mode), {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ userToken: data.userToken }),
+              body: JSON.stringify({ userToken: data.userToken, networkMode: mode }),
             });
             const wData = await wRes.json();
             const createdAddr = wData.wallets?.[0]?.address;
@@ -839,8 +877,8 @@ export function useUserControlledWallet() {
 
             setUcwAddress(createdAddr);
             setAuthMethod('pin');
-            localStorage.setItem('arc_ucw_address', createdAddr);
-            localStorage.setItem('arc_ucw_auth_method', 'pin');
+            localStorage.setItem(ucwStorageKey('address', mode), createdAddr);
+            localStorage.setItem(ucwStorageKey('auth_method', mode), 'pin');
             setIsLoading(false);
             resolve({ success: true, address: createdAddr });
           });
@@ -854,7 +892,7 @@ export function useUserControlledWallet() {
       setIsLoading(false);
       return { success: false, error: errMsg };
     }
-  }, [circleAppId, sdkInstance, ensureSdk]);
+  }, [circleAppId, sdkInstance, ensureSdk, mode]);
 
   // Login via Social (Google / Apple / Facebook)
   const loginWithSocial = useCallback(async (provider: 'google' | 'apple' | 'facebook') => {
@@ -871,10 +909,10 @@ export function useUserControlledWallet() {
       }
 
       setAuthMethod(provider);
-      localStorage.setItem('arc_ucw_auth_method', provider);
+      localStorage.setItem(ucwStorageKey('auth_method', mode), provider);
 
       if (!circleAppId) {
-        const errMsg = 'VITE_CIRCLE_APP_ID is not configured in environment variables.';
+        const errMsg = `${mode === 'mainnet' ? 'VITE_CIRCLE_APP_ID_MAINNET' : 'VITE_CIRCLE_APP_ID'} is not configured in environment variables.`;
         setError(errMsg);
         setIsLoading(false);
         return { success: false, error: errMsg };
@@ -889,7 +927,7 @@ export function useUserControlledWallet() {
       }
 
       // Step 1: Obtain deviceId if not set yet
-      let currentDeviceId = deviceId || localStorage.getItem('arc_ucw_device_id') || '';
+      let currentDeviceId = deviceId || localStorage.getItem(ucwStorageKey('device_id', mode)) || '';
       if (!currentDeviceId && typeof activeSdk.getDeviceId === 'function') {
         try {
           const timeoutPromise = new Promise<string>((_, reject) =>
@@ -897,7 +935,7 @@ export function useUserControlledWallet() {
           );
           currentDeviceId = await Promise.race([activeSdk.getDeviceId(), timeoutPromise]);
           if (currentDeviceId) {
-            localStorage.setItem('arc_ucw_device_id', currentDeviceId);
+            localStorage.setItem(ucwStorageKey('device_id', mode), currentDeviceId);
             setDeviceId(currentDeviceId);
           }
         } catch (devErr) {
@@ -906,10 +944,10 @@ export function useUserControlledWallet() {
       }
 
       // Step 2: Create device token for social login
-      const res = await fetch('/api/ucw?action=createSocialDeviceToken', {
+      const res = await fetch(ucwApiUrl('createSocialDeviceToken', mode), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ deviceId: currentDeviceId }),
+        body: JSON.stringify({ deviceId: currentDeviceId, networkMode: mode }),
       });
       const data = await res.json();
       if (!data.success) {
@@ -920,22 +958,25 @@ export function useUserControlledWallet() {
       // Must be kept across the OAuth redirect navigation and wiped once auth completes.
       if (typeof window !== 'undefined') {
         try {
-          sessionStorage.setItem('arc_ucw_oauth_dt', data.deviceToken);
-          sessionStorage.setItem('arc_ucw_oauth_dek', data.deviceEncryptionKey);
-          localStorage.setItem('arc_ucw_oauth_dt', data.deviceToken);
-          localStorage.setItem('arc_ucw_oauth_dek', data.deviceEncryptionKey);
+          sessionStorage.setItem(ucwStorageKey('oauth_dt', mode), data.deviceToken);
+          sessionStorage.setItem(ucwStorageKey('oauth_dek', mode), data.deviceEncryptionKey);
+          localStorage.setItem(ucwStorageKey('oauth_dt', mode), data.deviceToken);
+          localStorage.setItem(ucwStorageKey('oauth_dek', mode), data.deviceEncryptionKey);
         } catch {
           // Fallback if storage access is restricted
         }
       }
 
-      ucwSessionDeviceToken = data.deviceToken;
-      ucwSessionDeviceEncryptionKey = data.deviceEncryptionKey;
-      void persistUcwSession({
-        userToken: userToken || ucwSessionUserToken,
-        deviceToken: data.deviceToken,
-        deviceEncryptionKey: data.deviceEncryptionKey,
-      });
+      ucwMemorySessions[mode].deviceToken = data.deviceToken;
+      ucwMemorySessions[mode].deviceEncryptionKey = data.deviceEncryptionKey;
+      void persistUcwSession(
+        {
+          userToken: userToken || ucwMemorySessions[mode].userToken,
+          deviceToken: data.deviceToken,
+          deviceEncryptionKey: data.deviceEncryptionKey,
+        },
+        mode
+      );
 
       activeSdk.updateConfigs({
         appSettings: { appId: circleAppId },
@@ -1000,11 +1041,11 @@ export function useUserControlledWallet() {
       eKey: string
     ): Promise<boolean> => {
       try {
-        console.log(`[Circle UCW] Ensuring wallet on ${targetBlockchain}...`);
-        const cwRes = await fetch('/api/ucw?action=createUserWallet', {
+        console.log(`[Circle UCW] Ensuring wallet on ${targetBlockchain} (${mode})...`);
+        const cwRes = await fetch(ucwApiUrl('createUserWallet', mode), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ userToken: uToken, blockchain: targetBlockchain }),
+          body: JSON.stringify({ userToken: uToken, blockchain: targetBlockchain, networkMode: mode }),
         });
         const cwData = await cwRes.json();
         if (cwData.alreadyExists) {
@@ -1029,7 +1070,7 @@ export function useUserControlledWallet() {
         return false;
       }
     },
-    []
+    [mode]
   );
 
   // Helper: Poll Circle API for broadcasted on-chain transaction hash
@@ -1044,7 +1085,7 @@ export function useUserControlledWallet() {
       for (let attempt = 1; attempt <= maxAttempts; attempt++) {
         await new Promise((r) => setTimeout(r, 1800));
         try {
-          const pollRes = await fetch('/api/ucw?action=getLatestTransaction', {
+          const pollRes = await fetch(ucwApiUrl('getLatestTransaction', mode), {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -1052,15 +1093,11 @@ export function useUserControlledWallet() {
               challengeId,
               walletId,
               blockchain,
+              networkMode: mode,
             }),
           });
           const pollData = await pollRes.json();
-          if (
-            pollData.success &&
-            pollData.txHash &&
-            typeof pollData.txHash === 'string' &&
-            pollData.txHash.startsWith('0x')
-          ) {
+          if (pollData.success && isRealTxHash(pollData.txHash)) {
             console.log(`[Circle UCW] Found txHash on attempt ${attempt}:`, pollData.txHash);
             return pollData.txHash;
           }
@@ -1070,26 +1107,16 @@ export function useUserControlledWallet() {
       }
       return undefined;
     },
-    []
+    [mode]
   );
 
-  /**
-   * Resolves the broadcast hash of a challenge that has already executed.
-   *
-   * This lives next to the session on purpose: fund-moving services receive it
-   * as a callback instead of reading `arc_ucw_user_token` out of browser storage
-   * themselves. Returns `undefined` while Circle has not published the hash yet;
-   * callers must treat that as "still pending", never as success.
-   */
   const pollChallengeTx = useCallback(
     async (challengeId?: string, blockchain?: string): Promise<string | undefined> => {
-      // The API resolves the token from its own httpOnly cookie; this memory copy
-      // is only what this tab still holds for the current session.
-      const uToken = userToken || ucwSessionUserToken
+      const uToken = userToken || ucwMemorySessions[mode].userToken
       if (!challengeId) return undefined
       return pollForTxHash(uToken, challengeId, undefined, blockchain)
     },
-    [userToken, pollForTxHash]
+    [userToken, pollForTxHash, mode]
   )
 
   // ── Action: Execute Smart Contract Call via Circle Challenge ─────────
@@ -1111,10 +1138,10 @@ export function useUserControlledWallet() {
       error?: string;
     }> => {
       try {
-        const uToken = userToken || ucwSessionUserToken;
+        const uToken = userToken || ucwMemorySessions[mode].userToken;
         const eKey =
           encryptionKey ||
-          (typeof window !== 'undefined' ? localStorage.getItem('arc_ucw_encryption_key') || '' : '');
+          (typeof window !== 'undefined' ? localStorage.getItem(ucwStorageKey('encryption_key', mode)) || '' : '');
 
         if (!uToken || !eKey) {
           return {
@@ -1123,18 +1150,15 @@ export function useUserControlledWallet() {
           };
         }
 
-
-
-
         const activeSdk = sdkRef.current || sdkInstance || (await ensureSdk());
         if (!activeSdk) {
           return { success: false, error: 'Failed to initialize Circle Web SDK.' };
         }
 
-        const targetBlockchain = normalizeCircleBlockchainParam(params.blockchain) || 'ARC-TESTNET';
+        const targetBlockchain = normalizeCircleBlockchainParam(params.blockchain) || defaultArcBlockchain;
 
         const requestChallenge = async () => {
-          const res = await fetch('/api/ucw?action=createContractExecution', {
+          const res = await fetch(ucwApiUrl('createContractExecution', mode), {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -1146,6 +1170,7 @@ export function useUserControlledWallet() {
               amount: params.amount,
               blockchain: targetBlockchain,
               walletId: params.walletId,
+              networkMode: mode,
             }),
           });
           return res.json();
@@ -1217,7 +1242,7 @@ export function useUserControlledWallet() {
         return { success: false, error: errMsg };
       }
     },
-    [userToken, encryptionKey, sdkInstance, ensureSdk, normalizeCircleBlockchainParam, ensureWalletForChain, pollForTxHash]
+    [userToken, encryptionKey, sdkInstance, ensureSdk, normalizeCircleBlockchainParam, ensureWalletForChain, pollForTxHash, mode, defaultArcBlockchain]
   );
 
   // ── Action: Sign Typed Data (EIP-712) via Circle Challenge ───────────
@@ -1229,10 +1254,10 @@ export function useUserControlledWallet() {
       walletId?: string;
     }): Promise<{ success: boolean; signature?: string; error?: string }> => {
       try {
-        const uToken = userToken || ucwSessionUserToken;
+        const uToken = userToken || ucwMemorySessions[mode].userToken;
         const eKey =
           encryptionKey ||
-          (typeof window !== 'undefined' ? localStorage.getItem('arc_ucw_encryption_key') || '' : '');
+          (typeof window !== 'undefined' ? localStorage.getItem(ucwStorageKey('encryption_key', mode)) || '' : '');
 
         if (!uToken || !eKey) {
           return {
@@ -1241,18 +1266,15 @@ export function useUserControlledWallet() {
           };
         }
 
-
-
-
         const activeSdk = sdkRef.current || sdkInstance || (await ensureSdk());
         if (!activeSdk) {
           return { success: false, error: 'Failed to initialize Circle Web SDK.' };
         }
 
-        const targetBlockchain = normalizeCircleBlockchainParam(params.blockchain) || 'ARC-TESTNET';
+        const targetBlockchain = normalizeCircleBlockchainParam(params.blockchain) || defaultArcBlockchain;
 
         const requestChallenge = async () => {
-          const res = await fetch('/api/ucw?action=signTypedData', {
+          const res = await fetch(ucwApiUrl('signTypedData', mode), {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -1263,6 +1285,7 @@ export function useUserControlledWallet() {
               memo: params.memo,
               blockchain: targetBlockchain,
               walletId: params.walletId,
+              networkMode: mode,
             }),
           });
           return res.json();
@@ -1331,7 +1354,7 @@ export function useUserControlledWallet() {
         return { success: false, error: errMsg };
       }
     },
-    [userToken, encryptionKey, sdkInstance, ensureSdk, normalizeCircleBlockchainParam, ensureWalletForChain]
+    [userToken, encryptionKey, sdkInstance, ensureSdk, normalizeCircleBlockchainParam, ensureWalletForChain, mode, defaultArcBlockchain]
   );
 
   // ── Action: Execute Direct Token Transfer via Circle Challenge ───────
@@ -1354,10 +1377,10 @@ export function useUserControlledWallet() {
       error?: string;
     }> => {
       try {
-        const uToken = userToken || ucwSessionUserToken;
+        const uToken = userToken || ucwMemorySessions[mode].userToken;
         const eKey =
           encryptionKey ||
-          (typeof window !== 'undefined' ? localStorage.getItem('arc_ucw_encryption_key') || '' : '');
+          (typeof window !== 'undefined' ? localStorage.getItem(ucwStorageKey('encryption_key', mode)) || '' : '');
 
         if (!uToken || !eKey) {
           return {
@@ -1366,18 +1389,15 @@ export function useUserControlledWallet() {
           };
         }
 
-
-
-
         const activeSdk = sdkRef.current || sdkInstance || (await ensureSdk());
         if (!activeSdk) {
           return { success: false, error: 'Failed to initialize Circle Web SDK.' };
         }
 
-        const targetBlockchain = normalizeCircleBlockchainParam(params.blockchain) || 'ARC-TESTNET';
+        const targetBlockchain = normalizeCircleBlockchainParam(params.blockchain) || defaultArcBlockchain;
 
         const requestChallenge = async () => {
-          const res = await fetch('/api/ucw?action=createTransfer', {
+          const res = await fetch(ucwApiUrl('createTransfer', mode), {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -1390,6 +1410,7 @@ export function useUserControlledWallet() {
               blockchain: targetBlockchain,
               feeLevel: params.feeLevel || 'MEDIUM',
               walletId: params.walletId,
+              networkMode: mode,
             }),
           });
           return res.json();
@@ -1457,10 +1478,10 @@ export function useUserControlledWallet() {
         return { success: false, error: errMsg };
       }
     },
-    [userToken, encryptionKey, sdkInstance, ensureSdk, normalizeCircleBlockchainParam, ensureWalletForChain, pollForTxHash]
+    [userToken, encryptionKey, sdkInstance, ensureSdk, normalizeCircleBlockchainParam, ensureWalletForChain, pollForTxHash, mode, defaultArcBlockchain]
   );
 
-  // Disconnect UCW
+  // Disconnect UCW (active network mode only)
   const disconnectUcw = useCallback(() => {
     cleanupCircleIframe();
     setUcwAddress('');
@@ -1470,26 +1491,26 @@ export function useUserControlledWallet() {
     setOtpStep('input');
     setAuthPhase('idle');
     setPendingEmail('');
-    localStorage.removeItem('arc_ucw_address');
-    localStorage.removeItem('arc_ucw_encryption_key');
-    localStorage.removeItem('arc_ucw_auth_method');
-    localStorage.removeItem('arc_ucw_token_expires_at');
+    localStorage.removeItem(ucwStorageKey('address', mode));
+    localStorage.removeItem(ucwStorageKey('encryption_key', mode));
+    localStorage.removeItem(ucwStorageKey('auth_method', mode));
+    localStorage.removeItem(ucwStorageKey('token_expires_at', mode));
     if (typeof window !== 'undefined') {
       try {
-        sessionStorage.removeItem('arc_ucw_oauth_dt');
-        sessionStorage.removeItem('arc_ucw_oauth_dek');
-        localStorage.removeItem('arc_ucw_oauth_dt');
-        localStorage.removeItem('arc_ucw_oauth_dek');
+        sessionStorage.removeItem(ucwStorageKey('oauth_dt', mode));
+        sessionStorage.removeItem(ucwStorageKey('oauth_dek', mode));
+        localStorage.removeItem(ucwStorageKey('oauth_dt', mode));
+        localStorage.removeItem(ucwStorageKey('oauth_dek', mode));
       } catch {
         // Storage access fallback
       }
     }
-    ucwSessionUserToken = '';
-    // Drop the server session too, so a signed-out tab cannot keep acting for the
-    // wallet through the cookie alone.
-    void clearUcwSession();
-    purgeLegacyUcwCredentials();
-  }, []);
+    ucwMemorySessions[mode].userToken = '';
+    ucwMemorySessions[mode].deviceToken = '';
+    ucwMemorySessions[mode].deviceEncryptionKey = '';
+    void clearUcwSession(mode);
+    if (mode === 'testnet') purgeLegacyUcwCredentials();
+  }, [mode]);
 
   return {
     ucwAddress,

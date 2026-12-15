@@ -42,6 +42,7 @@ export interface WalletChainBalance {
   cirbtc?: string
   weth?: string
   legacyWeth?: string
+  exactTokenBalances?: Partial<Record<string, string>>
   nativeAmount: string
   nativeSymbol: string
   nativeName: string
@@ -74,18 +75,22 @@ const TOKEN_FORMAT: Record<WalletBalanceToken, { decimals: number; places: numbe
 export function walletTestnetBalancesQueryKey(
   walletAddress: string,
   tokens?: readonly string[],
-  networkMode: NetworkMode = 'testnet'
+  networkMode: NetworkMode = 'testnet',
+  chainKeys?: readonly string[]
 ): readonly unknown[] {
   const normalizedAddress = normalizeWalletAddress(walletAddress)
   const tokenKey = tokens && tokens.length > 0 ? [...tokens].sort().join(',') : null
-  if (networkMode === 'mainnet') {
-    return tokenKey
-      ? (['walletTestnetBalances', 'mainnet', normalizedAddress, tokenKey] as const)
-      : (['walletTestnetBalances', 'mainnet', normalizedAddress] as const)
-  }
-  return tokenKey
-    ? (['walletTestnetBalances', normalizedAddress, tokenKey] as const)
-    : (['walletTestnetBalances', normalizedAddress] as const)
+  const chainKeyPart =
+    chainKeys && chainKeys.length > 0
+      ? `chains:${Array.from(new Set(chainKeys)).sort().join(',')}`
+      : null
+  const base: string[] =
+    networkMode === 'mainnet'
+      ? ['walletTestnetBalances', 'mainnet', normalizedAddress]
+      : ['walletTestnetBalances', normalizedAddress]
+  if (tokenKey) base.push(tokenKey)
+  if (chainKeyPart) base.push(chainKeyPart)
+  return base
 }
 
 export interface WalletTestnetBalancesOptions {
@@ -94,17 +99,25 @@ export interface WalletTestnetBalancesOptions {
    * passing `['USDC']` (or an empty array) skips the extra EURC/cirBTC/WETH reads.
    */
   tokens?: WalletBalanceToken[]
+  /** Optional chain subset (e.g. Gateway EVM chains only); defaults to all EVM chains for the mode. */
+  chainKeys?: readonly string[]
   /** Allows callers to lazily fetch only while a flow (e.g. the deposit panel) is active. */
   enabled?: boolean
   /** Runtime network mode (defaults to 'testnet' for backward compatibility). */
   networkMode?: NetworkMode
 }
 
-function createInitialBalancesRecord(networkMode: NetworkMode = 'testnet'): WalletBalancesRecord {
+function createInitialBalancesRecord(
+  networkMode: NetworkMode = 'testnet',
+  chainKeys?: readonly string[]
+): WalletBalancesRecord {
   const initialMap: WalletBalancesRecord = {}
   const networks = getNetworksForMode(networkMode)
   const chains = getEvmChainsForMode(networkMode)
-  Object.keys(chains).forEach(chainKey => {
+  const allowedChains = chainKeys && chainKeys.length > 0 ? new Set(chainKeys) : null
+  Object.keys(chains)
+    .filter((chainKey) => !allowedChains || allowedChains.has(chainKey))
+    .forEach(chainKey => {
     const net = networks[chainKey]
     const isArc = chainKey === 'Arc_Testnet' || chainKey === 'Arc'
     const symbol = isArc ? 'USDC' : (net?.nativeCurrency?.symbol || 'ETH')
@@ -135,7 +148,8 @@ function createInitialBalancesRecord(networkMode: NetworkMode = 'testnet'): Wall
 export async function fetchWalletTestnetBalancesData(
   walletAddress: string,
   tokens?: WalletBalanceToken[],
-  networkMode: NetworkMode = 'testnet'
+  networkMode: NetworkMode = 'testnet',
+  chainKeyFilter?: readonly string[]
 ): Promise<WalletBalancesRecord> {
   const normalizedAddress = normalizeWalletAddress(walletAddress)
   const readAddress = normalizedAddress as `0x${string}`
@@ -143,12 +157,16 @@ export async function fetchWalletTestnetBalancesData(
   const wantsToken = (token: WalletBalanceToken) =>
     !tokens || tokens.length === 0 || tokens.includes(token)
   if (!isAddressValid) {
-    return createInitialBalancesRecord(networkMode)
+    return createInitialBalancesRecord(networkMode, chainKeyFilter)
   }
 
   const networks = getNetworksForMode(networkMode)
   const evmChains = getEvmChainsForMode(networkMode)
-  const chainKeys = Object.keys(evmChains)
+  const allowedChains =
+    chainKeyFilter && chainKeyFilter.length > 0 ? new Set(chainKeyFilter) : null
+  const chainKeys = Object.keys(evmChains).filter(
+    (key) => !allowedChains || allowedChains.has(key)
+  )
 
   const results = await Promise.allSettled(
     chainKeys.map(async (chainKey) => {
@@ -218,6 +236,7 @@ export async function fetchWalletTestnetBalancesData(
             })
 
       const formatted: Partial<Record<WalletBalanceToken, string>> = {}
+      const exactTokenBalances: Partial<Record<WalletBalanceToken, string>> = {}
       let legacyWethFormatted: string | undefined = undefined
       let chainError: string | undefined = undefined
 
@@ -232,7 +251,9 @@ export async function fetchWalletTestnetBalancesData(
           const result = multicallResults[index]
           const { decimals, places } = TOKEN_FORMAT[token]
           if (result && result.status === 'success') {
-            formatted[token] = floorToPlaces(parseFloat(formatUnits(result.result, decimals)), places).toFixed(places)
+            const exact = formatUnits(result.result, decimals)
+            exactTokenBalances[token] = exact
+            formatted[token] = floorToPlaces(parseFloat(exact), places).toFixed(places)
             return
           }
           // USDC drives deposit validation: a failed read flags a chain error
@@ -281,6 +302,7 @@ export async function fetchWalletTestnetBalancesData(
         cirbtc: cirbtcFormatted,
         weth: wethFormatted,
         legacyWeth: legacyWethFormatted,
+        exactTokenBalances,
         nativeAmount: nativeFormatted,
         nativeSymbol,
         nativeName,
@@ -313,6 +335,7 @@ export async function fetchWalletTestnetBalancesData(
         cirbtc: res.value.cirbtc,
         weth: res.value.weth,
         legacyWeth: res.value.legacyWeth,
+        exactTokenBalances: res.value.exactTokenBalances,
         nativeAmount: res.value.nativeAmount,
         nativeSymbol: res.value.nativeSymbol,
         nativeName: res.value.nativeName,
@@ -351,27 +374,39 @@ export function useWalletTestnetBalances(
   options: WalletTestnetBalancesOptions = {}
 ) {
   const queryClient = useQueryClient()
-  const { tokens, enabled = true, networkMode = 'testnet' } = options
+  const { tokens, chainKeys, enabled = true, networkMode = 'testnet' } = options
   const normalizedAddress = normalizeWalletAddress(walletAddress)
   const isAddressValid = Boolean(normalizedAddress && normalizedAddress.startsWith('0x'))
-  // The default (no token subset) keeps the original two-segment query key so existing
+  // The default (no token/chain subset) keeps the original two-segment query key so existing
   // prefetches and consumers share the same cache entry.
   const tokenKey = tokens && tokens.length > 0 ? [...tokens].sort().join(',') : null
+  const chainKeySignature =
+    chainKeys && chainKeys.length > 0 ? Array.from(new Set(chainKeys)).sort().join(',') : null
+  const normalizedChainKeys = useMemo(
+    () => (chainKeySignature ? chainKeySignature.split(',') : undefined),
+    [chainKeySignature]
+  )
   const queryKey = useMemo(
-    () => walletTestnetBalancesQueryKey(normalizedAddress, tokenKey ? tokenKey.split(',') : undefined, networkMode),
-    [normalizedAddress, tokenKey, networkMode]
+    () =>
+      walletTestnetBalancesQueryKey(
+        normalizedAddress,
+        tokenKey ? tokenKey.split(',') : undefined,
+        networkMode,
+        normalizedChainKeys
+      ),
+    [normalizedAddress, tokenKey, networkMode, normalizedChainKeys]
   )
   const baseQueryKey = useMemo(
     () => walletTestnetBalancesQueryKey(normalizedAddress, undefined, networkMode),
     [normalizedAddress, networkMode]
   )
-  const isTokenSubset = queryKey.length > baseQueryKey.length
+  const isSubsetQuery = queryKey.length > baseQueryKey.length
   // A warm full-record fetch (e.g. the connect-time prefetch) already holds every value a
-  // token subset needs, so reuse it instead of re-reading the same chains.
-  const sharedData = isTokenSubset
+  // token/chain subset needs, so reuse it instead of re-reading the same chains.
+  const sharedData = isSubsetQuery
     ? queryClient.getQueryData<WalletBalancesRecord>(baseQueryKey)
     : undefined
-  const sharedUpdatedAt = isTokenSubset
+  const sharedUpdatedAt = isSubsetQuery
     ? queryClient.getQueryState(baseQueryKey)?.dataUpdatedAt
     : undefined
 
@@ -382,7 +417,8 @@ export function useWalletTestnetBalances(
     refetch,
   } = useQuery({
     queryKey,
-    queryFn: () => fetchWalletTestnetBalancesData(normalizedAddress, tokens, networkMode),
+    queryFn: () =>
+      fetchWalletTestnetBalancesData(normalizedAddress, tokens, networkMode, normalizedChainKeys),
     enabled: isAddressValid && enabled,
     staleTime: 15_000, // 15 seconds cache freshness
     gcTime: 1000 * 60 * 5, // 5 minutes retention
@@ -392,7 +428,7 @@ export function useWalletTestnetBalances(
   })
 
   // Stable identities so callers can safely depend on these in effects. Prefix invalidation
-  // refreshes every token-subset entry for this wallet.
+  // refreshes every token/chain subset entry for this wallet.
   const refetchWalletBalances = useCallback(() => {
     queryClient.invalidateQueries({ queryKey: baseQueryKey })
     return refetch()
@@ -404,7 +440,10 @@ export function useWalletTestnetBalances(
     [queryClient, baseQueryKey]
   )
 
-  const initialRecord = useMemo(() => createInitialBalancesRecord(networkMode), [networkMode])
+  const initialRecord = useMemo(
+    () => createInitialBalancesRecord(networkMode, normalizedChainKeys),
+    [networkMode, normalizedChainKeys]
+  )
 
   return {
     walletBalances: data || initialRecord,

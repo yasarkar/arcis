@@ -25,7 +25,7 @@ export function evaluateChainMismatch(opts: {
   }
   if (typeof targetChain === 'string') {
     const lower = targetChain.toLowerCase()
-    if (lower.includes('solana') || lower.includes('injective')) {
+    if (lower.includes('solana')) {
       return { targetChain: null, isWrongChain: false }
     }
   }

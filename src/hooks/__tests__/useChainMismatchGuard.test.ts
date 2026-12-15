@@ -58,4 +58,16 @@ describe('evaluateChainMismatch', () => {
       }).isWrongChain
     ).toBe(false)
   })
+
+  it('flags mismatch for Injective EVM (Mainnet 1776) when wallet is on another EVM chain', () => {
+    const res = evaluateChainMismatch({
+      targetChain: 'Injective',
+      currentChainId: 1,
+      isConnected: true,
+      enabled: true,
+    })
+
+    expect(res.targetChain?.id).toBe(1776)
+    expect(res.isWrongChain).toBe(true)
+  })
 })

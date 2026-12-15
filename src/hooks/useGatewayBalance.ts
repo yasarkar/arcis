@@ -35,12 +35,17 @@ export function gatewayPoolIdForMode(mode: NetworkMode): string {
  */
 export function gatewayBalancesQueryKey(
   walletAddress: string,
-  mode: NetworkMode = 'testnet'
-): readonly ['gatewayBalances', string] | readonly ['gatewayBalances', 'mainnet', string] {
+  mode: NetworkMode = 'testnet',
+  solanaAddress?: string
+): readonly string[] {
   const normalized = normalizeWalletAddress(walletAddress)
-  return mode === 'mainnet'
-    ? (['gatewayBalances', 'mainnet', normalized] as const)
-    : (['gatewayBalances', normalized] as const)
+  const cleanSol = (solanaAddress || '').trim()
+  const base: string[] =
+    mode === 'mainnet'
+      ? ['gatewayBalances', 'mainnet', normalized]
+      : ['gatewayBalances', normalized]
+  if (cleanSol) base.push(`sol:${cleanSol}`)
+  return base
 }
 
 export interface GatewayBalance {
@@ -64,9 +69,12 @@ export interface GatewayBalancesData {
 
 export async function fetchGatewayBalancesData(
   walletAddress: string,
-  mode: NetworkMode = 'testnet'
+  mode: NetworkMode = 'testnet',
+  solanaAddress?: string
 ): Promise<GatewayBalancesData> {
-  if (!walletAddress) {
+  const cleanEvm = walletAddress.trim()
+  const cleanSol = (solanaAddress || '').trim()
+  if (!cleanEvm && !cleanSol) {
     return {
       balances: [] as GatewayBalance[],
       totalBalance: '0.00',
@@ -74,12 +82,36 @@ export async function fetchGatewayBalancesData(
       pendingByChain: EMPTY_PENDING_BY_CHAIN,
     }
   }
-  console.log(`[useGatewayBalance] Live fetching ${mode} balance for wallet: ${walletAddress}`)
-  const rawData: GatewayBalanceResponse = await getGatewayBalances(walletAddress, mode)
+  console.log(
+    `[useGatewayBalance] Live fetching ${mode} balance for wallet: ${cleanEvm || cleanSol}${cleanEvm && cleanSol ? ` + sol:${cleanSol}` : ''}`
+  )
+
+  const requests: Array<Promise<GatewayBalanceResponse>> = []
+  if (cleanEvm) requests.push(getGatewayBalances(cleanEvm, mode))
+  if (cleanSol) requests.push(getGatewayBalances(cleanSol, mode))
+
+  const settled = await Promise.allSettled(requests)
+  const fulfilled = settled.filter(
+    (r): r is PromiseFulfilledResult<GatewayBalanceResponse> => r.status === 'fulfilled'
+  )
+  if (fulfilled.length === 0) {
+    const firstRejected = settled.find((r): r is PromiseRejectedResult => r.status === 'rejected')
+    throw firstRejected?.reason || new Error('Gateway balance request failed')
+  }
+
+  // Merge balances by domain so EVM (domains != 5) and Solana (domain 5) combine cleanly.
+  const byDomain = new Map<number, GatewayBalanceItem>()
+  for (const res of fulfilled) {
+    for (const item of res.value.balances || []) {
+      byDomain.set(item.domain, item)
+    }
+  }
+  const mergedRawBalances = Array.from(byDomain.values())
+
   const domainToChain = getDomainToChainForMode(mode)
   const chainNames = getGatewayChainNamesForMode(mode)
 
-  const mapped: GatewayBalance[] = (rawData.balances || []).map((item: GatewayBalanceItem) => {
+  const mapped: GatewayBalance[] = mergedRawBalances.map((item: GatewayBalanceItem) => {
     const chainKey = domainToChain[item.domain] || `domain_${item.domain}`
     const displayName = chainNames[chainKey] || `Domain ${item.domain}`
     return {
@@ -92,13 +124,19 @@ export async function fetchGatewayBalancesData(
     }
   })
 
-  const sum = (rawData.balances || []).reduce(
+  const sum = mergedRawBalances.reduce(
     (acc, item) => acc + (parseFloat(item.balance) || 0),
     0
   )
 
   // Pending deposits/withdrawals that Circle's off-chain indexer has not surfaced yet.
-  const activeDeltas = getActiveOptimisticDeltas(walletAddress, sum, gatewayPoolIdForMode(mode))
+  const poolId = gatewayPoolIdForMode(mode)
+  const activeDeltas = [
+    ...(cleanEvm ? getActiveOptimisticDeltas(cleanEvm, sum, poolId) : []),
+    ...(cleanSol && cleanSol.toLowerCase() !== cleanEvm.toLowerCase()
+      ? getActiveOptimisticDeltas(cleanSol, sum, poolId)
+      : []),
+  ]
   const pendingDelta = activeDeltas.reduce((acc, item) => acc + item.delta, 0)
   const effectiveTotal = Math.max(0, parseFloat((sum + pendingDelta).toFixed(4)))
 
@@ -122,12 +160,20 @@ export async function fetchGatewayBalancesData(
   }
 }
 
-export function useGatewayBalance(walletAddress: string, modeOverride?: NetworkMode) {
+export function useGatewayBalance(
+  walletAddress: string,
+  modeOverride?: NetworkMode,
+  solanaAddress?: string
+) {
   const queryClient = useQueryClient()
   const { mode: contextMode } = useNetworkMode()
   const mode = modeOverride ?? contextMode
   const normalizedAddress = normalizeWalletAddress(walletAddress)
-  const queryKey = useMemo(() => gatewayBalancesQueryKey(normalizedAddress, mode), [normalizedAddress, mode])
+  const cleanSolanaAddress = (solanaAddress || '').trim()
+  const queryKey = useMemo(
+    () => gatewayBalancesQueryKey(normalizedAddress, mode, cleanSolanaAddress || undefined),
+    [normalizedAddress, mode, cleanSolanaAddress]
+  )
 
   const {
     data,
@@ -138,8 +184,9 @@ export function useGatewayBalance(walletAddress: string, modeOverride?: NetworkM
     dataUpdatedAt,
   } = useQuery({
     queryKey,
-    queryFn: () => fetchGatewayBalancesData(normalizedAddress, mode),
-    enabled: Boolean(normalizedAddress),
+    queryFn: () =>
+      fetchGatewayBalancesData(normalizedAddress, mode, cleanSolanaAddress || undefined),
+    enabled: Boolean(normalizedAddress || cleanSolanaAddress),
     staleTime: 5_000, // 5 seconds fresh cache for live updates
     refetchInterval: GATEWAY_POLL_INTERVAL_MS, // Live poll every 10 seconds
     // Hidden tabs must not poll: React Query skips interval ticks while the document is
