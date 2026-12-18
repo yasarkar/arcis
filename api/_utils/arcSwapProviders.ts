@@ -62,7 +62,7 @@ async function getJson(url: string, init: RequestInit = {}) {
 }
 
 function uniswapKey() {
-  const key = serverEnv.UNISWAP_SWAP_API_KEY?.trim()
+  const key = serverEnv.UNISWAP_MAINNET_SWAP_API_KEY?.trim()
   if (!key) throw new SwapProviderError('Uniswap quotes are not configured.', 'NOT_CONFIGURED')
   return key
 }
@@ -249,7 +249,7 @@ export async function getDe1Quote(request: ExternalSwapRequest): Promise<Externa
 }
 
 function lifi(path: 'quote' | 'status', params: URLSearchParams) {
-  const key = serverEnv.LIFI_API_KEY?.trim()
+  const key = serverEnv.LIFI_MAINNET_API_KEY?.trim()
   return getJson('https://li.quest/v1/' + path + '?' + params, {
     headers: key ? { 'x-lifi-api-key': key } : {},
   })

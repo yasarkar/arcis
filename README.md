@@ -125,7 +125,7 @@ flowchart TB
 
 ## Smart Contracts & Verified Deployments
 
-All protocol contracts are compiled with Solidity `0.8.24` (Cancun EVM) via Foundry and deployed to **Arc Testnet (Chain ID: `5042002`)**. Active V4 pool, vault, and router addresses default to the values in `src/config/poolsConfig.ts` and can be overridden via `VITE_POOL_V4_*` in `.env`.
+All protocol contracts are compiled with Solidity `0.8.24` (Cancun EVM) via Foundry and deployed to **Arc Testnet (Chain ID: `5042002`)**. Active V4 pool, vault, and router addresses default to the values in `src/config/poolsConfig.ts` and can be overridden via `VITE_TESTNET_POOL_V4_*` in `.env`.
 
 | Contract | Type / Standard | Arc Testnet Address | Explorer |
 |---|---|---|---|
@@ -143,7 +143,7 @@ All protocol contracts are compiled with Solidity `0.8.24` (Cancun EVM) via Foun
 | **ArcisSwapRouter** | Atomic Fee & Zap Swap Router | `0x22733d5C4C91C7BEF2BED43e3f3F42B2d91DfcD4` | [ArcScan](https://testnet.arcscan.app/address/0x22733d5C4C91C7BEF2BED43e3f3F42B2d91DfcD4) |
 | **Arc Memo Contract** | External Official Arc Metadata Router | `0x5294E9927c3306DcBaDb03fe70b92e01cCede505` | [ArcScan](https://testnet.arcscan.app/address/0x5294E9927c3306DcBaDb03fe70b92e01cCede505) |
 
-*Protocol treasury addresses (`VITE_EVM_TREASURY_ADDRESS`, `X402_TREASURY_ADDRESS`) are configured per deployment via `.env`.*
+*Protocol treasury addresses (`VITE_TESTNET_EVM_TREASURY_ADDRESS`, `X402_TESTNET_TREASURY_ADDRESS`) are configured per deployment via `.env`.*
 
 ---
 
@@ -216,7 +216,7 @@ sequenceDiagram
 ```
 
 ### Official x402 Services (`src/config/x402/manifests/`)
-All 9 official manifests charge a `50 bps` (`0.5%`) protocol fee routed through `X402_TREASURY_ADDRESS`, with providers withdrawing net earnings via signed `ProviderLedgerAuthorization` requests. The four reporting & risk agents share the `arcis.institutional-report/v1` envelope (`src/services/x402/institutionalReport.ts`).
+All 9 official manifests charge a `50 bps` (`0.5%`) protocol fee routed through `X402_TESTNET_TREASURY_ADDRESS`, with providers withdrawing net earnings via signed `ProviderLedgerAuthorization` requests. The four reporting & risk agents share the `arcis.institutional-report/v1` envelope (`src/services/x402/institutionalReport.ts`).
 
 | Service ID | Name | Category | Price (USDC) |
 |---|---|---|---|
@@ -304,12 +304,15 @@ Copy the canonical template and fill in the credentials you need:
 cp .env.example .env
 ```
 
+When upgrading, rename deployment variables to match the template and restart the server. TESTNET and MAINNET credentials are independent. Shared settings appear under TESTNET + MAINNET. The default network selects the fee and treasury settings.
+
 Key environment variables (see [`.env.example`](./.env.example) for the complete list):
-- **Core Network**: `VITE_APP_ENV=testnet`, `VITE_ARC_RPC_URL=https://rpc.testnet.arc.io`, `PORT=3000`
-- **Circle Server & SDK Credentials**: `CIRCLE_API_KEY` *(server-only — never prefix with `VITE_`)*, `VITE_CIRCLE_APP_ID`, `VITE_CLIENT_KEY`, `VITE_CLIENT_URL`, `KIT_KEY`
+- **Core Network**: `VITE_APP_ENV=testnet`, `VITE_ARC_TESTNET_RPC_URL=https://rpc.testnet.arc.io`, `PORT=3000`
+- **Circle Testnet**: `CIRCLE_TESTNET_API_KEY` *(server-only — never prefix with `VITE_`)*, `VITE_CIRCLE_TESTNET_APP_ID`, `VITE_CIRCLE_TESTNET_CLIENT_KEY`, `VITE_CIRCLE_TESTNET_CLIENT_URL`, `CIRCLE_TESTNET_KIT_KEY`
+- **Circle Mainnet**: `CIRCLE_MAINNET_API_KEY` (server only), `VITE_CIRCLE_MAINNET_APP_ID`
 - **AI Copilot & x402 LLM Engine (server-only)**: `OPENROUTER_API_KEY`, `OPENROUTER_MODEL`, `X402_LLM_MAX_OUTPUT_TOKENS=1600`
-- **x402 Settlement & Treasury**: `ENABLE_GATEWAY_SETTLE=false`, `X402_TREASURY_ADDRESS`, `X402_TREASURY_PRIVATE_KEY`, `X402_RECONCILIATION_SECRET`
-- **Relayer & Storage**: `RELAYER_PRIVATE_KEY`, `REDIS_URL` / `KV_REST_API_*`
+- **x402 Settlement & Treasury**: `GATEWAY_TESTNET_SETTLE_ENABLED=false`, `X402_TESTNET_TREASURY_ADDRESS`, `X402_TESTNET_TREASURY_PRIVATE_KEY`, `X402_TESTNET_RECONCILIATION_SECRET`
+- **Relayer & Storage**: `RELAYER_TESTNET_PRIVATE_KEY`, `REDIS_URL` / `KV_REST_API_*`
 - **Foundry Deployer Key**: Keep `PRIVATE_KEY` in `contracts/.env` (or pass via Foundry CLI) — the Node server never reads it.
 
 ### 4. Run & Verify Locally
@@ -416,7 +419,7 @@ arc-mini-app/
 1. **Native USDC Decimal Alignment**: Arc uses 18 decimals for native gas balances (`msg.value`) and 6 decimals for the ERC-20 USDC interface (`0x3600...0000`). V4 pools and vault contracts strictly operate on the 6-decimal ERC-20 interface, while CCTP-X `msg.value` relayer fees use `CHAIN_NATIVE_MAP` decimals.
 2. **Reentrancy & Slippage Protection**: State-mutating pool, router, and vault functions use OpenZeppelin `ReentrancyGuard`, explicit slippage minimums (`minOut`, `minLpShares`, `depositWithMinShares`, `redeemWithMinAssets`), and same-block JIT harvest guards.
 3. **No Native `receive()` / `fallback()`**: V4 pools and `YieldVaultV4` intentionally omit `receive()` and `fallback()`, causing accidental native-value sends to revert cleanly at the EVM level.
-4. **SafeERC20 & Server-Side Secret Isolation**: Vault token movements use OpenZeppelin `SafeERC20`, and all private keys and API credentials (`CIRCLE_API_KEY`, `OPENROUTER_API_KEY`, `RELAYER_PRIVATE_KEY`, `X402_TREASURY_PRIVATE_KEY`) remain strictly server-side.
+4. **SafeERC20 & Server-Side Secret Isolation**: Vault token movements use OpenZeppelin `SafeERC20`, and all private keys and API credentials (`CIRCLE_TESTNET_API_KEY`, `OPENROUTER_API_KEY`, `RELAYER_TESTNET_PRIVATE_KEY`, `X402_TESTNET_TREASURY_PRIVATE_KEY`) remain strictly server-side.
 
 ---
 

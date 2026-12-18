@@ -6,11 +6,11 @@
 // an operator who pastes one into the server environment should see "not configured" instead of a
 // "configured" relayer that is really their deployer. Server processes use dedicated keys:
 //
-//   RELAYER_PRIVATE_KEY — gasless sponsorship and other server-side signing (required)
+//   RELAYER_TESTNET_PRIVATE_KEY — gasless sponsorship and other server-side signing (required)
 
 import { privateKeyToAccount, type PrivateKeyAccount } from 'viem/accounts'
 
-export const RELAYER_PRIVATE_KEY_ENV = 'RELAYER_PRIVATE_KEY'
+export const RELAYER_PRIVATE_KEY_ENV = 'RELAYER_TESTNET_PRIVATE_KEY'
 export const DEPLOY_KEY_ENV = 'PRIVATE_KEY'
 
 /** A 32-byte hex key, with or without the 0x prefix. */
@@ -23,7 +23,7 @@ export interface ServerSignerKey {
 }
 
 export interface ServerSignerOptions {
-  /** Retained for caller compatibility; vault and relayer work both use RELAYER_PRIVATE_KEY. */
+  /** Retained for caller compatibility; vault and relayer work both use RELAYER_TESTNET_PRIVATE_KEY. */
   forVault?: boolean
 }
 

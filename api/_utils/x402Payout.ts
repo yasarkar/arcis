@@ -12,7 +12,7 @@ import { ARC_TESTNET_TOKENS, arcTestnet } from '../../src/config/arcChain.js'
 import { createNetworkTransport } from '../../src/config/networks/networkRegistry.js'
 import { resolveX402TreasuryAddress } from '../../src/config/x402/treasury.js'
 
-export const X402_TREASURY_PRIVATE_KEY_ENV = 'X402_TREASURY_PRIVATE_KEY'
+export const X402_TREASURY_PRIVATE_KEY_ENV = 'X402_TESTNET_TREASURY_PRIVATE_KEY'
 
 const PRIVATE_KEY_PATTERN = /^(0x)?[0-9a-fA-F]{64}$/
 const RECEIPT_TIMEOUT_MS = 30_000
@@ -38,7 +38,7 @@ export function resolveX402TreasurySigner():
   | { reason: string } {
   const treasuryAddress = resolveX402TreasuryAddress()
   if (!treasuryAddress) {
-    return { reason: 'X402_TREASURY_ADDRESS is not a usable treasury address.' }
+    return { reason: 'X402_TESTNET_TREASURY_ADDRESS is not a usable treasury address.' }
   }
   const raw = readEnv(X402_TREASURY_PRIVATE_KEY_ENV)
   if (!raw) {

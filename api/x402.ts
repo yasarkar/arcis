@@ -299,7 +299,7 @@ function isSafePublicHttpsUrl(rawUrl: string): boolean {
     const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '')
     if (!host || host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal') || host.endsWith('.test')) return false
     if (isIP(host) && !isPublicIpAddress(host)) return false
-    const allowedHosts = getEnv('X402_UPSTREAM_HOST_ALLOWLIST').split(',').map((entry) => entry.trim().toLowerCase()).filter(Boolean)
+    const allowedHosts = getEnv('X402_TESTNET_UPSTREAM_HOST_ALLOWLIST').split(',').map((entry) => entry.trim().toLowerCase()).filter(Boolean)
     return allowedHosts.includes(host)
   } catch {
     return false
@@ -531,7 +531,7 @@ function create402ChallengeResponse(manifest: ServiceManifest, message = 'Paymen
 }
 
 function hasValidReconciliationSecret(req: Request): boolean {
-  const expectedSecret = getEnv('X402_RECONCILIATION_SECRET')
+  const expectedSecret = getEnv('X402_TESTNET_RECONCILIATION_SECRET')
   const suppliedSecret = req.headers.get('x-x402-reconciliation-secret') || ''
   const authorization = req.headers.get('authorization') || ''
   const providedSecret = suppliedSecret || (authorization.startsWith('Bearer ') ? authorization.slice(7) : '')
@@ -548,9 +548,9 @@ async function reconcileGatewaySettlement(req: Request, match: RegExpMatchArray)
 
 /** Public, secret-free settlement configuration for the buyer readiness panel. */
 function createX402ConfigResponse(): Response {
-  const settlementEnabled = getEnv('ENABLE_GATEWAY_SETTLE').toLowerCase() === 'true'
+  const settlementEnabled = getEnv('GATEWAY_TESTNET_SETTLE_ENABLED').toLowerCase() === 'true'
   const storageDriver = getStorageDriver()
-  const reconciliationConfigured = getEnv('X402_RECONCILIATION_SECRET').length >= 32
+  const reconciliationConfigured = getEnv('X402_TESTNET_RECONCILIATION_SECRET').length >= 32
   const payoutsConfirmed = arePayoutAddressesConfirmed()
   const payoutIssues = OFFICIAL_MANIFESTS
     .map((manifest) => {
@@ -562,7 +562,7 @@ function createX402ConfigResponse(): Response {
     .filter((issue): issue is { serviceId: string; address: string; reason: string } => issue !== null)
   const intervalMinutes = Math.max(
     1,
-    Math.min(1440, parseInt(getEnv('X402_RECONCILE_INTERVAL_MINUTES') || '5', 10) || 5)
+    Math.min(1440, parseInt(getEnv('X402_TESTNET_RECONCILE_INTERVAL_MINUTES') || '5', 10) || 5)
   )
 
   return new Response(
@@ -584,7 +584,7 @@ function createX402ConfigResponse(): Response {
       storage: { driver: storageDriver, shared: storageDriver !== 'memory' },
       reconciliation: {
         configured: reconciliationConfigured,
-        enabled: getEnv('X402_RECONCILE_ENABLED').toLowerCase() !== 'false',
+        enabled: getEnv('X402_TESTNET_RECONCILE_ENABLED').toLowerCase() !== 'false',
         intervalMinutes,
       },
       facilitator: { network: 'testnet', host: new URL(CIRCLE_ENDPOINTS.gateway.testnet).host },
@@ -598,7 +598,7 @@ function createX402ConfigResponse(): Response {
  * Returns null while settlement is off (the existing 503-on-settle path stays authoritative).
  */
 function createSettlementUnavailableResponse(manifest: ServiceManifest): Response | null {
-  if (getEnv('ENABLE_GATEWAY_SETTLE').toLowerCase() !== 'true') return null
+  if (getEnv('GATEWAY_TESTNET_SETTLE_ENABLED').toLowerCase() !== 'true') return null
 
   // A fee-bearing call pays the treasury, so there must be a treasury (and a key able to pay
   // providers out of it). Without both, refuse before the payer signs anything.
@@ -610,7 +610,7 @@ function createSettlementUnavailableResponse(manifest: ServiceManifest): Respons
         success: false,
         statusCode: 503,
         status: 'treasury_unconfigured',
-        error: `Settlement is unavailable for ${manifest.id}: it charges a ${feeBps / 100}% protocol fee but no usable treasury address is configured (X402_TREASURY_ADDRESS).`,
+        error: `Settlement is unavailable for ${manifest.id}: it charges a ${feeBps / 100}% protocol fee but no usable treasury address is configured (X402_TESTNET_TREASURY_ADDRESS).`,
       }),
       { status: 503, headers: { 'Content-Type': 'application/json' } }
     )
@@ -647,7 +647,7 @@ function createSettlementUnavailableResponse(manifest: ServiceManifest): Respons
         success: false,
         statusCode: 503,
         status: 'payout_addresses_unconfirmed',
-        error: 'Settlement is paused until the operator confirms the provider payout addresses (X402_PAYOUT_ADDRESSES_CONFIRMED=true).',
+        error: 'Settlement is paused until the operator confirms the provider payout addresses (X402_TESTNET_PAYOUT_ADDRESSES_CONFIRMED=true).',
       }),
       { status: 503, headers: { 'Content-Type': 'application/json' } }
     )
@@ -722,14 +722,14 @@ export async function GET(req: Request): Promise<Response> {
     if (!manifest) {
       return new Response(JSON.stringify({ success: false, error: `Service "${healthMatch[1]}" not found`, statusCode: 404 }), { status: 404, headers: { 'Content-Type': 'application/json' } })
     }
-    const settlementEnabled = getEnv('ENABLE_GATEWAY_SETTLE').toLowerCase() === 'true'
+    const settlementEnabled = getEnv('GATEWAY_TESTNET_SETTLE_ENABLED').toLowerCase() === 'true'
     const settlementUnavailable = createSettlementUnavailableResponse(manifest)
     const payout = auditManifestPayout(manifest)
     const payoutConfirmed = arePayoutAddressesConfirmed()
     const checks = [
       { id: 'manifest', ok: true, detail: 'Service manifest is registered.' },
       { id: 'payout', ok: payout.usable, detail: payout.usable ? 'Provider payout address can receive USDC.' : payout.reason || 'Provider payout address is unusable.' },
-      { id: 'payout-confirmation', ok: !settlementEnabled || payoutConfirmed, detail: payoutConfirmed ? 'Operator confirmed the provider payout addresses.' : settlementEnabled ? 'X402_PAYOUT_ADDRESSES_CONFIRMED is not set.' : 'Settlement is disabled; payout confirmation applies once enabled.' },
+      { id: 'payout-confirmation', ok: !settlementEnabled || payoutConfirmed, detail: payoutConfirmed ? 'Operator confirmed the provider payout addresses.' : settlementEnabled ? 'X402_TESTNET_PAYOUT_ADDRESSES_CONFIRMED is not set.' : 'Settlement is disabled; payout confirmation applies once enabled.' },
       ...(settlementEnabled
         ? [{ id: 'settlement-route', ok: !settlementUnavailable, detail: settlementUnavailable ? 'Treasury or payout signer is not configured for fee settlement.' : 'Settlement route is ready.' }]
         : []),
@@ -1055,7 +1055,7 @@ export async function POST(req: Request): Promise<Response> {
   const unsettledParams = { manifest, payerAddress, signature, nonce: resolvedNonce, requirements, payTo: settlementRecipient }
   if (!acceptedPaymentOption || !paymentResource) return create402ChallengeResponse(manifest, 'A complete Circle Gateway x402 payment payload is required.')
   if (serverNonceStore.has(nonceIdentity) || serverUsedAuthorizationNonces.has(nonceIdentity)) return new Response(JSON.stringify({ error: 'Nonce replay detected. Authorization signature has already been consumed.', statusCode: 409 }), { status: 409, headers: { 'Content-Type': 'application/json' } })
-  if (getEnv('ENABLE_GATEWAY_SETTLE').toLowerCase() !== 'true') return createUnsettledPaymentResponse({ ...unsettledParams, latencyMs: Math.round(performance.now() - startTime), reason: 'gateway settlement is disabled on this server' })
+  if (getEnv('GATEWAY_TESTNET_SETTLE_ENABLED').toLowerCase() !== 'true') return createUnsettledPaymentResponse({ ...unsettledParams, latencyMs: Math.round(performance.now() - startTime), reason: 'gateway settlement is disabled on this server' })
   const reservation = await kvSetIfAbsent(scopedReservationKey, `${manifest.id}:${providerChecksum.toLowerCase()}`, CIRCLE_BATCHING_METADATA.FULL_VALIDITY_SECONDS)
   if (reservation !== 'acquired') {
     if (reservation === 'exists') {
@@ -1142,7 +1142,7 @@ export async function POST(req: Request): Promise<Response> {
   let facilitatorResponse: any
   try {
     const { BatchFacilitatorClient } = await import('@circle-fin/x402-batching/server')
-    const facilitator = new BatchFacilitatorClient({ url: getEnv('GATEWAY_FACILITATOR_URL') || CIRCLE_ENDPOINTS.gateway.testnet })
+    const facilitator = new BatchFacilitatorClient({ url: getEnv('GATEWAY_TESTNET_FACILITATOR_URL') || CIRCLE_ENDPOINTS.gateway.testnet })
     const paymentPayload = {
       x402Version: 2,
       payload: { signature, authorization: { from: payerAddress, to: settlementRecipient, value: requiredBaseUnits, validAfter: validAfter!.toString(), validBefore: validBefore.toString(), nonce: resolvedNonce } },

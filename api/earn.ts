@@ -1,8 +1,9 @@
 // api/earn.ts
 // Server-side read proxy for Circle App Kit Earn vault discovery (Arc Mainnet).
-// Keeps CIRCLE_API_KEY strictly server-side (App Kit rejects API keys passed from browsers)
+// Keeps both Circle API keys strictly server-side (App Kit rejects API keys passed from browsers)
 // and caches vault listings briefly to stay within Circle rate limits.
 
+import { getCircleApiKey } from './_utils/circleCredentials.js'
 import { AppKit } from '@circle-fin/app-kit'
 import { apiError, apiSuccess } from './_utils/apiResponse.js'
 
@@ -24,11 +25,6 @@ function getKit(): AppKit {
     sharedKit = new AppKit()
   }
   return sharedKit
-}
-
-function getServerCircleApiKey(): string | undefined {
-  const key = (process.env.CIRCLE_API_KEY || '').trim()
-  return key.length > 0 ? key : undefined
 }
 
 export async function GET(req: Request): Promise<Response> {
@@ -62,7 +58,7 @@ export async function GET(req: Request): Promise<Response> {
       )
     }
 
-    const apiKey = getServerCircleApiKey()
+    const apiKey = getCircleApiKey(chain === 'Arc' ? 'mainnet' : 'testnet')
     const kit = getKit()
     const result = await kit.earn.exploreVaults({
       chain: chain as any,

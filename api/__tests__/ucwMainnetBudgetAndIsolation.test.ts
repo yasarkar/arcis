@@ -23,16 +23,16 @@ import { GATEWAY_CONTRACTS } from '../../src/config/networks/shared.js'
 import { executeUcwGatewayTransfer } from '../../src/services/gatewayUcwService.js'
 
 describe('Circle UCW Mainnet Free-Tier Budget (KB0010546) & Isolation', () => {
-  const originalTestKey = process.env.CIRCLE_API_KEY
-  const originalMainKey = process.env.CIRCLE_API_KEY_MAINNET
+  const originalTestKey = process.env.CIRCLE_TESTNET_API_KEY
+  const originalMainKey = process.env.CIRCLE_MAINNET_API_KEY
 
   afterEach(() => {
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
-    if (originalTestKey === undefined) delete process.env.CIRCLE_API_KEY
-    else process.env.CIRCLE_API_KEY = originalTestKey
-    if (originalMainKey === undefined) delete process.env.CIRCLE_API_KEY_MAINNET
-    else process.env.CIRCLE_API_KEY_MAINNET = originalMainKey
+    if (originalTestKey === undefined) delete process.env.CIRCLE_TESTNET_API_KEY
+    else process.env.CIRCLE_TESTNET_API_KEY = originalTestKey
+    if (originalMainKey === undefined) delete process.env.CIRCLE_MAINNET_API_KEY
+    else process.env.CIRCLE_MAINNET_API_KEY = originalMainKey
   })
 
   it('computes exact Circle KB0010546 zero-bill thresholds and warning/cap states', () => {
@@ -119,8 +119,8 @@ describe('Circle UCW Mainnet Free-Tier Budget (KB0010546) & Isolation', () => {
   })
 
   it('isolates Testnet and Mainnet UCW session cookies and signing secrets', async () => {
-    process.env.CIRCLE_API_KEY = 'TEST_API_KEY:secret_testnet_key_for_unit_tests'
-    process.env.CIRCLE_API_KEY_MAINNET = 'LIVE_API_KEY:secret_mainnet_key_for_unit_tests'
+    process.env.CIRCLE_TESTNET_API_KEY = 'TEST_API_KEY:secret_testnet_key_for_unit_tests'
+    process.env.CIRCLE_MAINNET_API_KEY = 'LIVE_API_KEY:secret_mainnet_key_for_unit_tests'
 
     const testCookie = await buildUcwSessionCookie(
       { userToken: 'tok-testnet', address: '0x1111111111111111111111111111111111111111' },
@@ -154,7 +154,7 @@ describe('Circle UCW Mainnet Free-Tier Budget (KB0010546) & Isolation', () => {
     expect(await readUcwSession(forgedMainReq, 'mainnet')).toBeNull()
   })
 
-  it('gates Mainnet UCW behind VITE_CIRCLE_APP_ID_MAINNET while keeping Passkey Testnet-only', () => {
+  it('gates Mainnet UCW behind VITE_CIRCLE_MAINNET_APP_ID while keeping Passkey Testnet-only', () => {
     expect(isAuthSourceAllowedInMode('ucw', 'mainnet', { ucwMainnetConfigured: false })).toBe(false)
     expect(isAuthSourceAllowedInMode('ucw', 'mainnet', { ucwMainnetConfigured: true })).toBe(true)
     expect(isAuthSourceAllowedInMode('passkey', 'mainnet', { ucwMainnetConfigured: true })).toBe(false)

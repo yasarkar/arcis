@@ -22,7 +22,7 @@ async function freshModule() {
 describe('server signer key resolution', () => {
   it('uses the dedicated relayer key', async () => {
     const { getServerSignerAccount } = await freshModule()
-    vi.stubEnv('RELAYER_PRIVATE_KEY', RELAYER_KEY)
+    vi.stubEnv('RELAYER_TESTNET_PRIVATE_KEY', RELAYER_KEY)
 
     expect(getServerSignerAccount()?.address).toBe(privateKeyToAccount(RELAYER_KEY).address)
   })
@@ -45,7 +45,7 @@ describe('server signer key resolution', () => {
 
   it('rejects a malformed dedicated key instead of falling back to the deploy key', async () => {
     const { getServerSignerAccount } = await freshModule()
-    vi.stubEnv('RELAYER_PRIVATE_KEY', '0xdeadbeef')
+    vi.stubEnv('RELAYER_TESTNET_PRIVATE_KEY', '0xdeadbeef')
     vi.stubEnv('PRIVATE_KEY', DEPLOY_KEY)
 
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
@@ -56,16 +56,16 @@ describe('server signer key resolution', () => {
     }
   })
 
-  it('uses RELAYER_PRIVATE_KEY for vault work as well as relayer work', async () => {
+  it('uses RELAYER_TESTNET_PRIVATE_KEY for vault work as well as relayer work', async () => {
     const { getServerSignerAccount } = await freshModule()
-    vi.stubEnv('RELAYER_PRIVATE_KEY', RELAYER_KEY)
+    vi.stubEnv('RELAYER_TESTNET_PRIVATE_KEY', RELAYER_KEY)
 
     expect(getServerSignerAccount({ forVault: true })?.address).toBe(privateKeyToAccount(RELAYER_KEY).address)
   })
 
-  it('returns null for both relayer and vault work when RELAYER_PRIVATE_KEY is unset', async () => {
+  it('returns null for both relayer and vault work when RELAYER_TESTNET_PRIVATE_KEY is unset', async () => {
     const { getServerSignerAccount } = await freshModule()
-    vi.stubEnv('RELAYER_PRIVATE_KEY', '')
+    vi.stubEnv('RELAYER_TESTNET_PRIVATE_KEY', '')
 
     expect(getServerSignerAccount()).toBeNull()
     expect(getServerSignerAccount({ forVault: true })).toBeNull()
@@ -89,7 +89,7 @@ describe('ambiguous PRIVATE_KEY reads stay removed', () => {
 
   it('the env template documents dedicated keys instead of a relayer PRIVATE_KEY', () => {
     const template = readFileSync('.env.example', 'utf8')
-    expect(template).toMatch(/^RELAYER_PRIVATE_KEY=/m)
+    expect(template).toMatch(/^RELAYER_TESTNET_PRIVATE_KEY=/m)
     expect(template).not.toMatch(/^PRIVATE_KEY=/m)
   })
 })

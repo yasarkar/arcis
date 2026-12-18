@@ -19,11 +19,11 @@ async function readConfig() {
 describe('GET /api/x402/config', () => {
   beforeEach(() => {
     vi.unstubAllEnvs()
-    vi.stubEnv('ENABLE_GATEWAY_SETTLE', 'false')
-    vi.stubEnv('X402_TREASURY_ADDRESS', treasuryAddress)
-    vi.stubEnv('X402_TREASURY_PRIVATE_KEY', treasuryKey)
-    vi.stubEnv('X402_RECONCILIATION_SECRET', '')
-    vi.stubEnv('X402_PAYOUT_ADDRESSES_CONFIRMED', 'false')
+    vi.stubEnv('GATEWAY_TESTNET_SETTLE_ENABLED', 'false')
+    vi.stubEnv('X402_TESTNET_TREASURY_ADDRESS', treasuryAddress)
+    vi.stubEnv('X402_TESTNET_TREASURY_PRIVATE_KEY', treasuryKey)
+    vi.stubEnv('X402_TESTNET_RECONCILIATION_SECRET', '')
+    vi.stubEnv('X402_TESTNET_PAYOUT_ADDRESSES_CONFIRMED', 'false')
     vi.stubEnv('KV_REST_API_URL', '')
     vi.stubEnv('KV_REST_API_TOKEN', '')
     vi.stubEnv('REDIS_URL', '')
@@ -54,11 +54,11 @@ describe('GET /api/x402/config', () => {
   it('reports an enabled setup with shared storage without leaking secrets', async () => {
     const secret = 'r'.repeat(48)
     const token = 'super-private-kv-token'
-    vi.stubEnv('ENABLE_GATEWAY_SETTLE', 'true')
+    vi.stubEnv('GATEWAY_TESTNET_SETTLE_ENABLED', 'true')
     vi.stubEnv('KV_REST_API_URL', 'https://kv-stage.upstash.io')
     vi.stubEnv('KV_REST_API_TOKEN', token)
-    vi.stubEnv('X402_RECONCILIATION_SECRET', secret)
-    vi.stubEnv('X402_PAYOUT_ADDRESSES_CONFIRMED', 'true')
+    vi.stubEnv('X402_TESTNET_RECONCILIATION_SECRET', secret)
+    vi.stubEnv('X402_TESTNET_PAYOUT_ADDRESSES_CONFIRMED', 'true')
 
     const { response, body } = await readConfig()
     expect(response.status).toBe(200)
@@ -74,8 +74,8 @@ describe('GET /api/x402/config', () => {
   })
 
   it('refuses a challenge when settlement is enabled but payouts are unconfirmed', async () => {
-    vi.stubEnv('ENABLE_GATEWAY_SETTLE', 'true')
-    vi.stubEnv('X402_PAYOUT_ADDRESSES_CONFIRMED', 'false')
+    vi.stubEnv('GATEWAY_TESTNET_SETTLE_ENABLED', 'true')
+    vi.stubEnv('X402_TESTNET_PAYOUT_ADDRESSES_CONFIRMED', 'false')
     const response = await GET(
       new Request('http://localhost:3000/api/x402/arc-cross-dex-arbitrage-sentinel')
     )
@@ -85,8 +85,8 @@ describe('GET /api/x402/config', () => {
   })
 
   it('refuses a challenge for a service with an unusable payout address', async () => {
-    vi.stubEnv('ENABLE_GATEWAY_SETTLE', 'true')
-    vi.stubEnv('X402_PAYOUT_ADDRESSES_CONFIRMED', 'true')
+    vi.stubEnv('GATEWAY_TESTNET_SETTLE_ENABLED', 'true')
+    vi.stubEnv('X402_TESTNET_PAYOUT_ADDRESSES_CONFIRMED', 'true')
     const spy = vi.spyOn(payoutsModule, 'auditManifestPayout').mockReturnValueOnce({
       usable: false,
       reason: 'Ethereum Sepolia USDC token contract',
@@ -117,7 +117,7 @@ describe('GET /api/x402/config', () => {
   })
 
   it('keeps the 402 probe unchanged while settlement is disabled', async () => {
-    vi.stubEnv('ENABLE_GATEWAY_SETTLE', 'false')
+    vi.stubEnv('GATEWAY_TESTNET_SETTLE_ENABLED', 'false')
     const response = await GET(
       new Request('http://localhost:3000/api/x402/arc-cross-chain-gateway-flow-indexer')
     )

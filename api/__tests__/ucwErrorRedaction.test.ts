@@ -52,7 +52,7 @@ const SECRETS = [
 let errorSpy: ReturnType<typeof vi.spyOn>
 
 beforeEach(() => {
-  vi.stubEnv('CIRCLE_API_KEY', 'test-circle-key')
+  vi.stubEnv('CIRCLE_TESTNET_API_KEY', 'test-circle-key')
   errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
 })
 

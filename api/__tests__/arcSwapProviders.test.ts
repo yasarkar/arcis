@@ -123,7 +123,7 @@ describe('Arc comparison provider contracts', () => {
       .mockResolvedValueOnce(Response.json({ swap: {
         chainId: 5042, to: UNISWAP_ARC_ROUTER, from: request.sender, data: '0xdeadbeef00000000', value: '0',
       } }))
-    vi.stubEnv('UNISWAP_SWAP_API_KEY', 'fixture-server-key')
+    vi.stubEnv('UNISWAP_MAINNET_SWAP_API_KEY', 'fixture-server-key')
     vi.stubGlobal('fetch', network)
     const quote = await getUniswapQuote({ ...request, source: 'uniswap' })
     expect(quote.minimum).toBe('4626750')
@@ -231,7 +231,7 @@ describe('Arc comparison provider contracts', () => {
   })
 
   it('rejects an allowance signature that grants more than the user input amount', async () => {
-    vi.stubEnv('UNISWAP_SWAP_API_KEY', 'fixture-server-key')
+    vi.stubEnv('UNISWAP_MAINNET_SWAP_API_KEY', 'fixture-server-key')
     const now = Math.floor(Date.now() / 1000)
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({
       routing: 'CLASSIC',
@@ -250,7 +250,7 @@ describe('Arc comparison provider contracts', () => {
   })
 
   it('rejects Permit2 quotes with excessively long sigDeadline or expiration (MSW-11)', async () => {
-    vi.stubEnv('UNISWAP_SWAP_API_KEY', 'fixture-server-key')
+    vi.stubEnv('UNISWAP_MAINNET_SWAP_API_KEY', 'fixture-server-key')
     const now = Math.floor(Date.now() / 1000)
     const makeResp = (sigDeadline: number, expiration: number) => Response.json({
       routing: 'CLASSIC',

@@ -60,9 +60,9 @@ describe('runReconcileSweep', () => {
     vi.unstubAllEnvs()
     vi.unstubAllGlobals()
     vi.stubEnv('NODE_ENV', 'test')
-    vi.stubEnv('X402_RECONCILE_ENABLED', 'true')
-    vi.stubEnv('X402_RECONCILE_INTERVAL_MINUTES', '5')
-    vi.stubEnv('X402_RECONCILE_BATCH_SIZE', '50')
+    vi.stubEnv('X402_TESTNET_RECONCILE_ENABLED', 'true')
+    vi.stubEnv('X402_TESTNET_RECONCILE_INTERVAL_MINUTES', '5')
+    vi.stubEnv('X402_TESTNET_RECONCILE_BATCH_SIZE', '50')
     vi.mocked(kvScanKeys).mockReset()
     vi.mocked(kvScanKeys).mockResolvedValue([])
     vi.mocked(kvSetIfAbsent).mockReset()
@@ -133,7 +133,7 @@ describe('runReconcileSweep', () => {
   })
 
   it('does nothing when the reconciler is disabled', async () => {
-    vi.stubEnv('X402_RECONCILE_ENABLED', 'false')
+    vi.stubEnv('X402_TESTNET_RECONCILE_ENABLED', 'false')
     const summary = await runReconcileSweep()
     expect(summary.enabled).toBe(false)
     expect(kvScanKeys).not.toHaveBeenCalled()

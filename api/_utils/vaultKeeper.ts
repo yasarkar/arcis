@@ -48,13 +48,13 @@ export interface KeeperStatus {
 }
 
 const keeperState: KeeperStatus = {
-  enabled: process.env.VAULT_KEEPER_ENABLED !== 'false',
+  enabled: process.env.VAULT_KEEPER_TESTNET_ENABLED !== 'false',
   isRunning: false,
   lastRunTimestamp: null,
   lastRunTxHash: null,
   lastError: null,
-  intervalMinutes: parseInt(process.env.VAULT_KEEPER_INTERVAL_MINUTES || '60', 10), // Default: every 1 hour
-  distributeAmountUsdc: parseFloat(process.env.VAULT_KEEPER_AMOUNT_USDC || '5'), // Default: 5 USDC per tick
+  intervalMinutes: parseInt(process.env.VAULT_KEEPER_TESTNET_INTERVAL_MINUTES || '60', 10), // Default: every 1 hour
+  distributeAmountUsdc: parseFloat(process.env.VAULT_KEEPER_TESTNET_AMOUNT_USDC || '5'), // Default: 5 USDC per tick
   totalAutomatedDistributions: 0,
 }
 
@@ -67,7 +67,7 @@ function getPublicClient() {
   })
 }
 
-// ARC-011: the vault signer is a dedicated key (RELAYER_PRIVATE_KEY).
+// ARC-011: the vault signer is a dedicated key (RELAYER_TESTNET_PRIVATE_KEY).
 // The Foundry deploy key (PRIVATE_KEY) is never used for fund movement.
 function getRelayerAccount() {
   return getServerSignerAccount({ forVault: true })
@@ -85,7 +85,7 @@ export async function executeYieldDistribution(amountUsdc?: number) {
   const client = getPublicClient()
   const relayer = getRelayerAccount()
   if (!relayer) {
-    throw new Error('No server signer key configured: set RELAYER_PRIVATE_KEY (PRIVATE_KEY is reserved for the Foundry deploy scripts)')
+    throw new Error('No server signer key configured: set RELAYER_TESTNET_PRIVATE_KEY (PRIVATE_KEY is reserved for the Foundry deploy scripts)')
   }
 
   const vaultOwner = await client.readContract({
@@ -225,7 +225,7 @@ async function keeperTick() {
  */
 export function startVaultKeeper() {
   if (!keeperState.enabled) {
-    console.log('[VaultKeeper] Disabled via VAULT_KEEPER_ENABLED=false')
+    console.log('[VaultKeeper] Disabled via VAULT_KEEPER_TESTNET_ENABLED=false')
     return
   }
 

@@ -1,3 +1,4 @@
+import { getCircleApiKey } from './_utils/circleCredentials.js'
 // api/health.ts
 // Arcis Protocol Healthcheck & System Status Endpoint
 //
@@ -126,7 +127,7 @@ export async function GET(req: Request) {
     redisConnected = isRedisConnected()
 
     // 4. Check Circle API Key Configuration
-    circleConfigured = readEnv('CIRCLE_API_KEY') !== ''
+    circleConfigured = getCircleApiKey(APP_ENV) !== ''
 
     // 5. Check AI Copilot Configuration
     copilotConfigured = readEnv('OPENROUTER_API_KEY') !== ''

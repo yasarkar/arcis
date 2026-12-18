@@ -1,3 +1,4 @@
+import { circleApiKeyName, getCircleApiKey } from './circleCredentials.js'
 // api/_utils/ucwSession.ts
 //
 // Server-held Circle UCW session.
@@ -54,21 +55,7 @@ interface SignedSession extends UcwSessionPayload {
 }
 
 // ─────────────────────────────────────────────────────────────
-// 1. SIGNING SECRET
-// ─────────────────────────────────────────────────────────────
-function readEnv(name: string): string {
-  const globalEnv = (typeof globalThis !== 'undefined' && (globalThis as any).process?.env) || {}
-  const value = globalEnv[name] ?? (typeof process !== 'undefined' ? process.env?.[name] : undefined)
-  return typeof value === 'string' ? value.trim() : ''
-}
-
-/** Dedicated secret per environment so Testnet and Mainnet session cookies can never cross-verify. */
-function getSigningSecret(mode: UcwSessionMode = 'testnet'): string {
-  return mode === 'mainnet' ? readEnv('CIRCLE_API_KEY_MAINNET') : readEnv('CIRCLE_API_KEY')
-}
-
-// ─────────────────────────────────────────────────────────────
-// 2. HMAC-SHA256 (Web Crypto)
+// 1. HMAC-SHA256 (Web Crypto)
 // ─────────────────────────────────────────────────────────────
 /**
  * SubtleCrypto is a global on every runtime this API runs on (Node 18+, Vercel
@@ -97,7 +84,7 @@ async function hmacSha256(secret: string, message: string): Promise<Uint8Array> 
 }
 
 // ─────────────────────────────────────────────────────────────
-// 3. ENCODING HELPERS
+// 2. ENCODING HELPERS
 // ─────────────────────────────────────────────────────────────
 /** base64url without padding, from bytes. */
 function base64UrlEncode(bytes: Uint8Array): string {
@@ -147,7 +134,7 @@ function sanitizeToken(value: any, maxLen = 1024): string {
 }
 
 // ─────────────────────────────────────────────────────────────
-// 4. COOKIE BUILD / READ
+// 3. COOKIE BUILD / READ
 // ─────────────────────────────────────────────────────────────
 function cookieAttributes(options: UcwSessionOptions, maxAgeSeconds: number): string {
   const parts = [
@@ -171,9 +158,9 @@ export async function buildUcwSessionCookie(
   options: UcwSessionOptions
 ): Promise<string> {
   const mode: UcwSessionMode = options.mode === 'mainnet' ? 'mainnet' : 'testnet'
-  const secret = getSigningSecret(mode)
+  const secret = getCircleApiKey(mode)
   if (!secret) {
-    const envVar = mode === 'mainnet' ? 'CIRCLE_API_KEY_MAINNET' : 'CIRCLE_API_KEY'
+    const envVar = circleApiKeyName(mode)
     throw new Error(`UCW session signing secret is not configured (${envVar}).`)
   }
 
@@ -233,7 +220,7 @@ export async function readUcwSession(
   mode: UcwSessionMode = 'testnet'
 ): Promise<UcwSessionPayload | null> {
   try {
-    const secret = getSigningSecret(mode)
+    const secret = getCircleApiKey(mode)
     if (!secret) return null
 
     const cookieValue = readCookieHeader(req, getUcwSessionCookieName(mode))

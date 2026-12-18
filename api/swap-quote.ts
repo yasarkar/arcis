@@ -86,7 +86,7 @@ export async function GET(req: Request): Promise<Response> {
     })
 
     const headers: Record<string, string> = { Accept: 'application/json' }
-    const lifiApiKey = (process.env.LIFI_API_KEY || '').trim()
+    const lifiApiKey = (process.env.LIFI_MAINNET_API_KEY || '').trim()
     if (lifiApiKey) {
       headers['x-lifi-api-key'] = lifiApiKey
     }

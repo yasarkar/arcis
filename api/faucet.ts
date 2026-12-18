@@ -1,3 +1,4 @@
+import { getCircleApiKey } from './_utils/circleCredentials.js'
 import { apiSuccess, apiError, safeJsonParse } from './_utils/apiResponse.js'
 import { extractTrustedClientIp } from './_utils/trustedIp.js'
 import { checkRateLimit } from './_utils/rateLimiter.js'
@@ -6,12 +7,6 @@ import {
   CIRCLE_FAUCET_CHAIN_KEYS,
   TESTNET_NETWORKS,
 } from '../src/config/networks/networkRegistry.js'
-
-function getApiKey(): string {
-  const globalEnv = (typeof globalThis !== 'undefined' && (globalThis as any).process?.env) || {}
-  const circleApiKey = globalEnv.CIRCLE_API_KEY || process.env.CIRCLE_API_KEY || ''
-  return circleApiKey.trim()
-}
 
 export const ALLOWED_FAUCET_TESTNETS = new Set<string>([
   ...CIRCLE_FAUCET_CHAIN_KEYS
@@ -125,9 +120,9 @@ export async function POST(req: Request) {
   }
 
   // 6. Upstream API key check
-  const apiKey = getApiKey()
+  const apiKey = getCircleApiKey('testnet')
   if (!apiKey) {
-    return apiError('CIRCLE_API_KEY is not configured on the server.', 'MISSING_API_KEY', 500)
+    return apiError('CIRCLE_TESTNET_API_KEY is not configured on the server.', 'MISSING_API_KEY', 500)
   }
 
   // 7. Call Circle's Official Faucet Drips API with 8s timeout budget

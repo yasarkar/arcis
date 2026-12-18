@@ -1,3 +1,4 @@
+import { circleApiKeyName, getCircleApiKey } from './_utils/circleCredentials.js';
 import { initiateUserControlledWalletsClient } from "@circle-fin/user-controlled-wallets";
 import { getNetworkByCircleBlockchain, type NetworkMode } from "../src/config/networks/networkRegistry.js";
 import { validateCircleBlockchainForApiKey } from "../src/config/walletAuthPolicy.js";
@@ -42,18 +43,10 @@ function resolveRequestNetworkMode(url: URL, body: any): NetworkMode {
   return raw === "mainnet" ? "mainnet" : "testnet";
 }
 
-function getCircleApiKey(mode: NetworkMode = "testnet"): string {
-  const globalEnv = (typeof globalThis !== 'undefined' && (globalThis as any).process?.env) || {};
-  if (mode === "mainnet") {
-    return (globalEnv.CIRCLE_API_KEY_MAINNET || process.env.CIRCLE_API_KEY_MAINNET || "").trim();
-  }
-  return (globalEnv.CIRCLE_API_KEY || process.env.CIRCLE_API_KEY || "").trim();
-}
-
 function getCircleClient(mode: NetworkMode = "testnet") {
   const apiKey = getCircleApiKey(mode);
   if (!apiKey) {
-    const envVar = mode === "mainnet" ? "CIRCLE_API_KEY_MAINNET" : "CIRCLE_API_KEY";
+    const envVar = circleApiKeyName(mode);
     throw new Error(`${envVar} is not configured in environment variables.`);
   }
   return initiateUserControlledWalletsClient({ apiKey });
@@ -63,8 +56,8 @@ function checkCircleKeyConfigured(mode: NetworkMode): Response | null {
   if (!getCircleApiKey(mode)) {
     return apiError(
       mode === "mainnet"
-        ? "Mainnet Circle UCW is not configured on this server (CIRCLE_API_KEY_MAINNET missing)."
-        : "Circle UCW is not configured on this server (CIRCLE_API_KEY missing).",
+        ? "Mainnet Circle UCW is not configured on this server (CIRCLE_MAINNET_API_KEY missing)."
+        : "Circle UCW is not configured on this server (CIRCLE_TESTNET_API_KEY missing).",
       mode === "mainnet" ? "UCW_MAINNET_NOT_CONFIGURED" : "UCW_NOT_CONFIGURED",
       503
     );

@@ -5,7 +5,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-vi.mock('../src/services/rpc', () => ({
+vi.mock('../../src/services/rpc/index.js', () => ({
   getArcPublicClient: () => ({ getBlockNumber: async () => 42n }),
   resilientReadContract: vi.fn(async () => 0n),
 }))
@@ -27,7 +27,7 @@ function healthRequest(token?: string): Request {
 
 beforeEach(() => {
   // Deterministic regardless of ambient CI env: no server signer key exists in these tests.
-  vi.stubEnv('RELAYER_PRIVATE_KEY', '')
+  vi.stubEnv('RELAYER_TESTNET_PRIVATE_KEY', '')
 })
 
 afterEach(() => {

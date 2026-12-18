@@ -1,7 +1,8 @@
 // api/borrow.ts
 // Server-side read/preview proxy for Circle App Kit Borrow (Arc Mainnet Morpho markets).
-// Keeps CIRCLE_API_KEY strictly server-side and caches market listings briefly.
+// Keeps both Circle API keys strictly server-side and caches market listings briefly.
 
+import { getCircleApiKey } from './_utils/circleCredentials.js'
 import { AppKit } from '@circle-fin/app-kit'
 import { apiError, apiSuccess } from './_utils/apiResponse.js'
 
@@ -23,11 +24,6 @@ function getKit(): AppKit {
   return sharedKit
 }
 
-function getServerCircleApiKey(): string | undefined {
-  const key = (process.env.CIRCLE_API_KEY || '').trim()
-  return key.length > 0 ? key : undefined
-}
-
 export async function GET(req: Request): Promise<Response> {
   try {
     const url = new URL(req.url)
@@ -38,7 +34,7 @@ export async function GET(req: Request): Promise<Response> {
       return apiError(`Unsupported Borrow chain: ${chain}`, 'UNSUPPORTED_CHAIN', 400)
     }
 
-    const apiKey = getServerCircleApiKey()
+    const apiKey = getCircleApiKey(chain === 'Arc' ? 'mainnet' : 'testnet')
     const config = apiKey ? { apiKey } : undefined
     const kit = getKit()
 

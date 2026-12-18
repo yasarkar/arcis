@@ -4,7 +4,7 @@
 // A paid call is served once the facilitator accepts it, but provider accounting only becomes final
 // when Circle reports the matching transfer as confirmed/completed. Until this sweep runs, those
 // records stay `pending` forever. The sweep is intentionally independent of
-// ENABLE_GATEWAY_SETTLE: turning new payments off must not strand already-accepted ones.
+// GATEWAY_TESTNET_SETTLE_ENABLED: turning new payments off must not strand already-accepted ones.
 
 import { kvScanKeys, kvSetIfAbsent } from './redisStorage.js'
 import { reconcileSettlementByNonce } from './x402Settlement.js'
@@ -31,23 +31,23 @@ function readEnv(name: string): string {
 }
 
 export function isX402ReconcilerEnabled(): boolean {
-  return readEnv('X402_RECONCILE_ENABLED').toLowerCase() !== 'false'
+  return readEnv('X402_TESTNET_RECONCILE_ENABLED').toLowerCase() !== 'false'
 }
 
 /** Per-record throttle. One Circle lookup per pending nonce per interval, not per sweep. */
 export function getReconcileIntervalSeconds(): number {
-  const parsed = parseInt(readEnv('X402_RECONCILE_INTERVAL_MINUTES') || '5', 10)
+  const parsed = parseInt(readEnv('X402_TESTNET_RECONCILE_INTERVAL_MINUTES') || '5', 10)
   const minutes = Number.isFinite(parsed) ? Math.max(1, Math.min(1440, parsed)) : 5
   return minutes * 60
 }
 
 function getBatchSize(): number {
-  const parsed = parseInt(readEnv('X402_RECONCILE_BATCH_SIZE') || '50', 10)
+  const parsed = parseInt(readEnv('X402_TESTNET_RECONCILE_BATCH_SIZE') || '50', 10)
   return Number.isFinite(parsed) ? Math.max(1, Math.min(200, parsed)) : 50
 }
 
 /**
- * Reconciles up to X402_RECONCILE_BATCH_SIZE pending settlements.
+ * Reconciles up to X402_TESTNET_RECONCILE_BATCH_SIZE pending settlements.
  * Never throws: a driver or Circle failure is counted in `errors` so the scheduler keeps running.
  */
 export async function runReconcileSweep(): Promise<ReconcileSweepSummary> {
@@ -124,7 +124,7 @@ let initialHandle: NodeJS.Timeout | null = null
 /** Starts the in-process sweep loop. Intended for the standalone server, not serverless. */
 export function startX402Reconciler(): void {
   if (!isX402ReconcilerEnabled()) {
-    console.log('[x402-reconciler] Disabled via X402_RECONCILE_ENABLED=false')
+    console.log('[x402-reconciler] Disabled via X402_TESTNET_RECONCILE_ENABLED=false')
     return
   }
   if (intervalHandle) clearInterval(intervalHandle)

@@ -20,9 +20,6 @@ function apiPlugin(): Plugin {
             if (typeof globalThis !== 'undefined' && (globalThis as any).process?.env) {
               Object.assign((globalThis as any).process.env, currentEnv)
             }
-            if (!process.env.CIRCLE_API_KEY && currentEnv.CIRCLE_API_KEY) {
-              process.env.CIRCLE_API_KEY = currentEnv.CIRCLE_API_KEY
-            }
             const host = req.headers.host || 'localhost:3000'
             const urlObj = new URL(req.url, `http://${host}`)
             const pathname = urlObj.pathname
@@ -203,42 +200,64 @@ export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
   Object.assign(process.env, env)
 
+  const polyfillPlugins = [
+    nodePolyfills({
+      protocolImports: false,
+      // P07: exclude server-only core modules so no browser chunk can pull
+      // their shims in. `rollupOptions.onwarn` below enforces this guardrail by
+      // failing the build on any unexpected "externalized for browser
+      // compatibility" warning (only the audited `asn1.js -> vm` try/catch
+      // fallback is allowlisted).
+      exclude: [
+        'fs',
+        'child_process',
+        'cluster',
+        'dgram',
+        'dns',
+        'net',
+        'tls',
+        'http',
+        'https',
+        'zlib',
+        'readline',
+        'repl',
+        'vm',
+        'module',
+      ],
+      // Audited browser need: `Buffer` is used by the x402 gateway
+      // client + WalletConnect/Coinbase paths; `process.env` guards are
+      // spread across config; `global` is needed by crypto-browserify/randombytes.
+      globals: {
+        Buffer: true,
+        process: true,
+        global: true,
+      },
+    }),
+  ].flat()
+
+  // Prevent browser process/Buffer shims from being injected into `ssrLoadModule('/api/**')`.
+  const skipPolyfillsInSsrPlugin: Plugin = {
+    name: 'skip-node-polyfills-in-ssr',
+    configResolved() {
+      const injectPlugin = polyfillPlugins.find(
+        (p): p is Plugin => Boolean(p && typeof p === 'object' && 'name' in p && p.name === 'vite-plugin-node-polyfills:inject'),
+      )
+      if (injectPlugin && typeof injectPlugin.transform === 'function') {
+        const origTransform = injectPlugin.transform
+        injectPlugin.transform = function (code, id, options) {
+          if (options?.ssr) return null
+          return origTransform.call(this, code, id, options)
+        }
+      }
+    },
+  }
+
   return {
     plugins: [
       react(),
       tailwindcss(),
-      nodePolyfills({
-        protocolImports: false,
-        // P07: exclude server-only core modules so no browser chunk can pull
-        // their shims in. `rollupOptions.onwarn` below enforces this guardrail by
-        // failing the build on any unexpected "externalized for browser
-        // compatibility" warning (only the audited `asn1.js -> vm` try/catch
-        // fallback is allowlisted).
-        exclude: [
-          'fs',
-          'child_process',
-          'cluster',
-          'dgram',
-          'dns',
-          'net',
-          'tls',
-          'http',
-          'https',
-          'zlib',
-          'readline',
-          'repl',
-          'vm',
-          'module',
-        ],
-        // Audited browser need: `Buffer` is used by the x402 gateway
-        // client + WalletConnect/Coinbase paths; `process.env` guards are
-        // spread across config; `global` is needed by crypto-browserify/randombytes.
-        globals: {
-          Buffer: true,
-          process: true,
-          global: true,
-        },
-      }),
+      ...polyfillPlugins,
+      skipPolyfillsInSsrPlugin,
       apiPlugin(),
       // P07: bundle visualizer is dev-only and opt-in (`npm run build:analyze`);
       // it never runs in normal builds or CI.

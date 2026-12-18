@@ -78,8 +78,8 @@ beforeAll(async () => {
       ...viteFreeEnv,
       PORT: String(port),
       NODE_ENV: 'test',
-      ENABLE_GATEWAY_SETTLE: 'false',
-      GATEWAY_FACILITATOR_URL: '',
+      GATEWAY_TESTNET_SETTLE_ENABLED: 'false',
+      GATEWAY_TESTNET_FACILITATOR_URL: '',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   })

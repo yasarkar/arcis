@@ -19,7 +19,7 @@ vi.mock('@circle-fin/user-controlled-wallets', () => ({
 import { POST } from '../ucw.js'
 
 describe('api/ucw createTransfer Mainnet guards', () => {
-  const originalMainnetKey = process.env.CIRCLE_API_KEY_MAINNET
+  const originalMainnetKey = process.env.CIRCLE_MAINNET_API_KEY
 
   afterEach(() => {
     vi.restoreAllMocks()
@@ -28,12 +28,12 @@ describe('api/ucw createTransfer Mainnet guards', () => {
     getWalletTokenBalanceMock.mockReset()
     getUserChallengeMock.mockReset()
     getTransactionMock.mockReset()
-    if (originalMainnetKey === undefined) delete process.env.CIRCLE_API_KEY_MAINNET
-    else process.env.CIRCLE_API_KEY_MAINNET = originalMainnetKey
+    if (originalMainnetKey === undefined) delete process.env.CIRCLE_MAINNET_API_KEY
+    else process.env.CIRCLE_MAINNET_API_KEY = originalMainnetKey
   })
 
   it('returns 409 NO_WALLET_FOR_BLOCKCHAIN instead of falling back to another chain wallet', async () => {
-    process.env.CIRCLE_API_KEY_MAINNET = 'LIVE_API_KEY:test:secret'
+    process.env.CIRCLE_MAINNET_API_KEY = 'LIVE_API_KEY:test:secret'
     listWalletsMock.mockResolvedValue({
       data: {
         wallets: [
@@ -64,7 +64,7 @@ describe('api/ucw createTransfer Mainnet guards', () => {
   })
 
   it('never logs userToken when creating a transfer challenge', async () => {
-    process.env.CIRCLE_API_KEY_MAINNET = 'LIVE_API_KEY:test:secret'
+    process.env.CIRCLE_MAINNET_API_KEY = 'LIVE_API_KEY:test:secret'
     listWalletsMock.mockResolvedValue({
       data: {
         wallets: [
@@ -100,7 +100,7 @@ describe('api/ucw createTransfer Mainnet guards', () => {
   })
 
   it('returns Base58 Solana txHash from pollTransactionHash and fetches SOL wallet balances', async () => {
-    process.env.CIRCLE_API_KEY_MAINNET = 'LIVE_API_KEY:test:secret'
+    process.env.CIRCLE_MAINNET_API_KEY = 'LIVE_API_KEY:test:secret'
     const solSig = '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d'
     getUserChallengeMock.mockResolvedValue({ data: { challenge: { correlationIds: ['tx-sol-1'] } } })
     getTransactionMock.mockResolvedValue({
