@@ -40,7 +40,7 @@ export function exactSwapUnits(value: string, decimals: number): bigint {
 
 export function circleSwapTokenAllowed(chain: string, token: string): boolean {
   if (chain === 'Arc') {
-    return ['USDC', 'EURC', 'cirBTC'].some((symbol) =>
+    return ['USDC', 'EURC', 'WETH', 'cirBTC'].some((symbol) =>
       MAINNET_NETWORKS.Arc.tokens[symbol]?.toLowerCase() === token.toLowerCase())
   }
   return token === 'NATIVE' || swapAddress(token)

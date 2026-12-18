@@ -14,7 +14,7 @@ describe('Circle mainnet swap SDK contract', () => {
       expect(MAINNET_NETWORKS[chain]?.rpcUrls.fallbacks.length, `${chain} fallback RPCs`).toBeGreaterThanOrEqual(1)
     }
     const arc = getMainnetSwapTokensForChain('Arc')
-    expect(arc.map((token) => token.symbol)).toEqual(['USDC', 'EURC', 'cirBTC'])
+    expect(arc.map((token) => token.symbol)).toEqual(['USDC', 'EURC', 'WETH', 'cirBTC'])
     expect(arc.find((token) => token.symbol === 'USDC')).toMatchObject({ isNative: false, decimals: 6 })
     expect(arc.every((token) => circleSwapTokenAllowed('Arc', token.address))).toBe(true)
     expect(circleSwapTokenAllowed('Arc', 'NATIVE')).toBe(false)
