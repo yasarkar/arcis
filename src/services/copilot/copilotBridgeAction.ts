@@ -1,7 +1,20 @@
 import { numberToExactDecimal } from '../../utils/copilotAmount'
 import { resolveCanonicalChainKey, getChainDisplayName } from '../../config/chainMeta'
 import { isBridgeRouteSupported } from '../../config/bridgeRouteMatrix'
+import {
+  getBridgeFeeRecipient,
+  getBridgePlatformFeeValue,
+  isBridgePlatformFeeCharged,
+} from '../../config/fees'
+import {
+  getNetwork,
+  IS_TESTNET,
+  resolveNetworkKey,
+  type NetworkMode,
+} from '../../config/networks/networkRegistry'
 import { getExplorerTxUrl } from '../../config/sendConfig'
+import { isCircleUcwChain } from '../../utils/circleBlockchain'
+import { formatFeeDecimals } from '../../utils/tokenUtils'
 import { addTransaction } from '../../utils/history'
 import { formatCopilotError, isUserCanceled } from '../../utils/errorUtils'
 import { logger } from '../../utils/logger'
@@ -23,6 +36,7 @@ import {
 } from './copilotCommon'
 
 const log = logger.createScope('copilotBridgeAction')
+const EVM_ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/
 
 export async function executeCopilotBridgeAction(
   context: CopilotActionContext,
@@ -55,24 +69,41 @@ export async function executeCopilotBridgeAction(
     if (onProgress) onProgress('failed')
     return failedActionReceipt('bridge', 'Invalid Bridge Amount', 'Bridge amount must be greater than zero and have at most 6 decimal places.', startTime)
   }
-  const rawFromChain = data.fromChain || 'Arc Testnet'
-  const rawToChain = data.toChain || (rawFromChain === 'Arc Testnet' ? 'Ethereum Sepolia' : 'Arc Testnet')
+  const effectiveMode: NetworkMode = context.networkMode ?? (IS_TESTNET ? 'testnet' : 'mainnet')
+  const isMainnetMode = effectiveMode === 'mainnet'
+  const defaultSource = isMainnetMode ? 'Arc' : 'Arc Testnet'
+  const defaultDest = isMainnetMode ? 'Base' : 'Ethereum Sepolia'
+  const arcKeyForMode = isMainnetMode ? 'Arc' : 'Arc_Testnet'
 
-  const sourceChainKey = resolveCanonicalChainKey(rawFromChain)
-  const destChainKey = resolveCanonicalChainKey(rawToChain)
+  const rawFromChain = String(data.fromChain || defaultSource).trim()
+  const sourceChainKey = resolveNetworkKey(rawFromChain, effectiveMode) || resolveCanonicalChainKey(rawFromChain)
+  const rawToChain = String(
+    data.toChain || (sourceChainKey === arcKeyForMode ? defaultDest : defaultSource)
+  ).trim()
+  const destChainKey = resolveNetworkKey(rawToChain, effectiveMode) || resolveCanonicalChainKey(rawToChain)
   const fromDisplayName = getChainDisplayName(sourceChainKey)
   const toDisplayName = getChainDisplayName(destChainKey)
   const bridgeRecipient = String(data.recipient || activeWallet).trim()
-  if (!bridgeRecipient) {
+  if (!EVM_ADDRESS_RE.test(bridgeRecipient)) {
     if (onProgress) onProgress('failed')
-    return failedActionReceipt('bridge', 'Invalid Bridge Recipient', 'A destination recipient is required; no transaction was sent.', startTime)
+    return failedActionReceipt(
+      'bridge',
+      'Invalid Bridge Recipient',
+      'A valid 20-byte EVM recipient address (0x...) is required; no transaction was sent.',
+      startTime
+    )
   }
 
-  // The assistant can name any pair; this app can only complete the routes in
-  // the shared matrix (which is also what the Bridge tab offers). Refuse here,
-  // before any signer is touched, so an unsupported route is one clear message
-  // instead of a burn that fails mid-flight. Copilot bridges are USDC-only.
-  if (!isBridgeRouteSupported('USDC', sourceChainKey, destChainKey)) {
+  const srcNet = getNetwork(sourceChainKey)
+  const destNet = getNetwork(destChainKey)
+  const expectedTestnet = !isMainnetMode
+  if (
+    !srcNet ||
+    !destNet ||
+    srcNet.testnet !== expectedTestnet ||
+    destNet.testnet !== expectedTestnet ||
+    !isBridgeRouteSupported('USDC', sourceChainKey, destChainKey)
+  ) {
     if (onProgress) onProgress('failed')
     return failedActionReceipt(
       'bridge',
@@ -108,14 +139,20 @@ export async function executeCopilotBridgeAction(
   }
 
   if (!sourceAdapter && ucwHandlers?.authSource === 'ucw') {
-    if (!ucwHandlers.executeUcwContract || sourceChainKey !== 'Arc_Testnet') {
+    if (!ucwHandlers.executeUcwContract || !isCircleUcwChain(sourceChainKey)) {
       if (onProgress) onProgress('failed')
-      return failedActionReceipt('bridge', 'Circle UCW Bridge Unavailable', 'UCW bridge requires its contract challenge handler and an Arc Testnet source chain; no fallback signer was used.', startTime)
+      return failedActionReceipt(
+        'bridge',
+        'Circle UCW Bridge Unavailable',
+        `UCW bridge requires its contract challenge handler and a Circle UCW-supported source chain (${fromDisplayName} is unsupported); no fallback signer was used.`,
+        startTime
+      )
     }
     try {
       const result = await executeUcwBridgeTransfer({
         amount: numberToExactDecimal(amount)!, sourceChain: sourceChainKey, destChain: destChainKey,
         recipientAddress: bridgeRecipient, connectedAddress: activeWallet,
+        mode: effectiveMode,
         executeUcwContract: ucwHandlers.executeUcwContract,
         resolveChallengeTx: ucwHandlers.pollChallengeTx,
         onStepProgress: (step) => {
@@ -186,6 +223,14 @@ export async function executeCopilotBridgeAction(
   try {
     if (onProgress) onProgress('routing')
 
+    const platformFeeCharged = isBridgePlatformFeeCharged({
+      bridgeMode: 'direct',
+      authSource: 'evm',
+      networkMode: effectiveMode,
+    })
+    const feeRecipient = platformFeeCharged ? getBridgeFeeRecipient(sourceChainKey, effectiveMode) : ''
+    const platformFeeAmount = platformFeeCharged ? getBridgePlatformFeeValue(amount, effectiveMode) : 0
+
     const result: any = await executeBridge(
       {
         fromChain: sourceChainKey,
@@ -195,6 +240,12 @@ export async function executeCopilotBridgeAction(
         recipientAddress: bridgeRecipient,
         useForwarder: true,
         transferSpeed: 'FAST',
+        ...(platformFeeCharged && feeRecipient && platformFeeAmount > 0 && {
+          customFee: {
+            value: formatFeeDecimals(platformFeeAmount),
+            recipientAddress: feeRecipient,
+          },
+        }),
       },
       (step) => {
         if (step.name === 'approve' || step.name === 'approveFee') {
@@ -232,7 +283,7 @@ export async function executeCopilotBridgeAction(
     }
     if (!destinationHash) {
       if (sourceHash) {
-        addTransaction({ type: 'bridge', txHash: sourceHash, amount: numberToExactDecimal(amount)!, tokenSymbol: 'USDC', sourceChain: sourceChainKey, destChain: destChainKey, recipient: bridgeRecipient, userAddress: activeWallet, status: 'pending' })
+        addTransaction({ type: 'bridge', txHash: sourceHash, amount: numberToExactDecimal(amount)!, tokenSymbol: 'USDC', sourceChain: sourceChainKey, destChain: destChainKey, recipient: bridgeRecipient, userAddress: activeWallet, status: 'pending', networkMode: effectiveMode })
       }
       if (onProgress) onProgress('pending')
       return {
@@ -243,7 +294,7 @@ export async function executeCopilotBridgeAction(
         status: 'PENDING',
         txHash: sourceHash,
         sourceTxHash: sourceHash,
-        explorerUrl: sourceHash ? getExplorerTxUrl(sourceChainKey, sourceHash) : undefined,
+        explorerUrl: sourceHash ? getExplorerTxUrl(sourceChainKey, sourceHash, effectiveMode) : undefined,
         fromChain: fromDisplayName,
         toChain: toDisplayName,
         amountIn: amount,
@@ -267,7 +318,7 @@ export async function executeCopilotBridgeAction(
       destinationSettlement.status !== 'confirmed' ||
       destinationSettlement.destTxHash?.toLowerCase() !== destinationHash.toLowerCase()
     ) {
-      if (sourceHash) addTransaction({ type: 'bridge', txHash: sourceHash, amount: numberToExactDecimal(amount)!, tokenSymbol: 'USDC', sourceChain: sourceChainKey, destChain: destChainKey, recipient: bridgeRecipient, userAddress: activeWallet, status: 'pending' })
+      if (sourceHash) addTransaction({ type: 'bridge', txHash: sourceHash, amount: numberToExactDecimal(amount)!, tokenSymbol: 'USDC', sourceChain: sourceChainKey, destChain: destChainKey, recipient: bridgeRecipient, userAddress: activeWallet, status: 'pending', networkMode: effectiveMode })
       if (onProgress) onProgress('pending')
       return {
         id: `rcpt_pending_${Date.now()}`,
@@ -277,7 +328,7 @@ export async function executeCopilotBridgeAction(
         status: 'PENDING',
         txHash: sourceHash,
         sourceTxHash: sourceHash,
-        explorerUrl: sourceHash ? getExplorerTxUrl(sourceChainKey, sourceHash) : undefined,
+        explorerUrl: sourceHash ? getExplorerTxUrl(sourceChainKey, sourceHash, effectiveMode) : undefined,
         fromChain: fromDisplayName,
         toChain: toDisplayName,
         amountIn: amount,
@@ -291,7 +342,7 @@ export async function executeCopilotBridgeAction(
     const realTxHash = destinationHash
 
     // Determine explorer URL for confirmed destination mint.
-    const explorerUrl = getExplorerTxUrl(destChainKey, realTxHash)
+    const explorerUrl = getExplorerTxUrl(destChainKey, realTxHash, effectiveMode)
     const durationMs = Date.now() - startTime
 
     addTransaction({
@@ -304,6 +355,7 @@ export async function executeCopilotBridgeAction(
       recipient: bridgeRecipient,
       userAddress: activeWallet,
       status: 'success',
+      networkMode: effectiveMode,
     })
 
     if (typeof window !== 'undefined') {

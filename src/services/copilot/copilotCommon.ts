@@ -7,6 +7,7 @@ import { ARC_TOKENS } from '../../config/arcChain'
 import { numberToExactDecimal } from '../../utils/copilotAmount'
 import { getResilientPublicClient } from '../rpc'
 import { getLiveTokenPrices, normalizeTokenSymbol, DEFAULT_TOKEN_PRICES } from '../tokenPriceService'
+import type { NetworkMode } from '../../config/networks/networkRegistry'
 import type { CopilotActionPayload } from '../../types/marketplace'
 import type { InlineExecutionReceipt, ExecutionProgressState, SessionActionType } from '../../types/sessionKey'
 import { ERC20_ABI } from '../../config/poolsConfig'
@@ -45,6 +46,7 @@ export interface CopilotActionContext {
   onProgress?: (state: ExecutionProgressState) => void
   ucwHandlers?: CopilotUcwHandlers
   budgetManaged?: boolean
+  networkMode?: NetworkMode
   onSubmission?: (evidence: { txHash?: string; userOpHash?: string; phase: 'approval' | 'spend' }) => void
   startTime: number
 }
