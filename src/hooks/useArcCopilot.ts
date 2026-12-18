@@ -752,7 +752,8 @@ export function useArcCopilot(
             )
           )
         },
-        ucwHandlers
+        ucwHandlers,
+        networkMode
       )
 
       setMessages((prev) =>

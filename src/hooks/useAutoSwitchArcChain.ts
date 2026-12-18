@@ -127,7 +127,7 @@ export function useAutoSwitchArcChain() {
         const provider = typeof (connector as any)?.getProvider === 'function'
           ? ((await (connector as any).getProvider()) as any)
           : ((window as any)?.ethereum ?? null)
-        await watchArcToken('USDC', provider)
+        await watchArcToken('USDC', provider, false, targetArcChain.testnet ? 'testnet' : 'mainnet')
         hasAttemptedTokenWatch.current = true
       } catch (err) {
         console.debug('[useAutoSwitchArcChain] Auto-watch USDC skipped:', err)

@@ -17,6 +17,7 @@ import type { NetworkMode } from '../config/networks/networkRegistry'
 import { useNetworkMode } from '../context/NetworkModeContext'
 import { getActiveOptimisticDeltas } from '../services/optimisticGatewayTracker'
 import { normalizeWalletAddress } from '../utils/address'
+import { floorToPlaces } from '../utils/swapAmountUtils'
 
 const EMPTY_PENDING_BY_CHAIN: Record<string, number> = {}
 /** Live poll cadence for the unified balance. */
@@ -119,7 +120,7 @@ export async function fetchGatewayBalancesData(
       chainKey,
       name: displayName,
       chainName: displayName,
-      balance: parseFloat(item.balance || '0').toFixed(2),
+      balance: floorToPlaces(parseFloat(item.balance || '0'), 2).toFixed(2),
       status: 'success' as const,
     }
   })
@@ -138,7 +139,7 @@ export async function fetchGatewayBalancesData(
       : []),
   ]
   const pendingDelta = activeDeltas.reduce((acc, item) => acc + item.delta, 0)
-  const effectiveTotal = Math.max(0, parseFloat((sum + pendingDelta).toFixed(4)))
+  const effectiveTotal = Math.max(0, floorToPlaces(sum + pendingDelta, 4))
 
   // Attribute each pending delta to the chain it happened on so the breakdown stays honest.
   const pendingByChain: Record<string, number> = {}
@@ -149,12 +150,12 @@ export async function fetchGatewayBalancesData(
   for (const row of mapped) {
     const pending = pendingByChain[row.chainKey]
     if (!pending) continue
-    row.balance = Math.max(0, parseFloat(row.balance) + pending).toFixed(2)
+    row.balance = floorToPlaces(Math.max(0, parseFloat(row.balance) + pending), 2).toFixed(2)
   }
 
   return {
     balances: mapped,
-    totalBalance: effectiveTotal.toFixed(2),
+    totalBalance: floorToPlaces(effectiveTotal, 2).toFixed(2),
     pendingDelta,
     pendingByChain,
   }
