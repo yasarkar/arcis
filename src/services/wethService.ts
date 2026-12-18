@@ -10,7 +10,7 @@ import {
   MAINNET_NETWORKS,
   LEGACY_TOKEN_ADDRESSES,
 } from '../config/networks/networkRegistry'
-import { getResilientPublicClient } from './rpc'
+import { getResilientPublicClient, resilientWaitForReceipt } from './rpc'
 
 export const WETH_ABI = [
   {
@@ -139,16 +139,15 @@ export async function wrapEth(params: WrapEthParams): Promise<WrapEthResult> {
     throw new Error('ETH wrap transaction did not return a valid hash.')
   }
 
-  // Wait for on-chain inclusion
-  try {
-    const publicClient = getResilientPublicClient(chainKey)
-    if (publicClient?.waitForTransactionReceipt) {
-      await publicClient.waitForTransactionReceipt({
-        hash: txHash as Hex,
-      })
-    }
-  } catch (receiptErr) {
-    console.warn('[wethService] Non-blocking receipt poll notice:', receiptErr)
+  // Wait for on-chain inclusion and verify the deposit succeeded before bridging.
+  const publicClient = getResilientPublicClient(chainKey)
+  const receiptResult = await resilientWaitForReceipt(publicClient, txHash as Hex, 'ETH wrap')
+  if (receiptResult.status !== 'success') {
+    throw new Error(
+      receiptResult.status === 'reverted'
+        ? 'ETH wrap transaction reverted on-chain. Bridge was not started.'
+        : 'ETH wrap transaction was not confirmed on-chain. Please check your wallet before retrying.'
+    )
   }
 
   return {
@@ -210,15 +209,14 @@ export async function unwrapWeth(params: WrapEthParams): Promise<{ txHash: strin
     ],
   })
 
-  try {
-    const publicClient = getResilientPublicClient(chainKey)
-    if (publicClient?.waitForTransactionReceipt) {
-      await publicClient.waitForTransactionReceipt({
-        hash: txHash as Hex,
-      })
-    }
-  } catch (receiptErr) {
-    console.warn('[wethService] Non-blocking receipt poll notice:', receiptErr)
+  const publicClient = getResilientPublicClient(chainKey)
+  const receiptResult = await resilientWaitForReceipt(publicClient, txHash as Hex, 'WETH unwrap')
+  if (receiptResult.status !== 'success') {
+    throw new Error(
+      receiptResult.status === 'reverted'
+        ? 'WETH unwrap transaction reverted on-chain.'
+        : 'WETH unwrap transaction was not confirmed on-chain.'
+    )
   }
 
   return { txHash }

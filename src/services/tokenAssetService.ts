@@ -4,6 +4,7 @@
 // Prevents MetaMask from displaying tokens as "Bilinmeyen / Unknown"
 
 import { ARC_TESTNET_TOKENS } from '../config/arcChain.js'
+import { MAINNET_NETWORKS, type NetworkMode } from '../config/networks/networkRegistry.js'
 
 export interface ArcTokenAssetMetadata {
   address: `0x${string}`
@@ -104,18 +105,37 @@ export function markAssetAsDeclined(address: string): void {
 }
 
 /**
+ * Resolves Arc token metadata for the requested network mode.
+ * Returns `null` when the token is not deployed on Arc Mainnet so Testnet
+ * contract addresses can never leak into a Mainnet `wallet_watchAsset` prompt.
+ */
+export function getArcTokenAsset(
+  tokenSymbol: string,
+  mode: NetworkMode = 'testnet'
+): ArcTokenAssetMetadata | null {
+  const base = ARC_TOKEN_ASSETS[tokenSymbol.toUpperCase()] || ARC_TOKEN_ASSETS[tokenSymbol]
+  if (!base) return null
+  if (mode === 'testnet') return base
+
+  const mainnetAddr = MAINNET_NETWORKS.Arc.tokens[base.symbol]
+  if (!mainnetAddr || !mainnetAddr.startsWith('0x')) return null
+  return { ...base, address: mainnetAddr as `0x${string}` }
+}
+
+/**
  * Prompts the user's Web3 wallet (MetaMask, etc.) via EIP-747 wallet_watchAsset
  * to register the token with its official symbol, decimals, and icon.
  */
 export async function watchArcToken(
   tokenSymbol: string,
   customProvider?: any,
-  forcePrompt: boolean = false
+  forcePrompt: boolean = false,
+  mode: NetworkMode = 'testnet'
 ): Promise<boolean> {
   const provider = resolveProvider(customProvider)
   if (!provider) return false
 
-  const asset = ARC_TOKEN_ASSETS[tokenSymbol.toUpperCase()] || ARC_TOKEN_ASSETS[tokenSymbol]
+  const asset = getArcTokenAsset(tokenSymbol, mode)
   if (!asset) return false
 
   // Skip if already marked as watched unless forced

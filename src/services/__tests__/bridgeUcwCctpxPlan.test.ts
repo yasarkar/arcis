@@ -519,4 +519,57 @@ describe('executeUcwCctpxBridge', () => {
       executeUcwCctpxBridge(baseParams({ executeUcwContract: executeUcwContract as any }), deps)
     ).rejects.toThrow(/reverted/)
   })
+
+  it('uses Mainnet domains, Mainnet tokenId, and production IRIS base URL for Mainnet quotes', async () => {
+    const fetchQuote = vi.fn(async (_args: UcwCctpxQuoteArgs) => ({
+      signedQuote: RECORDED_SIGNED_QUOTE,
+      feeToken: '0x0000000000000000000000000000000000000000',
+      feeTotalAmount: '50000000000000000', // 0.05 USDC (18-dec Arc native gas)
+      expiresAt: 2_000_000,
+    }))
+
+    const fee = await quoteUcwCctpxRelayerFee(
+      {
+        tokenSymbol: 'cirBTC',
+        amount: '0.1',
+        sourceChain: 'Arc',
+        destChain: 'Ethereum',
+        recipientAddress: '0x9999999999999999999999999999999999999999',
+        speed: 'FAST',
+      },
+      { fetchQuote }
+    )
+
+    expect(fetchQuote).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tokenId: '0x3d26699fb5d40190fc3fa0dcbc1cd24e558355043c1997572ff9fd6efbb3fdca',
+        sourceDomain: 26,
+        destinationDomain: 0,
+        irisBase: 'https://iris-api.circle.com',
+      }),
+      undefined
+    )
+    expect(fee).toEqual({ feeAmount: '0.05', nativeSymbol: 'USDC', speed: 'FAST' })
+  })
+
+  it('attaches burnTxHash on non-reverted CCTP-X receipt timeout so recovery can track it', async () => {
+    const pendingHash = `0x${'c'.repeat(64)}`
+    vi.spyOn(rpcModule, 'getResilientPublicClient').mockReturnValue({} as any)
+    vi.spyOn(rpcModule, 'resilientReadContract').mockResolvedValue(parseUnits('1', 8))
+    vi.spyOn(rpcModule, 'resilientWaitForReceipt').mockResolvedValue({
+      receipt: null,
+      transactionHash: pendingHash,
+      status: 'timeout',
+    } as any)
+    executeUcwContract.mockResolvedValueOnce({ success: true, txHash: pendingHash })
+
+    const { deps } = stubDeps()
+    let caught: any
+    try {
+      await executeUcwCctpxBridge(baseParams({ executeUcwContract: executeUcwContract as any }), deps)
+    } catch (err) {
+      caught = err
+    }
+    expect(caught?.burnTxHash).toBe(pendingHash)
+  })
 })

@@ -27,10 +27,15 @@ import { AppKit } from '@circle-fin/app-kit'
 import { createAdapterFromProvider } from '@circle-fin/adapter-viem-v2'
 import { fetchCCTPXFeeQuote } from '@circle-fin/provider-cctpx'
 import { erc20Abi, formatUnits, parseUnits, zeroAddress, type Address, type Hex } from 'viem'
-import { ACTIVE_CIRCLE_IRIS_URL } from '../config/networks/networkRegistry'
 import {
-  CCTPX_ELIGIBLE_CHAINS,
-  NON_USDC_TOKEN_DEPLOYMENTS,
+  ACTIVE_CIRCLE_IRIS_URL,
+  CIRCLE_ENDPOINTS,
+  getNetwork,
+  type NetworkMode,
+} from '../config/networks/networkRegistry'
+import {
+  getCctpxEligibleChainsForMode,
+  getNonUsdcTokenDeploymentsForMode,
   getUcwBridgeMechanism,
   isBridgeRouteSupported,
   normalizeMatrixToken,
@@ -115,6 +120,7 @@ export interface UcwCctpxQuoteArgs {
   amountUnits: bigint
   destinationAddress: string
   speed: 'FAST' | 'SLOW'
+  irisBase?: string
 }
 
 export interface UcwCctpxEncodedCalls {
@@ -158,7 +164,7 @@ export interface UcwCctpxPlan {
 export interface UcwCctpxDeps {
   /** Test seam — both the registry and the quote call go through it. */
   fetchImpl?: typeof globalThis.fetch
-  fetchTokenDeployments?: (tokenId: string, fetchImpl?: typeof globalThis.fetch) => Promise<CctpxTokenDeployment[]>
+  fetchTokenDeployments?: (tokenId: string, fetchImpl?: typeof globalThis.fetch, irisBase?: string) => Promise<CctpxTokenDeployment[]>
   fetchQuote?: (args: UcwCctpxQuoteArgs, fetchImpl?: typeof globalThis.fetch) => Promise<UcwCctpxQuote>
   encodeCalls?: (args: UcwCctpxEncodeArgs) => Promise<UcwCctpxEncodedCalls>
   getPublicClient?: (chainKey: string) => any
@@ -168,6 +174,14 @@ export interface UcwCctpxDeps {
 }
 
 export const CCTPX_IRIS_BASE = ACTIVE_CIRCLE_IRIS_URL
+
+function resolveCctpxMode(chainKey: string): NetworkMode {
+  return getNetwork(chainKey)?.testnet === false ? 'mainnet' : 'testnet'
+}
+
+function getCctpxIrisBase(mode: NetworkMode): string {
+  return CIRCLE_ENDPOINTS.iris[mode]
+}
 
 /** Circle's minimum finality threshold per speed tier (SDK `MIN_FINALITY_THRESHOLD`). */
 const MIN_FINALITY_THRESHOLD = { FAST: 1000, SLOW: 2000 } as const
@@ -216,9 +230,10 @@ export function getCctpxServiceAddress(chainKey: string): string {
 /** Circle's registry for a CCTP-X token id: the per-domain token + manager addresses. */
 async function fetchDeploymentsFromIris(
   tokenId: string,
-  fetchImpl: typeof globalThis.fetch = globalThis.fetch
+  fetchImpl: typeof globalThis.fetch = globalThis.fetch,
+  irisBase: string = CCTPX_IRIS_BASE
 ): Promise<CctpxTokenDeployment[]> {
-  const url = `${CCTPX_IRIS_BASE}/v2/cctpx/tokens?tokenid=${tokenId}`
+  const url = `${irisBase}/v2/cctpx/tokens?tokenid=${tokenId}`
   let response: any
   try {
     response = await fetchImpl(url, { signal: AbortSignal.timeout(8000) } as any)
@@ -248,7 +263,7 @@ async function fetchQuoteFromIris(
   fetchImpl: typeof globalThis.fetch = globalThis.fetch
 ): Promise<UcwCctpxQuote> {
   const quote = await fetchCCTPXFeeQuote({
-    baseUrl: CCTPX_IRIS_BASE,
+    baseUrl: args.irisBase ?? CCTPX_IRIS_BASE,
     tokenId: args.tokenId as `0x${string}`,
     sourceDomain: args.sourceDomain,
     destinationDomain: args.destinationDomain,
@@ -383,8 +398,10 @@ export async function quoteUcwCctpxRelayerFee(
     throw new Error(`${params.tokenSymbol} does not move over CCTP-X.`)
   }
 
-  const sourceDomain = CCTPX_ELIGIBLE_CHAINS[params.sourceChain]
-  const destDomain = CCTPX_ELIGIBLE_CHAINS[params.destChain]
+  const mode = resolveCctpxMode(params.sourceChain)
+  const eligibleChains = getCctpxEligibleChainsForMode(mode)
+  const sourceDomain = eligibleChains[params.sourceChain]
+  const destDomain = eligibleChains[params.destChain]
   if (sourceDomain === undefined || destDomain === undefined) {
     throw new Error(
       'Both chains must carry a CrossChainTokenService deployment to move a CCTP-X token.'
@@ -394,18 +411,19 @@ export async function quoteUcwCctpxRelayerFee(
     throw new Error(`Please enter a valid ${token} amount.`)
   }
 
-  const { tokenId, decimals } = NON_USDC_TOKEN_DEPLOYMENTS[token as NonUsdcBridgeToken]
+  const { tokenId, decimals } = getNonUsdcTokenDeploymentsForMode(mode)[token as NonUsdcBridgeToken]
   const amountUnits = parseUnits(params.amount, decimals)
   if (amountUnits <= 0n) {
     throw new Error(`Please enter a valid ${token} amount.`)
   }
 
   const speed: 'FAST' | 'SLOW' = params.speed ?? 'FAST'
+  const irisBase = getCctpxIrisBase(mode)
   // Preview path only (execution calls `fetchQuoteFromIris` directly, never
   // through here): identical concurrent questions share one request, and a 429
   // parks the key briefly instead of repeating it on every keystroke.
   const quote = await singleFlightWithBackoff(
-    `cctpx-quote:${tokenId}:${sourceDomain}:${destDomain}:${amountUnits.toString()}:${speed}:${params.recipientAddress.trim().toLowerCase()}`,
+    `cctpx-quote:${mode}:${tokenId}:${sourceDomain}:${destDomain}:${amountUnits.toString()}:${speed}:${params.recipientAddress.trim().toLowerCase()}`,
     () =>
       (deps.fetchQuote ?? fetchQuoteFromIris)(
         {
@@ -415,6 +433,7 @@ export async function quoteUcwCctpxRelayerFee(
           amountUnits,
           destinationAddress: params.recipientAddress,
           speed,
+          irisBase,
         },
         deps.fetchImpl ?? params.fetchImpl
       )
@@ -479,15 +498,17 @@ export async function planUcwCctpxTransfer(
     )
   }
 
-  const sourceDomain = CCTPX_ELIGIBLE_CHAINS[params.sourceChain]
-  const destDomain = CCTPX_ELIGIBLE_CHAINS[params.destChain]
+  const mode = resolveCctpxMode(params.sourceChain)
+  const eligibleChains = getCctpxEligibleChainsForMode(mode)
+  const sourceDomain = eligibleChains[params.sourceChain]
+  const destDomain = eligibleChains[params.destChain]
   if (sourceDomain === undefined || destDomain === undefined) {
     throw new Error(
       'Both chains must carry a CrossChainTokenService deployment to move a CCTP-X token.'
     )
   }
 
-  const { tokenId, decimals } = NON_USDC_TOKEN_DEPLOYMENTS[tokenSymbol]
+  const { tokenId, decimals } = getNonUsdcTokenDeploymentsForMode(mode)[tokenSymbol]
   if (!DECIMAL_AMOUNT.test(params.amount)) {
     throw new Error(`Please enter a valid ${tokenSymbol} amount.`)
   }
@@ -500,9 +521,11 @@ export async function planUcwCctpxTransfer(
     throw new Error(`Please enter a valid ${tokenSymbol} amount.`)
   }
 
+  const irisBase = getCctpxIrisBase(mode)
+
   // Addresses come from Circle's registry every time. A cached or hardcoded
   // address that drifts would send funds to the wrong contract.
-  const deployments = await (deps.fetchTokenDeployments ?? fetchDeploymentsFromIris)(tokenId, fetchImpl)
+  const deployments = await (deps.fetchTokenDeployments ?? fetchDeploymentsFromIris)(tokenId, fetchImpl, irisBase)
   const sourceDeployment = deployments.find((entry) => Number(entry.domainId) === sourceDomain)
   const destDeployment = deployments.find((entry) => Number(entry.domainId) === destDomain)
   if (!sourceDeployment || !destDeployment) {
@@ -532,6 +555,7 @@ export async function planUcwCctpxTransfer(
       amountUnits,
       destinationAddress: params.recipientAddress.trim(),
       speed,
+      irisBase,
     },
     fetchImpl
   )
@@ -737,18 +761,21 @@ export async function executeUcwCctpxBridge(
     !burnReceipt.receipt ||
     burnReceipt.receipt.transactionHash?.toLowerCase() !== burnTxHash.toLowerCase()
   ) {
-    throw new Error(
-      burnReceipt.status === 'reverted'
-        ? 'CCTP-X source transfer reverted.'
-        : 'CCTP-X source transfer is not confirmed yet; destination settlement remains pending.'
-    )
+    if (burnReceipt.status === 'reverted') {
+      throw new Error('CCTP-X source transfer reverted.')
+    }
+    const pendingErr = new Error(
+      'CCTP-X source transfer is not confirmed yet; destination settlement remains pending.'
+    ) as Error & { burnTxHash?: string }
+    pendingErr.burnTxHash = burnTxHash
+    throw pendingErr
   }
 
   params.onStepProgress?.('completed')
 
   return {
     burnTxHash,
-    sourceExplorerUrl: getExplorerTxUrl(params.sourceChain, burnTxHash),
+    sourceExplorerUrl: getExplorerTxUrl(params.sourceChain, burnTxHash, resolveCctpxMode(params.sourceChain)),
     destDomain: plan.destDomain,
     amount: params.amount,
     mintRecipient: plan.mintRecipient,

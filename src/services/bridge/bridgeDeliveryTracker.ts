@@ -72,6 +72,7 @@ export interface DestinationDeliveryPollParams {
   isPrivateBridge: boolean
   broadcastId: string
   networkMode?: NetworkMode
+  expectedMaxFeeUnits?: bigint
   signal: AbortSignal
   setSuccessReceipt: React.Dispatch<React.SetStateAction<any>>
   setIsBridgePending: (pending: boolean) => void
@@ -166,6 +167,7 @@ export async function applyConfirmedDelivery(params: {
     recipient: targetRecipient,
     userAddress: connectedAddress,
     isPrivate: isPrivateBridge,
+    ...(networkMode ? { networkMode } : {}),
   })
   onSuccess(amount, destTxHash)
 
@@ -218,6 +220,8 @@ async function trackViaServerWorkflowSse(
     amount,
     deliveredTokenSymbol,
     connectedAddress,
+    networkMode,
+    expectedMaxFeeUnits,
     signal,
     onStageChange,
     updateBroadcast,
@@ -231,10 +235,12 @@ async function trackViaServerWorkflowSse(
       signal,
       body: JSON.stringify({
         mode: isGateway ? 'gateway' : 'direct',
+        ...(networkMode ? { networkMode } : {}),
         sourceChain,
         destChain,
         amount,
         tokenSymbol: deliveredTokenSymbol,
+        ...(expectedMaxFeeUnits !== undefined ? { expectedMaxFeeUnits: expectedMaxFeeUnits.toString() } : {}),
         recipientAddress: targetRecipient,
         userAddress: connectedAddress || undefined,
         burnTxHash: burnTxHash || undefined,
@@ -315,6 +321,10 @@ async function trackViaServerWorkflowSse(
             if (eventType === 'reconnect') {
               shouldReconnect = true
               continue
+            }
+            if (eventType === 'paused') {
+              await cancelReaderSafely(reader)
+              return 'handled'
             }
             if (eventType === 'missing') {
               await cancelReaderSafely(reader)
@@ -413,6 +423,7 @@ export async function pollDestinationDelivery(
     amount,
     deliveredTokenSymbol,
     networkMode,
+    expectedMaxFeeUnits,
     signal,
     setIsBridgePending,
     updateBroadcast,
@@ -451,6 +462,7 @@ export async function pollDestinationDelivery(
         amount,
         tokenSymbol: deliveredTokenSymbol,
         mintTxHash: mintTxHash || undefined,
+        expectedMaxFeeUnits,
         maxAttempts: 300,
         intervalMs: 3000,
         signal,

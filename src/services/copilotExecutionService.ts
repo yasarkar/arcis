@@ -5,6 +5,7 @@ import {
   COPILOT_SEND_DECIMALS,
 } from '../config/copilotTokens'
 import { ARC_TOKENS, IS_TESTNET } from '../config/arcChain'
+import type { NetworkMode } from '../config/networks/networkRegistry'
 import { numberToExactDecimal } from '../utils/copilotAmount'
 import type { CopilotActionPayload } from '../types/marketplace'
 import type { InlineExecutionReceipt, ExecutionProgressState } from '../types/sessionKey'
@@ -141,11 +142,14 @@ export async function executeDirectCopilotAction(
   walletAddress?: string,
   provider?: any,
   onProgress?: (state: ExecutionProgressState) => void,
-  ucwHandlers?: CopilotUcwHandlers
+  ucwHandlers?: CopilotUcwHandlers,
+  networkMode?: NetworkMode
 ): Promise<InlineExecutionReceipt> {
   const wallet = walletAddress || getStoredMscaAddress()
   const actionType = budgetActionType(actionPayload)
-  if (!wallet || !actionType || !IS_TESTNET) return executeCopilotActionUnreserved(actionPayload, walletAddress, provider, onProgress, ucwHandlers)
+  if (!wallet || !actionType || (!IS_TESTNET && actionType !== 'bridge')) {
+    return executeCopilotActionUnreserved(actionPayload, walletAddress, provider, onProgress, ucwHandlers, false, undefined, networkMode)
+  }
   const started = Date.now()
   let id: string | undefined
   let claimed = false
@@ -178,7 +182,7 @@ export async function executeDirectCopilotAction(
     if (!config.isActive) {
       // A revoke/reset does not make previously submitted principal disappear.
       if (config.reservedUsdc === Infinity || (typeof localStorage !== 'undefined' && outstandingSpendMicros(readSessionSpendLedger(wallet)) > 0)) throw new Error('You have a pending transaction reserving part of your wallet budget. Please check or reconcile its status before starting another transaction.')
-      return executeCopilotActionUnreserved(actionPayload, walletAddress, provider, onProgress, ucwHandlers)
+      return executeCopilotActionUnreserved(actionPayload, walletAddress, provider, onProgress, ucwHandlers, false, undefined, networkMode)
     }
     const data = actionPayload.data || {}
     const isLpDeposit = actionPayload.type === 'interactive_lp_deposit'
@@ -217,7 +221,7 @@ export async function executeDirectCopilotAction(
     } }
     const receipt = await executeCopilotActionUnreserved(actionPayload, wallet, observedProvider,
       state => { if (state === 'broadcasting') signerEntered = true; onProgress?.(state) }, observedUcw, true,
-      evidence => { signerEntered = true; phase = evidence.phase; txHash = evidence.txHash || txHash; userOpHash = evidence.userOpHash || userOpHash })
+      evidence => { signerEntered = true; phase = evidence.phase; txHash = evidence.txHash || txHash; userOpHash = evidence.userOpHash || userOpHash }, networkMode)
     let result: InlineExecutionReceipt = { ...receipt, reservationId: id, reservationWallet: wallet }
     const canceled = !txHash && !userOpHash && (isUserCanceled({ message: result.errorMessage || '' }) || result.status === 'CANCELED')
     const reverted = /confirmed.*reverted|swap reverted on arc|confirmed.*receipt.*revert|price moved beyond slippage|slippage tolerance|liquidity may be insufficient|approved minimum|execution reverted/i.test(result.errorMessage || '')
@@ -249,7 +253,8 @@ async function executeCopilotActionUnreserved(
   onProgress?: (state: ExecutionProgressState) => void,
   ucwHandlers?: CopilotUcwHandlers,
   budgetManaged = false,
-  onSubmission?: (evidence: { txHash?: string; userOpHash?: string; phase: 'approval' | 'spend' }) => void
+  onSubmission?: (evidence: { txHash?: string; userOpHash?: string; phase: 'approval' | 'spend' }) => void,
+  networkMode?: NetworkMode
 ): Promise<InlineExecutionReceipt> {
   const startTime = Date.now()
   const actType = actionPayload.type
@@ -271,7 +276,7 @@ async function executeCopilotActionUnreserved(
     }
   }
 
-  if (!IS_TESTNET) {
+  if (!IS_TESTNET && actType !== 'interactive_bridge' && actType !== 'bridge') {
     if (onProgress) onProgress('failed')
     const actionTypeMapped: InlineExecutionReceipt['actionType'] =
       actType === 'interactive_swap' || actType === 'trade'
@@ -282,8 +287,6 @@ async function executeCopilotActionUnreserved(
         ? 'withdraw'
         : actType === 'interactive_claim_fees'
         ? 'claim'
-        : actType === 'interactive_bridge'
-        ? 'bridge'
         : 'send'
     return failedActionReceipt(
       actionTypeMapped,
@@ -303,6 +306,7 @@ async function executeCopilotActionUnreserved(
     onProgress,
     ucwHandlers,
     budgetManaged,
+    networkMode,
     onSubmission,
     startTime,
   }

@@ -162,13 +162,20 @@ export async function executeBridge(
   params: BridgeExecuteParams,
   onStepUpdate?: (step: BridgeStepProgress) => void
 ) {
-  if (params.fromChain === 'Arc_Testnet' || params.toChain === 'Arc_Testnet') {
+  const arcChain = [params.fromChain, params.toChain].find(
+    (chain) => chain === 'Arc' || chain === 'Arc_Testnet'
+  )
+  if (arcChain) {
     const provider = params.sourceAdapter?.provider || (typeof window !== 'undefined' ? (window as any).ethereum : undefined)
     const rawToken = params.token || 'USDC'
     const tokenToWatch = rawToken.toUpperCase() === 'WETH' ? 'WETH' : rawToken
     // Fire-and-forget: adding the token to the wallet's list is a convenience, so the bridge below
     // proceeds unchanged when the wallet refuses the watch request.
-    watchArcToken(tokenToWatch, provider).catch((err) => log.debug(`Arc token watch for ${tokenToWatch} was not registered; continuing the bridge.`, err))
+    const watchPromise =
+      arcChain === 'Arc'
+        ? watchArcToken(tokenToWatch, provider, false, 'mainnet')
+        : watchArcToken(tokenToWatch, provider)
+    watchPromise.catch((err) => log.debug(`Arc token watch for ${tokenToWatch} was not registered; continuing the bridge.`, err))
   }
 
   const observedSteps: Record<string, BridgeStepProgress> = {}
@@ -301,8 +308,8 @@ export async function resolveBridgeNetworkFee(
   if (!txHash || !/^0x[0-9a-fA-F]{64}$/.test(txHash)) return undefined
 
   try {
-    if (sourceChain === 'Arc_Testnet') {
-      const actual = await resolveArcActualFeeUsdc(txHash)
+    if (sourceChain === 'Arc_Testnet' || sourceChain === 'Arc') {
+      const actual = await resolveArcActualFeeUsdc(txHash, getResilientPublicClient(sourceChain))
       return actual.feeUsdcExact ? `${actual.feeUsdcExact} USDC` : undefined
     }
 

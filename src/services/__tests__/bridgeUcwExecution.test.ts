@@ -1028,5 +1028,141 @@ describe('bridgeUcwService Multi-Chain CCTP V2 Tests', () => {
 
       expect(mockExecuteContract.mock.calls[0][0].abiParameters[3]).toBe(ARC_USDC_ADDRESS)
     })
+
+    it('rejects before approval when quoted maxFee is greater than or equal to amount', async () => {
+      const fetchMock = vi.fn(async () => ({
+        ok: true,
+        json: async () => ([
+          { finalityThreshold: 1000, minimumFee: 1.3, forwardFee: { low: 3_500_000, med: 3_500_000, high: 3_800_000 } },
+        ]),
+      }))
+      vi.stubGlobal('fetch', fetchMock)
+      const readSpy = vi.spyOn(rpcModule, 'resilientReadContract')
+
+      await expect(
+        executeUcwBridgeTransfer({
+          amount: '1',
+          sourceChain: 'Arc',
+          destChain: 'Ethereum',
+          recipientAddress: '0x9999999999999999999999999999999999999999',
+          connectedAddress: '0x1234567890123456789012345678901234567890',
+          mode: 'mainnet',
+          executeUcwContract: mockExecuteContract,
+        })
+      ).rejects.toThrow(/must exceed the required CCTP fee/)
+
+      expect(readSpy).not.toHaveBeenCalled()
+      expect(mockExecuteContract).not.toHaveBeenCalled()
+    })
+
+    it('blocks Mainnet UCW EURC from offering or quoting the USDC burn-fee endpoint', async () => {
+      const fetchMock = vi.fn()
+      vi.stubGlobal('fetch', fetchMock)
+
+      expect(canUcwBridgeTokenFrom('Arc', 'EURC')).toBe(false)
+      expect(canUcwBridgeTokenFrom('Arc', 'USDC')).toBe(true)
+      expect(await fetchCctpForwardQuote('Arc', 'Base', 1000, { tokenSymbol: 'EURC' })).toBeNull()
+      expect(await fetchCctpFastFeeBps('Arc', 'Base', { tokenSymbol: 'EURC' })).toBeNull()
+      expect(fetchMock).not.toHaveBeenCalled()
+
+      await expect(
+        executeUcwBridgeTransfer({
+          amount: '25',
+          tokenSymbol: 'EURC',
+          sourceChain: 'Arc',
+          destChain: 'Base',
+          recipientAddress: '0x9999999999999999999999999999999999999999',
+          connectedAddress: '0x1234567890123456789012345678901234567890',
+          mode: 'mainnet',
+          executeUcwContract: mockExecuteContract,
+        })
+      ).rejects.toThrow(/Mainnet EURC bridging via Circle UCW is not supported/)
+
+      expect(fetchMock).not.toHaveBeenCalled()
+      expect(mockExecuteContract).not.toHaveBeenCalled()
+    })
+
+    it('attaches burnTxHash on non-reverted receipt timeout (and omits it on revert) to prevent UCW double-burns', async () => {
+      const pendingHash = `0x${'7'.repeat(64)}`
+      vi.spyOn(rpcModule, 'getResilientPublicClient').mockReturnValue({} as any)
+      vi.spyOn(rpcModule, 'resilientReadContract').mockResolvedValue(parseUnits('500', 6))
+      vi.spyOn(rpcModule, 'resilientWaitForReceipt').mockResolvedValue({
+        status: 'timeout',
+        transactionHash: pendingHash,
+        receipt: null,
+      } as any)
+      mockExecuteContract.mockResolvedValue({ success: true, txHash: pendingHash })
+
+      let caughtTimeout: any
+      try {
+        await executeUcwBridgeTransfer({
+          amount: '25',
+          sourceChain: 'Arc_Testnet',
+          destChain: 'Base_Sepolia',
+          recipientAddress: '0x9999999999999999999999999999999999999999',
+          connectedAddress: '0x1234567890123456789012345678901234567890',
+          executeUcwContract: mockExecuteContract,
+        })
+      } catch (err) {
+        caughtTimeout = err
+      }
+      expect(caughtTimeout?.burnTxHash).toBe(pendingHash)
+      expect(caughtTimeout?.maxFeeUnits).toBeTruthy()
+
+      vi.spyOn(rpcModule, 'resilientWaitForReceipt').mockResolvedValue({
+        status: 'reverted',
+        transactionHash: pendingHash,
+        receipt: { transactionHash: pendingHash, status: 'reverted' },
+      } as any)
+
+      let caughtRevert: any
+      try {
+        await executeUcwBridgeTransfer({
+          amount: '25',
+          sourceChain: 'Arc_Testnet',
+          destChain: 'Base_Sepolia',
+          recipientAddress: '0x9999999999999999999999999999999999999999',
+          connectedAddress: '0x1234567890123456789012345678901234567890',
+          executeUcwContract: mockExecuteContract,
+        })
+      } catch (err) {
+        caughtRevert = err
+      }
+      expect(caughtRevert?.burnTxHash).toBeUndefined()
+    })
+
+    it('resolves Edge Mainnet custom non-CREATE2 CCTP v2 contracts and refuses unverified candidate mint receipts', async () => {
+      const { getCctpTokenMessenger, getCctpMessageTransmitter } = await import('../bridgeUcwService')
+      expect(getCctpTokenMessenger('Edge')).toBe('0x98706A006bc632Df31CAdFCBD43F38887ce2ca5c')
+      expect(getCctpMessageTransmitter('Edge')).toBe('0x5b61381Fc9e58E70EfC13a4A97516997019198ee')
+      expect(getCctpTokenMessenger('Arc')).toBe('0x28b5a0e9C621a5BadaA536219b3a228C8168cf5d')
+      expect(getCctpMessageTransmitter('Arc')).toBe('0x81D40F21F12A8F0E3252Bccb954D722d4c464B64')
+
+      // Candidate mint receipt is `status: 'success'` but carries zero MintAndWithdraw/Transfer logs → must NOT confirm.
+      const fakeMintHash = `0x${'9'.repeat(64)}`
+      const fakeBurnHash = `0x${'8'.repeat(64)}`
+      vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 404, json: async () => ({}) })))
+      vi.spyOn(rpcModule, 'getResilientPublicClient').mockReturnValue({
+        getBlockNumber: vi.fn().mockResolvedValue(5000n),
+        getLogs: vi.fn().mockResolvedValue([]),
+        getTransactionReceipt: vi.fn().mockResolvedValue({
+          status: 'success',
+          transactionHash: fakeMintHash,
+          logs: [],
+        }),
+      } as any)
+
+      const poll = await pollCctpDestinationTx({
+        sourceChain: 'Arc',
+        destChain: 'Base',
+        burnTxHash: fakeBurnHash,
+        mintTxHash: fakeMintHash,
+        recipientAddress: '0x9999999999999999999999999999999999999999',
+        amount: '10',
+        maxAttempts: 1,
+        intervalMs: 0,
+      })
+      expect(poll.status).not.toBe('confirmed')
+    })
   })
 })

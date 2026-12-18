@@ -11,6 +11,7 @@ import {
   ACTIVE_CIRCLE_IRIS_URL,
   CCTP_CONTRACTS,
   CIRCLE_ENDPOINTS,
+  getCctpContractsForChain,
   getNetwork,
   IS_TESTNET,
   TESTNET_NETWORKS,
@@ -71,6 +72,10 @@ export function getBridgeTokenAddress(chainKey: string, tokenSymbol?: string): A
 export function canUcwBridgeTokenFrom(chainKey: string, tokenSymbol: string): boolean {
   const mechanism = getUcwBridgeMechanism(tokenSymbol)
   if (mechanism === null) return false
+  // Circle's Iris CCTP v2 fee/forwarding endpoint only quotes USDC; Mainnet EURC routes via CCTP-X.
+  if (getNetwork(chainKey)?.testnet === false && normalizeMatrixToken(tokenSymbol) === 'EURC') {
+    return false
+  }
   return Boolean(getBridgeTokenAddress(chainKey, tokenSymbol))
 }
 
@@ -120,18 +125,14 @@ const CCTP_BURN_RECEIVED_ABI = [{
  * Resolves the official CCTP TokenMessengerV2 contract address.
  */
 export function getCctpTokenMessenger(chainKey?: string): Address {
-  const network = chainKey ? getNetwork(chainKey) : undefined
-  const isTestnet = network ? network.testnet : IS_TESTNET
-  return isTestnet ? CCTP_TOKEN_MESSENGER_TESTNET : CCTP_TOKEN_MESSENGER_MAINNET
+  return getCctpContractsForChain(chainKey).tokenMessenger
 }
 
 /**
  * Resolves the official CCTP MessageTransmitterV2 contract address.
  */
 export function getCctpMessageTransmitter(chainKey?: string): Address {
-  const network = chainKey ? getNetwork(chainKey) : undefined
-  const isTestnet = network ? network.testnet : IS_TESTNET
-  return isTestnet ? CCTP_MESSAGE_TRANSMITTER_TESTNET : CCTP_MESSAGE_TRANSMITTER_MAINNET
+  return getCctpContractsForChain(chainKey).messageTransmitter
 }
 
 /**
@@ -309,10 +310,12 @@ export const CCTP_IRIS_V2_BASE = ACTIVE_CIRCLE_IRIS_URL
 export async function fetchCctpFastFeeBps(
   sourceChain: string,
   destChain: string,
-  options: { fresh?: boolean; mode?: NetworkMode } = {}
+  options: { fresh?: boolean; mode?: NetworkMode; tokenSymbol?: string } = {}
 ): Promise<number | null> {
   const srcNet = getNetwork(sourceChain)
   const effectiveMode: NetworkMode = options.mode ?? (srcNet?.testnet === false ? 'mainnet' : 'testnet')
+  const token = (options.tokenSymbol ?? 'USDC').trim().toUpperCase()
+  if (effectiveMode === 'mainnet' && token !== 'USDC') return null
   const domains = getGatewayDomainsForMode(effectiveMode)
   const sourceDomain = domains[sourceChain] ?? srcNet?.cctpDomain
   const destDomain = domains[destChain] ?? getNetwork(destChain)?.cctpDomain
@@ -372,10 +375,12 @@ export async function fetchCctpForwardQuote(
   sourceChain: string,
   destChain: string,
   finalityThreshold: number = 1000,
-  options: { fresh?: boolean; mode?: NetworkMode } = {}
+  options: { fresh?: boolean; mode?: NetworkMode; tokenSymbol?: string } = {}
 ): Promise<CctpForwardQuote | null> {
   const srcNet = getNetwork(sourceChain)
   const effectiveMode: NetworkMode = options.mode ?? (srcNet?.testnet === false ? 'mainnet' : 'testnet')
+  const token = (options.tokenSymbol ?? 'USDC').trim().toUpperCase()
+  if (effectiveMode === 'mainnet' && token !== 'USDC') return null
   const domains = getGatewayDomainsForMode(effectiveMode)
   const sourceDomain = domains[sourceChain] ?? srcNet?.cctpDomain
   const destDomain = domains[destChain] ?? getNetwork(destChain)?.cctpDomain
@@ -651,6 +656,13 @@ export async function executeUcwBridgeTransfer(
     )
   }
 
+  // shortcut: Testnet UCW EURC still uses the legacy TokenMessengerV2 path pinned by existing tests; upgrade when UCW EURC moves to Mainnet CCTP-X quotes.
+  if (normalizedToken === 'EURC' && effectiveMode === 'mainnet') {
+    throw new Error(
+      'Mainnet EURC bridging via Circle UCW is not supported on standard CCTP v2 because Circle only quotes USDC burn/forwarding fees; use an EVM wallet for Mainnet EURC.'
+    )
+  }
+
   const sourceToken = isUsdcToken
     ? getSourceUsdcAddress(sourceChain)
     : getBridgeTokenAddress(sourceChain, tokenSymbol)
@@ -684,7 +696,11 @@ export async function executeUcwBridgeTransfer(
   let forwardingHookData: Hex | null = null
   let maxFeeUnits = maxFee ?? 0n
   if (useForwarder) {
-    const forwardQuote = await fetchCctpForwardQuote(sourceChain, destChain, finalityThreshold, { fresh: true })
+    const forwardQuote = await fetchCctpForwardQuote(sourceChain, destChain, finalityThreshold, {
+      fresh: true,
+      mode: effectiveMode,
+      tokenSymbol: normalizedToken,
+    })
     if (!forwardQuote) {
       throw new Error(
         'Circle Forwarding Service is unavailable for this route right now, so the destination mint cannot be guaranteed. No funds were burned — please retry shortly.'
@@ -706,7 +722,11 @@ export async function executeUcwBridgeTransfer(
     // works while the route's fee happens to be zero. Quote the current fee
     // (plus Circle's recommended 20% buffer) instead of hardcoding a guess; when
     // the quote is unavailable keep the previous maxFee = 0 behavior.
-    const feeBps = await fetchCctpFastFeeBps(sourceChain, destChain, { fresh: true })
+    const feeBps = await fetchCctpFastFeeBps(sourceChain, destChain, {
+      fresh: true,
+      mode: effectiveMode,
+      tokenSymbol: normalizedToken,
+    })
     if (feeBps !== null) {
       maxFeeUnits = cctpFastFeeSubunits(amountUnits, feeBps)
       bridgeLog.debug(
@@ -715,6 +735,15 @@ export async function executeUcwBridgeTransfer(
     } else {
       bridgeLog.warn('CCTP fee quote unavailable; signing depositForBurn with maxFee=0.')
     }
+  }
+
+  // TokenMessengerV2 enforces `maxFee < amount`; reject before approval so high-gas
+  // Mainnet routes (e.g. Ethereum L1) never waste approve gas on a guaranteed revert.
+  if (maxFeeUnits >= amountUnits) {
+    const requiredFee = formatUnits(maxFeeUnits, tokenDecimals)
+    throw new Error(
+      `Transfer amount (${amount} ${tokenLabel}) must exceed the required CCTP fee (${requiredFee} ${tokenLabel}). Increase the amount and retry.`
+    )
   }
 
   // ── Step 1: Check & Approve TokenMessengerV2 ──────────────────────────────
@@ -856,7 +885,15 @@ export async function executeUcwBridgeTransfer(
   const sourceClient = getResilientPublicClient(sourceChain)
   const burnReceipt = await resilientWaitForReceipt(sourceClient, burnTxHash as Hex, 'CCTP source burn')
   if (burnReceipt.status !== 'success' || !burnReceipt.receipt || burnReceipt.receipt.transactionHash.toLowerCase() !== burnTxHash.toLowerCase()) {
-    throw new Error(burnReceipt.status === 'reverted' ? 'CCTP source burn reverted.' : 'CCTP source burn is not confirmed yet; destination settlement remains pending.')
+    if (burnReceipt.status === 'reverted') {
+      throw new Error('CCTP source burn reverted.')
+    }
+    const pendingErr = new Error(
+      'CCTP source burn is not confirmed yet; destination settlement remains pending.'
+    ) as Error & { burnTxHash?: string; maxFeeUnits?: string }
+    pendingErr.burnTxHash = burnTxHash
+    pendingErr.maxFeeUnits = maxFeeUnits.toString()
+    throw pendingErr
   }
   onStepProgress?.('completed')
 
@@ -895,8 +932,9 @@ async function verifyCandidateMintReceipt(
 ): Promise<{ status: string; destTxHash?: string; receivedAmount?: string } | null> {
   try {
     const receipt = await client.getTransactionReceipt({ hash: mintTxHash as Hex })
-    if (!receipt || receipt.status !== 'success') return null
+    if (!receipt || receipt.status !== 'success' || !Array.isArray(receipt.logs)) return null
 
+    let matched = false
     let confirmedAmount = fallbackAmount
     for (const entry of receipt.logs) {
       try {
@@ -906,14 +944,32 @@ async function verifyCandidateMintReceipt(
           isSameAddress(String(args.mintRecipient), recipient) &&
           isSameAddress(String(args.mintToken), destToken)
         ) {
+          matched = true
           confirmedAmount = formatUnits(BigInt(args.amount), decimals)
           break
         }
       } catch {
-        // Not a MintAndWithdraw log; keep scanning the receipt.
+        // Not a MintAndWithdraw log; check ERC-20 Transfer on destToken (covers CCTP-X mints/unlocks).
+      }
+
+      if (entry.address && isSameAddress(String(entry.address), destToken)) {
+        try {
+          const decoded = decodeEventLog({ abi: erc20Abi, data: entry.data, topics: entry.topics })
+          if (decoded.eventName === 'Transfer') {
+            const args = decoded.args as any
+            if (isSameAddress(String(args.to), recipient) && BigInt(args.value) > 0n) {
+              matched = true
+              confirmedAmount = formatUnits(BigInt(args.value), decimals)
+              break
+            }
+          }
+        } catch {
+          // Not an ERC-20 Transfer log.
+        }
       }
     }
 
+    if (!matched) return null
     return { status: 'confirmed', destTxHash: receipt.transactionHash, receivedAmount: confirmedAmount }
   } catch {
     return null

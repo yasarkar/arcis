@@ -3,34 +3,15 @@ import { fetchCctpFastFeeBps, fetchCctpForwardQuote } from '../bridgeUcwService'
 import type { SpeedTier } from '../../config/feeTiers'
 
 /**
- * Direct CCTP fee fallback: Circle's Fast Transfer fee is route-specific and
- * changes over time, so quote the live fee API first and only fall back to
- * static 0.20 when the quote itself is unavailable. Standard is 0.00 (free).
+ * Direct CCTP fee quote (both EVM fallback and UCW): Direct CCTP always runs
+ * with Circle's Forwarding Service (`useForwarder: true`), so even Standard
+ * (SLOW, finalityThreshold 2000) transfers deduct the destination forwarding
+ * fee even though the Fast protocol fee is 0 bps.
+ *
+ * Quotes Circle's live `?forward=true` endpoint first; falls back to Fast bps
+ * (or 0.20 / 0.00) only when the forwarding quote itself is unavailable.
  */
 export async function quoteDirectCctpFee(
-  speedTier: SpeedTier,
-  sourceChain: string,
-  destChain: string,
-  amount?: string
-): Promise<string> {
-  if (speedTier === 'standard') return '0.00'
-  try {
-    const feeBps = await fetchCctpFastFeeBps(sourceChain, destChain)
-    if (feeBps !== null) {
-      return formatFeeDecimals((parseFloat(amount || '0') * feeBps) / 10000)
-    }
-  } catch {
-    // Quote unavailable → keep the static fallback below.
-  }
-  return '0.20'
-}
-
-/**
- * UCW direct CCTP transfers are submitted through Circle's Forwarding Service:
- * displayed cost is protocol fee (Fast tier only; Standard is free) PLUS the
- * live forwarding fee that covers destination gas.
- */
-export async function quoteUcwDirectBridgeFee(
   speedTier: SpeedTier,
   sourceChain: string,
   destChain: string,
@@ -45,7 +26,30 @@ export async function quoteUcwDirectBridgeFee(
       return formatFeeDecimals(protocolFee + forwardFee)
     }
   } catch {
-    // Quote unavailable → fall back to the direct estimate.
+    // Forwarding quote unavailable → fall back below.
   }
+
+  if (speedTier === 'standard') return '0.00'
+  try {
+    const feeBps = await fetchCctpFastFeeBps(sourceChain, destChain)
+    if (feeBps !== null) {
+      return formatFeeDecimals((parseFloat(amount || '0') * feeBps) / 10000)
+    }
+  } catch {
+    // Quote unavailable → keep the static fallback below.
+  }
+  return '0.20'
+}
+
+/**
+ * UCW direct CCTP transfers use the same Circle Forwarding Service quote
+ * (protocol fee + live destination forwarding fee) as Direct CCTP.
+ */
+export async function quoteUcwDirectBridgeFee(
+  speedTier: SpeedTier,
+  sourceChain: string,
+  destChain: string,
+  amount?: string
+): Promise<string> {
   return quoteDirectCctpFee(speedTier, sourceChain, destChain, amount)
 }

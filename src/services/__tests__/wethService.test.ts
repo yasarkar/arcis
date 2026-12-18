@@ -1,12 +1,16 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { getWethAddress, canAutoWrapEth, wrapEth, unwrapWeth } from '../wethService'
 
-const mockWaitForReceipt = vi.fn().mockResolvedValue({ status: 'success' })
+const { mockWaitForReceipt, mockResilientWaitForReceipt } = vi.hoisted(() => ({
+  mockWaitForReceipt: vi.fn().mockResolvedValue({ status: 'success' }),
+  mockResilientWaitForReceipt: vi.fn().mockResolvedValue({ status: 'success', receipt: { status: 'success' } }),
+}))
 
 vi.mock('../rpc', () => ({
   getResilientPublicClient: vi.fn(() => ({
     waitForTransactionReceipt: mockWaitForReceipt,
   })),
+  resilientWaitForReceipt: mockResilientWaitForReceipt,
 }))
 
 describe('wethService', () => {
@@ -122,7 +126,22 @@ describe('wethService', () => {
         ],
       })
 
-      expect(mockWaitForReceipt).toHaveBeenCalledWith({ hash: mockTxHash })
+      expect(mockResilientWaitForReceipt).toHaveBeenCalledWith(expect.anything(), mockTxHash, 'ETH wrap')
+    })
+
+    it('throws when the wrap transaction reverts on-chain', async () => {
+      mockResilientWaitForReceipt.mockResolvedValueOnce({ status: 'reverted', receipt: { status: 'reverted' } })
+      const mockProvider = {
+        request: vi.fn().mockResolvedValue('0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef'),
+      }
+      await expect(
+        wrapEth({
+          provider: mockProvider,
+          chainKey: 'Ethereum_Sepolia',
+          amount: '0.1',
+          fromAddress: '0x1111111111111111111111111111111111111111',
+        })
+      ).rejects.toThrow(/reverted on-chain/)
     })
   })
 

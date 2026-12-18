@@ -221,10 +221,11 @@ export async function ensureNetwork(
       await new Promise((r) => setTimeout(r, 200))
 
       if (chain.id === arcActiveChain.id || chain.name.toLowerCase().includes('arc')) {
+        const arcMode = chain.testnet ? 'testnet' : 'mainnet'
         setTimeout(() => {
           // Fire-and-forget: the subscription only adds a token to the wallet's list, so a failure
           // must not affect the successful switch result already being returned.
-          watchArcToken('USDC', provider).catch((err) => log.debug('Arc USDC token watch could not be registered after a successful switch.', err))
+          watchArcToken('USDC', provider, false, arcMode).catch((err) => log.debug('Arc USDC token watch could not be registered after a successful switch.', err))
         }, 700)
       }
       return { success: true, chainId: chain.id }
@@ -288,10 +289,11 @@ export async function ensureNetwork(
           await new Promise((r) => setTimeout(r, 200))
 
           if (chain.id === arcActiveChain.id || chain.name.toLowerCase().includes('arc')) {
+            const arcMode = chain.testnet ? 'testnet' : 'mainnet'
             setTimeout(() => {
               // Fire-and-forget: the subscription only adds a token to the wallet's list, so a failure
-          // must not affect the successful switch result already being returned.
-          watchArcToken('USDC', provider).catch((err) => log.debug('Arc USDC token watch could not be registered after a successful switch.', err))
+              // must not affect the successful switch result already being returned.
+              watchArcToken('USDC', provider, false, arcMode).catch((err) => log.debug('Arc USDC token watch could not be registered after a successful switch.', err))
             }, 700)
           }
           return { success: true, chainId: chain.id }
