@@ -45,6 +45,8 @@ import {
   bridgeAmountForPercentage,
   gatewayMaxFeeUsdc,
   sumBridgeDeductedFees,
+  sumBridgeSourceGasFee,
+  getDirectCctpTimeEstimate,
 } from '../utils/bridgeAmountUtils'
 import { saveRecipient } from '../utils/recentRecipients'
 import { getExplorerTxUrl } from '../config/sendConfig'
@@ -73,7 +75,7 @@ import {
   getBridgeFeeRecipient,
   isBridgePlatformFeeCharged,
   getBridgePlatformFeeValue,
-  BRIDGE_CUSTOM_FEE_CONFIG,
+  getBridgeCustomFeeConfig,
 } from '../config/treasuryConfig'
 import { MIN_DIRECT_BRIDGE_AMOUNT, ESTIMATED_CCTP_BURN_GAS } from '../config/constants'
 import { formatFeeDecimals, CHAIN_NATIVE_MAP } from '../utils/tokenUtils'
@@ -428,17 +430,33 @@ export default function BridgeModal({
     sourceChain,
   ])
 
-  const platformFeeAmount = isUsdc ? getBridgePlatformFeeValue(amount) : 0
-  const platformFeeCharged = isUsdc && isBridgePlatformFeeCharged({ bridgeMode, authSource })
-  const requiredDebit = amount
-    ? parseFloat(amount) + (platformFeeCharged ? platformFeeAmount : 0)
-    : 0
-  const isInsufficient = amount ? requiredDebit > parseFloat(activeBalance) : false
+  const bridgeFeeConfig = getBridgeCustomFeeConfig(networkMode)
+  const platformFeeAmount = isUsdc ? getBridgePlatformFeeValue(amount, networkMode) : 0
+  const platformFeeCharged = isUsdc && isBridgePlatformFeeCharged({ bridgeMode, authSource, networkMode })
+  const parsedAmount = amount ? parseFloat(amount) : 0
+  const requiredDebit =
+    parsedAmount > 0
+      ? parsedAmount +
+        (platformFeeCharged ? platformFeeAmount : 0) +
+        (bridgeMode === 'gateway' ? gatewayMaxFeeUsdc(parsedAmount) : 0)
+      : 0
+  const isInsufficient = parsedAmount > 0 ? requiredDebit > parseFloat(activeBalance) : false
+
+  const arcNativeGasReserveUsdc =
+    isArcChain(sourceChain) && bridgeMode === 'direct' && isUsdc
+      ? Math.max(
+          0.01,
+          ((ESTIMATED_CCTP_BURN_GAS * (SPEED_TIERS[speedTier] || SPEED_TIERS.fast).arcGas.maxFeePerGasGwei) /
+            1_000_000_000) *
+            2
+        )
+      : 0
 
   const amountReserves = {
-    platformFeeUsdc: platformFeeCharged ? getBridgePlatformFeeValue(activeBalance) : 0,
+    platformFeeUsdc: platformFeeCharged ? getBridgePlatformFeeValue(activeBalance, networkMode) : 0,
     gatewayMaxFeeUsdc:
       bridgeMode === 'gateway' ? gatewayMaxFeeUsdc(parseFloat(activeBalance) || 0) : 0,
+    nativeGasReserveUsdc: arcNativeGasReserveUsdc,
   }
 
   const [bridgePhase, setBridgePhase] = useState<'wrapping' | 'executing' | null>(null)
@@ -466,6 +484,7 @@ export default function BridgeModal({
   const [error, setError] = useState<string | null>(null)
   const [isCanceledError, setIsCanceledError] = useState(false)
 
+  const inFlightTransferRef = useRef(false)
   const estimateSeqRef = useRef(0)
   const estimateAdapterRef = useRef<{ provider: any; chain: string; adapter: any } | null>(null)
   const getEstimateAdapter = useCallback(async (prov: any, chain: string) => {
@@ -477,9 +496,23 @@ export default function BridgeModal({
   }, [])
 
   const [estimatedFee, setEstimatedFee] = useState<string | null>(null)
+  const [estimatedSourceGas, setEstimatedSourceGas] = useState<string | null>(null)
   const [ucwCctpxRelayerFee, setUcwCctpxRelayerFee] = useState<string | null>(null)
 
+  const liveDeductedFee =
+    bridgeMode === 'direct' && !isUcwCctpxRoute && estimatedFee !== null
+      ? parseFloat(estimatedFee)
+      : Number.NaN
+  const isAmountBelowEstimatedFee =
+    Number.isFinite(liveDeductedFee) &&
+    liveDeductedFee > 0 &&
+    parsedAmount > 0 &&
+    parsedAmount <= liveDeductedFee
+
   const resetFormInputs = useCallback(() => {
+    inFlightTransferRef.current = false
+    estimateSeqRef.current += 1
+    estimateAdapterRef.current = null
     setAmount('')
     setRecipient('')
     setSelectedToken('USDC')
@@ -490,6 +523,8 @@ export default function BridgeModal({
     setError(null)
     setIsCanceledError(false)
     setEstimatedFee(null)
+    setEstimatedSourceGas(null)
+    setUcwCctpxRelayerFee(null)
     stopTrackedDeliveries()
   }, [stopTrackedDeliveries])
 
@@ -530,6 +565,7 @@ export default function BridgeModal({
     if (isTransferring) return
 
     setEstimatedFee(null)
+    setEstimatedSourceGas(null)
     setUcwCctpxRelayerFee(null)
 
     if (!amount || parseFloat(amount) <= 0) {
@@ -585,24 +621,39 @@ export default function BridgeModal({
             ...(platformFeeCharged && {
               customFee: {
                 value: formatFeeDecimals(platformFeeAmount),
-                recipientAddress: getBridgeFeeRecipient(sourceChain),
+                recipientAddress: getBridgeFeeRecipient(sourceChain, networkMode),
               },
             }),
           })
           const totalFeeInUsdc = sumBridgeDeductedFees(cost?.fees as any)
+          const nativeInfo = CHAIN_NATIVE_MAP[sourceChain]
+          const sourceGasValue = sumBridgeSourceGasFee(
+            cost?.gasFees as any,
+            sourceChain,
+            nativeInfo?.decimals ?? 18
+          )
 
           if (isCurrent()) {
+            setEstimatedSourceGas(
+              sourceGasValue !== null && sourceGasValue > 0
+                ? `${sourceGasValue < 0.0001 ? '< 0.0001' : `~${formatDynamicAmount(sourceGasValue, { maxDecimals: 5 })}`} ${nativeInfo?.symbol || 'ETH'}`
+                : null
+            )
             setEstimatedFee(
               totalFeeInUsdc > 0
                 ? formatFeeDecimals(totalFeeInUsdc)
-                : await quoteDirectCctpFee(speedTier, sourceChain, destChain, amount)
+                : isUsdc
+                  ? await quoteDirectCctpFee(speedTier, sourceChain, destChain, amount)
+                  : '0.00'
             )
           }
         }
       } catch (err) {
         if (isCurrent() && bridgeMode !== 'gateway') {
           setEstimatedFee(
-            isUcwCctpxRoute ? '0.00' : await quoteDirectCctpFee(speedTier, sourceChain, destChain, amount)
+            isUcwCctpxRoute || !isUsdc
+              ? '0.00'
+              : await quoteDirectCctpFee(speedTier, sourceChain, destChain, amount)
           )
         }
       }
@@ -629,6 +680,7 @@ export default function BridgeModal({
     selectedToken,
     isUcwCctpxRoute,
     getEstimateAdapter,
+    networkMode,
   ])
 
   const attachChainBalance = useCallback(
@@ -747,7 +799,10 @@ export default function BridgeModal({
 
   const handleTransfer = async (e?: React.FormEvent) => {
     if (e) e.preventDefault()
-    setError(null)
+    if (inFlightTransferRef.current) return
+    inFlightTransferRef.current = true
+    try {
+      setError(null)
     setIsCanceledError(false)
     setSuccessReceipt(null)
 
@@ -783,6 +838,13 @@ export default function BridgeModal({
     if (isDirectCctpMinApplies && amt < MIN_DIRECT_BRIDGE_AMOUNT) {
       setError(
         `Minimum transfer amount for a direct CCTP bridge is ${MIN_DIRECT_BRIDGE_AMOUNT.toFixed(2)} ${deliveredTokenSymbol} to cover CCTP network forwarder fees.`
+      )
+      return
+    }
+
+    if (isAmountBelowEstimatedFee) {
+      setError(
+        `Transfer amount must exceed the estimated CCTP & forwarder fee (${formatFeeDecimals(liveDeductedFee)} ${deliveredTokenSymbol}).`
       )
       return
     }
@@ -857,6 +919,7 @@ export default function BridgeModal({
     let ucwChallengeId: string | undefined = undefined
     let gatewayTransferId: string | undefined = undefined
     let confirmedCctpReceivedAmount: string | undefined = undefined
+    let ucwMaxFeeUnits: bigint | undefined = undefined
 
     try {
       if (authSource === 'ucw') {
@@ -969,6 +1032,10 @@ export default function BridgeModal({
 
           burnTxHash = ucwResult.burnTxHash
           mintTxHash = ''
+          ucwMaxFeeUnits =
+            ucwResult.maxFeeUnits && /^\d+$/.test(ucwResult.maxFeeUnits)
+              ? BigInt(ucwResult.maxFeeUnits)
+              : undefined
           sourceExplorerUrl = ucwResult.sourceExplorerUrl
           destExplorerUrl = undefined
           ucwChallengeId = ucwResult.challengeId
@@ -1042,7 +1109,7 @@ export default function BridgeModal({
             ...(platformFeeCharged && {
               customFee: {
                 value: formatFeeDecimals(platformFeeAmount),
-                recipientAddress: getBridgeFeeRecipient(sourceChain),
+                recipientAddress: getBridgeFeeRecipient(sourceChain, networkMode),
               },
             }),
           },
@@ -1177,6 +1244,7 @@ export default function BridgeModal({
           sourceChain, destChain, burnTxHash, recipientAddress: targetRecipient, amount,
           tokenSymbol: deliveredTokenSymbol,
           mintTxHash,
+          expectedMaxFeeUnits: ucwMaxFeeUnits,
           maxAttempts: 1, intervalMs: 0,
         })
         destinationConfirmed = cctpDestination.status === 'confirmed' && cctpDestination.destTxHash?.toLowerCase() === mintTxHash.toLowerCase()
@@ -1197,7 +1265,7 @@ export default function BridgeModal({
       if (!isGateway && destinationConfirmed && !confirmedCctpReceivedAmount) {
         fallbackFee =
           estimatedFee ||
-          (isUcwCctpxRoute
+          (isUcwCctpxRoute || !isUsdc
             ? '0.00'
             : authSource === 'ucw'
               ? await quoteUcwDirectBridgeFee(speedTier, sourceChain, destChain, amount)
@@ -1288,12 +1356,13 @@ export default function BridgeModal({
           userAddress: connectedAddress,
           status: 'success',
           isPrivate: isPrivateBridge,
+          networkMode,
         })
         onSuccess(amount, mintTxHash)
       } else if (burnTxHash && /^0x[0-9a-fA-F]{64}$/.test(burnTxHash)) {
         addTransaction({
           type: 'bridge', txHash: burnTxHash, amount, tokenSymbol: deliveredTokenSymbol, sourceChain, destChain,
-          recipient: targetRecipient, userAddress: connectedAddress, status: 'pending', isPrivate: isPrivateBridge,
+          recipient: targetRecipient, userAddress: connectedAddress, status: 'pending', isPrivate: isPrivateBridge, networkMode,
         })
       }
 
@@ -1321,6 +1390,7 @@ export default function BridgeModal({
               isPrivateBridge,
               broadcastId,
               networkMode,
+              expectedMaxFeeUnits: ucwMaxFeeUnits,
               signal,
               setSuccessReceipt,
               setIsBridgePending,
@@ -1349,7 +1419,10 @@ export default function BridgeModal({
             s?.state === 'success' &&
             /^0x[0-9a-fA-F]{64}$/.test(s?.txHash || s?.transactionHash || '')
         )?.transactionHash ||
-        (burnTxHash && /^0x[0-9a-fA-F]{64}$/.test(burnTxHash) ? burnTxHash : undefined)
+        (burnTxHash && /^0x[0-9a-fA-F]{64}$/.test(burnTxHash) ? burnTxHash : undefined) ||
+        (typeof err?.burnTxHash === 'string' && /^0x[0-9a-fA-F]{64}$/.test(err.burnTxHash)
+          ? err.burnTxHash
+          : undefined)
 
       const candidateMintInFailure = failedBridgeResult?.steps?.find(
         (s: any) =>
@@ -1363,7 +1436,7 @@ export default function BridgeModal({
         mintTxHash ||
         undefined
 
-      if (burnedTxHash && bridgeMode === 'direct' && authSource !== 'ucw') {
+      if (burnedTxHash && bridgeMode === 'direct') {
         const sourceExplorer = getExplorerTxUrl(sourceChain, burnedTxHash, networkMode)
         setError(null)
         setIsCanceledError(false)
@@ -1387,7 +1460,7 @@ export default function BridgeModal({
         addTransaction({
           type: 'bridge', txHash: burnedTxHash, amount, tokenSymbol: deliveredTokenSymbol,
           sourceChain, destChain, recipient: targetRecipient, userAddress: connectedAddress,
-          status: 'pending', isPrivate: isPrivateBridge,
+          status: 'pending', isPrivate: isPrivateBridge, networkMode,
         })
 
         updateBroadcast(broadcastId, {
@@ -1422,6 +1495,10 @@ export default function BridgeModal({
             isPrivateBridge,
             broadcastId,
             networkMode,
+            expectedMaxFeeUnits:
+              typeof err?.maxFeeUnits === 'string' && /^\d+$/.test(err.maxFeeUnits)
+                ? BigInt(err.maxFeeUnits)
+                : undefined,
             signal,
             setSuccessReceipt,
             setIsBridgePending,
@@ -1459,6 +1536,9 @@ export default function BridgeModal({
           networkMode,
         },
       })
+    }
+    } finally {
+      inFlightTransferRef.current = false
     }
   }
 
@@ -1533,6 +1613,13 @@ export default function BridgeModal({
         loading: false,
       }
     }
+    if (isAmountBelowEstimatedFee) {
+      return {
+        disabled: true,
+        text: 'AMOUNT MUST EXCEED FEE',
+        loading: false,
+      }
+    }
     if (isInsufficient) {
       return {
         disabled: true,
@@ -1574,6 +1661,7 @@ export default function BridgeModal({
     connectedAddress,
     amount,
     isDirectCctpMinApplies,
+    isAmountBelowEstimatedFee,
     deliveredTokenSymbol,
     isInsufficient,
     sourceChain,
@@ -1590,7 +1678,7 @@ export default function BridgeModal({
   const breakdownItems = useMemo(() => {
     if (!amount || parseFloat(amount) <= 0) return []
 
-    const zeroFeeRoute = isUcwCctpxRoute || speedTier === 'standard'
+    const zeroFeeRoute = isUcwCctpxRoute
     const computedFee =
       bridgeMode === 'gateway' || zeroFeeRoute
         ? '0.00'
@@ -1669,18 +1757,24 @@ export default function BridgeModal({
           bridgeMode === 'gateway'
             ? '0.00 USDC'
             : isUcwCctpxRoute
-              ? `${isArcChain(sourceChain)
+              ? `${estimatedSourceGas ?? (isArcChain(sourceChain)
                   ? `~${formatDynamicAmount((ESTIMATED_CCTP_BURN_GAS * SPEED_TIERS[speedTier].arcGas.maxFeePerGasGwei) / 1_000_000_000, { maxDecimals: 4 })} USDC`
-                  : `< 0.001 ${CHAIN_NATIVE_MAP[sourceChain]?.symbol || 'ETH'}`}${ucwCctpxRelayerFee ? ` + ~${formatFeeDecimals(ucwCctpxRelayerFee)} ${CHAIN_NATIVE_MAP[sourceChain]?.symbol || 'ETH'}` : ''}`
-              : isArcChain(sourceChain)
-                ? `~${formatDynamicAmount((ESTIMATED_CCTP_BURN_GAS * SPEED_TIERS[speedTier].arcGas.maxFeePerGasGwei) / 1_000_000_000, { maxDecimals: 4 })} USDC`
-                : `< 0.001 ${CHAIN_NATIVE_MAP[sourceChain]?.symbol || 'ETH'}`,
+                  : sourceChain === 'Ethereum'
+                    ? '~0.003-0.015 ETH'
+                    : `< 0.001 ${CHAIN_NATIVE_MAP[sourceChain]?.symbol || 'ETH'}`)}${ucwCctpxRelayerFee ? ` + ~${formatFeeDecimals(ucwCctpxRelayerFee)} ${CHAIN_NATIVE_MAP[sourceChain]?.symbol || 'ETH'}` : ''}`
+              : estimatedSourceGas ?? (isArcChain(sourceChain)
+                  ? `~${formatDynamicAmount((ESTIMATED_CCTP_BURN_GAS * SPEED_TIERS[speedTier].arcGas.maxFeePerGasGwei) / 1_000_000_000, { maxDecimals: 4 })} USDC`
+                  : sourceChain === 'Ethereum'
+                    ? '~0.003-0.015 ETH'
+                    : `< 0.001 ${CHAIN_NATIVE_MAP[sourceChain]?.symbol || 'ETH'}`),
       },
       {
         label: 'Platform Fee',
-        tooltip: isUsdc
-          ? `Arcis platform routing fee: ${(BRIDGE_CUSTOM_FEE_CONFIG.percentageBps / 100).toFixed(2)}% (Min ${BRIDGE_CUSTOM_FEE_CONFIG.minUsdc.toFixed(2)} USDC, Max ${BRIDGE_CUSTOM_FEE_CONFIG.maxUsdc.toFixed(2)} USDC cap). 90% supports Arcis treasury, 10% Arc ecosystem.`
-          : 'Non-USDC CCTP token bridge transfers do not carry platform fees (0.00).',
+        tooltip: !isUsdc
+          ? 'Non-USDC CCTP token bridge transfers do not carry platform fees (0.00).'
+          : platformFeeCharged
+            ? `Arcis platform routing fee: ${(bridgeFeeConfig.percentageBps / 100).toFixed(2)}% (Min ${bridgeFeeConfig.minUsdc.toFixed(2)} USDC, Max ${bridgeFeeConfig.maxUsdc.toFixed(2)} USDC cap). 90% supports Arcis treasury, 10% Arc ecosystem.`
+            : 'No platform fee is charged on this bridge route (0.00 USDC).',
         value:
           platformFeeCharged && platformFeeAmount
             ? `${formatFeeDecimals(platformFeeAmount)} USDC`
@@ -1692,7 +1786,7 @@ export default function BridgeModal({
         value:
           bridgeMode === 'gateway'
             ? `${SPEED_TIERS.turbo.timeEstimate.gateway} (${SPEED_TIERS.turbo.shortLabel})`
-            : (SPEED_TIERS[speedTier] || SPEED_TIERS.fast).timeEstimate.cctpBridge,
+            : getDirectCctpTimeEstimate(speedTier, sourceChain),
       },
     ]
 
@@ -1702,6 +1796,7 @@ export default function BridgeModal({
   }, [
     amount,
     estimatedFee,
+    estimatedSourceGas,
     bridgeMode,
     speedTier,
     platformFeeCharged,
@@ -1712,6 +1807,7 @@ export default function BridgeModal({
     isUsdc,
     isUcwCctpxRoute,
     ucwCctpxRelayerFee,
+    bridgeFeeConfig,
   ])
 
   if (!isOpen && !isInline) return null
@@ -1728,6 +1824,7 @@ export default function BridgeModal({
       <Tooltip content="Bridge speed & fee settings" position="bottom" align="end">
         <button
           type="button"
+          aria-label="Bridge speed and fee settings"
           onClick={() => setShowSettings(!showSettings)}
           className={`w-8 h-8 rounded-full flex items-center justify-center transition-all cursor-pointer ${
             showSettings
@@ -1742,6 +1839,7 @@ export default function BridgeModal({
       {!isInline && (
         <button
           type="button"
+          aria-label="Close bridge modal"
           onClick={onClose}
           className="w-8 h-8 rounded-full flex items-center justify-center text-slate-400 hover:text-white bg-white/[0.04] hover:bg-white/[0.1] border border-white/[0.06] transition-all cursor-pointer"
         >
@@ -1904,7 +2002,7 @@ export default function BridgeModal({
                 const truncated = Math.floor(Math.max(0, rawBal - 0.002) * 1e4) / 1e4
                 setAmount(formatDynamicAmount(truncated, { maxDecimals: 4, useGrouping: false }))
               } else {
-                setAmount(maxBridgeAmount(activeBalance, amountReserves))
+                setAmount(maxBridgeAmount(activeBalance, amountReserves, tokenDecimals))
               }
             }}
             quickPercentages={[25, 50, 75, 100]}
@@ -1918,7 +2016,7 @@ export default function BridgeModal({
                   setAmount(next)
                 }
               } else {
-                const next = bridgeAmountForPercentage(activeBalance, pct, amountReserves)
+                const next = bridgeAmountForPercentage(activeBalance, pct, amountReserves, tokenDecimals)
                 if (parseFloat(next) > 0) {
                   setAmount(next)
                 }
@@ -1944,7 +2042,14 @@ export default function BridgeModal({
           {isDirectCctpMinApplies && amount && parseFloat(amount) > 0 && parseFloat(amount) < MIN_DIRECT_BRIDGE_AMOUNT && (
             <div className="text-[11px] text-amber-400/90 flex items-center gap-1.5 px-3 py-2 bg-amber-500/10 border border-amber-500/20 rounded-xl animate-fade-in">
               <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-amber-400" />
-              <span>Minimum transfer amount is {MIN_DIRECT_BRIDGE_AMOUNT.toFixed(2)} ${deliveredTokenSymbol} to cover CCTP network forwarder fees.</span>
+              <span>Minimum transfer amount is {MIN_DIRECT_BRIDGE_AMOUNT.toFixed(2)} {deliveredTokenSymbol} to cover CCTP network forwarder fees.</span>
+            </div>
+          )}
+
+          {isAmountBelowEstimatedFee && !(isDirectCctpMinApplies && parsedAmount < MIN_DIRECT_BRIDGE_AMOUNT) && (
+            <div className="text-[11px] text-amber-400/90 flex items-center gap-1.5 px-3 py-2 bg-amber-500/10 border border-amber-500/20 rounded-xl animate-fade-in">
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-amber-400" />
+              <span>Transfer amount must exceed the estimated CCTP &amp; forwarder fee ({formatFeeDecimals(liveDeductedFee)} {deliveredTokenSymbol}).</span>
             </div>
           )}
 

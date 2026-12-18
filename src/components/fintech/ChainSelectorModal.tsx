@@ -115,6 +115,7 @@ export const ChainSelectorModal: React.FC<ChainSelectorModalProps> = ({
           </h3>
           <button
             type="button"
+            aria-label="Close network selector"
             onClick={onClose}
             className="w-8 h-8 rounded-full flex items-center justify-center text-slate-400 hover:text-white bg-white/[0.04] hover:bg-white/[0.1] border border-white/[0.06] transition-all cursor-pointer"
           >
@@ -199,7 +200,7 @@ export const ChainSelectorModal: React.FC<ChainSelectorModalProps> = ({
                     ) : (
                       <div className="flex items-center gap-2" title={c.balanceDisplay?.exact}>
                         {(c.balanceDisplay || c.balance !== undefined) && (
-                          <span className={`text-xs font-mono font-medium text-slate-300'}`}>
+                          <span className="text-xs font-mono font-medium text-slate-300">
                             {c.balanceDisplay?.text ?? c.balance} {c.balanceSymbol || 'USDC'}
                           </span>
                         )}

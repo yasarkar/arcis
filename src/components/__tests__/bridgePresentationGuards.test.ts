@@ -9,6 +9,7 @@
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { formatFeeDecimals } from '../../utils/tokenUtils'
+import { resolveBridgeNetReceived } from '../../utils/bridgeReceipt'
 import { getBridgePlatformFeeValue, BRIDGE_CUSTOM_FEE_CONFIG } from '../../config/fees'
 
 const bridgeModalSource = readFileSync(new URL('../BridgeModal.tsx', import.meta.url), 'utf8')
@@ -56,6 +57,14 @@ describe('bridge preview honesty (U1/D2)', () => {
     expect(breakdownBlock).not.toContain("'0.20'")
   })
 
+  it('does not zero out the Forwarding Service fee on Standard (SLOW) Direct CCTP transfers', () => {
+    const breakdownBlock = bridgeModalSource.slice(
+      bridgeModalSource.indexOf('const zeroFeeRoute'),
+      bridgeModalSource.indexOf('const sourceName = getChainDisplayName(sourceChain)')
+    )
+    expect(breakdownBlock).not.toContain("speedTier === 'standard'")
+  })
+
   it('names the bridged token in the insufficient-balance message', () => {
     expect(bridgeModalSource).toContain('Insufficient wallet balance! You have ${activeBalance} ${deliveredTokenSymbol}')
     expect(bridgeModalSource).not.toContain('You have ${sourceWalletBalance} USDC in your wallet')
@@ -79,5 +88,40 @@ describe('bridge surface cleanup guards', () => {
 
   it('keeps one Arc/USDC messenger constant instead of a duplicate alias', () => {
     expect(bridgeUcwSource).not.toContain('ARC_CCTP_TOKEN_MESSENGER')
+  })
+
+  it('enables pending-receipt recovery for UCW burns on non-reverted receipt timeout (P1-8)', () => {
+    expect(bridgeModalSource).not.toContain("if (burnedTxHash && bridgeMode === 'direct' && authSource !== 'ucw')")
+    expect(bridgeModalSource).toContain('err?.burnTxHash')
+  })
+
+  it('guards handleTransfer with an atomic ref lock and resets relayer fee + adapter on mode switch (P2-1)', () => {
+    expect(bridgeModalSource).toContain('if (inFlightTransferRef.current) return')
+    expect(bridgeModalSource).toContain('inFlightTransferRef.current = false')
+    const resetBlock = bridgeModalSource.slice(
+      bridgeModalSource.indexOf('const resetFormInputs = useCallback'),
+      bridgeModalSource.indexOf('useClearOnWalletDisconnect(resetFormInputs)')
+    )
+    expect(resetBlock).toContain('setUcwCctpxRelayerFee(null)')
+    expect(resetBlock).toContain('estimateAdapterRef.current = null')
+  })
+
+  it('omits stray $ before deliveredTokenSymbol and blocks amounts at or below live estimated fee (P2-2)', () => {
+    expect(bridgeModalSource).not.toContain('<span>Minimum transfer amount is {MIN_DIRECT_BRIDGE_AMOUNT.toFixed(2)} ${deliveredTokenSymbol}')
+    expect(bridgeModalSource).toContain('if (isAmountBelowEstimatedFee)')
+    expect(bridgeModalSource).toContain("text: 'AMOUNT MUST EXCEED FEE'")
+  })
+
+  it('deducts Standard-mode Mainnet forwarder fee in netReceived and keeps modal a11y + networkMode history tags', () => {
+    expect(
+      resolveBridgeNetReceived({
+        destinationConfirmed: true,
+        mode: 'direct',
+        amount: '10',
+        fallbackFee: '2.50',
+      })
+    ).toBe('7.500000')
+    expect(bridgeModalSource).toContain('aria-label="Bridge speed and fee settings"')
+    expect(bridgeModalSource).toContain('aria-label="Close bridge modal"')
   })
 })

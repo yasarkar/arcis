@@ -53,6 +53,7 @@ export const BridgeSettingsModal: React.FC<BridgeSettingsModalProps> = ({
           </div>
           <button
             type="button"
+            aria-label="Close bridge settings"
             onClick={onClose}
             className="w-8 h-8 rounded-full flex items-center justify-center text-slate-400 hover:text-white bg-white/[0.04] hover:bg-white/[0.1] border border-white/[0.06] transition-all cursor-pointer"
           >
