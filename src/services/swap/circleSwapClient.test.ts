@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { getMainnetSwapTokensForChain } from '../mainnetSwapService'
-import type { Address, Hex } from 'viem'
+import { encodeFunctionData, parseAbi, type Address, type Hex } from 'viem'
 
 const mocks = vi.hoisted(() => ({ legacyQuote: vi.fn() }))
 vi.mock('../mainnetSwapService', async (actual) => ({
@@ -115,5 +115,50 @@ describe('Circle-first Swap tab quotes', () => {
     }
     expect(execute).toHaveBeenCalledOnce()
     expect(execute).toHaveBeenCalledWith(expect.objectContaining({ walletId: 'wallet-1', blockchain: 'BASE' }))
+  })
+
+  it('accepts usdc.increaseAllowance up to inputAmount and rejects excess amounts', async () => {
+    const { executeCircleSwap, fetchSwapTabQuote } = await loadClient()
+    const sdk = await import('./circleSwap')
+    const owner = sdk.SWAP_PREVIEW_ACCOUNT
+    const adapterAddress = sdk.getCircleSwapChainDefinition('Base').kitContracts!.adapter as Address
+    const increaseAbi = parseAbi(['function increaseAllowance(address spender, uint256 addedValue) returns (bool)'])
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({
+      success: true,
+      estimate: { estimatedOutput: { amount: '9.93' }, stopLimit: { amount: '9.93' } },
+    })))
+    const quote = await fetchSwapTabQuote({ ...input, fromAddress: owner, stopLimit: undefined }, true)
+    if (!('request' in quote)) throw new Error('Expected a Circle quote.')
+
+    const runWithAmount = async (amount: bigint) => {
+      const data = encodeFunctionData({ abi: increaseAbi, functionName: 'increaseAllowance', args: [adapterAddress, amount] })
+      const txHash = ('0x' + 'a'.repeat(64)) as Hex
+      const provider = {
+        request: vi.fn(async ({ method }: { method: string }) => {
+          if (method === 'eth_accounts') return [owner]
+          if (method === 'eth_chainId') return '0x2105'
+          if (method === 'eth_sendTransaction') return txHash
+          return null
+        }),
+      }
+      vi.spyOn(sdk, 'createCircleSwapAdapter').mockImplementation(async (_chain, _account, guarded) => ({
+        getAddress: async () => owner,
+        prepareAction: async () => ({
+          execute: () => guarded!.request({
+            method: 'eth_sendTransaction',
+            params: [{ from: owner, to: usdc.address, data, value: '0x0' }],
+          }),
+        }),
+      }) as unknown as Awaited<ReturnType<typeof sdk.createCircleSwapAdapter>>)
+      vi.spyOn(sdk.circleSwapKit, 'swap').mockImplementation(async ({ from }) => {
+        const adapter = from.adapter as unknown as { prepareAction: (action: string) => Promise<{ execute: () => Promise<unknown> }> }
+        await (await adapter.prepareAction('usdc.increaseAllowance')).execute()
+        return { txHash } as never
+      })
+      return executeCircleSwap({ quote, provider, onSubmitted: vi.fn() })
+    }
+
+    await expect(runWithAmount(10_000_000n)).resolves.toMatchObject({ txHash: '0x' + 'a'.repeat(64) })
+    await expect(runWithAmount(10_000_001n)).rejects.toThrow('The Circle token approval does not match')
   })
 })

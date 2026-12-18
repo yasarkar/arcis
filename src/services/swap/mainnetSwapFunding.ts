@@ -48,7 +48,7 @@ async function readFundingContext({ chain, owner, tier, circleWallet, feeCap }: 
     return { client, network, nativeBalance, referenceFee: gasPrice, cap: gasPrice }
   }
   const feeTiers = await estimateMainnetSwapPriorityTiers(client, chain)
-  const fees = feeCap ?? feeTiers[tier]
+  const fees = feeCap ?? feeTiers[tier] ?? (tier !== 'standard' ? feeTiers.standard : null)
   if (!fees || fees.maxFeePerGas < baseFee) throw new Error(SWAP_GAS_UNAVAILABLE)
   const referenceFee = baseFee + feeTiers.standard.maxPriorityFeePerGas
   // Circle signs with its own fee level and final fee fields appear in the challenge.
@@ -101,12 +101,19 @@ async function estimateTransactionReserve(
   return (await estimateTransactionReserveParts(ctx, options, tx)).total
 }
 
+function parseFeeAmount(amount: string, decimals: number): bigint {
+  const clean = amount.trim()
+  if (/^\d+(?:\.\d+)?$/.test(clean)) return parseUnits(clean, decimals)
+  const num = Number(clean)
+  return Number.isFinite(num) && num > 0 ? parseUnits(num.toFixed(decimals), decimals) : 0n
+}
+
 function quotedNativeFee(quote: SwapTabQuote, chain: string, decimals: number, symbol: string): bigint {
   if ('request' in quote) {
     return (quote.estimate.fees ?? []).reduce((total, fee) => {
       const native = ['NATIVE', symbol.toUpperCase(), MAINNET_NETWORKS[chain].tokens[symbol]?.toUpperCase()]
       return fee.type === 'gas' && fee.amount && native.includes(fee.token.toUpperCase())
-        ? total + parseUnits(fee.amount, decimals) : total
+        ? total + parseFeeAmount(fee.amount, decimals) : total
     }, 0n)
   }
   if ('external' in quote) {

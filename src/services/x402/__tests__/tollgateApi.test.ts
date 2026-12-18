@@ -59,13 +59,13 @@ describe('F2 Tollgate API & Dispatcher (/api/x402)', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     __resetPlatformStatsForTests()
-    vi.stubEnv('ENABLE_GATEWAY_SETTLE', 'false')
-    vi.stubEnv('X402_TREASURY_ADDRESS', treasuryAddress)
-    vi.stubEnv('X402_TREASURY_PRIVATE_KEY', treasuryPrivateKey)
+    vi.stubEnv('GATEWAY_TESTNET_SETTLE_ENABLED', 'false')
+    vi.stubEnv('X402_TESTNET_TREASURY_ADDRESS', treasuryAddress)
+    vi.stubEnv('X402_TESTNET_TREASURY_PRIVATE_KEY', treasuryPrivateKey)
     // The payout confirmation gate only applies while settlement is enabled; the mechanics tests
     // below use an official manifest whose payout address passes the static audit.
-    vi.stubEnv('X402_PAYOUT_ADDRESSES_CONFIRMED', 'true')
-    vi.stubEnv('X402_UPSTREAM_HOST_ALLOWLIST', 'api.example.com')
+    vi.stubEnv('X402_TESTNET_PAYOUT_ADDRESSES_CONFIRMED', 'true')
+    vi.stubEnv('X402_TESTNET_UPSTREAM_HOST_ALLOWLIST', 'api.example.com')
   })
 
   afterEach(() => {
@@ -328,7 +328,7 @@ describe('F2 Tollgate API & Dispatcher (/api/x402)', () => {
 
   it('explains a voided paid call with the reason the service reported, and charges nothing', async () => {
     __resetPlatformStatsForTests()
-    vi.stubEnv('ENABLE_GATEWAY_SETTLE', 'true')
+    vi.stubEnv('GATEWAY_TESTNET_SETTLE_ENABLED', 'true')
     vi.mocked(generateLiveServiceData).mockResolvedValue({
       data: {
         status: 'UNAVAILABLE',
@@ -391,8 +391,8 @@ describe('F2 Tollgate API & Dispatcher (/api/x402)', () => {
   })
 
   it('keeps accepted payments pending until Circle confirms the nonce-matched transfer, then credits once', async () => {
-    vi.stubEnv('ENABLE_GATEWAY_SETTLE', 'true')
-    vi.stubEnv('X402_RECONCILIATION_SECRET', 'unit-test-secret')
+    vi.stubEnv('GATEWAY_TESTNET_SETTLE_ENABLED', 'true')
+    vi.stubEnv('X402_TESTNET_RECONCILIATION_SECRET', 'unit-test-secret')
     vi.mocked(generateLiveServiceData).mockResolvedValue({ data: { status: 'LIVE' }, actionablePayload: undefined } as any)
     circleMock.settle.mockResolvedValue({ success: true, payer: payerAccount.address, transaction: 'circle-settlement-ref-1', network: 'eip155:5042002' })
 
@@ -480,7 +480,7 @@ describe('F2 Tollgate API & Dispatcher (/api/x402)', () => {
   })
 
   it('does not credit failed, pending, or mismatched Circle transfers', async () => {
-    vi.stubEnv('X402_RECONCILIATION_SECRET', 'unit-test-secret')
+    vi.stubEnv('X402_TESTNET_RECONCILIATION_SECRET', 'unit-test-secret')
     const provider = getAddress(generatePrivateKey().slice(0, 42))
     const payer = getAddress(generatePrivateKey().slice(0, 42))
     const nonce: Hex = `0x${Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join('')}`
@@ -635,7 +635,7 @@ describe('F2 Tollgate API & Dispatcher (/api/x402)', () => {
       const withdrawalProvider = withdrawalAccount.address as Address
       payoutMock.sendProviderPayout.mockResolvedValue({
         status: 'unconfigured',
-        reason: 'X402_TREASURY_PRIVATE_KEY is not set, so provider payouts cannot be signed.',
+        reason: 'X402_TESTNET_TREASURY_PRIVATE_KEY is not set, so provider payouts cannot be signed.',
       })
       const ledgerKey = `arcis:x402:provider:{${withdrawalProvider.toLowerCase()}}`
       await kvUpdateProviderLedger(ledgerKey, { calls: 1, earnedMicros: 20_000 })

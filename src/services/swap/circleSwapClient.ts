@@ -1,5 +1,5 @@
 import type { GetTokenRatesResult, SwapConfig, SwapEstimate, SwapStatusResult } from '@circle-fin/app-kit'
-import { decodeFunctionData, erc20Abi, formatUnits, numberToHex, type Address, type Hex } from 'viem'
+import { decodeFunctionData, formatUnits, numberToHex, parseAbi, type Address, type Hex } from 'viem'
 import type { SpeedTier } from '../../config/feeTiers'
 import { MAINNET_NETWORKS } from '../../config/networks/networkRegistry'
 import { normalizeCircleBlockchain } from '../../utils/circleBlockchain'
@@ -157,6 +157,11 @@ export interface CircleSwapSubmission {
 
 type UcwExecution = NonNullable<SwapExecuteParams['executeUcwContract']>
 
+const CIRCLE_APPROVAL_ABI = parseAbi([
+  'function approve(address spender, uint256 amount) returns (bool)',
+  'function increaseAllowance(address spender, uint256 addedValue) returns (bool)',
+])
+
 export async function executeCircleSwap(params: {
   quote: CircleQuote
   provider?: SwapProvider
@@ -182,10 +187,13 @@ export async function executeCircleSwap(params: {
     }
     const value = BigInt(tx.value ?? 0)
     if (stage === 'approve') {
-      const approval = decodeFunctionData({ abi: erc20Abi, data: tx.data })
+      const approval = decodeFunctionData({ abi: CIRCLE_APPROVAL_ABI, data: tx.data })
+      const [spender, approvedAmount] = approval.args
+      const amountValid = approval.functionName === 'increaseAllowance'
+        ? approvedAmount > 0n && approvedAmount <= inputAmount
+        : approvedAmount === inputAmount || approvedAmount === 0n
       if (value !== 0n || quote.fromToken.isNative || tx.to.toLowerCase() !== quote.fromToken.address.toLowerCase() ||
-          approval.functionName !== 'approve' || approval.args[0].toLowerCase() !== adapterAddress ||
-          (approval.args[1] !== inputAmount && approval.args[1] !== 0n)) {
+          spender.toLowerCase() !== adapterAddress || !amountValid) {
         throw new Error('The Circle token approval does not match the selected spender or amount.')
       }
     } else if (tx.to.toLowerCase() !== adapterAddress || value !== (quote.fromToken.isNative ? inputAmount : 0n)) {

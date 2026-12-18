@@ -242,4 +242,54 @@ describe('dynamic swap funding', () => {
     expect(approved.breakdown?.approvalGas).toBe(0n)
     expect(approved.reserve).toBe(approved.breakdown!.swapExecutionGas)
   })
+
+  it('falls back to standard fee tier when priority tier is unavailable and parses scientific gas fees', async () => {
+    const arbEthQuote: CircleQuote = {
+      chainId: 42161,
+      chainKey: 'Arbitrum',
+      fromToken: { symbol: 'ETH', name: 'Ether', address: '0x0000000000000000000000000000000000000000', decimals: 18, isNative: true },
+      toToken: { symbol: 'USDC', name: 'USD Coin', address: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', decimals: 6, isNative: false },
+      fromAmount: '0.01',
+      fromAmountBaseUnits: parseEther('0.01').toString(),
+      toAmount: '25000000',
+      toAmountFormatted: '25',
+      toAmountMin: '24800000',
+      toAmountMinFormatted: '24.8',
+      toolName: 'Circle',
+      executionDurationSec: 0,
+      gasCostUsd: 0,
+      fromAmountUsd: 0,
+      toAmountUsd: 0,
+      request: {
+        chain: 'Arbitrum',
+        destination: 'Base',
+        from: owner,
+        recipient: owner,
+        tokenIn: 'NATIVE',
+        tokenOut: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913',
+        amount: '0.01',
+        slippageBps: 50,
+        allowanceStrategy: 'approve',
+      },
+      estimate: {
+        tokenIn: 'NATIVE',
+        tokenOut: 'USDC',
+        amountIn: '0.01',
+        chain: Blockchain.Arbitrum,
+        chainIn: Blockchain.Arbitrum,
+        chainOut: Blockchain.Base,
+        fromAddress: owner,
+        toAddress: owner,
+        stopLimit: { token: 'USDC', amount: '24.8' },
+        estimatedOutput: { token: 'USDC', amount: '25' },
+        fees: [{ type: 'gas', token: 'ETH', amount: '3.15e-6' }],
+      },
+    }
+
+    rpc.balance.mockResolvedValueOnce(parseEther('0.05'))
+    // Mock omits `fast` (simulating Arbitrum returning maxPriorityFeePerGas = 0n) -> falls back to `standard`
+    const funding = await estimateMainnetSwapFunding(arbEthQuote, { chain: 'Arbitrum', owner, tier: 'fast' })
+    expect(funding.reserve).toBeGreaterThan(0n)
+    expect(funding.breakdown?.source).toBe('quoted_fallback')
+  })
 })
