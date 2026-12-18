@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest'
 import {
   bridgeAmountForPercentage,
   gatewayMaxFeeUsdc,
+  getDirectCctpTimeEstimate,
   maxBridgeAmount,
   sumBridgeDeductedFees,
+  sumBridgeSourceGasFee,
 } from '../bridgeAmountUtils'
 
 describe('maxBridgeAmount — MAX must never exceed what execution can debit', () => {
@@ -108,5 +110,58 @@ describe('sumBridgeDeductedFees — Net Received must exclude the on-top platfor
     expect(sumBridgeDeductedFees(undefined)).toBe(0)
     expect(sumBridgeDeductedFees(null)).toBe(0)
     expect(sumBridgeDeductedFees([])).toBe(0)
+  })
+})
+
+describe('P1-7 Arc native gas reserve & Gateway balance floor', () => {
+  it('reserves Arc native USDC gas when clicking MAX or 100% on Arc Direct CCTP', () => {
+    const arcReserves = { platformFeeUsdc: 0, gatewayMaxFeeUsdc: 0, nativeGasReserveUsdc: 0.01 }
+    expect(maxBridgeAmount('10', arcReserves)).toBe('9.99')
+    expect(bridgeAmountForPercentage('10', 100, arcReserves)).toBe('9.99')
+    expect(maxBridgeAmount('0.005', arcReserves)).toBe('0')
+  })
+
+  it('includes gatewayMaxFeeUsdc in requiredDebit and floors Gateway balances down', async () => {
+    const { readFileSync } = await import('node:fs')
+    const modalSrc = readFileSync(new URL('../../components/BridgeModal.tsx', import.meta.url), 'utf8')
+    const hookSrc = readFileSync(new URL('../../hooks/useGatewayBalance.ts', import.meta.url), 'utf8')
+
+    expect(modalSrc).toContain("bridgeMode === 'gateway' ? gatewayMaxFeeUsdc(parsedAmount) : 0")
+    expect(hookSrc).toContain("floorToPlaces(parseFloat(item.balance || '0'), 2).toFixed(2)")
+    expect(hookSrc).toContain('floorToPlaces(effectiveTotal, 2).toFixed(2)')
+  })
+})
+
+describe('P2-3 live source gas sum & Standard CCTP ETA', () => {
+  it('sums only source-chain gasFees entries from App Kit wei estimates', () => {
+    const total = sumBridgeSourceGasFee(
+      [
+        { blockchain: 'Ethereum', token: 'ETH', fees: { fee: '2000000000000000' } }, // 0.002 ETH approve
+        { blockchain: 'Ethereum', token: 'ETH', fees: { fee: '4500000000000000' } }, // 0.0045 ETH burn
+        { blockchain: 'Base', token: 'ETH', fees: { fee: '9990000000000000' } },     // destination (ignored)
+      ],
+      'Ethereum',
+      18
+    )
+    expect(total).toBeCloseTo(0.0065, 8)
+    expect(sumBridgeSourceGasFee([], 'Ethereum', 18)).toBeNull()
+  })
+
+  it('reports realistic Standard CCTP finality windows by source chain', () => {
+    expect(getDirectCctpTimeEstimate('standard', 'Arc')).toBe('1-2 min')
+    expect(getDirectCctpTimeEstimate('standard', 'Arc_Testnet')).toBe('1-2 min')
+    expect(getDirectCctpTimeEstimate('standard', 'Ethereum')).toBe('~13-19 min')
+    expect(getDirectCctpTimeEstimate('standard', 'Base')).toBe('~13-19 min')
+    expect(getDirectCctpTimeEstimate('fast', 'Ethereum')).toBe('15-30 sec')
+  })
+})
+
+describe('P2-4 multi-decimal precision & wrapEth receipt verification', () => {
+  it('preserves 8-decimal cirBTC balances without truncating to 6 decimals or scientific notation', () => {
+    const zero = { platformFeeUsdc: 0, gatewayMaxFeeUsdc: 0 }
+    expect(maxBridgeAmount('0.00000090', zero, 8)).toBe('0.0000009')
+    expect(bridgeAmountForPercentage('0.00000100', 50, zero, 8)).toBe('0.0000005')
+    // 6-decimal default remains unchanged for USDC.
+    expect(maxBridgeAmount('0.00000090', zero)).toBe('0')
   })
 })

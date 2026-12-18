@@ -27,33 +27,32 @@ import {
 } from '../api/_utils/bridgeTracking.js'
 import { settleServerBridgeHistory } from '../api/_utils/historyStore.js'
 import {
-  ACTIVE_GATEWAY_API,
-  CIRBTC_ADDRESSES,
-  EURC_ADDRESSES,
-  GATEWAY_DOMAINS,
-  USDC_ADDRESSES,
-  WETH_ADDRESSES,
+  getGatewayApiUrl,
+  getUsdcAddressesForMode,
 } from '../src/config/gatewayConfig.js'
 import {
-  NON_USDC_TOKEN_DEPLOYMENTS,
+  getNonUsdcTokenDeploymentsForMode,
   normalizeMatrixToken,
   type NonUsdcBridgeToken,
 } from '../src/config/bridgeRouteMatrix.js'
 import {
-  ACTIVE_CIRCLE_IRIS_URL,
-  CCTP_CONTRACTS,
+  CIRCLE_ENDPOINTS,
+  getCctpContractsForChain,
   getNetwork,
   IS_TESTNET,
+  type NetworkMode,
 } from '../src/config/networks/networkRegistry.js'
 import { getExplorerTxUrl } from '../src/config/sendConfig.js'
 
 export interface BridgeDeliveryWorkflowInput {
   deliveryKey: string
   mode: BridgeDeliveryMode
+  networkMode?: NetworkMode
   sourceChain: string
   destChain: string
   amount: string
   tokenSymbol: string
+  expectedMaxFeeUnits?: string
   recipientAddress: string
   userAddress?: string
   burnTxHash?: string
@@ -72,6 +71,7 @@ export interface BridgeDeliveryProbeResult {
 
 const INITIAL_LOOKBACK_BLOCKS = 2000n
 const MAX_LOGS_WINDOW_BLOCKS = 999n
+const NARROW_LOGS_WINDOW_BLOCKS = 99n
 
 const CCTP_MESSAGE_RECEIVED_ABI = [
   {
@@ -115,18 +115,30 @@ function isSameAddress(a?: string | null, b?: string | null): boolean {
   return Boolean(na && nb && na === nb)
 }
 
-function getBridgeTokenAddress(chainKey: string, tokenSymbol?: string): Address | undefined {
-  const symbol = normalizeMatrixToken(tokenSymbol ?? 'USDC')
-  if (symbol === 'EURC') return EURC_ADDRESSES[chainKey]
-  if (symbol === 'WETH') return WETH_ADDRESSES[chainKey]
-  if (symbol === 'cirBTC') return CIRBTC_ADDRESSES[chainKey]
-  return USDC_ADDRESSES[chainKey]
+function resolveDeliveryMode(sourceChain: string, destChain: string): NetworkMode {
+  const srcNet = getNetwork(sourceChain)
+  if (srcNet) return srcNet.testnet ? 'testnet' : 'mainnet'
+  const destNet = getNetwork(destChain)
+  if (destNet) return destNet.testnet ? 'testnet' : 'mainnet'
+  return IS_TESTNET ? 'testnet' : 'mainnet'
 }
 
-function getBridgeTokenDecimals(tokenSymbol?: string): number {
+function getBridgeTokenAddress(chainKey: string, tokenSymbol?: string): Address | undefined {
+  const symbol = normalizeMatrixToken(tokenSymbol ?? 'USDC')
+  const tokenAddr = getNetwork(chainKey)?.tokens?.[symbol]
+  return tokenAddr && tokenAddr.startsWith('0x') ? (tokenAddr as Address) : undefined
+}
+
+function getBridgeTokenDecimals(
+  chainKey: string,
+  tokenSymbol: string | undefined,
+  mode: NetworkMode
+): number {
   const symbol = normalizeMatrixToken(tokenSymbol ?? 'USDC')
   if (symbol === 'USDC') return 6
-  const deployment = NON_USDC_TOKEN_DEPLOYMENTS[symbol as NonUsdcBridgeToken]
+  const chainDecimals = getNetwork(chainKey)?.tokenDecimals?.[symbol]
+  if (typeof chainDecimals === 'number') return chainDecimals
+  const deployment = getNonUsdcTokenDeploymentsForMode(mode)[symbol as NonUsdcBridgeToken]
   return deployment?.decimals ?? 6
 }
 
@@ -180,9 +192,13 @@ async function verifyGatewayReceipt(
   destChain: string,
   txHash: string,
   recipient: string,
-  amount: string
+  amount: string,
+  mode: NetworkMode
 ): Promise<{ receivedAmount: string; destFee?: string } | null> {
-  const usdcAddress = USDC_ADDRESSES[destChain]
+  const destNet = getNetwork(destChain)
+  const usdcAddress =
+    getUsdcAddressesForMode(mode)[destChain] ??
+    (destNet?.tokens?.USDC?.startsWith('0x') ? (destNet.tokens.USDC as Address) : undefined)
   const client = createServerPublicClient(destChain)
   if (!client || !usdcAddress || !/^0x[0-9a-fA-F]{64}$/.test(txHash)) return null
 
@@ -244,11 +260,7 @@ async function verifyCctpReceipt(
     const receipt = await client.getTransactionReceipt({ hash: txHash as Hex })
     if (!receipt || receipt.status !== 'success') return null
 
-    const net = getNetwork(destChain)
-    const isTestnet = net ? net.testnet : IS_TESTNET
-    const tokenMessenger = (
-      isTestnet ? CCTP_CONTRACTS.testnet.tokenMessenger : CCTP_CONTRACTS.mainnet.tokenMessenger
-    ).toLowerCase()
+    const tokenMessenger = getCctpContractsForChain(destChain).tokenMessenger.toLowerCase()
 
     // 1. Prefer TokenMessengerV2 MintAndWithdraw (standard CCTP v2 USDC/EURC)
     for (const log of receipt.logs) {
@@ -323,12 +335,20 @@ function parseCctpNonce(rawNonce: unknown): bigint | null {
   }
 }
 
-function messageAmountMatches(body: any, expectedUnits: bigint | null): boolean {
+function messageAmountMatches(
+  body: any,
+  expectedUnits: bigint | null,
+  expectedMaxFeeUnits?: string
+): boolean {
   if (expectedUnits === null) return true
   if (body?.amount === undefined || body?.amount === null) return true
   try {
     const msgAmount = BigInt(body.amount)
     if (msgAmount === expectedUnits) return true
+    if (expectedMaxFeeUnits && /^\d+$/.test(expectedMaxFeeUnits)) {
+      const expectedMaxFee = BigInt(expectedMaxFeeUnits)
+      if (msgAmount === expectedUnits + expectedMaxFee) return true
+    }
     // Forwarded transfers may include reserved maxFee on top of user's net amount.
     if (msgAmount > expectedUnits) {
       const maxFee = body?.maxFee !== undefined ? BigInt(body.maxFee) : expectedUnits / 10n + 1_000_000n
@@ -354,10 +374,12 @@ export async function probeBridgeDeliveryStep(
   let record: BridgeDeliveryRecord = (await getBridgeDelivery(input.deliveryKey)) ?? {
     deliveryKey: input.deliveryKey,
     mode: input.mode,
+    ...(input.networkMode ? { networkMode: input.networkMode } : {}),
     sourceChain: input.sourceChain,
     destChain: input.destChain,
     amount: input.amount,
     tokenSymbol: input.tokenSymbol,
+    ...(input.expectedMaxFeeUnits !== undefined ? { expectedMaxFeeUnits: input.expectedMaxFeeUnits } : {}),
     recipientAddress: input.recipientAddress,
     userAddress: input.userAddress,
     burnTxHash: input.burnTxHash,
@@ -387,10 +409,13 @@ export async function probeBridgeDeliveryStep(
     stage: record.stage === 'source_submitted' ? 'attestation_pending' : record.stage,
   }
 
+  const effectiveMode = resolveDeliveryMode(record.sourceChain, record.destChain)
+
   // ── Path A: Circle Gateway Forwarding ────────────────────────────────────────
   if (record.mode === 'gateway' && record.gatewayTransferId) {
     try {
-      const res = await fetch(`${ACTIVE_GATEWAY_API}/transfer/${record.gatewayTransferId}`, {
+      const gatewayApiUrl = getGatewayApiUrl(effectiveMode)
+      const res = await fetch(`${gatewayApiUrl}/transfer/${record.gatewayTransferId}`, {
         signal: AbortSignal.timeout(8000),
       })
       if (res.ok) {
@@ -410,13 +435,14 @@ export async function probeBridgeDeliveryStep(
               record.destChain,
               txHash,
               record.recipientAddress,
-              record.amount
+              record.amount,
+              effectiveMode
             )
             if (verified) {
               record.status = 'confirmed'
               record.stage = 'confirmed'
               record.destTxHash = txHash
-              record.destExplorerUrl = getExplorerTxUrl(record.destChain, txHash)
+              record.destExplorerUrl = getExplorerTxUrl(record.destChain, txHash, effectiveMode)
               record.receivedAmount = verified.receivedAmount
               record.destFee = verified.destFee
               await saveBridgeDelivery(record)
@@ -427,6 +453,7 @@ export async function probeBridgeDeliveryStep(
                 tokenSymbol: record.tokenSymbol,
                 sourceChain: record.sourceChain,
                 destChain: record.destChain,
+                networkMode: effectiveMode,
                 recipient: record.recipientAddress,
                 userAddress: record.userAddress,
               })
@@ -459,11 +486,11 @@ export async function probeBridgeDeliveryStep(
   }
 
   // ── Path B: Direct CCTP v2 / CCTP-X ──────────────────────────────────────────
-  const sourceDomain = GATEWAY_DOMAINS[record.sourceChain]
-  const destDomain = GATEWAY_DOMAINS[record.destChain]
+  const sourceDomain = getNetwork(record.sourceChain)?.cctpDomain
+  const destDomain = getNetwork(record.destChain)?.cctpDomain
   const sourceToken = getBridgeTokenAddress(record.sourceChain, record.tokenSymbol)
   const destToken = getBridgeTokenAddress(record.destChain, record.tokenSymbol)
-  const decimals = getBridgeTokenDecimals(record.tokenSymbol)
+  const decimals = getBridgeTokenDecimals(record.destChain, record.tokenSymbol, effectiveMode)
 
   let expectedUnits: bigint | null = null
   try {
@@ -482,7 +509,7 @@ export async function probeBridgeDeliveryStep(
     record.status = 'confirmed'
     record.stage = 'confirmed'
     record.destTxHash = hit.destTxHash
-    record.destExplorerUrl = getExplorerTxUrl(record.destChain, hit.destTxHash)
+    record.destExplorerUrl = getExplorerTxUrl(record.destChain, hit.destTxHash, effectiveMode)
     record.receivedAmount = hit.receivedAmount
     record.destFee = hit.destFee
     await saveBridgeDelivery(record)
@@ -493,6 +520,7 @@ export async function probeBridgeDeliveryStep(
       tokenSymbol: record.tokenSymbol,
       sourceChain: record.sourceChain,
       destChain: record.destChain,
+      networkMode: effectiveMode,
       recipient: record.recipientAddress,
       userAddress: record.userAddress,
     })
@@ -531,7 +559,7 @@ export async function probeBridgeDeliveryStep(
     record.burnTxHash &&
     /^0x[0-9a-fA-F]{64}$/.test(record.burnTxHash)
   ) {
-    const irisBase = `${ACTIVE_CIRCLE_IRIS_URL}/v2/messages`
+    const irisBase = `${CIRCLE_ENDPOINTS.iris[effectiveMode]}/v2/messages`
 
     try {
       const irisRes = await fetch(
@@ -554,7 +582,11 @@ export async function probeBridgeDeliveryStep(
             !body?.mintRecipient || isSameAddress(body.mintRecipient, record.recipientAddress)
           const matchesToken =
             !sourceToken || !body?.burnToken || isSameAddress(body.burnToken, sourceToken)
-          return matchesRecipient && matchesToken && messageAmountMatches(body, expectedUnits)
+          return (
+            matchesRecipient &&
+            matchesToken &&
+            messageAmountMatches(body, expectedUnits, record.expectedMaxFeeUnits)
+          )
         })
 
         if (matched) {
@@ -586,26 +618,37 @@ export async function probeBridgeDeliveryStep(
                 ? latestBlock - INITIAL_LOOKBACK_BLOCKS
                 : 0n
             if (fromBlock <= latestBlock) {
-              const toBlock =
+              let toBlock =
                 fromBlock + MAX_LOGS_WINDOW_BLOCKS < latestBlock
                   ? fromBlock + MAX_LOGS_WINDOW_BLOCKS
                   : latestBlock
 
-              const destNet = getNetwork(record.destChain)
-              const isTestnet = destNet ? destNet.testnet : IS_TESTNET
-              const transmitter = isTestnet
-                ? CCTP_CONTRACTS.testnet.messageTransmitter
-                : CCTP_CONTRACTS.mainnet.messageTransmitter
+              const transmitter = getCctpContractsForChain(record.destChain).messageTransmitter
+              const nonceTopic = `0x${nonce.toString(16).padStart(64, '0')}` as Hex
 
-              const logs = await destClient.getLogs({
-                address: transmitter,
-                event: CCTP_MESSAGE_RECEIVED_ABI[0],
-                args: {
-                  nonce: `0x${nonce.toString(16).padStart(64, '0')}` as Hex,
-                },
-                fromBlock,
-                toBlock,
-              })
+              let logs
+              try {
+                logs = await destClient.getLogs({
+                  address: transmitter,
+                  event: CCTP_MESSAGE_RECEIVED_ABI[0],
+                  args: { nonce: nonceTopic },
+                  fromBlock,
+                  toBlock,
+                })
+              } catch (logsErr) {
+                // Public RPCs on chains like Edge and X Layer cap eth_getLogs to <= 100 blocks.
+                if (toBlock - fromBlock <= NARROW_LOGS_WINDOW_BLOCKS) throw logsErr
+                toBlock = fromBlock + NARROW_LOGS_WINDOW_BLOCKS < latestBlock
+                  ? fromBlock + NARROW_LOGS_WINDOW_BLOCKS
+                  : latestBlock
+                logs = await destClient.getLogs({
+                  address: transmitter,
+                  event: CCTP_MESSAGE_RECEIVED_ABI[0],
+                  args: { nonce: nonceTopic },
+                  fromBlock,
+                  toBlock,
+                })
+              }
 
               record.lastScannedBlock = toBlock.toString()
 
