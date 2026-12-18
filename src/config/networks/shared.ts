@@ -60,7 +60,7 @@ export const CCTP_CONTRACTS = {
   },
   mainnet: {
     tokenMessenger: '0x28b5a0e9C621a5BadaA536219b3a228C8168cf5d' as `0x${string}`,
-    messageTransmitter: '0x818fca6485888d447a16E6a26cfB4f61f744e27f' as `0x${string}`,
+    messageTransmitter: '0x81D40F21F12A8F0E3252Bccb954D722d4c464B64' as `0x${string}`,
   },
 } as const
 

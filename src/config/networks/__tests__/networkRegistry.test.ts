@@ -1,4 +1,6 @@
 import { describe, it, expect } from 'vitest'
+import { AppKit } from '@circle-fin/app-kit'
+import { isAddress } from 'viem'
 import {
   TESTNET_NETWORKS,
   MAINNET_NETWORKS,
@@ -327,6 +329,25 @@ describe('Centralized Master Network Registry', () => {
       expect(X402_NETWORKS.CAIP2_ARC_TESTNET).toBe('eip155:5042002')
       expect(X402_NETWORKS.CAIP2_ARC_MAINNET).toBe('eip155:5042')
       expect(typeof createNetworkTransport('Arc_Testnet')).toBe('function')
+    })
+
+    it('pins CCTP_CONTRACTS (testnet and mainnet) to official @circle-fin/app-kit V2 addresses', () => {
+      const chains = new AppKit().getSupportedChains('bridge') as any[]
+      const arcMainnetSdk = chains.find((c) => c.chain === 'Arc')
+      const arcTestnetSdk = chains.find((c) => c.chain === 'Arc_Testnet')
+
+      expect(arcMainnetSdk?.cctp?.contracts?.v2).toBeDefined()
+      expect(arcTestnetSdk?.cctp?.contracts?.v2).toBeDefined()
+
+      expect(isAddress(CCTP_CONTRACTS.mainnet.tokenMessenger, { strict: true })).toBe(true)
+      expect(isAddress(CCTP_CONTRACTS.mainnet.messageTransmitter, { strict: true })).toBe(true)
+      expect(CCTP_CONTRACTS.mainnet.tokenMessenger).toBe(arcMainnetSdk.cctp.contracts.v2.tokenMessenger)
+      expect(CCTP_CONTRACTS.mainnet.messageTransmitter).toBe(arcMainnetSdk.cctp.contracts.v2.messageTransmitter)
+
+      expect(isAddress(CCTP_CONTRACTS.testnet.tokenMessenger, { strict: true })).toBe(true)
+      expect(isAddress(CCTP_CONTRACTS.testnet.messageTransmitter, { strict: true })).toBe(true)
+      expect(CCTP_CONTRACTS.testnet.tokenMessenger).toBe(arcTestnetSdk.cctp.contracts.v2.tokenMessenger)
+      expect(CCTP_CONTRACTS.testnet.messageTransmitter).toBe(arcTestnetSdk.cctp.contracts.v2.messageTransmitter)
     })
 
     it('resolves newer testnet shorthands and avoids word-boundary false positives', () => {
