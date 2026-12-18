@@ -222,6 +222,7 @@ export async function settleServerBridgeHistory(params: {
   tokenSymbol: string
   sourceChain: string
   destChain: string
+  networkMode?: 'testnet' | 'mainnet'
   recipient: string
   userAddress?: string
 }): Promise<void> {
@@ -252,6 +253,9 @@ export async function settleServerBridgeHistory(params: {
     tokenSymbol: existing?.tokenSymbol || params.tokenSymbol,
     sourceChain: existing?.sourceChain || params.sourceChain,
     destChain: existing?.destChain || params.destChain,
+    ...(existing?.networkMode || params.networkMode
+      ? { networkMode: existing?.networkMode || params.networkMode }
+      : {}),
     recipient: existing?.recipient || cleanRecipient,
     userAddress: existing?.userAddress || cleanUser,
     timestamp: existing?.timestamp || Date.now(),

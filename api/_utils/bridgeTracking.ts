@@ -22,10 +22,12 @@ export type BridgeDeliveryStatus = 'pending' | 'confirmed' | 'failed' | 'expired
 export interface BridgeDeliveryRecord {
   deliveryKey: string
   mode: BridgeDeliveryMode
+  networkMode?: 'mainnet' | 'testnet'
   sourceChain: string
   destChain: string
   amount: string
   tokenSymbol: string
+  expectedMaxFeeUnits?: string
   recipientAddress: string
   userAddress?: string
   burnTxHash?: string

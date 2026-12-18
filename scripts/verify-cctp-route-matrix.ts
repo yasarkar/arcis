@@ -21,17 +21,31 @@
 import { AppKit } from '@circle-fin/app-kit'
 import {
   CCTPX_ELIGIBLE_CHAINS,
+  CCTPX_ELIGIBLE_MAINNET_CHAINS,
+  NON_USDC_MAINNET_TOKEN_DEPLOYMENTS,
   NON_USDC_TOKEN_DEPLOYMENTS,
   USDC_BRIDGE_CHAINS,
+  USDC_BRIDGE_MAINNET_CHAINS,
   USDC_EXCLUDED_CHAINS,
+  USDC_EXCLUDED_MAINNET_CHAINS,
   getNonUsdcRoutePartners,
   type NonUsdcBridgeToken,
 } from '../src/config/bridgeRouteMatrix'
-import { BRIDGE_SELECTABLE_CHAINS } from '../src/config/bridgeConfig'
+import { getBridgeSelectableChainsForMode } from '../src/config/bridgeConfig'
 import { createHeadlessSessionAdapter } from '../src/services/sendService'
 
-const REGISTRY_HOST = process.env.CCTP_REGISTRY_HOST ?? 'https://iris-api-sandbox.circle.com'
+const IS_MAINNET = process.argv.includes('--mainnet')
+const MODE: 'mainnet' | 'testnet' = IS_MAINNET ? 'mainnet' : 'testnet'
+const REGISTRY_HOST =
+  process.env.CCTP_REGISTRY_HOST ??
+  (IS_MAINNET ? 'https://iris-api.circle.com' : 'https://iris-api-sandbox.circle.com')
 const ROUTE_CHECKS_ENABLED = !process.argv.includes('--registry-only')
+const ARC_CHAIN = IS_MAINNET ? 'Arc' : 'Arc_Testnet'
+const ELIGIBLE_CHAINS = IS_MAINNET ? CCTPX_ELIGIBLE_MAINNET_CHAINS : CCTPX_ELIGIBLE_CHAINS
+const TOKEN_DEPLOYMENTS = IS_MAINNET ? NON_USDC_MAINNET_TOKEN_DEPLOYMENTS : NON_USDC_TOKEN_DEPLOYMENTS
+const USDC_CHAINS = IS_MAINNET ? USDC_BRIDGE_MAINNET_CHAINS : USDC_BRIDGE_CHAINS
+const EXCLUDED_CHAINS = IS_MAINNET ? USDC_EXCLUDED_MAINNET_CHAINS : USDC_EXCLUDED_CHAINS
+const SELECTABLE_CHAINS = getBridgeSelectableChainsForMode(MODE)
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 interface RegistryDeployment {
@@ -111,8 +125,8 @@ async function checkRegistry() {
     return
   }
 
-  for (const symbol of Object.keys(NON_USDC_TOKEN_DEPLOYMENTS) as NonUsdcBridgeToken[]) {
-    const expected = NON_USDC_TOKEN_DEPLOYMENTS[symbol]
+  for (const symbol of Object.keys(TOKEN_DEPLOYMENTS) as NonUsdcBridgeToken[]) {
+    const expected = TOKEN_DEPLOYMENTS[symbol]
     const row = tokens.find((token) => token.tokenId === expected.tokenId)
 
     if (!row) {
@@ -138,12 +152,12 @@ async function checkRegistry() {
     // The matrix must equal what the two gates imply, computed here from the
     // registry row independently of the matrix's own derivation: the source needs
     // a deployment too, otherwise there is nothing to burn on that chain.
-    for (const fromChain of Object.keys(CCTPX_ELIGIBLE_CHAINS)) {
-      const sourceDeployed = domains.includes(CCTPX_ELIGIBLE_CHAINS[fromChain])
+    for (const fromChain of Object.keys(ELIGIBLE_CHAINS)) {
+      const sourceDeployed = domains.includes(ELIGIBLE_CHAINS[fromChain])
       const expectedPartners = sourceDeployed
-        ? Object.keys(CCTPX_ELIGIBLE_CHAINS)
+        ? Object.keys(ELIGIBLE_CHAINS)
             .filter((chainKey) => chainKey !== fromChain)
-            .filter((chainKey) => domains.includes(CCTPX_ELIGIBLE_CHAINS[chainKey]))
+            .filter((chainKey) => domains.includes(ELIGIBLE_CHAINS[chainKey]))
             .sort()
         : []
       const actualPartners = [...getNonUsdcRoutePartners(symbol, fromChain)].sort()
@@ -204,9 +218,9 @@ async function checkRoutes() {
     cirBTC: 'cirBTC',
   }
 
-  const eligibleChains = Object.keys(CCTPX_ELIGIBLE_CHAINS)
+  const eligibleChains = Object.keys(ELIGIBLE_CHAINS)
 
-  for (const symbol of Object.keys(NON_USDC_TOKEN_DEPLOYMENTS) as NonUsdcBridgeToken[]) {
+  for (const symbol of Object.keys(TOKEN_DEPLOYMENTS) as NonUsdcBridgeToken[]) {
     // Every pair the matrix claims, not just the Arc-centric ones.
     const pairs: Array<[string, string]> = []
     for (let i = 0; i < eligibleChains.length; i += 1) {
@@ -237,21 +251,27 @@ async function checkRoutes() {
 
   // Negatives: eligible chains the token is NOT deployed on must be rejected
   // definitively — that is what tells "unsupported" apart from "retry later".
-  const negatives: Array<[NonUsdcBridgeToken, string]> = [
-    ['EURC', 'Optimism_Sepolia'],
-    ['WETH', 'Base_Sepolia'],
-    ['cirBTC', 'Base_Sepolia'],
-  ]
+  const negatives: Array<[NonUsdcBridgeToken, string]> = IS_MAINNET
+    ? [
+        ['EURC', 'Optimism'],
+        ['WETH', 'Base'],
+        ['cirBTC', 'Base'],
+      ]
+    : [
+        ['EURC', 'Optimism_Sepolia'],
+        ['WETH', 'Base_Sepolia'],
+        ['cirBTC', 'Base_Sepolia'],
+      ]
   for (const [symbol, to] of negatives) {
-    const message = await estimateWithRetry(appKitToken[symbol], 'Arc_Testnet', to)
+    const message = await estimateWithRetry(appKitToken[symbol], ARC_CHAIN, to)
     if (/is not supported for token/.test(message)) {
-      note(`${symbol.padEnd(6)} Arc_Testnet -> ${to} correctly rejected`)
+      note(`${symbol.padEnd(6)} ${ARC_CHAIN} -> ${to} correctly rejected`)
     } else if (TRANSIENT_ROUTE_CHECK.test(message)) {
-      inconclusive.push(`${symbol} Arc_Testnet -> ${to}: ${message}`)
-      note(`${symbol.padEnd(6)} Arc_Testnet -> ${to} INCONCLUSIVE`)
+      inconclusive.push(`${symbol} ${ARC_CHAIN} -> ${to}: ${message}`)
+      note(`${symbol.padEnd(6)} ${ARC_CHAIN} -> ${to} INCONCLUSIVE`)
     } else {
       mismatch(
-        `${symbol} Arc_Testnet -> ${to} is in the matrix as unsupported but the SDK accepted it (${message || 'resolved'})`
+        `${symbol} ${ARC_CHAIN} -> ${to} is in the matrix as unsupported but the SDK accepted it (${message || 'resolved'})`
       )
     }
     await sleep(1200)
@@ -266,15 +286,15 @@ async function checkRoutes() {
 async function checkUsdcReach() {
   console.log('\n2) USDC reach (standard CCTPv2)')
 
-  const missing = BRIDGE_SELECTABLE_CHAINS.filter((chain) => !USDC_BRIDGE_CHAINS.includes(chain))
+  const missing = SELECTABLE_CHAINS.filter((chain) => !USDC_CHAINS.includes(chain))
   if (missing.length > 0) {
     mismatch(
       `USDC matrix is missing Bridge-tab chains [${missing.join(', ')}] — measure them before shipping`
     )
   }
 
-  for (const [chainKey, reason] of Object.entries(USDC_EXCLUDED_CHAINS)) {
-    if (BRIDGE_SELECTABLE_CHAINS.includes(chainKey) || USDC_BRIDGE_CHAINS.includes(chainKey)) {
+  for (const [chainKey, reason] of Object.entries(EXCLUDED_CHAINS)) {
+    if (SELECTABLE_CHAINS.includes(chainKey) || USDC_CHAINS.includes(chainKey)) {
       mismatch(`${chainKey} is excluded for USDC yet still offered: ${reason}`)
     } else {
       note(`${chainKey.padEnd(22)} excluded — ${reason.slice(0, 80)}…`)
@@ -282,10 +302,10 @@ async function checkUsdcReach() {
   }
 
   const adapter = createHeadlessSessionAdapter(`0x${'11'.repeat(32)}` as `0x${string}`)
-  for (const chain of USDC_BRIDGE_CHAINS.filter((c) => c !== 'Arc_Testnet')) {
+  for (const chain of USDC_CHAINS.filter((c) => c !== ARC_CHAIN)) {
     for (const [from, to] of [
-      ['Arc_Testnet', chain],
-      [chain, 'Arc_Testnet'],
+      [ARC_CHAIN, chain],
+      [chain, ARC_CHAIN],
     ]) {
       const message = await estimateWithRetry('USDC', from, to, adapter)
       if (message === '') {
@@ -304,7 +324,7 @@ async function checkUsdcReach() {
 }
 
 async function main() {
-  console.log(`CCTP route matrix verification against ${REGISTRY_HOST}`)
+  console.log(`CCTP route matrix verification (${MODE}) against ${REGISTRY_HOST}`)
   await checkRegistry()
   if (ROUTE_CHECKS_ENABLED) {
     await checkUsdcReach()

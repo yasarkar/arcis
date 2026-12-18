@@ -23,6 +23,7 @@ import * as cacheHandler from './api/cache'
 import * as copilotHandler from './api/copilot'
 import * as x402Handler from './api/x402'
 import * as historyHandler from './api/history'
+import * as bridgeHandler from './api/bridge'
 import * as vaultHandler from './api/vault'
 import * as earnHandler from './api/earn'
 import * as borrowHandler from './api/borrow'
@@ -103,9 +104,15 @@ function adapt(handler: (req: Request) => Promise<Response>) {
         ? JSON.stringify(req.body)
         : undefined
 
+      const abortCtrl = new AbortController()
+      res.on('close', () => {
+        if (!res.writableEnded) abortCtrl.abort()
+      })
+
       const webReq = new Request(fullUrl, {
         method: req.method,
         headers,
+        signal: abortCtrl.signal,
         body,
       })
 
@@ -114,6 +121,27 @@ function adapt(handler: (req: Request) => Promise<Response>) {
       response.headers.forEach((val, key) => {
         res.setHeader(key, val)
       })
+
+      const contentType = response.headers.get('content-type') || ''
+      if (contentType.includes('text/event-stream') && response.body) {
+        res.flushHeaders()
+        const reader = response.body.getReader()
+        try {
+          while (true) {
+            const { done, value } = await reader.read()
+            if (done || res.writableEnded) break
+            if (value) {
+              res.write(value)
+              ;(res as ExpResponse & { flush?: () => void }).flush?.()
+            }
+          }
+        } finally {
+          reader.releaseLock()
+          if (!res.writableEnded) res.end()
+        }
+        return
+      }
+
       const text = await response.text()
       res.send(text)
     } catch (err) {
@@ -161,6 +189,10 @@ app.use('/api/x402', (req, res, next) => {
 app.get('/api/history', adapt(historyHandler.GET))
 app.post('/api/history', adapt(historyHandler.POST))
 app.delete('/api/history', adapt(historyHandler.DELETE))
+
+// Durable Bridge Delivery Tracking (Redis + SSE)
+app.get('/api/bridge', adapt(bridgeHandler.GET))
+app.post('/api/bridge', adapt(bridgeHandler.POST))
 
 // USDC Yield Vault Management & Automated Distribution
 app.get('/api/vault', adapt(vaultHandler.GET))
