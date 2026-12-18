@@ -215,7 +215,11 @@ export async function executeSwapInPool(
     if (!skipCacheInvalidation) {
       await invalidatePoolCaches()
     }
-    return { txHash, amountOut: actualAmountOutStr }
+    return {
+      txHash,
+      amountOut: actualAmountOutStr,
+      ...(!txHash && swapRes.challengeId ? { challengeId: swapRes.challengeId } : {}),
+    }
   }
 
   // 3. EOA Provider

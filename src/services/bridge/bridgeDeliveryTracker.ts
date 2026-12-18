@@ -8,6 +8,7 @@ import {
   gatewayDeliveredUsdc,
 } from '../gatewayService'
 import { getExplorerTxUrl } from '../../config/sendConfig'
+import type { NetworkMode } from '../../config/networks/networkRegistry'
 import { resolveBridgeNetworkFee } from '../bridgeService'
 import { applyBridgeDelivery } from '../../utils/bridgeReceipt'
 import { completeBridgeTransaction, notifyHistoryUpdated } from '../../utils/history'
@@ -70,8 +71,7 @@ export interface DestinationDeliveryPollParams {
   connectedAddress: string
   isPrivateBridge: boolean
   broadcastId: string
-  sourceExplorerUrl?: string
-  primaryExplorerUrl?: string
+  networkMode?: NetworkMode
   signal: AbortSignal
   setSuccessReceipt: React.Dispatch<React.SetStateAction<any>>
   setIsBridgePending: (pending: boolean) => void
@@ -80,7 +80,7 @@ export interface DestinationDeliveryPollParams {
   onStageChange?: (stage: ServerBridgeDeliveryStage, label: string) => void
 }
 
-async function applyConfirmedDelivery(params: {
+export async function applyConfirmedDelivery(params: {
   isGateway: boolean
   burnTxHash?: string
   destTxHash: string
@@ -93,8 +93,7 @@ async function applyConfirmedDelivery(params: {
   connectedAddress: string
   isPrivateBridge: boolean
   broadcastId: string
-  sourceExplorerUrl?: string
-  primaryExplorerUrl?: string
+  networkMode?: NetworkMode
   receivedAmount?: string
   destFee?: string
   setSuccessReceipt: React.Dispatch<React.SetStateAction<any>>
@@ -115,21 +114,31 @@ async function applyConfirmedDelivery(params: {
     connectedAddress,
     isPrivateBridge,
     broadcastId,
-    sourceExplorerUrl,
-    primaryExplorerUrl,
+    networkMode,
     setSuccessReceipt,
     setIsBridgePending,
     updateBroadcast,
     onSuccess,
   } = params
 
-  const resolvedExplorerUrl = getExplorerTxUrl(destChain, destTxHash)
+  const resolvedExplorerUrl = getExplorerTxUrl(destChain, destTxHash, networkMode)
+  if (!destTxHash || !resolvedExplorerUrl || resolvedExplorerUrl === '#') {
+    setIsBridgePending(false)
+    updateBroadcast(broadcastId, {
+      title: 'Bridge Delivery Failed',
+      status: 'failed',
+      badgeText: 'Failed',
+      message: 'Destination transaction could not be verified on the explorer.',
+    })
+    return
+  }
+
   const resolvedDestFeeText =
     params.destFee ?? (await resolveBridgeNetworkFee(destChain, destTxHash).catch(() => undefined))
 
   let resolvedGatewayReceivedAmount: string | undefined = params.receivedAmount
   if (isGateway && !resolvedGatewayReceivedAmount) {
-    const mintedSubunits = await resolveDestinationUsdcMintAmount(destChain, destTxHash, targetRecipient)
+    const mintedSubunits = await resolveDestinationUsdcMintAmount(destChain, destTxHash, targetRecipient, networkMode)
     resolvedGatewayReceivedAmount =
       mintedSubunits === null ? undefined : gatewayDeliveredUsdc(mintedSubunits) ?? undefined
   }
@@ -171,13 +180,12 @@ async function applyConfirmedDelivery(params: {
       sourceChain,
       destChain,
       bridgeMode: isGateway ? 'gateway' : 'direct',
-      network: isGateway ? destChain : sourceChain,
-      txHash: isGateway ? destTxHash : burnTxHash,
+      network: destChain,
+      ...(networkMode ? { networkMode } : {}),
+      txHash: destTxHash,
       destTxHash,
-      sourceTxHash: isGateway ? undefined : burnTxHash,
-      explorerUrl: isGateway ? resolvedExplorerUrl : primaryExplorerUrl,
+      explorerUrl: resolvedExplorerUrl,
       destExplorerUrl: resolvedExplorerUrl,
-      sourceExplorerUrl: isGateway ? undefined : sourceExplorerUrl,
     },
   })
 }
@@ -404,7 +412,10 @@ export async function pollDestinationDelivery(
     targetRecipient,
     amount,
     deliveredTokenSymbol,
+    networkMode,
     signal,
+    setIsBridgePending,
+    updateBroadcast,
     onStageChange,
   } = params
 
@@ -462,7 +473,8 @@ export async function pollDestinationDelivery(
         resolvedDestTx,
         targetRecipient,
         amount,
-        gatewayTransferFeeCeiling(amount)
+        gatewayTransferFeeCeiling(amount),
+        networkMode
       ))
     ) {
       resolvedDestTx = undefined
@@ -476,8 +488,25 @@ export async function pollDestinationDelivery(
         destTxHash: resolvedDestTx,
         receivedAmount: confirmedCctpReceivedAmount,
       })
+    } else if (!signal.aborted) {
+      setIsBridgePending(false)
+      updateBroadcast(params.broadcastId, {
+        title: 'Bridge Delivery Failed',
+        status: 'failed',
+        badgeText: 'Failed',
+        message: 'Destination confirmation timed out. Check your explorer or history before retrying.',
+      })
     }
   } catch (pollingErr) {
     bridgeLog.warn('Background destination tx resolution notice:', pollingErr)
+    if (!signal.aborted) {
+      setIsBridgePending(false)
+      updateBroadcast(params.broadcastId, {
+        title: 'Bridge Delivery Failed',
+        status: 'failed',
+        badgeText: 'Failed',
+        message: 'Unable to confirm destination delivery. Check your explorer or history before retrying.',
+      })
+    }
   }
 }

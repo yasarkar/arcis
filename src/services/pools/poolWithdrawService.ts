@@ -261,7 +261,10 @@ export async function executeWithdrawFromPool(
       if (!skipCacheInvalidation) {
         await invalidatePoolCaches()
       }
-      return { txHash }
+      return {
+        txHash,
+        ...(!txHash && redeemRes.challengeId ? { challengeId: redeemRes.challengeId } : {}),
+      }
     }
 
     // EOA Provider
@@ -396,6 +399,7 @@ export async function executeWithdrawFromPool(
   }
 
   let txHash = ''
+  let challengeId: string | undefined
   const smartAccount = getActiveSmartAccount()
 
   if (smartAccount) {
@@ -439,6 +443,9 @@ export async function executeWithdrawFromPool(
       throw err
     }
     txHash = removeRes.txHash || ''
+    if (!txHash && removeRes.challengeId) {
+      challengeId = removeRes.challengeId
+    }
     if (txHash && txHash.startsWith('0x')) {
       await waitForReceiptSafe(txHash as Hex, 'Remove liquidity')
     }
@@ -561,5 +568,6 @@ export async function executeWithdrawFromPool(
     autoSwapFailed,
     counterTokenSymbol: autoSwapCounterSymbol,
     counterAmount: autoSwapCounterAmount,
+    ...(!txHash && challengeId ? { challengeId } : {}),
   }
 }

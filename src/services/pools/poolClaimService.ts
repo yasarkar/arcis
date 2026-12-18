@@ -44,7 +44,7 @@ export async function executeClaimPoolRewards(
   if (!pool) throw new Error('Pool not found')
 
   if (!POOL_VERSION_V4) {
-    throw new Error('Fee harvest requires the V4 pool contracts (deploy V4 and set VITE_POOL_VERSION=v4).')
+    throw new Error('Fee harvest requires the V4 pool contracts (deploy V4 and set VITE_TESTNET_POOL_VERSION=v4).')
   }
 
   const targetAccount = (walletAddress || (await (await getWalletClient())?.getAddresses())?.[0]) as Address

@@ -180,7 +180,10 @@ export async function executeDepositToPool(
     }
     applyYieldVaultOptimisticDeposit()
     await invalidatePoolCaches()
-    return { txHash }
+    return {
+      txHash,
+      ...(!txHash && depositRes.challengeId ? { challengeId: depositRes.challengeId } : {}),
+    }
   }
 
   // 3. EOA Provider
@@ -644,7 +647,12 @@ export async function executeZapIn(
     }
 
     await invalidatePoolCaches()
-    return { txHash, lpMinted, poolShare }
+    return {
+      txHash,
+      lpMinted,
+      poolShare,
+      ...(!txHash && addRes.challengeId ? { challengeId: addRes.challengeId } : {}),
+    }
   }
 
   // 3. EOA Provider
@@ -1155,7 +1163,12 @@ export async function executeDepositDual(
     }
 
     await invalidatePoolCaches()
-    return { txHash, lpMinted, poolShare }
+    return {
+      txHash,
+      lpMinted,
+      poolShare,
+      ...(!txHash && addLiqRes.challengeId ? { challengeId: addLiqRes.challengeId } : {}),
+    }
   }
 
   // 3. EOA Provider
