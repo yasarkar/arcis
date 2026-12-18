@@ -15,12 +15,16 @@
 
 import { describe, expect, it } from 'vitest'
 import { AppKit } from '@circle-fin/app-kit'
-import { BRIDGE_SELECTABLE_CHAINS } from '../bridgeConfig'
+import { BRIDGE_SELECTABLE_CHAINS, getBridgeSelectableChainsForMode } from '../bridgeConfig'
 import {
   CCTPX_ELIGIBLE_CHAINS,
+  CCTPX_ELIGIBLE_MAINNET_CHAINS,
+  NON_USDC_MAINNET_TOKEN_DEPLOYMENTS,
   NON_USDC_TOKEN_DEPLOYMENTS,
   USDC_BRIDGE_CHAINS,
+  USDC_BRIDGE_MAINNET_CHAINS,
   USDC_EXCLUDED_CHAINS,
+  USDC_EXCLUDED_MAINNET_CHAINS,
   canUcwDirectBridgeToken,
   getUcwBridgeMechanism,
   filterBridgeableTokens,
@@ -330,6 +334,62 @@ describe('CCTP route matrix — selection helpers', () => {
     expect(canUcwDirectBridgeToken('CIRBTC')).toBe(true)
     for (const token of ['ETH', '', 'DAI']) {
       expect(canUcwDirectBridgeToken(token)).toBe(false)
+    }
+  })
+})
+
+describe('CCTP route matrix — Mainnet SDK parity (P2-5)', () => {
+  const sdkMainnetChains = new AppKit()
+    .getSupportedChains('bridge')
+    .filter((chain: any) => !chain.isTestnet && chain.type === 'evm')
+  const sdkMainnetByKey = new Map<string, any>(sdkMainnetChains.map((c: any) => [c.chain, c]))
+
+  it('pins CCTPX_ELIGIBLE_MAINNET_CHAINS to real App Kit cctpx.serviceAddress & domain definitions', () => {
+    for (const [chainKey, domain] of Object.entries(CCTPX_ELIGIBLE_MAINNET_CHAINS)) {
+      const def = sdkMainnetByKey.get(chainKey)
+      expect(def, `Mainnet SDK missing ${chainKey}`).toBeTruthy()
+      expect(def.cctpx?.serviceAddress, `${chainKey} missing cctpx.serviceAddress`).toMatch(/^0x[0-9a-fA-F]{40}$/)
+      expect(def.cctp?.domain).toBe(domain)
+    }
+  })
+
+  it('pins USDC_BRIDGE_MAINNET_CHAINS to selectable Mainnet chains with destination forwarding enabled', () => {
+    const selectable = getBridgeSelectableChainsForMode('mainnet')
+    expect([...USDC_BRIDGE_MAINNET_CHAINS].sort()).toEqual([...selectable].sort())
+
+    for (const chainKey of USDC_BRIDGE_MAINNET_CHAINS) {
+      const def = sdkMainnetByKey.get(chainKey)
+      expect(def, `Mainnet SDK missing ${chainKey}`).toBeTruthy()
+      expect(def.cctp?.forwarderSupported?.destination, `${chainKey} destination forwarder`).toBe(true)
+    }
+  })
+
+  it('keeps excluded Mainnet chains out of USDC reach and blocks cross-environment routes', () => {
+    const selectable = getBridgeSelectableChainsForMode('mainnet')
+    for (const [chainKey, reason] of Object.entries(USDC_EXCLUDED_MAINNET_CHAINS)) {
+      expect(reason.length).toBeGreaterThan(20)
+      expect(USDC_BRIDGE_MAINNET_CHAINS).not.toContain(chainKey)
+      expect(selectable).not.toContain(chainKey)
+      expect(getBridgeRouteExclusionReason(chainKey)).toBe(reason)
+    }
+
+    expect(isBridgeRouteSupported('USDC', 'Arc', 'Base')).toBe(true)
+    expect(isBridgeRouteSupported('USDC', 'Arc', 'Base_Sepolia')).toBe(false)
+    expect(isBridgeRouteSupported('USDC', 'Arc_Testnet', 'Base')).toBe(false)
+    expect(isBridgeRouteSupported('EURC', 'Arc', 'Base')).toBe(true)
+    expect(isBridgeRouteSupported('EURC', 'Arc', 'Ink')).toBe(true)
+    expect(isBridgeRouteSupported('EURC', 'Arc', 'Cronos')).toBe(false)
+    expect(isBridgeRouteSupported('EURC', 'Arc', 'Plasma')).toBe(false)
+    expect(isBridgeRouteSupported('EURC', 'Arc', 'Base_Sepolia')).toBe(false)
+    expect(isBridgeRouteSupported('WETH', 'Arc', 'Ethereum')).toBe(true)
+    expect(isBridgeRouteSupported('WETH', 'Ethereum', 'Arc')).toBe(true)
+    expect(isBridgeRouteSupported('WETH', 'Arc', 'Base')).toBe(false)
+    expect(isBridgeRouteSupported('cirBTC', 'Arc', 'Ethereum')).toBe(true)
+    expect(isBridgeRouteSupported('cirBTC', 'Ethereum', 'Arc')).toBe(true)
+    expect(isBridgeRouteSupported('cirBTC', 'Arc', 'Base')).toBe(false)
+
+    for (const token of Object.values(NON_USDC_MAINNET_TOKEN_DEPLOYMENTS)) {
+      expect(token.tokenId).toMatch(/^0x[0-9a-fA-F]{64}$/)
     }
   })
 })

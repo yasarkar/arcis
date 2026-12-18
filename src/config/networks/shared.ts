@@ -21,17 +21,58 @@ export const customArcRpc = (
   ''
 ).trim()
 
-export const customArcMainnetRpc = (
+function parseRpcUrlList(...rawValues: Array<string | undefined>): string[] {
+  const seen = new Set<string>()
+  const urls: string[] = []
+  for (const raw of rawValues) {
+    if (!raw) continue
+    for (const entry of raw.split(',')) {
+      const url = entry.trim()
+      if (!url || !/^https?:\/\//i.test(url) || seen.has(url)) continue
+      seen.add(url)
+      urls.push(url)
+    }
+  }
+  return urls
+}
+
+const rawArcMainnetRpc = (
   (typeof process !== 'undefined' && process.env && process.env.VITE_ARC_MAINNET_RPC_URL) ||
   (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_ARC_MAINNET_RPC_URL) ||
   ''
 ).trim()
 
-export const customSolanaMainnetRpc = (
+const rawArcMainnetFallbackRpcs = (
+  (typeof process !== 'undefined' && process.env && process.env.VITE_ARC_MAINNET_RPC_FALLBACK_URLS) ||
+  (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_ARC_MAINNET_RPC_FALLBACK_URLS) ||
+  ''
+).trim()
+
+export const customArcMainnetRpcs: readonly string[] = parseRpcUrlList(
+  rawArcMainnetRpc,
+  rawArcMainnetFallbackRpcs
+)
+
+export const customArcMainnetRpc = customArcMainnetRpcs[0] ?? ''
+
+const rawSolanaMainnetRpc = (
   (typeof process !== 'undefined' && process.env && process.env.VITE_SOLANA_MAINNET_RPC_URL) ||
   (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_SOLANA_MAINNET_RPC_URL) ||
   ''
 ).trim()
+
+const rawSolanaMainnetFallbackRpcs = (
+  (typeof process !== 'undefined' && process.env && process.env.VITE_SOLANA_MAINNET_RPC_FALLBACK_URLS) ||
+  (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_SOLANA_MAINNET_RPC_FALLBACK_URLS) ||
+  ''
+).trim()
+
+export const customSolanaMainnetRpcs: readonly string[] = parseRpcUrlList(
+  rawSolanaMainnetRpc,
+  rawSolanaMainnetFallbackRpcs
+)
+
+export const customSolanaMainnetRpc = customSolanaMainnetRpcs[0] ?? ''
 
 export const CIRCLE_ENDPOINTS = {
   iris: {

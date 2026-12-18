@@ -285,6 +285,17 @@ export function getDecimals(chainKey: string, symbol?: string): number {
   return net.tokenDecimals?.[symbol] ?? 6
 }
 
+/** Retrieve CCTP v2 contracts for a chain, honoring per-chain non-CREATE2 overrides (e.g. Edge Mainnet) */
+export function getCctpContractsForChain(chainKey?: string): {
+  tokenMessenger: `0x${string}`
+  messageTransmitter: `0x${string}`
+} {
+  const net = chainKey ? getNetwork(chainKey) : undefined
+  if (net?.cctpContracts) return net.cctpContracts
+  const isTestnet = net ? net.testnet : IS_TESTNET
+  return isTestnet ? CCTP_CONTRACTS.testnet : CCTP_CONTRACTS.mainnet
+}
+
 /** Retrieve all networks supporting a given capability (send, bridge, swap, gateway, unifiedBalance, ucw, etc.) */
 export function getNetworksByCapability(
   capability: keyof NetworkCapabilities,

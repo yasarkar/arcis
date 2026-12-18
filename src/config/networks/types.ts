@@ -100,6 +100,11 @@ export interface NetworkConfig {
   }
   /** Token decimal overrides (default for USDC/EURC is 6) */
   tokenDecimals?: Record<string, number>
+  /** Circle CCTP v2 contract address overrides for chains with non-CREATE2 deployments (e.g. Edge Mainnet) */
+  cctpContracts?: {
+    tokenMessenger: `0x${string}`
+    messageTransmitter: `0x${string}`
+  }
   /** Circle Gateway contract addresses if deployed on this network */
   gatewayContracts?: {
     gatewayWallet?: `0x${string}`

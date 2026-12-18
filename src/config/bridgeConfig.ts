@@ -99,6 +99,7 @@ export const resolveBridgeChainKey = resolveCanonicalChainKey
 export {
   type BridgeCustomFeeConfig,
   BRIDGE_CUSTOM_FEE_CONFIG,
+  getBridgeCustomFeeConfig,
   getBridgeProtocolFee,
   getBridgeProtocolFeeBps,
   getBridgeProtocolFeePercent,

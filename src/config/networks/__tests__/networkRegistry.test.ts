@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { AppKit } from '@circle-fin/app-kit'
 import { isAddress } from 'viem'
 import {
@@ -22,6 +22,7 @@ import {
   createNetworkTransport,
   CIRCLE_ENDPOINTS,
   CCTP_CONTRACTS,
+  getCctpContractsForChain,
   GATEWAY_CONTRACTS,
   CIRCLE_FAUCET_CHAIN_KEYS,
 } from '../networkRegistry'
@@ -348,6 +349,28 @@ describe('Centralized Master Network Registry', () => {
       expect(isAddress(CCTP_CONTRACTS.testnet.messageTransmitter, { strict: true })).toBe(true)
       expect(CCTP_CONTRACTS.testnet.tokenMessenger).toBe(arcTestnetSdk.cctp.contracts.v2.tokenMessenger)
       expect(CCTP_CONTRACTS.testnet.messageTransmitter).toBe(arcTestnetSdk.cctp.contracts.v2.messageTransmitter)
+
+      // Every EVM chain in MAINNET_NETWORKS and TESTNET_NETWORKS must match SDK v2 contracts
+      // (catches non-CREATE2 deployments like Edge Mainnet automatically).
+      for (const sdkChain of chains) {
+        if (!sdkChain?.chainId || !sdkChain?.cctp?.contracts?.v2) continue
+        if (!ALL_NETWORKS[sdkChain.chain]) continue
+        const resolved = getCctpContractsForChain(sdkChain.chain)
+        expect(isAddress(resolved.tokenMessenger, { strict: true })).toBe(true)
+        expect(isAddress(resolved.messageTransmitter, { strict: true })).toBe(true)
+        expect(resolved.tokenMessenger.toLowerCase()).toBe(
+          String(sdkChain.cctp.contracts.v2.tokenMessenger).toLowerCase()
+        )
+        expect(resolved.messageTransmitter.toLowerCase()).toBe(
+          String(sdkChain.cctp.contracts.v2.messageTransmitter).toLowerCase()
+        )
+      }
+
+      // Explicit guard on Edge Mainnet's custom non-CREATE2 contracts
+      expect(getCctpContractsForChain('Edge')).toEqual({
+        tokenMessenger: '0x98706A006bc632Df31CAdFCBD43F38887ce2ca5c',
+        messageTransmitter: '0x5b61381Fc9e58E70EfC13a4A97516997019198ee',
+      })
     })
 
     it('resolves newer testnet shorthands and avoids word-boundary false positives', () => {
@@ -406,6 +429,66 @@ describe('Centralized Master Network Registry', () => {
         expect(receiptFormatter, `${key} receipt formatter`).toBeTypeOf('function')
         const formatted = receiptFormatter!({ l1Fee: '0x3e8' } as any) as { l1Fee?: bigint | null }
         expect(formatted.l1Fee, `${key} l1Fee`).toBe(1000n)
+      }
+    })
+
+    it('matches all 26 MAINNET_NETWORKS (chainId, cctpDomain, USDC & EURC addresses) against @circle-fin/app-kit', async () => {
+      const { AppKit } = await import('@circle-fin/app-kit')
+      const { isAddress } = await import('viem')
+      const sdkChains = new AppKit().getSupportedChains('bridge') as any[]
+      const sdkByKey = new Map<string, any>(sdkChains.filter((c) => !c.isTestnet).map((c) => [c.chain, c]))
+
+      for (const [key, cfg] of Object.entries(MAINNET_NETWORKS)) {
+        const sdk = sdkByKey.get(key)
+        expect(sdk, `SDK missing mainnet chain ${key}`).toBeTruthy()
+        expect(cfg.cctpDomain, `${key} cctpDomain`).toBe(sdk.cctp?.domain)
+        if (sdk.type === 'evm') {
+          expect(cfg.chainId, `${key} chainId`).toBe(sdk.chainId)
+          const usdcAddr = cfg.tokens.USDC ?? ''
+          expect(isAddress(usdcAddr, { strict: true }), `${key} USDC EIP-55`).toBe(true)
+          expect(usdcAddr.toLowerCase(), `${key} USDC`).toBe(String(sdk.usdcAddress).toLowerCase())
+          if (sdk.eurcAddress && cfg.tokens.EURC) {
+            expect(isAddress(cfg.tokens.EURC, { strict: true }), `${key} EURC EIP-55`).toBe(true)
+            expect(cfg.tokens.EURC.toLowerCase(), `${key} EURC`).toBe(String(sdk.eurcAddress).toLowerCase())
+          }
+        }
+      }
+    })
+
+    it('orders custom Arc Mainnet primary and comma-separated fallback RPCs ahead of public mirrors without duplicates', async () => {
+      vi.stubEnv('VITE_ARC_MAINNET_RPC_URL', 'https://arc-mainnet.g.alchemy.com/v2/test-key')
+      vi.stubEnv(
+        'VITE_ARC_MAINNET_RPC_FALLBACK_URLS',
+        'https://my-quicknode.example.com, https://lb.drpc.org/ogrpc?network=arc, https://arc-mainnet.g.alchemy.com/v2/test-key, https://rpc.mainnet.arc.io'
+      )
+      vi.stubEnv('VITE_SOLANA_MAINNET_RPC_URL', 'https://solana-mainnet.g.alchemy.com/v2/test-key')
+      vi.stubEnv(
+        'VITE_SOLANA_MAINNET_RPC_FALLBACK_URLS',
+        'https://mainnet.helius-rpc.com/?api-key=test, https://solana-rpc.publicnode.com'
+      )
+      vi.resetModules()
+      try {
+        const { MAINNET_NETWORKS: freshMainnet } = await import('../mainnetNetworks.js')
+        expect(freshMainnet.Arc.rpcUrls.primary).toBe('https://arc-mainnet.g.alchemy.com/v2/test-key')
+        expect(freshMainnet.Arc.rpcUrls.fallbacks.slice(0, 3)).toEqual([
+          'https://my-quicknode.example.com',
+          'https://lb.drpc.org/ogrpc?network=arc',
+          'https://rpc.mainnet.arc.io',
+        ])
+        // Deduplicated: neither Alchemy nor rpc.mainnet.arc.io appears twice
+        const all = [freshMainnet.Arc.rpcUrls.primary, ...freshMainnet.Arc.rpcUrls.fallbacks]
+        expect(new Set(all).size).toBe(all.length)
+
+        expect(freshMainnet.Solana.rpcUrls.primary).toBe('https://solana-mainnet.g.alchemy.com/v2/test-key')
+        expect(freshMainnet.Solana.rpcUrls.fallbacks.slice(0, 2)).toEqual([
+          'https://mainnet.helius-rpc.com/?api-key=test',
+          'https://solana-rpc.publicnode.com',
+        ])
+        const allSol = [freshMainnet.Solana.rpcUrls.primary, ...freshMainnet.Solana.rpcUrls.fallbacks]
+        expect(new Set(allSol).size).toBe(allSol.length)
+      } finally {
+        vi.unstubAllEnvs()
+        vi.resetModules()
       }
     })
   })

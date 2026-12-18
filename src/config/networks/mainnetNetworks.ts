@@ -2,7 +2,6 @@
 // Isolated Mainnet Viem Chain Definitions & Master Mainnet Registry (26 Circle/Arc chains).
 // Contract addresses, chain IDs, and CCTP/Gateway domains aligned with @circle-fin/app-kit.
 import { defineChain } from 'viem'
-import { chainConfig as opStackChainConfig } from 'viem/op-stack'
 import {
   arbitrum,
   avalanche,
@@ -11,8 +10,9 @@ import {
   optimism,
   polygon,
 } from 'viem/chains'
+import { chainConfig as opStackChainConfig } from 'viem/op-stack'
+import { customArcMainnetRpcs, customSolanaMainnetRpcs, GATEWAY_CONTRACTS, MULTICALL3_CONTRACTS } from './shared.js'
 import type { NetworkConfig } from './types.js'
-import { customArcMainnetRpc, customSolanaMainnetRpc, GATEWAY_CONTRACTS, MULTICALL3_CONTRACTS } from './shared.js'
 
 // ─────────────────────────────────────────────────────────────
 // 1. CUSTOM MAINNET VIEM CHAIN DEFINITIONS
@@ -25,9 +25,9 @@ const ARC_MAINNET_PUBLIC_RPCS = [
   'https://rpc.quicknode.mainnet.arc.io',
 ] as const
 
-const ARC_MAINNET_HTTP_RPCS: readonly string[] = customArcMainnetRpc
-  ? [customArcMainnetRpc, ...ARC_MAINNET_PUBLIC_RPCS]
-  : [...ARC_MAINNET_PUBLIC_RPCS]
+const ARC_MAINNET_HTTP_RPCS: readonly string[] = Array.from(
+  new Set([...customArcMainnetRpcs, ...ARC_MAINNET_PUBLIC_RPCS])
+)
 
 export const arcMainnet = defineChain({
   id: 5042,
@@ -55,8 +55,8 @@ export const hyperEVMMainnet = defineChain({
   name: 'HyperEVM',
   nativeCurrency: { name: 'Hype', symbol: 'HYPE', decimals: 18 },
   rpcUrls: {
-    default: { http: ['https://rpc.hyperliquid.xyz/evm', 'https://hyperliquid.drpc.org', 'https://rpc.hyperlend.finance'] },
-    public: { http: ['https://rpc.hyperliquid.xyz/evm', 'https://hyperliquid.drpc.org', 'https://rpc.hyperlend.finance'] },
+    default: { http: ['https://rpc.hyperliquid.xyz/evm', 'https://hyperliquid.drpc.org', 'https://rpc.hyperlend.finance', 'https://rpc.purroofgroup.com'] },
+    public: { http: ['https://rpc.hyperliquid.xyz/evm', 'https://hyperliquid.drpc.org', 'https://rpc.hyperlend.finance', 'https://rpc.purroofgroup.com'] },
   },
   blockExplorers: {
     default: { name: 'HyperEVMScan', url: 'https://hyperevmscan.io' },
@@ -214,7 +214,7 @@ export const xdcMainnet = defineChain({
   blockExplorers: {
     default: { name: 'XDCScan', url: 'https://xdcscan.io' },
   },
-  contracts: MULTICALL3_CONTRACTS,
+  // XDC Mainnet does not deploy Multicall3 at 0xcA11...CA11; omit so viem uses direct eth_call.
   testnet: false,
 })
 
@@ -313,8 +313,8 @@ export const xLayerMainnet = defineChain({
   name: 'X Layer',
   nativeCurrency: { name: 'OKB', symbol: 'OKB', decimals: 18 },
   rpcUrls: {
-    default: { http: ['https://xlayerrpc.okx.com'] },
-    public: { http: ['https://xlayerrpc.okx.com'] },
+    default: { http: ['https://xlayerrpc.okx.com', 'https://xlayer.drpc.org', 'https://rpc.xlayer.tech'] },
+    public: { http: ['https://xlayerrpc.okx.com', 'https://xlayer.drpc.org', 'https://rpc.xlayer.tech'] },
   },
   blockExplorers: {
     default: { name: 'OKLink Explorer', url: 'https://www.oklink.com/xlayer' },
@@ -329,9 +329,9 @@ const SOLANA_MAINNET_PUBLIC_RPCS = [
   'https://solana-mainnet.rpc.extrnode.com',
 ] as const
 
-const SOLANA_MAINNET_HTTP_RPCS: readonly string[] = customSolanaMainnetRpc
-  ? [customSolanaMainnetRpc, ...SOLANA_MAINNET_PUBLIC_RPCS]
-  : [...SOLANA_MAINNET_PUBLIC_RPCS]
+const SOLANA_MAINNET_HTTP_RPCS: readonly string[] = Array.from(
+  new Set([...customSolanaMainnetRpcs, ...SOLANA_MAINNET_PUBLIC_RPCS])
+)
 
 const solanaMainnetChain = defineChain({
   id: 999000,
@@ -385,9 +385,10 @@ export const MAINNET_NETWORKS: Record<string, NetworkConfig> = {
     tokens: {
       USDC: '0x3600000000000000000000000000000000000000',
       EURC: '0xbEf5f6d51CB62b58e6A8f77868681825C6fe21c1',
+      WETH: '0x128cC466B61f542da60c70e3aA11c10e19B84EDB',
       cirBTC: '0x171A4217b86A807A64eB94757Db6849fb4bDbAA0',
     },
-    tokenDecimals: { USDC: 6, EURC: 6, cirBTC: 8 },
+    tokenDecimals: { USDC: 6, EURC: 6, WETH: 18, cirBTC: 8 },
     gatewayContracts: GATEWAY_CONTRACTS.mainnet,
     ui: {
       iconId: 'arc',
@@ -428,10 +429,11 @@ export const MAINNET_NETWORKS: Record<string, NetworkConfig> = {
       USDT: '0xdAC17F958D2ee523a2206206994597C13D831ec7',
       EURC: '0x1aBaEA1f7C830bD89Acc67eC4af516284b1bC33c',
       WETH: '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2',
+      cirBTC: '0x72DFB2E44f59C5AD2bAFE84314E5b99a7cd5075E',
       WBTC: '0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599',
       DAI: '0x6B175474E89094C44Da98b954EedeAC495271d0F',
     },
-    tokenDecimals: { USDC: 6, USDT: 6, EURC: 6, WETH: 18, WBTC: 8, DAI: 18 },
+    tokenDecimals: { USDC: 6, USDT: 6, EURC: 6, WETH: 18, cirBTC: 8, WBTC: 8, DAI: 18 },
     gatewayContracts: GATEWAY_CONTRACTS.mainnet,
     ui: {
       iconId: 'ethereum',
@@ -680,7 +682,7 @@ export const MAINNET_NETWORKS: Record<string, NetworkConfig> = {
     nativeCurrency: { name: 'Hype', symbol: 'HYPE', decimals: 18 },
     rpcUrls: {
       primary: 'https://rpc.hyperliquid.xyz/evm',
-      fallbacks: ['https://hyperliquid.drpc.org', 'https://rpc.hyperlend.finance'],
+      fallbacks: ['https://hyperliquid.drpc.org', 'https://rpc.hyperlend.finance', 'https://rpc.purroofgroup.com'],
     },
     blockExplorers: { name: 'HyperEVMScan', url: 'https://hyperevmscan.io' },
     tokens: {
@@ -843,7 +845,7 @@ export const MAINNET_NETWORKS: Record<string, NetworkConfig> = {
       USDC: '0x79A02482A880bCE3F13e09Da970dC34db4CD24d1',
       EURC: '0x1C60ba0A0eD1019e8Eb035E6daF4155A5cE2380B',
     },
-    tokenDecimals: { USDC: 6, EURC: 6, cirBTC: 8 },
+    tokenDecimals: { USDC: 6, EURC: 6 },
     gatewayContracts: GATEWAY_CONTRACTS.mainnet,
     ui: {
       iconId: 'world',
@@ -960,8 +962,9 @@ export const MAINNET_NETWORKS: Record<string, NetworkConfig> = {
     blockExplorers: { name: 'Ink Explorer', url: 'https://explorer.inkonchain.com' },
     tokens: {
       USDC: '0x2D270e6886d130D724215A266106e6832161EAEd',
+      EURC: '0x7956dB5b0e49d12CF9f1216BBb8f60e2D719A63f',
     },
-    tokenDecimals: { USDC: 6 },
+    tokenDecimals: { USDC: 6, EURC: 6 },
     ui: {
       iconId: 'ink',
       name: 'Ink',
@@ -1229,6 +1232,10 @@ export const MAINNET_NETWORKS: Record<string, NetworkConfig> = {
       USDC: '0x98d2919b9A214E6Fa5384AC81E6864bA686Ad74c',
     },
     tokenDecimals: { USDC: 6 },
+    cctpContracts: {
+      tokenMessenger: '0x98706A006bc632Df31CAdFCBD43F38887ce2ca5c',
+      messageTransmitter: '0x5b61381Fc9e58E70EfC13a4A97516997019198ee',
+    },
     ui: {
       iconId: 'edgeless',
       name: 'Edge',
@@ -1375,7 +1382,7 @@ export const MAINNET_NETWORKS: Record<string, NetworkConfig> = {
     nativeCurrency: { name: 'OKB', symbol: 'OKB', decimals: 18 },
     rpcUrls: {
       primary: 'https://xlayerrpc.okx.com',
-      fallbacks: [],
+      fallbacks: ['https://xlayer.drpc.org', 'https://rpc.xlayer.tech'],
     },
     blockExplorers: { name: 'OKLink Explorer', url: 'https://www.oklink.com/xlayer' },
     tokens: {

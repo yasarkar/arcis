@@ -5,41 +5,62 @@
 // - Arc L1 Native USDC Gas Calculations & Dynamic Options
 // - Module Protocol Fee Rates (Send, Swap, Bridge) & Circle AppKit Revenue Sharing
 import { parseGwei } from 'viem'
-import { APP_ENV, ACTIVE_ARC_KEY, getExplorerAddressUrl } from './networks/networkRegistry.js'
+import { APP_ENV, ACTIVE_ARC_KEY, getExplorerAddressUrl, type NetworkMode } from './networks/networkRegistry.js'
 
 // ─────────────────────────────────────────────────────────────
 // 0. ENVIRONMENT ACCESS
 // `import.meta.env` is inlined by Vite in the browser bundle, but the API server loads these
 // same modules through tsx (`npm run start`), where it is undefined. Read process.env first and
-// guard the Vite access, the same way src/config/networks/networkRegistry.ts does.
+// guard the Vite access with static property reads so Vite inlines both testnet and mainnet keys.
 // ─────────────────────────────────────────────────────────────
-function feeEnv(setting: string): string | undefined {
-  const key = `VITE_${APP_ENV.toUpperCase()}_${setting}`
-  return (typeof process !== 'undefined' ? process.env?.[key] : undefined) ?? import.meta.env?.[key]
+const VITE_FEE_ENV: Record<NetworkMode, Record<string, string | undefined>> = {
+  testnet: {
+    EVM_TREASURY_ADDRESS: import.meta.env?.VITE_TESTNET_EVM_TREASURY_ADDRESS,
+    SOLANA_TREASURY_ADDRESS: import.meta.env?.VITE_TESTNET_SOLANA_TREASURY_ADDRESS,
+    INJECTIVE_TREASURY_ADDRESS: import.meta.env?.VITE_TESTNET_INJECTIVE_TREASURY_ADDRESS,
+    BRIDGE_FEE_ENABLED: import.meta.env?.VITE_TESTNET_BRIDGE_FEE_ENABLED,
+    BRIDGE_FEE_BPS: import.meta.env?.VITE_TESTNET_BRIDGE_FEE_BPS,
+    BRIDGE_FEE_MIN_USDC: import.meta.env?.VITE_TESTNET_BRIDGE_FEE_MIN_USDC,
+    BRIDGE_FEE_MAX_USDC: import.meta.env?.VITE_TESTNET_BRIDGE_FEE_MAX_USDC,
+    BRIDGE_FEE_RECIPIENT: import.meta.env?.VITE_TESTNET_BRIDGE_FEE_RECIPIENT,
+    SWAP_FEE_ENABLED: import.meta.env?.VITE_TESTNET_SWAP_FEE_ENABLED,
+    SWAP_FEE_BPS: import.meta.env?.VITE_TESTNET_SWAP_FEE_BPS,
+    SWAP_FEE_RECIPIENT: import.meta.env?.VITE_TESTNET_SWAP_FEE_RECIPIENT,
+  },
+  mainnet: {
+    EVM_TREASURY_ADDRESS: import.meta.env?.VITE_MAINNET_EVM_TREASURY_ADDRESS,
+    SOLANA_TREASURY_ADDRESS: import.meta.env?.VITE_MAINNET_SOLANA_TREASURY_ADDRESS,
+    INJECTIVE_TREASURY_ADDRESS: import.meta.env?.VITE_MAINNET_INJECTIVE_TREASURY_ADDRESS,
+    BRIDGE_FEE_ENABLED: import.meta.env?.VITE_MAINNET_BRIDGE_FEE_ENABLED,
+    BRIDGE_FEE_BPS: import.meta.env?.VITE_MAINNET_BRIDGE_FEE_BPS,
+    BRIDGE_FEE_MIN_USDC: import.meta.env?.VITE_MAINNET_BRIDGE_FEE_MIN_USDC,
+    BRIDGE_FEE_MAX_USDC: import.meta.env?.VITE_MAINNET_BRIDGE_FEE_MAX_USDC,
+    BRIDGE_FEE_RECIPIENT: import.meta.env?.VITE_MAINNET_BRIDGE_FEE_RECIPIENT,
+    SWAP_FEE_ENABLED: import.meta.env?.VITE_MAINNET_SWAP_FEE_ENABLED,
+    SWAP_FEE_BPS: import.meta.env?.VITE_MAINNET_SWAP_FEE_BPS,
+    SWAP_FEE_RECIPIENT: import.meta.env?.VITE_MAINNET_SWAP_FEE_RECIPIENT,
+  },
 }
 
-const ENV_EVM_TREASURY = feeEnv('EVM_TREASURY_ADDRESS')
-const ENV_SOLANA_TREASURY = feeEnv('SOLANA_TREASURY_ADDRESS')
-const ENV_INJECTIVE_TREASURY = feeEnv('INJECTIVE_TREASURY_ADDRESS')
-const ENV_BRIDGE_FEE_ENABLED = feeEnv('BRIDGE_FEE_ENABLED')
-const ENV_BRIDGE_FEE_BPS = feeEnv('BRIDGE_FEE_BPS')
-const ENV_BRIDGE_FEE_MIN_USDC = feeEnv('BRIDGE_FEE_MIN_USDC')
-const ENV_BRIDGE_FEE_MAX_USDC = feeEnv('BRIDGE_FEE_MAX_USDC')
-const ENV_BRIDGE_FEE_RECIPIENT = feeEnv('BRIDGE_FEE_RECIPIENT')
-const ENV_SWAP_FEE_ENABLED = feeEnv('SWAP_FEE_ENABLED')
-const ENV_SWAP_FEE_BPS = feeEnv('SWAP_FEE_BPS')
-const ENV_SWAP_FEE_RECIPIENT = feeEnv('SWAP_FEE_RECIPIENT')
+function feeEnv(setting: string, mode: NetworkMode = APP_ENV): string | undefined {
+  const key = `VITE_${mode.toUpperCase()}_${setting}`
+  return (typeof process !== 'undefined' ? process.env?.[key] : undefined) ?? VITE_FEE_ENV[mode]?.[setting]
+}
 
 // ─────────────────────────────────────────────────────────────
 // 1. MULTI-CHAIN TREASURY ADDRESSES & RESOLUTION
 // ─────────────────────────────────────────────────────────────
 
-//Circle AppKit rule: custom fee recipient MUST be on the source blockchain where the fee is debited.
-export const TREASURY_ADDRESSES = {
-  evm: (ENV_EVM_TREASURY as `0x${string}`),
-  solana: (ENV_SOLANA_TREASURY as string),
-  injective: (ENV_INJECTIVE_TREASURY as string),
-} as const
+// Circle AppKit rule: custom fee recipient MUST be on the source blockchain where the fee is debited.
+export function getTreasuryAddressesForMode(mode: NetworkMode = APP_ENV) {
+  return {
+    evm: (feeEnv('EVM_TREASURY_ADDRESS', mode) as `0x${string}`),
+    solana: (feeEnv('SOLANA_TREASURY_ADDRESS', mode) as string),
+    injective: (feeEnv('INJECTIVE_TREASURY_ADDRESS', mode) as string),
+  } as const
+}
+
+export const TREASURY_ADDRESSES = getTreasuryAddressesForMode(APP_ENV)
 
 // Backwards-compatible default (EVM)
 export const TREASURY_ADDRESS = TREASURY_ADDRESSES.evm
@@ -47,22 +68,23 @@ export const TREASURY_ADDRESS = TREASURY_ADDRESSES.evm
 export const TREASURY_EXPLORER_URL = getExplorerAddressUrl(ACTIVE_ARC_KEY, TREASURY_ADDRESS || '')
 
 /**
- * Resolves the appropriate treasury recipient address based on the source blockchain.
+ * Resolves the appropriate treasury recipient address based on the source blockchain and runtime mode.
  */
-export function getTreasuryRecipientAddress(chainKeyOrName?: string): string {
-  if (!chainKeyOrName) return TREASURY_ADDRESSES.evm
+export function getTreasuryRecipientAddress(chainKeyOrName?: string, mode: NetworkMode = APP_ENV): string {
+  const treasuries = getTreasuryAddressesForMode(mode)
+  if (!chainKeyOrName) return treasuries.evm
 
   const chainLower = chainKeyOrName.toLowerCase()
 
   if (chainLower.includes('solana')) {
-    return TREASURY_ADDRESSES.solana
+    return treasuries.solana
   }
 
   if (chainLower.includes('injective')) {
-    return TREASURY_ADDRESSES.injective
+    return treasuries.injective
   }
 
-  return TREASURY_ADDRESSES.evm
+  return treasuries.evm
 }
 
 /**
@@ -92,36 +114,40 @@ export function getSwapFeeRecipient(chainKeyOrName?: string): string {
 }
 
 /**
- * Resolves the bridge custom fee recipient address.
+ * Resolves the bridge custom fee recipient address for the active runtime network mode.
  * Chain-specific resolution strictly following Circle AppKit rule:
  * Recipient MUST be on the source blockchain where the fee is debited.
  */
-export function getBridgeFeeRecipient(chainKeyOrName?: string): string {
+export function getBridgeFeeRecipient(chainKeyOrName?: string, mode: NetworkMode = APP_ENV): string {
+  const treasuries = getTreasuryAddressesForMode(mode)
   const chainLower = (chainKeyOrName || '').toLowerCase()
 
   // 1. Solana Source Chain -> Must be a valid Solana address
   if (chainLower.includes('solana')) {
-    return TREASURY_ADDRESSES.solana || ''
+    return treasuries.solana || ''
   }
 
   // 2. Injective Source Chain -> Must be a valid Injective Cosmos address
   if (chainLower.includes('injective')) {
-    return TREASURY_ADDRESSES.injective || ''
+    return treasuries.injective || ''
   }
 
-  // 3. EVM Source Chain (Arc Testnet, Base, Ethereum, etc.)
-  const { enabled, recipientAddress } = BRIDGE_CUSTOM_FEE_CONFIG
+  // 3. EVM Source Chain (Arc, Base, Ethereum, etc.) — isolated strictly to `mode`
+  const { enabled, recipientAddress } = getBridgeCustomFeeConfig(mode)
   if (enabled && recipientAddress && isLikelyAddress(recipientAddress)) {
     return recipientAddress
   }
-  return TREASURY_ADDRESSES.evm
+  return treasuries.evm || ''
 }
 
 /**
  * Returns the block explorer URL for the treasury address on a given chain.
  */
-export function getTreasuryExplorerUrl(chainKey: string = ACTIVE_ARC_KEY): string {
-  const address = getTreasuryRecipientAddress(chainKey)
+export function getTreasuryExplorerUrl(
+  chainKey: string = ACTIVE_ARC_KEY,
+  mode: NetworkMode = APP_ENV
+): string {
+  const address = getTreasuryRecipientAddress(chainKey, mode)
   return getExplorerAddressUrl(chainKey, address || '')
 }
 
@@ -164,35 +190,40 @@ export interface ChainTreasuryInfo {
 /**
  * Returns structured metadata for all 3 active Arcis multi-chain treasuries.
  */
-export function getAllTreasuryDetails(): ChainTreasuryInfo[] {
+export function getAllTreasuryDetails(mode: NetworkMode = APP_ENV): ChainTreasuryInfo[] {
+  const isMainnet = mode === 'mainnet'
+  const addresses = getTreasuryAddressesForMode(mode)
+  const evmKey = isMainnet ? 'Arc' : 'Arc_Testnet'
+  const solKey = isMainnet ? 'Solana' : 'Solana_Devnet'
+  const injKey = isMainnet ? 'Injective' : 'Injective_Testnet'
   return [
     {
       id: 'evm',
-      chainKey: 'Arc_Testnet',
-      chainName: 'Arc Testnet / EVM Ecosystem',
+      chainKey: evmKey,
+      chainName: isMainnet ? 'Arc Mainnet / EVM Ecosystem' : 'Arc Testnet / EVM Ecosystem',
       networkType: 'EVM',
-      address: TREASURY_ADDRESSES.evm,
-      explorerUrl: getTreasuryExplorerUrl('Arc_Testnet'),
+      address: addresses.evm,
+      explorerUrl: getTreasuryExplorerUrl(evmKey, mode),
       role: 'Primary Protocol Treasury, Gasless Sponsor Relayer & EVM Fee Vault',
       activeChannels: ['Arc L1 Native DEX', 'EVM CCTP Bridges', 'Gasless Relayer Sponsor'],
     },
     {
       id: 'solana',
-      chainKey: 'Solana_Devnet',
-      chainName: 'Solana Devnet / Mainnet',
+      chainKey: solKey,
+      chainName: isMainnet ? 'Solana Mainnet' : 'Solana Devnet',
       networkType: 'SVM (Solana)',
-      address: TREASURY_ADDRESSES.solana,
-      explorerUrl: getTreasuryExplorerUrl('solana'),
+      address: addresses.solana,
+      explorerUrl: getTreasuryExplorerUrl(solKey, mode),
       role: 'Solana Ecosystem Source Bridge & Cross-Chain Swap Fee Vault',
       activeChannels: ['Solana CCTP V2 Bridge', 'Solana AppKit Custom Fees'],
     },
     {
       id: 'injective',
-      chainKey: 'Injective_Testnet',
-      chainName: 'Injective Testnet',
+      chainKey: injKey,
+      chainName: isMainnet ? 'Injective Mainnet' : 'Injective Testnet',
       networkType: 'Cosmos (Injective)',
-      address: TREASURY_ADDRESSES.injective,
-      explorerUrl: getTreasuryExplorerUrl('injective'),
+      address: addresses.injective,
+      explorerUrl: getTreasuryExplorerUrl(injKey, mode),
       role: 'Injective Ecosystem Source Bridge & Fee Collection Vault',
       activeChannels: ['Injective CCTP Bridge', 'IBC Cross-Chain Fee Routing'],
     },
@@ -347,21 +378,21 @@ export function calculateSwapProtocolFeeAmount(tier: SpeedTier, amountIn: string
 }
 
 // ── Bridge Helpers ───────────────────────────────────────────
-export function getBridgeProtocolFeeBps(): number {
-  return BRIDGE_CUSTOM_FEE_CONFIG.percentageBps
+export function getBridgeProtocolFeeBps(mode: NetworkMode = APP_ENV): number {
+  return getBridgeCustomFeeConfig(mode).percentageBps
 }
 
-export function getBridgeProtocolFee(amount?: number | string | null): number {
-  return getBridgePlatformFeeValue(amount)
+export function getBridgeProtocolFee(amount?: number | string | null, mode: NetworkMode = APP_ENV): number {
+  return getBridgePlatformFeeValue(amount, mode)
 }
 
-export function getBridgeProtocolFeePercent(): string {
-  const bps = getBridgeProtocolFeeBps()
+export function getBridgeProtocolFeePercent(mode: NetworkMode = APP_ENV): string {
+  const bps = getBridgeProtocolFeeBps(mode)
   return `${(bps / 100).toFixed(2)}%`
 }
 
-export function calculateBridgeProtocolFeeAmount(amountIn: string | number): number {
-  return getBridgePlatformFeeValue(amountIn)
+export function calculateBridgeProtocolFeeAmount(amountIn: string | number, mode: NetworkMode = APP_ENV): number {
+  return getBridgePlatformFeeValue(amountIn, mode)
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -386,34 +417,41 @@ function isLikelyAddress(value: string | undefined): boolean {
   return !!value && /^0x[a-fA-F0-9]{40}$/.test(value)
 }
 
-function loadBridgeFeeConfig(): BridgeCustomFeeConfig {
-  const envEnabled = ENV_BRIDGE_FEE_ENABLED as string | undefined
-  const envBps = Number(ENV_BRIDGE_FEE_BPS)
-  const envMin = Number(ENV_BRIDGE_FEE_MIN_USDC)
-  const envMax = Number(ENV_BRIDGE_FEE_MAX_USDC)
-  const envRecipient = ENV_BRIDGE_FEE_RECIPIENT as string | undefined
+function loadBridgeFeeConfig(mode: NetworkMode = APP_ENV): BridgeCustomFeeConfig {
+  const envEnabled = feeEnv('BRIDGE_FEE_ENABLED', mode)
+  const envBpsRaw = feeEnv('BRIDGE_FEE_BPS', mode)
+  const envMinRaw = feeEnv('BRIDGE_FEE_MIN_USDC', mode)
+  const envMaxRaw = feeEnv('BRIDGE_FEE_MAX_USDC', mode)
+  const envRecipient = feeEnv('BRIDGE_FEE_RECIPIENT', mode)
+
+  const envBps = envBpsRaw !== undefined && envBpsRaw.trim() !== '' ? Number(envBpsRaw) : Number.NaN
+  const envMin = envMinRaw !== undefined && envMinRaw.trim() !== '' ? Number(envMinRaw) : Number.NaN
+  const envMax = envMaxRaw !== undefined && envMaxRaw.trim() !== '' ? Number(envMaxRaw) : Number.NaN
 
   const bps = Number.isFinite(envBps) && envBps >= 0 ? envBps : 5
   const minUsdc = Number.isFinite(envMin) && envMin >= 0 ? envMin : 0.10
   const maxUsdc = Number.isFinite(envMax) && envMax >= minUsdc ? envMax : 1.00
-  const recipient = isLikelyAddress(envRecipient) ? envRecipient! : (TREASURY_ADDRESSES.evm || '')
+  const evmTreasury = getTreasuryAddressesForMode(mode).evm || ''
+  const recipient = isLikelyAddress(envRecipient) ? envRecipient! : (isLikelyAddress(evmTreasury) ? evmTreasury : '')
   // The Bridge tab is EVM-only, and Circle's rule is that the custom-fee
   // recipient must exist on the SOURCE chain where the fee is debited — so a
-  // Solana/Injective treasury can never satisfy an EVM bridge fee. Requiring the
-  // EVM address specifically is what keeps `customFee.recipientAddress` from
-  // being empty (or undefined) while the fee is marked enabled.
+  // Solana/Injective treasury (or another environment's treasury) can never satisfy
+  // an EVM bridge fee. Requiring the mode-scoped EVM address keeps `enabled` false
+  // whenever the active environment's recipient is missing.
   const enabled = envEnabled === 'true' && isLikelyAddress(recipient)
 
   return { enabled, percentageBps: bps, minUsdc, maxUsdc, recipientAddress: recipient }
 }
 
-function loadSwapFeeConfig(): SwapCustomFeeConfig {
-  const envEnabled = ENV_SWAP_FEE_ENABLED as string | undefined
-  const envBps = Number(ENV_SWAP_FEE_BPS)
-  const envRecipient = ENV_SWAP_FEE_RECIPIENT as string | undefined
+function loadSwapFeeConfig(mode: NetworkMode = APP_ENV): SwapCustomFeeConfig {
+  const envEnabled = feeEnv('SWAP_FEE_ENABLED', mode)
+  const envBpsRaw = feeEnv('SWAP_FEE_BPS', mode)
+  const envRecipient = feeEnv('SWAP_FEE_RECIPIENT', mode)
 
+  const envBps = envBpsRaw !== undefined && envBpsRaw.trim() !== '' ? Number(envBpsRaw) : Number.NaN
   const bps = Number.isFinite(envBps) && envBps >= 0 ? Math.round(envBps) : 25
-  const recipient = isLikelyAddress(envRecipient) ? envRecipient! : (TREASURY_ADDRESSES.evm || '')
+  const evmTreasury = getTreasuryAddressesForMode(mode).evm || ''
+  const recipient = isLikelyAddress(envRecipient) ? envRecipient! : (isLikelyAddress(evmTreasury) ? evmTreasury : '')
   // Same rule as the bridge fee: the Swap tab is Arc(EVM)-only and the fee is
   // debited on the source chain, so only an EVM-format recipient can carry it.
   // Accepting a Solana/Injective-only treasury would mark the fee enabled while
@@ -423,12 +461,16 @@ function loadSwapFeeConfig(): SwapCustomFeeConfig {
   return { enabled, percentageBps: bps, recipientAddress: recipient }
 }
 
-export const BRIDGE_CUSTOM_FEE_CONFIG: BridgeCustomFeeConfig = loadBridgeFeeConfig()
-export const SWAP_CUSTOM_FEE_CONFIG: SwapCustomFeeConfig = loadSwapFeeConfig()
+export function getBridgeCustomFeeConfig(mode: NetworkMode = APP_ENV): BridgeCustomFeeConfig {
+  return loadBridgeFeeConfig(mode)
+}
+
+export const BRIDGE_CUSTOM_FEE_CONFIG: BridgeCustomFeeConfig = loadBridgeFeeConfig(APP_ENV)
+export const SWAP_CUSTOM_FEE_CONFIG: SwapCustomFeeConfig = loadSwapFeeConfig(APP_ENV)
 
 /**
  * Single source of truth for whether the Bridge tab charges its platform fee on
- * a given execution path.
+ * a given execution path and runtime network mode.
  *
  * The fee is collected through Circle App Kit's `customFee` on the Direct CCTP
  * path only: the UCW path has no custom-fee parameter and the Gateway paths
@@ -437,10 +479,12 @@ export const SWAP_CUSTOM_FEE_CONFIG: SwapCustomFeeConfig = loadSwapFeeConfig()
 export function isBridgePlatformFeeCharged(params: {
   bridgeMode: 'direct' | 'gateway'
   authSource?: 'passkey' | 'ucw' | 'evm' | null
+  networkMode?: NetworkMode
 }): boolean {
   if (params.bridgeMode !== 'direct') return false
   if (params.authSource === 'ucw') return false
-  return BRIDGE_CUSTOM_FEE_CONFIG.enabled && BRIDGE_CUSTOM_FEE_CONFIG.minUsdc > 0
+  const config = getBridgeCustomFeeConfig(params.networkMode ?? APP_ENV)
+  return config.enabled && (config.minUsdc > 0 || config.percentageBps > 0)
 }
 
 /**
@@ -448,29 +492,37 @@ export function isBridgePlatformFeeCharged(params: {
  * clamp(amount * percentageBps / 10000, minUsdc, maxUsdc).
  * If amount is not provided or <= 0, returns the min floor (0.10 USDC).
  */
-export function getBridgePlatformFeeValue(amount?: number | string | null): number {
-  if (!BRIDGE_CUSTOM_FEE_CONFIG.enabled) return 0
+export function getBridgePlatformFeeValue(
+  amount?: number | string | null,
+  mode: NetworkMode = APP_ENV
+): number {
+  const config = getBridgeCustomFeeConfig(mode)
+  if (!config.enabled) return 0
   const amt = typeof amount === 'string' ? parseFloat(amount) : Number(amount)
   if (!Number.isFinite(amt) || amt <= 0) {
-    return BRIDGE_CUSTOM_FEE_CONFIG.minUsdc
+    return config.minUsdc
   }
-  const rawFee = (amt * BRIDGE_CUSTOM_FEE_CONFIG.percentageBps) / 10000
-  const clamped = Math.min(Math.max(rawFee, BRIDGE_CUSTOM_FEE_CONFIG.minUsdc), BRIDGE_CUSTOM_FEE_CONFIG.maxUsdc)
+  const rawFee = (amt * config.percentageBps) / 10000
+  const clamped = Math.min(Math.max(rawFee, config.minUsdc), config.maxUsdc)
   return Math.round(clamped * 10000) / 10000
 }
 
 /**
  * Human-readable platform-fee line for the Bridge tab.
  */
-export function getBridgePlatformFeeDisplay(amount?: number | string | null): { amount: string; description: string } {
-  if (!BRIDGE_CUSTOM_FEE_CONFIG.enabled) {
+export function getBridgePlatformFeeDisplay(
+  amount?: number | string | null,
+  mode: NetworkMode = APP_ENV
+): { amount: string; description: string } {
+  const config = getBridgeCustomFeeConfig(mode)
+  if (!config.enabled) {
     return { amount: 'Free', description: 'No platform fee on this bridge route' }
   }
-  const fee = getBridgePlatformFeeValue(amount)
-  const bpsPercent = (BRIDGE_CUSTOM_FEE_CONFIG.percentageBps / 100).toFixed(2)
+  const fee = getBridgePlatformFeeValue(amount, mode)
+  const bpsPercent = (config.percentageBps / 100).toFixed(2)
   return {
     amount: `${fee.toFixed(2)} USDC`,
-    description: `Direct CCTP dynamic routing fee: ${bpsPercent}% (Min ${BRIDGE_CUSTOM_FEE_CONFIG.minUsdc.toFixed(2)} USDC, Max ${BRIDGE_CUSTOM_FEE_CONFIG.maxUsdc.toFixed(2)} USDC cap; UCW & Gateway routes are free)`,
+    description: `Direct CCTP dynamic routing fee: ${bpsPercent}% (Min ${config.minUsdc.toFixed(2)} USDC, Max ${config.maxUsdc.toFixed(2)} USDC cap; UCW & Gateway routes are free)`,
   }
 }
 

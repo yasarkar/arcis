@@ -152,8 +152,8 @@ export const CCTPX_ELIGIBLE_MAINNET_CHAINS: Readonly<Record<string, number>> = {
   Arc: 26,
 }
 
-/** Mainnet CCTP-X eligible domains with native EURC deployed in Circle App Kit. */
-export const MAINNET_EURC_BRIDGE_DOMAINS: readonly number[] = [0, 1, 6, 14, 26]
+/** Mainnet CCTP-X eligible domains with live EURC deployments (measured on iris-api.circle.com). */
+export const MAINNET_EURC_BRIDGE_DOMAINS: readonly number[] = [0, 1, 6, 14, 21, 26]
 
 export interface NonUsdcTokenDeployments {
   /** bytes32 CCTP-X token id the registry lists on the testnet CCTS deployment. */
@@ -184,6 +184,45 @@ export const NON_USDC_TOKEN_DEPLOYMENTS: Readonly<
     decimals: 8,
     domains: [0, 26],
   },
+}
+
+/**
+ * Live-measured Mainnet CCTP-X registry deployments (`https://iris-api.circle.com/v2/cctpx/tokens`
+ * + bidirectional `AppKit.estimateBridge` probes):
+ *   - EURC: Ethereum (0), Avalanche (1), Base (6), World_Chain (14), Ink (21), Arc (26)
+ *     (Cronos & Plasma definitively rejected by Circle App Kit for EURC)
+ *   - WETH & cirBTC: Ethereum (0) ↔ Arc (26)
+ */
+export const NON_USDC_MAINNET_TOKEN_DEPLOYMENTS: Readonly<
+  Record<NonUsdcBridgeToken, NonUsdcTokenDeployments>
+> = {
+  EURC: {
+    tokenId: '0x6ca9e29fa53becc29becaf4a90b9ca7a995ad4d2234880da13ca38c657fb241c',
+    decimals: 6,
+    domains: MAINNET_EURC_BRIDGE_DOMAINS,
+  },
+  WETH: {
+    tokenId: '0x5c2cf12eccf48ab63313169ce192dc00af7c37a58bbc546ba4becf54df4962ea',
+    decimals: 18,
+    domains: [0, 26],
+  },
+  cirBTC: {
+    tokenId: '0x3d26699fb5d40190fc3fa0dcbc1cd24e558355043c1997572ff9fd6efbb3fdca',
+    decimals: 8,
+    domains: [0, 26],
+  },
+}
+
+export function getCctpxEligibleChainsForMode(
+  mode: 'mainnet' | 'testnet'
+): Readonly<Record<string, number>> {
+  return mode === 'mainnet' ? CCTPX_ELIGIBLE_MAINNET_CHAINS : CCTPX_ELIGIBLE_CHAINS
+}
+
+export function getNonUsdcTokenDeploymentsForMode(
+  mode: 'mainnet' | 'testnet'
+): Readonly<Record<NonUsdcBridgeToken, NonUsdcTokenDeployments>> {
+  return mode === 'mainnet' ? NON_USDC_MAINNET_TOKEN_DEPLOYMENTS : NON_USDC_TOKEN_DEPLOYMENTS
 }
 
 /**
@@ -221,14 +260,12 @@ export function getNonUsdcRoutePartners(token: string, fromChain: string): strin
   }
 
   const mainnetFromDomain = CCTPX_ELIGIBLE_MAINNET_CHAINS[fromChain]
-  if (mainnetFromDomain !== undefined && normalized === 'EURC') {
-    if (!MAINNET_EURC_BRIDGE_DOMAINS.includes(mainnetFromDomain)) return []
+  if (mainnetFromDomain !== undefined) {
+    const domains = NON_USDC_MAINNET_TOKEN_DEPLOYMENTS[normalized].domains
+    if (!domains.includes(mainnetFromDomain)) return []
 
     return Object.entries(CCTPX_ELIGIBLE_MAINNET_CHAINS)
-      .filter(
-        ([chainKey, domain]) =>
-          chainKey !== fromChain && MAINNET_EURC_BRIDGE_DOMAINS.includes(domain)
-      )
+      .filter(([chainKey, domain]) => chainKey !== fromChain && domains.includes(domain))
       .map(([chainKey]) => chainKey)
   }
 

@@ -50,7 +50,7 @@ describe('Phase 4A: Bridge Dual-Mode (Testnet / Mainnet)', () => {
     // Mainnet EURC routes across the 5 CCTP-X eligible EURC domains (0, 1, 6, 14, 26)
     expect(Object.keys(CCTPX_ELIGIBLE_MAINNET_CHAINS)).toHaveLength(10)
     const arcMainnetEurcPartners = getNonUsdcRoutePartners('EURC', 'Arc')
-    expect(arcMainnetEurcPartners.sort()).toEqual(['Avalanche', 'Base', 'Ethereum', 'World_Chain'])
+    expect(arcMainnetEurcPartners.sort()).toEqual(['Avalanche', 'Base', 'Ethereum', 'Ink', 'World_Chain'])
     expect(isBridgeRouteSupported('EURC', 'Arc', 'Base')).toBe(true)
     expect(isBridgeRouteSupported('EURC', 'Arc', 'Arbitrum')).toBe(false)
   })
