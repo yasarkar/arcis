@@ -7,9 +7,9 @@ describe('x402 staging preflight', () => {
       VITE_APP_ENV: 'testnet',
       KV_REST_API_URL: 'https://kv-stage.upstash.io',
       KV_REST_API_TOKEN: 'opaque-93fd4820-value',
-      X402_RECONCILIATION_SECRET: 'a'.repeat(48),
-      GATEWAY_FACILITATOR_URL: 'https://gateway-api-testnet.circle.com',
-      VITE_ARC_RPC_URL: 'https://rpc.testnet.arc.io',
+      X402_TESTNET_RECONCILIATION_SECRET: 'a'.repeat(48),
+      GATEWAY_TESTNET_FACILITATOR_URL: 'https://gateway-api-testnet.circle.com',
+      VITE_ARC_TESTNET_RPC_URL: 'https://rpc.testnet.arc.io',
     })
     expect(result.ready).toBe(true)
     expect(result.checks.find((check) => check.name === 'Settlement safe-off')?.status).toBe('PASS')
@@ -20,12 +20,12 @@ describe('x402 staging preflight', () => {
     const token = 'super-private-kv-token'
     const result = inspectX402StagingConfig({
       VITE_APP_ENV: 'mainnet',
-      ENABLE_GATEWAY_SETTLE: 'true',
-      GATEWAY_FACILITATOR_URL: 'http://gateway-api-testnet.circle.com',
+      GATEWAY_TESTNET_SETTLE_ENABLED: 'true',
+      GATEWAY_TESTNET_FACILITATOR_URL: 'http://gateway-api-testnet.circle.com',
       KV_REST_API_TOKEN: token,
-      X402_RECONCILIATION_SECRET: secret,
-      VITE_ARC_RPC_URL: 'https://rpc.arc.io',
-      X402_UPSTREAM_HOST_ALLOWLIST: '127.0.0.1',
+      X402_TESTNET_RECONCILIATION_SECRET: secret,
+      VITE_ARC_TESTNET_RPC_URL: 'https://rpc.arc.io',
+      X402_TESTNET_UPSTREAM_HOST_ALLOWLIST: '127.0.0.1',
     })
     expect(result.ready).toBe(false)
     expect(result.checks.filter((check) => check.status === 'BLOCKED').length).toBeGreaterThanOrEqual(5)
@@ -42,7 +42,7 @@ describe('x402 staging preflight', () => {
       VITE_APP_ENV: 'testnet',
       KV_REST_API_URL: 'https://kv-stage.upstash.io',
       KV_REST_API_TOKEN: 'opaque-b13a56-value',
-      X402_RECONCILIATION_SECRET: 'b'.repeat(40),
+      X402_TESTNET_RECONCILIATION_SECRET: 'b'.repeat(40),
     })
     expect(fetchSpy).not.toHaveBeenCalled()
   })
@@ -56,7 +56,7 @@ describe('x402 staging preflight', () => {
       VITE_APP_ENV: 'testnet',
       KV_REST_API_URL: 'https://kv-stage.upstash.io',
       KV_REST_API_TOKEN: token,
-      X402_RECONCILIATION_SECRET: 'c'.repeat(40),
+      X402_TESTNET_RECONCILIATION_SECRET: 'c'.repeat(40),
     }
 
     expect(inspectX402StagingConfig(env).checks.filter(({ status }) => status === 'BLOCKED')).toEqual([])
@@ -91,10 +91,10 @@ describe('x402 staging preflight', () => {
 
     const enabled = await runReadOnlyChecks({
       VITE_APP_ENV: 'testnet',
-      ENABLE_GATEWAY_SETTLE: 'true',
+      GATEWAY_TESTNET_SETTLE_ENABLED: 'true',
       KV_REST_API_URL: 'https://kv-stage.upstash.io',
       KV_REST_API_TOKEN: 'opaque-abc123-value',
-      X402_RECONCILIATION_SECRET: 'd'.repeat(40),
+      X402_TESTNET_RECONCILIATION_SECRET: 'd'.repeat(40),
     }, { fetchImpl })
     expect(enabled[0].status).toBe('SKIPPED')
     expect(fetchImpl).not.toHaveBeenCalled()
@@ -105,7 +105,7 @@ describe('x402 staging preflight', () => {
       VITE_APP_ENV: 'testnet',
       KV_REST_API_URL: 'https://kv-stage.upstash.io',
       KV_REST_API_TOKEN: 'opaque-abc123-value',
-      X402_RECONCILIATION_SECRET: 'e'.repeat(40),
+      X402_TESTNET_RECONCILIATION_SECRET: 'e'.repeat(40),
     }
     const wrongChainFetch = vi.fn()
       .mockResolvedValueOnce({ ok: true, json: async () => ({ jsonrpc: '2.0', id: 'arc-x402-preflight', result: '0x1' }) })
@@ -114,7 +114,7 @@ describe('x402 staging preflight', () => {
     expect(wrongChain[0].status).toBe('BLOCKED')
 
     const unapprovedFetch = vi.fn().mockResolvedValueOnce({ ok: true, json: async () => ({ result: null }) })
-    const unapproved = await runReadOnlyChecks({ ...env, VITE_ARC_RPC_URL: 'https://rpc.example.org' }, { fetchImpl: unapprovedFetch })
+    const unapproved = await runReadOnlyChecks({ ...env, VITE_ARC_TESTNET_RPC_URL: 'https://rpc.example.org' }, { fetchImpl: unapprovedFetch })
     expect(unapproved[0].status).toBe('BLOCKED')
     expect(unapprovedFetch).toHaveBeenCalledTimes(1)
     expect(unapprovedFetch.mock.calls[0][0].hostname).toBe('kv-stage.upstash.io')
@@ -127,7 +127,7 @@ describe('x402 staging preflight', () => {
       VITE_APP_ENV: 'testnet',
       KV_REST_API_URL: 'https://kv.proxy-service.net',
       KV_REST_API_TOKEN: 'opaque-abc123-value',
-      X402_RECONCILIATION_SECRET: 'g'.repeat(40),
+      X402_TESTNET_RECONCILIATION_SECRET: 'g'.repeat(40),
     }
     expect(inspectX402StagingConfig(env).checks.filter(({ status }) => status === 'BLOCKED')).toEqual([])
     const checks = await runReadOnlyChecks(env, { fetchImpl })
@@ -142,7 +142,7 @@ describe('x402 staging preflight', () => {
     const env = {
       VITE_APP_ENV: 'testnet',
       REDIS_URL: 'rediss://user:secret@redis-stage.upstash.io:6379',
-      X402_RECONCILIATION_SECRET: 'f'.repeat(40),
+      X402_TESTNET_RECONCILIATION_SECRET: 'f'.repeat(40),
     }
     expect(inspectX402StagingConfig(env).checks.filter(({ status }) => status === 'BLOCKED')).toEqual([])
     const checks = await runReadOnlyChecks(env, { fetchImpl })
@@ -156,11 +156,11 @@ describe('x402 staging preflight', () => {
     const secret = 'h'.repeat(48)
     const env = {
       VITE_APP_ENV: 'testnet',
-      ENABLE_GATEWAY_SETTLE: 'true',
-      GATEWAY_FACILITATOR_URL: 'https://gateway-api-testnet.circle.com',
+      GATEWAY_TESTNET_SETTLE_ENABLED: 'true',
+      GATEWAY_TESTNET_FACILITATOR_URL: 'https://gateway-api-testnet.circle.com',
       KV_REST_API_URL: 'https://kv-stage.upstash.io',
       KV_REST_API_TOKEN: token,
-      X402_RECONCILIATION_SECRET: secret,
+      X402_TESTNET_RECONCILIATION_SECRET: secret,
     }
 
     const staticResult = inspectX402StagingConfig(env, { mode: 'live' })
@@ -190,7 +190,7 @@ describe('x402 staging preflight', () => {
       VITE_APP_ENV: 'testnet',
       KV_REST_API_URL: 'https://kv-stage.upstash.io',
       KV_REST_API_TOKEN: 'opaque-93fd4820-value',
-      X402_RECONCILIATION_SECRET: 'i'.repeat(40),
+      X402_TESTNET_RECONCILIATION_SECRET: 'i'.repeat(40),
     }, { mode: 'live' })
     expect(result.ready).toBe(false)
     expect(result.checks.find(({ name }) => name === 'Settlement enabled')?.status).toBe('BLOCKED')
@@ -199,10 +199,10 @@ describe('x402 staging preflight', () => {
   it('keeps safe-off mode blocking an enabled settlement setup', () => {
     const result = inspectX402StagingConfig({
       VITE_APP_ENV: 'testnet',
-      ENABLE_GATEWAY_SETTLE: 'true',
+      GATEWAY_TESTNET_SETTLE_ENABLED: 'true',
       KV_REST_API_URL: 'https://kv-stage.upstash.io',
       KV_REST_API_TOKEN: 'opaque-93fd4820-value',
-      X402_RECONCILIATION_SECRET: 'j'.repeat(40),
+      X402_TESTNET_RECONCILIATION_SECRET: 'j'.repeat(40),
     })
     expect(result.ready).toBe(false)
     expect(result.checks.find(({ name }) => name === 'Settlement safe-off')?.status).toBe('BLOCKED')

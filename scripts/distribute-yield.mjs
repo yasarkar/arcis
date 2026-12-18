@@ -22,13 +22,13 @@ const arcTestnet = {
   name: 'Arc Testnet',
   nativeCurrency: { name: 'USDC', symbol: 'USDC', decimals: 18 },
   rpcUrls: {
-    default: { http: [process.env.VITE_ARC_RPC_URL || 'https://rpc.testnet.arc.network', 'https://rpc.testnet.arc.io'] },
+    default: { http: [process.env.VITE_ARC_TESTNET_RPC_URL || 'https://rpc.testnet.arc.network', 'https://rpc.testnet.arc.io'] },
   },
 }
 
 // ── Contract Addresses ──────────────────────────────────────────────────────
-const ARC_USDC = (process.env.VITE_POOL_USDC || '0x3600000000000000000000000000000000000000')
-const YIELD_VAULT = (process.env.VITE_POOL_V4_YIELD_VAULT || '0xb2a6D2BF896b431a77FB9198519fE334Caf39e9A')
+const ARC_USDC = (process.env.VITE_TESTNET_POOL_USDC || '0x3600000000000000000000000000000000000000')
+const YIELD_VAULT = (process.env.VITE_TESTNET_POOL_V4_YIELD_VAULT || '0xb2a6D2BF896b431a77FB9198519fE334Caf39e9A')
 
 // ── ABIs ────────────────────────────────────────────────────────────────────
 const ERC20_ABI = parseAbi([
@@ -124,7 +124,7 @@ Examples:
   // 2. Resolve Signer Account
   // ARC-011: dedicated keys only. PRIVATE_KEY is the Foundry deploy key (contracts/.env) and must
   // not sign fund movement here, exactly as the server-side resolver (api/_utils/serverSigner.ts) does.
-  const rawKey = opts.key || process.env.RELAYER_PRIVATE_KEY
+  const rawKey = opts.key || process.env.RELAYER_TESTNET_PRIVATE_KEY
   if (!rawKey) {
     console.error('❌ Error: No private key provided.')
     console.error('   PRIVATE_KEY is reserved for the Foundry deploy scripts in contracts/.env.')

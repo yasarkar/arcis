@@ -35,20 +35,20 @@ export function inspectX402StagingConfig(env = {}, { mode = 'safe-off' } = {}) {
   else if (!target) add(checks, 'Network target', 'BLOCKED', 'Set VITE_APP_ENV=testnet explicitly for staging; the application default is not sufficient evidence.')
   else add(checks, 'Network target', 'PASS', 'Explicit Arc Testnet target selected.')
 
-  const settlementEnabled = (env.ENABLE_GATEWAY_SETTLE || '').trim().toLowerCase() === 'true'
+  const settlementEnabled = (env.GATEWAY_TESTNET_SETTLE_ENABLED || '').trim().toLowerCase() === 'true'
   if (liveMode) {
     if (settlementEnabled) {
       add(checks, 'Settlement enabled', 'WARN', 'Gateway settlement is enabled; this preflight still never signs or submits a payment.')
     } else {
-      add(checks, 'Settlement enabled', 'BLOCKED', 'Live mode requires ENABLE_GATEWAY_SETTLE=true.')
+      add(checks, 'Settlement enabled', 'BLOCKED', 'Live mode requires GATEWAY_TESTNET_SETTLE_ENABLED=true.')
     }
   } else if (settlementEnabled) {
-    add(checks, 'Settlement safe-off', 'BLOCKED', 'ENABLE_GATEWAY_SETTLE is enabled; preflight will not contact the facilitator. Use --live to validate an enabled setup.')
+    add(checks, 'Settlement safe-off', 'BLOCKED', 'GATEWAY_TESTNET_SETTLE_ENABLED is enabled; preflight will not contact the facilitator. Use --live to validate an enabled setup.')
   } else {
     add(checks, 'Settlement safe-off', 'PASS', 'Gateway settlement remains disabled; no payment can be submitted by this check.')
   }
 
-  const facilitator = (env.GATEWAY_FACILITATOR_URL || `https://${TESTNET_FACILITATOR_HOST}`).trim()
+  const facilitator = (env.GATEWAY_TESTNET_FACILITATOR_URL || `https://${TESTNET_FACILITATOR_HOST}`).trim()
   const facilitatorUrl = parseUrl(facilitator)
   if (!facilitatorUrl || facilitatorUrl.protocol !== 'https:' || facilitatorUrl.hostname.toLowerCase() !== TESTNET_FACILITATOR_HOST || (facilitatorUrl.port && facilitatorUrl.port !== '443') || facilitatorUrl.username || facilitatorUrl.password || (facilitatorUrl.pathname !== '/' && facilitatorUrl.pathname !== '') || facilitatorUrl.search || facilitatorUrl.hash) {
     add(checks, 'Circle facilitator endpoint', 'BLOCKED', 'Expected the HTTPS Circle Gateway Testnet endpoint; URL value was not printed.')
@@ -69,14 +69,14 @@ export function inspectX402StagingConfig(env = {}, { mode = 'safe-off' } = {}) {
     add(checks, 'Shared durable KV configuration', 'BLOCKED', 'Configure a complete HTTPS Upstash REST pair or authenticated rediss:// URL; no storage connection was attempted.')
   }
 
-  const reconciliationSecret = (env.X402_RECONCILIATION_SECRET || '').trim()
+  const reconciliationSecret = (env.X402_TESTNET_RECONCILIATION_SECRET || '').trim()
   if (reconciliationSecret.length >= 32 && !looksLikePlaceholder(reconciliationSecret)) {
     add(checks, 'Reconciliation secret', 'PASS', 'A non-placeholder secret of at least 32 characters is configured; only basic length/placeholder checks were made and its value was not printed.')
   } else {
     add(checks, 'Reconciliation secret', 'BLOCKED', 'Set a unique secret with at least 32 non-placeholder characters; secret values are never printed.')
   }
 
-  const rpc = (env.VITE_ARC_RPC_URL || '').trim()
+  const rpc = (env.VITE_ARC_TESTNET_RPC_URL || '').trim()
   if (!rpc) {
     add(checks, 'Arc RPC endpoint', 'PASS', 'Application testnet RPC defaults are in use; no RPC request was made.')
   } else {
@@ -92,7 +92,7 @@ export function inspectX402StagingConfig(env = {}, { mode = 'safe-off' } = {}) {
     }
   }
 
-  const allowlist = (env.X402_UPSTREAM_HOST_ALLOWLIST || '').split(',').map((host) => host.trim()).filter(Boolean)
+  const allowlist = (env.X402_TESTNET_UPSTREAM_HOST_ALLOWLIST || '').split(',').map((host) => host.trim()).filter(Boolean)
   if (allowlist.length === 0) {
     add(checks, 'Community upstream allowlist', 'WARN', 'Allowlist is empty; community proxy upstreams remain unavailable.')
   } else if (allowlist.some((host) => !isSafeHostname(host))) {
@@ -112,12 +112,12 @@ export async function runReadOnlyChecks(env, { fetchImpl = fetch, mode = 'safe-o
     add(checks, 'Read-only network checks', 'SKIPPED', 'Resolve static blockers before any network access.')
     return checks
   }
-  if (!liveMode && (env.ENABLE_GATEWAY_SETTLE || '').trim().toLowerCase() === 'true') {
+  if (!liveMode && (env.GATEWAY_TESTNET_SETTLE_ENABLED || '').trim().toLowerCase() === 'true') {
     add(checks, 'Read-only network checks', 'SKIPPED', 'Settlement is enabled; no network requests were made. Use --live to validate an enabled setup.')
     return checks
   }
 
-  const rpcConfig = (env.VITE_ARC_RPC_URL || `https://rpc.testnet.arc.network`).trim()
+  const rpcConfig = (env.VITE_ARC_TESTNET_RPC_URL || `https://rpc.testnet.arc.network`).trim()
   const rpcUrl = parseUrl(rpcConfig)
   if (!rpcUrl || rpcUrl.protocol !== 'https:' || !TESTNET_RPC_HOSTS.has(rpcUrl.hostname.toLowerCase()) || rpcUrl.username || rpcUrl.password || (rpcUrl.port && rpcUrl.port !== '443') || (rpcUrl.pathname !== '/' && rpcUrl.pathname !== '') || rpcUrl.search || rpcUrl.hash) {
     add(checks, 'Arc Testnet chain ID (read-only)', 'BLOCKED', 'RPC endpoint is not one of the approved Arc Testnet HTTPS endpoints; no request was made.')

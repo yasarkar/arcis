@@ -7,7 +7,7 @@
 // Exit 1 means at least one manifest points at an address that provably cannot receive a payout
 // (zero address, token contract, Gateway contract or documentation placeholder). A "usable" row is
 // not proof of ownership: confirm each address belongs to a wallet you control before setting
-// X402_PAYOUT_ADDRESSES_CONFIRMED=true.
+// X402_TESTNET_PAYOUT_ADDRESSES_CONFIRMED=true.
 
 import 'dotenv/config'
 import { OFFICIAL_MANIFESTS } from '../src/config/x402/manifests'
@@ -29,7 +29,7 @@ for (const manifest of OFFICIAL_MANIFESTS) {
 
 console.log('')
 console.log(`Services: ${OFFICIAL_MANIFESTS.length} · unusable payout addresses: ${unusable}`)
-console.log(`X402_PAYOUT_ADDRESSES_CONFIRMED: ${arePayoutAddressesConfirmed() ? 'true' : 'false'}`)
+console.log(`X402_TESTNET_PAYOUT_ADDRESSES_CONFIRMED: ${arePayoutAddressesConfirmed() ? 'true' : 'false'}`)
 console.log('')
 
 if (unusable > 0) {
