@@ -480,6 +480,7 @@ export default function App() {
                   activeAuthSource={activeAuthSource}
                   sendModularUserOp={sendModularUserOp}
                   executeUcwContract={executeUcwContract}
+                  pollUcwChallengeTx={pollUcwChallengeTx}
                   hasPausedTestnetWallet={
                     mode === 'mainnet' &&
                     !walletConnected &&
@@ -499,6 +500,7 @@ export default function App() {
                   provider={connectedProvider}
                   authSource={activeAuthSource}
                   executeUcwContract={executeUcwContract}
+                  pollUcwChallengeTx={pollUcwChallengeTx}
                 />
               </div>
             )}

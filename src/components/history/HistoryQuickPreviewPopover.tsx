@@ -254,7 +254,7 @@ export function HistoryQuickPreviewPopover({
   const renderContractLink = (
     label: string,
     address?: string,
-    targetChain = item.sourceChain || 'Arc_Testnet',
+    targetChain = item.sourceChain || (item.networkMode === 'mainnet' ? 'Arc' : 'Arc_Testnet'),
     className = 'text-indigo-400 font-medium font-sans',
     hoverKeyOverride?: string,
   ) => {
@@ -278,7 +278,7 @@ export function HistoryQuickPreviewPopover({
     }
     return (
       <a
-        href={getAddressExplorerLink(address, targetChain)}
+        href={getAddressExplorerLink(address, targetChain, item.networkMode)}
         target="_blank"
         rel="noopener noreferrer"
         title={address}
@@ -541,7 +541,7 @@ export function HistoryQuickPreviewPopover({
           <div className="flex items-center justify-between text-[10px] pt-1 border-t border-white/[0.05] text-slate-400">
             <span>Dest Mint Hash:</span>
             <a
-              href={getExplorerLink(item.destTxHash, item.destChain || chainKey)}
+              href={getExplorerLink(item.destTxHash, item.destChain || chainKey, item.networkMode)}
               target="_blank"
               rel="noopener noreferrer"
               className="font-mono text-indigo-400 hover:text-indigo-300 inline-flex items-center gap-1"

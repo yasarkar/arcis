@@ -71,11 +71,11 @@ describe('Header NetworkMode Switcher', () => {
     expect(html).not.toContain('>Mainnet<')
   })
 
-  it('shows Mainnet active, hides Faucet button, and points Explorer to mainnet ArcScan in mainnet mode', () => {
+  it('shows Mainnet active, hides Faucet button, and points Explorer to mainnet Arc Explorer in mainnet mode', () => {
     const html = renderHeader('mainnet')
     expect(html).toContain('aria-label="Network environment"')
     expect(html).not.toContain('aria-label="Arc Testnet Faucet"')
-    expect(html).toContain('https://arcscan.app')
+    expect(html).toContain('https://explorer.arc.io')
     expect(html).not.toContain('https://testnet.arcscan.app')
   })
 
@@ -85,7 +85,7 @@ describe('Header NetworkMode Switcher', () => {
     expect(getActiveArcKey('testnet')).toBe('Arc_Testnet')
     expect(getActiveArcKey('mainnet')).toBe('Arc')
     expect(getArcExplorerUrl('testnet')).toBe('https://testnet.arcscan.app')
-    expect(getArcExplorerUrl('mainnet')).toBe('https://arcscan.app')
+    expect(getArcExplorerUrl('mainnet')).toBe('https://explorer.arc.io')
     expect(getNetworksForMode('testnet').Arc_Testnet).toBeDefined()
     expect(getNetworksForMode('mainnet').Arc).toBeDefined()
     expect(getEvmChainIdsForMode('testnet')).toContain(arcTestnet.id)

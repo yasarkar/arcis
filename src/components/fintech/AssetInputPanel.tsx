@@ -21,6 +21,8 @@ interface AssetInputPanelProps {
   /** Optional network key/label rendered as a corner badge + subtitle inside the token pill. */
   chainKey?: string
   chainName?: string
+  /** Reserve the width of the widest network label across both swap panels. */
+  chainNameOptions?: readonly string[]
   tokenButtonAriaLabel?: string
   onSelectToken?: () => void
   tokenListAvailable?: boolean
@@ -52,6 +54,7 @@ export const AssetInputPanel: React.FC<AssetInputPanelProps> = ({
   web3TokenSymbol,
   chainKey,
   chainName,
+  chainNameOptions,
   tokenButtonAriaLabel,
   onSelectToken,
   tokenListAvailable = true,
@@ -76,6 +79,23 @@ export const AssetInputPanel: React.FC<AssetInputPanelProps> = ({
   const hasChainBadge = Boolean(chainKey)
   const iconPx = hasChainBadge ? 32 : 24
   const iconSizeClass = hasChainBadge ? 'w-8 h-8' : 'w-6 h-6'
+
+  const tokenAndNetwork = (
+    <span className="flex flex-col items-start text-left min-w-0 leading-tight" style={{ fontFamily: 'var(--font-app)' }}>
+      <span className="text-sm sm:text-[15px] font-semibold tracking-wide text-white truncate max-w-[92px]">
+        {tokenSymbol}
+      </span>
+      <span className="text-[11px] font-medium text-slate-400 whitespace-nowrap">
+        <span>{chainName || chainKey}</span>
+        {chainNameOptions && (
+          // Each line contributes its rendered width without adding height or accessible text.
+          <span aria-hidden="true" className="block invisible h-0 overflow-hidden whitespace-pre select-none">
+            {chainNameOptions.join('\n')}
+          </span>
+        )}
+      </span>
+    </span>
+  )
 
   const renderTokenGraphic = () => {
     const baseIcon = tokenIcon ? (
@@ -155,10 +175,10 @@ export const AssetInputPanel: React.FC<AssetInputPanelProps> = ({
       </div>
 
       {/* Middle Row: Large Numeric Input & Token Pill */}
-      <div className="flex items-center justify-between gap-3">
-        <div className="flex-1 min-w-0">
+      <div className={chainNameOptions ? 'flex flex-wrap items-center justify-end gap-3' : 'flex items-center justify-between gap-3'}>
+        <div className={chainNameOptions ? 'grow basis-32 min-w-0' : 'flex-1 min-w-0'}>
           {isLoading ? (
-            <div className="h-10 w-44 bg-white/[0.06] rounded-xl animate-pulse my-0.5" />
+            <div className="h-10 w-44 max-w-full bg-white/[0.06] rounded-xl animate-pulse my-0.5" />
           ) : (
             <input
               type="text"
@@ -208,14 +228,7 @@ export const AssetInputPanel: React.FC<AssetInputPanelProps> = ({
           >
             {renderTokenGraphic()}
             {hasChainBadge ? (
-              <span className="flex flex-col items-start text-left min-w-0 leading-tight">
-                <span className="text-sm sm:text-[15px] font-semibold tracking-wide text-white truncate max-w-[92px]" style={{ fontFamily: 'var(--font-app)' }}>
-                  {tokenSymbol}
-                </span>
-                <span className="text-[11px] font-medium text-slate-400 truncate max-w-[92px]">
-                  {chainName || chainKey}
-                </span>
-              </span>
+              tokenAndNetwork
             ) : (
               <span className="text-sm sm:text-base font-semibold tracking-wide" style={{ fontFamily: 'var(--font-app)' }}>
                 {tokenSymbol}
@@ -233,14 +246,7 @@ export const AssetInputPanel: React.FC<AssetInputPanelProps> = ({
           }`}>
             {renderTokenGraphic()}
             {hasChainBadge ? (
-              <span className="flex flex-col items-start text-left min-w-0 leading-tight">
-                <span className="text-sm sm:text-[15px] font-semibold tracking-wide text-white truncate max-w-[92px]" style={{ fontFamily: 'var(--font-app)' }}>
-                  {tokenSymbol}
-                </span>
-                <span className="text-[11px] font-medium text-slate-400 truncate max-w-[92px]">
-                  {chainName || chainKey}
-                </span>
-              </span>
+              tokenAndNetwork
             ) : (
               <span className="text-sm sm:text-base font-semibold tracking-wide" style={{ fontFamily: 'var(--font-app)' }}>
                 {tokenSymbol}

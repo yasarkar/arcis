@@ -127,8 +127,6 @@ interface SwapModalProps {
   } | null
   executeUcwContract?: SwapExecuteParams['executeUcwContract']
   onSuccess: (amountIn: string, amountOut: string, tokenIn: string, tokenOut: string, txHash: string) => void
-  addToast?: (title: string, description: string, type: 'info' | 'success' | 'warning' | 'error' | 'pending', txHash?: string, network?: string) => string
-  removeToast?: (id: string) => void
 }
 
 export default function SwapModal(props: SwapModalProps) {
@@ -294,7 +292,6 @@ function TestnetSwapModal({
   const [error, setError] = useState<string | null>(null)
   const [isCanceledError, setIsCanceledError] = useState(false)
   const [pendingSwap, setPendingSwap] = useState<PendingSwapState | null>(null)
-  const [notice, setNotice] = useState<string | null>(null)
   const pendingConfirmRef = useRef(false)
   const pendingPollCancelRef = useRef(false)
   const quoteSeqRef = useRef(0)
@@ -321,7 +318,6 @@ function TestnetSwapModal({
     setSuccessData(null)
     setIsSwapping(false)
     setPendingSwap(null)
-    setNotice(null)
     pendingPollCancelRef.current = true
   }, [])
 
@@ -425,7 +421,6 @@ function TestnetSwapModal({
       setEstimateError(null)
       setIsSwapping(false)
       setPendingSwap(null)
-      setNotice(null)
       pendingPollCancelRef.current = true
       setShowSettings(false)
       // Note: speedTier, selectedSlippageType, and customSlippage are persisted in
@@ -746,13 +741,31 @@ function TestnetSwapModal({
           continue
         }
 
+        if (pendingPollCancelRef.current) return
         if (receipt?.status === 'success') {
           const p = pending.payload
           setPendingSwap(null)
           setIsSwapping(false)
 
           if (pending.stage === 'approve') {
-            setNotice('Token approval confirmed on-chain. Please submit the swap again to complete it.')
+            updateBroadcast(pending.broadcastId, {
+              type: 'swap',
+              ...SWAP_BROADCAST_STATES.approvalConfirmed,
+              details: {
+                fromAmount: p.amountIn,
+                fromSymbol: p.tokenIn,
+                fromIcon: TOKEN_ICONS[p.tokenIn],
+                fromChain: fromChain,
+                toAmount: p.amountOut,
+                toSymbol: p.tokenOut,
+                toIcon: TOKEN_ICONS[p.tokenOut],
+                toChain: fromChain,
+                network: fromChain,
+                networkMode: 'testnet',
+                txHash,
+                explorerUrl: getExplorerTxUrl(fromChain, txHash, 'testnet'),
+              },
+            })
             return
           }
 
@@ -776,6 +789,7 @@ function TestnetSwapModal({
           updateBroadcast(pending.broadcastId, {
             type: 'swap',
             ...SWAP_BROADCAST_STATES.success,
+            message: undefined,
             details: {
               fromAmount: p.amountIn,
               fromSymbol: p.tokenIn,
@@ -786,7 +800,9 @@ function TestnetSwapModal({
               toIcon: TOKEN_ICONS[p.tokenOut],
               toChain: fromChain,
               network: fromChain,
+              networkMode: 'testnet',
               txHash,
+              explorerUrl: getExplorerTxUrl(fromChain, txHash, 'testnet'),
             },
           })
           refetchWalletBalances()
@@ -824,6 +840,13 @@ function TestnetSwapModal({
                   }
                 : prev
             )
+            if (actuals.actualAmountOut) {
+              updateBroadcast(pending.broadcastId, {
+                details: {
+                  toAmount: actuals.actualAmountOut,
+                },
+              })
+            }
           })
           return
         }
@@ -845,7 +868,9 @@ function TestnetSwapModal({
               toIcon: TOKEN_ICONS[pending.payload.tokenOut],
               toChain: fromChain,
               network: fromChain,
+              networkMode: 'testnet',
               txHash,
+              explorerUrl: getExplorerTxUrl(fromChain, txHash, 'testnet'),
             },
           })
           if (pending.stage === 'swap') {
@@ -865,12 +890,6 @@ function TestnetSwapModal({
               isPrivate: isPrivateSwap,
             })
           }
-          setError(
-            pending.stage === 'approve'
-              ? 'The submitted token approval reverted on-chain. Please retry the swap — nothing was spent.'
-              : 'The submitted swap transaction reverted on-chain. No tokens were swapped — it is safe to retry.'
-          )
-          setIsCanceledError(false)
           return
         }
       }
@@ -899,12 +918,8 @@ function TestnetSwapModal({
   const handleSwapExecution = async (e: React.FormEvent) => {
     e.preventDefault()
     if (isSwapping || maxRequest.current || isSwitchingSwapChain) return
-    if (pendingSwap) {
-      setError('A previously submitted swap is still awaiting on-chain confirmation. Please wait for it to confirm before submitting another swap.')
-      return
-    }
+    if (pendingSwap) return
     setError(null)
-    setNotice(null)
     setIsCanceledError(false)
     setSuccessData(null)
 
@@ -962,6 +977,7 @@ function TestnetSwapModal({
         toIcon: TOKEN_ICONS[tokenOut],
         toChain: fromChain,
         network: fromChain,
+        networkMode: 'testnet',
       },
     })
 
@@ -1046,7 +1062,11 @@ function TestnetSwapModal({
             toIcon: TOKEN_ICONS[tokenOut],
             toChain: fromChain,
             network: fromChain,
+            networkMode: 'testnet',
             txHash: finalStatus.sourceTxHash,
+            explorerUrl: finalStatus.sourceTxHash
+              ? getExplorerTxUrl(fromChain, finalStatus.sourceTxHash, 'testnet')
+              : undefined,
           },
         })
 
@@ -1092,12 +1112,17 @@ function TestnetSwapModal({
                 }
               : prev
           )
+          if (actuals.actualAmountOut) {
+            updateBroadcast(broadcastId, {
+              details: {
+                toAmount: actuals.actualAmountOut,
+              },
+            })
+          }
         })
       } else if (finalStatus.status === 'PENDING') {
         const pendingHash = finalStatus.sourceTxHash || ''
         const pendingStage = finalStatus.pendingStage ?? 'swap'
-        const pendingMessage =
-          finalStatus.errorMessage || 'Swap submitted and awaiting on-chain confirmation. Please do not submit it again.'
         const lockForm = !(pendingStage === 'approve' && !pendingHash)
 
         setIsSwapping(false)
@@ -1105,7 +1130,6 @@ function TestnetSwapModal({
           setPendingSwap({
             txHash: pendingHash,
             stage: pendingStage,
-            message: pendingMessage,
             broadcastId,
             payload: {
               amountIn,
@@ -1116,14 +1140,13 @@ function TestnetSwapModal({
             },
           })
           pendingPollCancelRef.current = false
-        } else {
-          setNotice(pendingMessage)
         }
 
         updateBroadcast(broadcastId, {
           type: 'swap',
-          ...SWAP_BROADCAST_STATES[pendingStage === 'approve' ? 'approvalSubmitted' : 'submitted'],
-          message: pendingMessage,
+          ...(lockForm
+            ? SWAP_BROADCAST_STATES[pendingStage === 'approve' ? 'approvalSubmitted' : 'submitted']
+            : SWAP_BROADCAST_STATES.checkApproval),
           details: {
             fromAmount: amountIn,
             fromSymbol: tokenIn,
@@ -1134,7 +1157,9 @@ function TestnetSwapModal({
             toIcon: TOKEN_ICONS[tokenOut],
             toChain: fromChain,
             network: fromChain,
+            networkMode: 'testnet',
             txHash: pendingHash,
+            explorerUrl: pendingHash ? getExplorerTxUrl(fromChain, pendingHash, 'testnet') : undefined,
           },
         })
 
@@ -1168,7 +1193,6 @@ function TestnetSwapModal({
           void confirmPendingSwap({
             txHash: pendingHash,
             stage: pendingStage,
-            message: pendingMessage,
             broadcastId,
             payload: { amountIn, amountOut: estimatedOutput, tokenIn, tokenOut, recipient: targetRecipient },
           })
@@ -1184,11 +1208,9 @@ function TestnetSwapModal({
     } catch (err: any) {
       log.error('[SwapModal] Execution error:', err)
       const normalized = normalizeAppError(err, fromChain)
-      setError(normalized.message)
       setIsSwapping(false)
 
       const isCanceled = normalized.isCanceled || err?.isCanceled === true || err?.code === 4001
-      setIsCanceledError(isCanceled)
       const broadcastState = SWAP_BROADCAST_STATES[isCanceled ? 'canceled' : 'failed']
 
       updateBroadcast(broadcastId, {
@@ -1206,6 +1228,7 @@ function TestnetSwapModal({
           toIcon: TOKEN_ICONS[tokenOut],
           toChain: fromChain,
           network: fromChain,
+          networkMode: 'testnet',
         },
       })
     }
@@ -1526,13 +1549,6 @@ function TestnetSwapModal({
           <SwapAlerts
             error={error}
             isCanceledError={isCanceledError}
-            pendingSwap={pendingSwap}
-            onDismissPending={() => {
-              pendingPollCancelRef.current = true
-              setPendingSwap(null)
-            }}
-            notice={notice}
-            onDismissNotice={() => setNotice(null)}
             estimateError={estimateError}
           />
           {/* Asset Panels Stack */}

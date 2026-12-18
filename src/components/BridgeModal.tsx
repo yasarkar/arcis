@@ -143,14 +143,6 @@ interface BridgeModalProps {
    */
   resolveUcwChallengeTx?: (challengeId?: string, blockchain?: string) => Promise<string | undefined>
   onSuccess: (amount?: string, txHash?: string) => void
-  addToast?: (
-    title: string,
-    description: string,
-    type: 'info' | 'success' | 'warning' | 'error' | 'pending',
-    txHash?: string,
-    network?: string
-  ) => string
-  removeToast?: (id: string) => void
 }
 
 export default function BridgeModal({
@@ -854,6 +846,7 @@ export default function BridgeModal({
         destChain,
         bridgeMode,
         network: destChain,
+        networkMode,
       },
     })
 
@@ -995,7 +988,6 @@ export default function BridgeModal({
             title: 'Wrapping ETH to WETH...',
             status: 'pending',
             badgeText: 'Wrapping',
-            message: `Wrapping ${amount} ETH to WETH on ${getChainDisplayName(sourceChain)} before cross-chain bridge.`,
             details: {
               amount,
               tokenSymbol: 'ETH',
@@ -1003,6 +995,7 @@ export default function BridgeModal({
               sourceChain,
               destChain,
               bridgeMode,
+              networkMode,
             },
           })
 
@@ -1059,12 +1052,11 @@ export default function BridgeModal({
 
             if (isBurnLike && step.txHash) {
               burnTxHash = step.txHash
-              sourceExplorerUrl = step.explorerUrl || getExplorerTxUrl(sourceChain, step.txHash)
+              sourceExplorerUrl = step.explorerUrl || getExplorerTxUrl(sourceChain, step.txHash, networkMode)
               updateBroadcast(broadcastId, {
                 title: 'Burn Confirmed — Awaiting Destination Mint...',
                 badgeText: 'Attesting',
                 status: 'pending',
-                message: `Source burn confirmed on ${getChainDisplayName(sourceChain)}. Destination mint in progress.`,
                 details: {
                   amount,
                   tokenSymbol: deliveredTokenSymbol,
@@ -1072,10 +1064,8 @@ export default function BridgeModal({
                   sourceChain,
                   destChain,
                   bridgeMode,
-                  network: sourceChain,
-                  txHash: step.txHash,
-                  sourceTxHash: step.txHash,
-                  sourceExplorerUrl,
+                  network: destChain,
+                  networkMode,
                 },
               })
             } else if (step.name === 'fetchAttestation') {
@@ -1086,7 +1076,7 @@ export default function BridgeModal({
             } else if (isMintLike) {
               if (step.txHash) {
                 mintTxHash = step.txHash
-                destExplorerUrl = step.explorerUrl || getExplorerTxUrl(destChain, step.txHash)
+                destExplorerUrl = step.explorerUrl || getExplorerTxUrl(destChain, step.txHash, networkMode)
               }
               updateBroadcast(broadcastId, {
                 title: `Minting ${deliveredTokenSymbol} on ${getChainDisplayName(destChain)}...`,
@@ -1137,11 +1127,11 @@ export default function BridgeModal({
         destExplorerUrl =
           destExplorerUrl ||
           mintStep?.explorerUrl ||
-          (mintTxHash ? getExplorerTxUrl(destChain, mintTxHash) : undefined)
+          (mintTxHash ? getExplorerTxUrl(destChain, mintTxHash, networkMode) : undefined)
         sourceExplorerUrl =
           sourceExplorerUrl ||
           burnStep?.explorerUrl ||
-          (burnTxHash ? getExplorerTxUrl(sourceChain, burnTxHash) : undefined)
+          (burnTxHash ? getExplorerTxUrl(sourceChain, burnTxHash, networkMode) : undefined)
       } else {
         if (!provider) throw new Error('No wallet provider available')
         const result = await transferFromGateway({
@@ -1221,9 +1211,7 @@ export default function BridgeModal({
         confirmedCctpReceivedAmount,
         fallbackFee,
       })
-      const broadcastNetwork = isGateway ? destChain : sourceChain
       const hasRealDestTx = destinationConfirmed && Boolean(confirmedMintTxHash)
-      const primaryTxHash = isGateway ? confirmedMintTxHash : (burnTxHash || confirmedMintTxHash || '')
 
       const networkFeeText =
         !isGateway && burnTxHash
@@ -1245,13 +1233,15 @@ export default function BridgeModal({
         burnTxHash,
         mintTxHash: confirmedMintTxHash,
         sourceExplorerUrl,
-        destExplorerUrl: confirmedMintTxHash ? getExplorerTxUrl(destChain, confirmedMintTxHash) : undefined,
+        destExplorerUrl: confirmedMintTxHash ? getExplorerTxUrl(destChain, confirmedMintTxHash, networkMode) : undefined,
         networkFee: networkFeeText,
         destFee: destFeeText,
         netReceived: netAmount,
       })
-      const primaryExplorerUrl = receipt.explorerUrl
-
+      const confirmedDestExplorerUrl = hasRealDestTx ? receipt.destExplorerUrl : undefined
+      const isBridgeBroadcastConfirmed = Boolean(
+        destinationConfirmed && hasRealDestTx && confirmedDestExplorerUrl && confirmedDestExplorerUrl !== '#'
+      )
       setSuccessReceipt(receipt)
       if (recipient) {
         saveRecipient({
@@ -1263,9 +1253,9 @@ export default function BridgeModal({
 
       updateBroadcast(broadcastId, {
         type: 'bridge',
-        title: destinationConfirmed ? 'Bridge Completed Successfully' : 'Bridge Awaiting Destination Confirmation',
-        status: destinationConfirmed ? 'success' : 'pending',
-        badgeText: destinationConfirmed ? 'Confirmed' : 'Pending',
+        title: isBridgeBroadcastConfirmed ? 'Bridge Completed Successfully' : 'Bridge Awaiting Destination Confirmation',
+        status: isBridgeBroadcastConfirmed ? 'success' : 'pending',
+        badgeText: isBridgeBroadcastConfirmed ? 'Confirmed' : 'Pending',
         details: {
           amount,
           tokenSymbol: deliveredTokenSymbol,
@@ -1273,13 +1263,12 @@ export default function BridgeModal({
           sourceChain,
           destChain,
           bridgeMode,
-          network: broadcastNetwork,
-          txHash: destinationConfirmed ? primaryTxHash : undefined,
-          sourceTxHash: receipt.sourceTxHash,
-          destTxHash: hasRealDestTx ? mintTxHash : undefined,
-          explorerUrl: destinationConfirmed ? primaryExplorerUrl : undefined,
-          sourceExplorerUrl: receipt.sourceExplorerUrl,
-          destExplorerUrl: receipt.destExplorerUrl,
+          network: destChain,
+          networkMode,
+          txHash: isBridgeBroadcastConfirmed ? confirmedMintTxHash : undefined,
+          destTxHash: isBridgeBroadcastConfirmed ? confirmedMintTxHash : undefined,
+          explorerUrl: isBridgeBroadcastConfirmed ? confirmedDestExplorerUrl : undefined,
+          destExplorerUrl: isBridgeBroadcastConfirmed ? confirmedDestExplorerUrl : undefined,
         },
       })
 
@@ -1331,8 +1320,7 @@ export default function BridgeModal({
               connectedAddress,
               isPrivateBridge,
               broadcastId,
-              sourceExplorerUrl,
-              primaryExplorerUrl,
+              networkMode,
               signal,
               setSuccessReceipt,
               setIsBridgePending,
@@ -1376,7 +1364,7 @@ export default function BridgeModal({
         undefined
 
       if (burnedTxHash && bridgeMode === 'direct' && authSource !== 'ucw') {
-        const sourceExplorer = getExplorerTxUrl(sourceChain, burnedTxHash)
+        const sourceExplorer = getExplorerTxUrl(sourceChain, burnedTxHash, networkMode)
         setError(null)
         setIsCanceledError(false)
         const pendingNetworkFee = await resolveBridgeNetworkFee(sourceChain, burnedTxHash).catch(() => undefined)
@@ -1407,7 +1395,6 @@ export default function BridgeModal({
           title: 'Source Transaction Confirmed — Destination Pending',
           status: 'pending',
           badgeText: 'Pending',
-          message: 'The source burn succeeded; the destination mint is being tracked automatically.',
           details: {
             amount,
             tokenSymbol: deliveredTokenSymbol,
@@ -1415,10 +1402,8 @@ export default function BridgeModal({
             sourceChain,
             destChain,
             bridgeMode,
-            network: sourceChain,
-            txHash: burnedTxHash,
-            sourceTxHash: burnedTxHash,
-            sourceExplorerUrl: sourceExplorer,
+            network: destChain,
+            networkMode,
           },
         })
 
@@ -1436,7 +1421,7 @@ export default function BridgeModal({
             connectedAddress,
             isPrivateBridge,
             broadcastId,
-            sourceExplorerUrl: sourceExplorer,
+            networkMode,
             signal,
             setSuccessReceipt,
             setIsBridgePending,
@@ -1471,6 +1456,7 @@ export default function BridgeModal({
           destChain,
           bridgeMode,
           network: destChain,
+          networkMode,
         },
       })
     }

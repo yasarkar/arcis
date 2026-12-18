@@ -207,6 +207,7 @@ export default function SessionBudgetModal({
         details: {
           sessionAction: 'fund',
           network: 'Arc_Testnet',
+          networkMode: 'testnet',
           sessionScope: 'marketplace',
           budgetUsdc,
         },
@@ -221,6 +222,7 @@ export default function SessionBudgetModal({
 
     let broadcastId: string | null = null
     let fundingTxHash: string | undefined = undefined
+    let fundingChallengeId: string | undefined = undefined
 
     // 2. FUNDING TRANSACTION FIRST (if funding needed)
     if (amountToFund > 0) {
@@ -237,6 +239,7 @@ export default function SessionBudgetModal({
           amount: amountToFund.toFixed(2),
           tokenSymbol: 'USDC',
           network: 'Arc_Testnet',
+          networkMode: 'testnet',
           enclaveAddress: pubKey,
           userAddress: walletAddress,
           durationHours,
@@ -268,6 +271,7 @@ export default function SessionBudgetModal({
                     amount: amountToFund.toFixed(2),
                     tokenSymbol: 'USDC',
                     network: 'Arc_Testnet',
+                    networkMode: 'testnet',
                     enclaveAddress: pubKey,
                     userAddress: walletAddress,
                     durationHours,
@@ -278,6 +282,8 @@ export default function SessionBudgetModal({
                   },
                 })
               }
+            } else if (res?.challengeId) {
+              fundingChallengeId = res.challengeId
             }
           } else {
             throw new Error('Circle UCW transfer handler unavailable')
@@ -349,6 +355,7 @@ export default function SessionBudgetModal({
                   amount: amountToFund.toFixed(2),
                   tokenSymbol: 'USDC',
                   network: 'Arc_Testnet',
+                  networkMode: 'testnet',
                   enclaveAddress: pubKey,
                   userAddress: walletAddress,
                   durationHours,
@@ -393,7 +400,6 @@ export default function SessionBudgetModal({
     if (broadcastId) {
       updateBroadcast(broadcastId, {
         badgeText: 'Activating',
-        message: 'Funding confirmed on Arc Testnet. Activating session policy...',
       })
     } else {
       broadcastId = addBroadcast({
@@ -409,6 +415,7 @@ export default function SessionBudgetModal({
           enclaveAddress: pubKey,
           userAddress: walletAddress,
           network: 'Arc_Testnet',
+          networkMode: 'testnet',
           sessionScope: 'marketplace',
         },
       })
@@ -440,9 +447,6 @@ export default function SessionBudgetModal({
           status: 'success',
           title: isResetOnly ? 'Session Policy Updated' : (isSessionActive ? 'Session Budget Updated' : 'Session Activated & Funded'),
           badgeText: 'Success',
-          message: isResetOnly
-            ? 'Session duration and policy have been reset on Arc Testnet.'
-            : 'Autonomous Enclave is active with zero-popup authority on Arc Testnet.',
           details: {
             sessionAction: isSessionActive ? 'update' : 'fund',
             amount: amountToFund > 0 ? amountToFund.toFixed(2) : undefined,
@@ -452,9 +456,22 @@ export default function SessionBudgetModal({
             enclaveAddress: updated.sessionPublicKey || pubKey,
             userAddress: walletAddress,
             network: 'Arc_Testnet',
+            networkMode: 'testnet',
             sessionScope: 'marketplace',
             txHash: fundingTxHash,
           },
+          txPoller:
+            amountToFund > 0 && !fundingTxHash && fundingChallengeId && ucwHandlers?.pollChallengeTx
+              ? () => ucwHandlers.pollChallengeTx(fundingChallengeId, 'ARC-TESTNET')
+              : undefined,
+          onTxResolved:
+            amountToFund > 0 && !fundingTxHash && fundingChallengeId && ucwHandlers?.pollChallengeTx
+              ? () => {
+                  void fetchEnclaveUsdcBalance(updated.sessionPublicKey || pubKey)
+                    .then((bal) => setEnclaveBalance(bal))
+                    .catch(() => {})
+                }
+              : undefined,
         })
       }
 
@@ -492,6 +509,7 @@ export default function SessionBudgetModal({
         details: {
           sessionAction: 'sweep',
           network: 'Arc_Testnet',
+          networkMode: 'testnet',
           sessionScope: 'marketplace',
         },
       })
@@ -508,6 +526,7 @@ export default function SessionBudgetModal({
         enclaveAddress: config.sessionPublicKey,
         userAddress: walletAddress,
         network: 'Arc_Testnet',
+        networkMode: 'testnet',
         sessionScope: 'marketplace',
       },
     })
@@ -531,12 +550,10 @@ export default function SessionBudgetModal({
             enclaveAddress: config.sessionPublicKey,
             userAddress: walletAddress,
             network: 'Arc_Testnet',
+            networkMode: 'testnet',
             sessionScope: 'marketplace',
             txHash: sweepRes.txHash,
           },
-          message: hasSweptFunds
-            ? `Successfully swept ${sweepRes.sweptAmountUsdc.toFixed(2)} USDC back to your wallet.`
-            : 'Session successfully revoked. No remaining balance to sweep.',
         })
       } else {
         soundService.play('error')
@@ -593,6 +610,7 @@ export default function SessionBudgetModal({
         enclaveAddress: config.sessionPublicKey,
         userAddress: walletAddress,
         network: 'Arc_Testnet',
+        networkMode: 'testnet',
         sessionScope: 'marketplace',
       },
       message: 'Local session policy was force-reset. Enclave key was cleared from memory.',
@@ -618,11 +636,9 @@ export default function SessionBudgetModal({
           enclaveAddress: config.sessionPublicKey,
           userAddress: walletAddress,
           network: 'Arc_Testnet',
+          networkMode: 'testnet',
           sessionScope: 'marketplace',
         },
-        message: nextVal
-          ? 'Authorized payments within caps execute without confirmation pop-ups.'
-          : 'Transactions will require manual confirmation prompts.',
       })
     }
   }

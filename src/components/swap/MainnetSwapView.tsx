@@ -1,20 +1,14 @@
-// src/components/swap/MainnetSwapView.tsx
-// Non-custodial Mainnet DEX Swap UI backed by /api/swap-quote (LI.FI aggregator).
-// Reuses Arcis fintech primitives and adheres strictly to DESIGN.md obsidian/luxury tokens.
-
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   AlertCircle,
   ArrowRightLeft,
-  Clock,
   Globe,
   RefreshCw,
   Settings,
-  ShieldCheck,
   X,
 } from 'lucide-react'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { formatUnits, type Address } from 'viem'
+import { formatUnits, parseUnits, type Address } from 'viem'
 import { MAINNET_NETWORKS, getExplorerTxUrl } from '../../config/networks/networkRegistry'
 import { getTokenIcon } from '../../config/tokenIcons'
 import { useBodyScrollLock } from '../../hooks/useBodyScrollLock'
@@ -31,12 +25,11 @@ import {
   fetchMainnetSwapChainTokenBalances,
   fetchMainnetSwapQuote,
   getMainnetSwapTokensForChain,
-  isFreshQuoteWithinApprovedMinimum,
   resolveMainnetSlippageBps,
   type MainnetSwapQuote,
   type MainnetSwapToken,
 } from '../../services/mainnetSwapService'
-import { getResilientPublicClient, resilientGetBalance } from '../../services/rpc'
+import { getResilientPublicClient, invalidateRpcCache, resilientGetBalance } from '../../services/rpc'
 import {
   comparisonGas, comparisonRouterName, comparisonSource,
   externalQuoteStillApproved, isDuplicateLifiRoute, mainnetRouteSources,
@@ -55,7 +48,6 @@ import { assertSwapFunding, evaluateSwapBalance, resolveSwapMaxAmount, SWAP_GAS_
 import {
   checkUnminedPendingSwap,
   isPendingMainnetSwapPollExpired,
-  isPendingMainnetSwapStale,
   loadPendingMainnetSwap,
   pendingSwapKey,
   savePendingMainnetSwap,
@@ -72,7 +64,7 @@ import { formatDynamicAmount } from '../../utils/formatNumber'
 import { formatTokenAmountDisplay } from '../../utils/tokenAmountDisplay'
 import { addTransaction } from '../../utils/history'
 import { getSwapBalanceUsd } from '../../utils/swapAmountUtils'
-import { SWAP_BROADCAST_STATES, useBroadcast } from '../BroadcastNotification'
+import { SWAP_BROADCAST_STATES, useBroadcast, type BroadcastMessage } from '../BroadcastNotification'
 import { Tooltip } from '../common/Tooltip'
 import {
   AssetInputPanel,
@@ -94,6 +86,7 @@ const SELECTABLE_CHAINS = [...new Set<string>([
   ...(circleMainnetSwapEnabled ? CIRCLE_SWAP_CHAINS : []),
 ])].sort((first, second) =>
   Number(second === 'Arc') - Number(first === 'Arc'))
+const SWAP_NETWORK_NAMES = SELECTABLE_CHAINS.map(getSwapNetworkName)
 const CIRCLE_SWAP_ALLOWANCE = 'approve'
 const MAINNET_MAX_GAS_MARGIN_PERCENT = 15n
 const MAX_IDLE_AUTO_REFRESHES = 3
@@ -120,6 +113,10 @@ export function isMainnetSwapDestinationAllowed(
     return true
   }
   return false
+}
+
+function getSwapNetworkName(chain: string): string {
+  return MAINNET_NETWORKS[chain]?.name || chain.replace(/_/g, ' ')
 }
 
 function getSwapTokenIcon(token: MainnetSwapToken) {
@@ -193,9 +190,8 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
     ((selectedChain === 'Arc' && destination === 'Base') || (selectedChain === 'Base' && destination === 'Arc'))
   const circleRoute = usesCircleSwap(selectedChain, destination)
   const [pendingSwap, setPendingMainnetSwap] = useState(() => loadPendingMainnetSwap(connectedAddress))
-  const [isPendingStale, setIsPendingStale] = useState(() => Boolean(pendingSwap && isPendingMainnetSwapStale(pendingSwap)))
-  const [sourceConfirmedHash, setSourceConfirmedHash] = useState<string>()
   const pendingSwapRef = useRef(pendingSwap)
+  const autoContinueAfterApprovalRef = useRef<((tracked: PendingMainnetSwap) => void) | null>(null)
   const swappingRef = useRef(false)
   const currentOwnerRef = useRef(connectedAddress)
   currentOwnerRef.current = connectedAddress
@@ -212,12 +208,29 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
   const sender = ucwActive ? sourceWallet?.address : connectedAddress
   const recipient = ucwActive ? targetWallet?.address : sender
 
+  const notifyTrackedSwap = useCallback((swap: PendingMainnetSwap, update: Omit<BroadcastMessage, 'id' | 'type'> = {
+    ...SWAP_BROADCAST_STATES[swap.stage === 'approve' ? 'approvalSubmitted' : 'submitted'],
+  }) => {
+    updateBroadcast(swap.broadcastId, {
+      type: 'swap',
+      ...update,
+      details: {
+        fromAmount: swap.amountIn, fromSymbol: swap.tokenIn, fromIcon: getTokenIcon(swap.tokenIn), fromChain: swap.chainKey,
+        toAmount: swap.estimatedAmountOut, toSymbol: swap.tokenOut, toIcon: getTokenIcon(swap.tokenOut), toChain: swap.destination,
+        network: swap.chainKey, networkMode: 'mainnet',
+        txHash: swap.txHash,
+        explorerUrl: swap.txHash ? getExplorerTxUrl(swap.chainKey, swap.txHash, 'mainnet') : undefined,
+        ...update.details,
+      },
+    })
+  }, [updateBroadcast])
+
   useEffect(() => {
     const loaded = loadPendingMainnetSwap(connectedAddress)
     pendingSwapRef.current = loaded
     setPendingMainnetSwap(loaded)
-    setIsPendingStale(Boolean(loaded && isPendingMainnetSwapStale(loaded)))
-  }, [connectedAddress])
+    if (loaded) notifyTrackedSwap(loaded)
+  }, [connectedAddress, notifyTrackedSwap])
 
   const [tokenInSymbol, setTokenInSymbol] = useState<string>('USDC')
   const [tokenOutSymbol, setTokenOutSymbol] = useState<string>('ETH')
@@ -313,7 +326,6 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
 
   const [isSwapping, setIsSwapping] = useState(false)
   const [txError, setTxError] = useState<string | null>(null)
-  const [pendingNotice, setPendingNotice] = useState<string | null>(null)
 
   const {
     targetChain: mainnetTargetChain,
@@ -333,19 +345,27 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
     destTxHash?: string
     estimatedOutput?: boolean
     explorerUrl: string
+    sourceExplorerUrl?: string
+    destExplorerUrl?: string
     toolName: string
     rate?: string
     networkFee?: string
+    approvalFee?: string
     source?: string
     destination?: string
     recipient?: string
+  } | null>(null)
+  const lastApprovalFeeRef = useRef<{
+    chainKey: string
+    tokenIn: string
+    amountIn: string
+    feeDisplay: string
   } | null>(null)
 
   useEffect(() => {
     setAmountIn('')
     setQuote(null)
     setRouteOffers({})
-    setPendingNotice(null)
     setTxError(null)
     setSuccessData(null)
   }, [connectedAddress])
@@ -376,7 +396,6 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
     setAmountIn('')
     setQuote(null)
     setTxError(null)
-    setPendingNotice(null)
     setSuccessData(null)
   })
 
@@ -541,7 +560,6 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
     prevIsOpenRef.current = isOpen
     if (!wasOpen && isOpen) {
       setTxError(null)
-      setPendingNotice(null)
       setSuccessData(null)
       setShowTokenInModal(false)
       setShowTokenOutModal(false)
@@ -568,8 +586,6 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
       savePendingMainnetSwap(tracked.owner, null)
       pendingSwapRef.current = null
       setPendingMainnetSwap(null)
-      setIsPendingStale(false)
-      setSourceConfirmedHash(undefined)
     }
     const record = (status: 'success' | 'failed', amountOut?: string, feeAmount?: string, feeSymbol?: string, destTxHash?: string) => {
       addTransaction({
@@ -582,7 +598,6 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
     }
     async function poll() {
       try {
-        if (isPendingMainnetSwapStale(tracked)) setIsPendingStale(true)
         if (isPendingMainnetSwapPollExpired(tracked)) return
         if (!tracked.txHash) {
           const hash = await pollUcwChallengeTx?.(tracked.challengeId, tracked.blockchain)
@@ -592,9 +607,7 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
             savePendingMainnetSwap(tracked.owner, next)
             pendingSwapRef.current = next
             setPendingMainnetSwap(next)
-            updateBroadcast(tracked.broadcastId, {
-              details: { txHash: hash, explorerUrl: next.explorerUrl },
-            })
+            notifyTrackedSwap(next)
             return
           }
           schedule(15_000)
@@ -613,8 +626,7 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
           if (check.status === 'replaced') {
             clearPending()
             const message = 'This transaction was replaced or canceled in your wallet. Check your wallet activity before retrying.'
-            setTxError(message)
-            updateBroadcast(tracked.broadcastId, { ...SWAP_BROADCAST_STATES.failed, message })
+            notifyTrackedSwap(tracked, { ...SWAP_BROADCAST_STATES.failed, message })
             if (tracked.stage === 'swap') record('failed')
             return
           }
@@ -632,25 +644,42 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
         if (receipt.status === 'reverted') {
           clearPending()
           const message = tracked.stage === 'approve' ? 'Token approval reverted.' : 'The source swap reverted.'
-          setTxError(message)
-          updateBroadcast(tracked.broadcastId, { ...SWAP_BROADCAST_STATES.failed, message })
+          notifyTrackedSwap(tracked, { ...SWAP_BROADCAST_STATES.failed, message })
           if (tracked.stage === 'swap') record('failed')
           return
         }
         if (tracked.stage === 'approve') {
-          clearPending()
-          setPendingNotice('Token approval confirmed. Select a fresh route to complete the swap.')
-          updateBroadcast(tracked.broadcastId, {
-            ...SWAP_BROADCAST_STATES.approvalConfirmed,
-            message: 'Select a fresh route to complete the swap.',
+          const approvalActuals = extractMainnetSwapReceiptActuals({
+            receipt,
+            chainKey: tracked.chainKey,
+            toToken: tracked.toToken,
+            recipientAddress: tracked.recipient,
           })
+          lastApprovalFeeRef.current = approvalActuals.networkFeeDisplay
+            ? {
+                chainKey: tracked.chainKey,
+                tokenIn: tracked.tokenIn,
+                amountIn: tracked.amountIn,
+                feeDisplay: approvalActuals.networkFeeDisplay,
+              }
+            : null
+          clearPending()
+          invalidateRpcCache()
+          notifyTrackedSwap(tracked, {
+            ...SWAP_BROADCAST_STATES.approvalConfirmed,
+          })
+          autoContinueAfterApprovalRef.current?.(tracked)
           return
         }
-        setSourceConfirmedHash(tracked.txHash)
         const actuals = extractMainnetSwapReceiptActuals({
           receipt, chainKey: tracked.chainKey, toToken: tracked.toToken, recipientAddress: tracked.recipient,
         })
         const crossChain = tracked.chainKey !== tracked.destination
+        if (crossChain && initialStatus) {
+          notifyTrackedSwap(tracked, {
+            ...SWAP_BROADCAST_STATES.delivering,
+          })
+        }
         const shouldWait = crossChain && initialStatus
         initialStatus = false
         const status = tracked.watchKind === 'lifi' && tracked.bridge
@@ -667,8 +696,7 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
           const message = /refund/i.test(substatus) ? 'The route provider reports a refund.'
             : /partial/i.test(substatus) ? 'The route provider reports partial delivery.'
               : status.progress.substatusMessage || 'The destination swap did not complete.'
-          setTxError(message)
-          updateBroadcast(tracked.broadcastId, { ...SWAP_BROADCAST_STATES.failed, message })
+          notifyTrackedSwap(tracked, { ...SWAP_BROADCAST_STATES.failed, message })
           record('failed')
           return
         }
@@ -685,8 +713,7 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
           if (delivery.status === 'reverted') {
             clearPending()
             const message = 'The destination delivery transaction reverted on-chain.'
-            setTxError(message)
-            updateBroadcast(tracked.broadcastId, { ...SWAP_BROADCAST_STATES.failed, message })
+            notifyTrackedSwap(tracked, { ...SWAP_BROADCAST_STATES.failed, message })
             record('failed', undefined, actuals.networkFeeAmount, actuals.networkFeeSymbol, destinationHash)
             return
           }
@@ -708,10 +735,9 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
           if (deliveryMined && destinationHash) {
             const destExplorerUrl = getExplorerTxUrl(tracked.destination, destinationHash, 'mainnet')
             clearPending()
-            setPendingNotice('Destination transaction confirmed on-chain, but token transfer logs could not be verified automatically. Check the block explorer to confirm delivery.')
-            updateBroadcast(tracked.broadcastId, {
-              ...SWAP_BROADCAST_STATES.success,
-              message: 'Destination transaction confirmed. Verify delivery on explorer.',
+            notifyTrackedSwap(tracked, {
+              ...SWAP_BROADCAST_STATES.verifyDelivery,
+              autoClose: false,
               details: { txHash: destinationHash, explorerUrl: destExplorerUrl, network: tracked.destination },
             })
             void queryClient.invalidateQueries({ queryKey: ['walletTestnetBalances', 'mainnet'] })
@@ -723,19 +749,32 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
         }
         const confirmedHash = crossChain && destinationHash ? destinationHash : tracked.txHash
         const confirmedChain = crossChain && destinationHash ? tracked.destination : tracked.chainKey
-        const explorerUrl = getExplorerTxUrl(confirmedChain, confirmedHash, 'mainnet')
+        const sourceExplorerUrl = getExplorerTxUrl(tracked.chainKey, tracked.txHash, 'mainnet')
+        const destExplorerUrl = crossChain && destinationHash
+          ? getExplorerTxUrl(tracked.destination, destinationHash, 'mainnet')
+          : undefined
+        const explorerUrl = destExplorerUrl ?? sourceExplorerUrl
+        const matchedApproval = lastApprovalFeeRef.current
+        const approvalFee =
+          matchedApproval &&
+          matchedApproval.chainKey === tracked.chainKey &&
+          matchedApproval.tokenIn === tracked.tokenIn &&
+          matchedApproval.amountIn === tracked.amountIn
+            ? matchedApproval.feeDisplay
+            : undefined
+        lastApprovalFeeRef.current = null
         clearPending()
         record('success', confirmedAmount, actuals.networkFeeAmount, actuals.networkFeeSymbol, crossChain ? destinationHash : undefined)
-        updateBroadcast(tracked.broadcastId, {
+        notifyTrackedSwap(tracked, {
           ...SWAP_BROADCAST_STATES.success,
-          message: undefined,
           details: { txHash: confirmedHash, explorerUrl, network: confirmedChain, toAmount: confirmedAmount },
         })
         setSuccessData({
           amountIn: tracked.amountIn, amountOut: amount || '', tokenIn: tracked.tokenIn, tokenOut: tracked.tokenOut,
           txHash: tracked.txHash, destTxHash: crossChain ? destinationHash : undefined,
           estimatedOutput: !received && Boolean(amount),
-          explorerUrl, toolName: tracked.toolName, networkFee: actuals.networkFeeDisplay,
+          explorerUrl, sourceExplorerUrl, destExplorerUrl, toolName: tracked.toolName,
+          networkFee: actuals.networkFeeDisplay, approvalFee,
           source: tracked.chainKey, destination: tracked.destination, recipient: tracked.recipient,
         })
         onSuccess(tracked.amountIn, confirmedAmount || '', tracked.tokenIn, tracked.tokenOut, tracked.txHash)
@@ -750,7 +789,7 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
       active = false
       clearTimeout(timer)
     }
-  }, [pendingSwap, connectedAddress, isSwapping, onSuccess, pollUcwChallengeTx, queryClient, updateBroadcast])
+  }, [pendingSwap, connectedAddress, isSwapping, onSuccess, pollUcwChallengeTx, queryClient, notifyTrackedSwap])
 
   const selectedChainBalance = sender?.toLowerCase() === connectedAddress.toLowerCase() ? mainnetBalances[selectedChain] : undefined
   const nativeInputBalance = fromToken?.isNative ? localNativeBalance : undefined
@@ -908,6 +947,12 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
           }), fromToken.decimals)
         : (await fetchMainnetSwapChainTokenBalances(selectedChain, sender, [fromToken], true))[fromToken.address.toLowerCase()]
       if (balance === undefined) throw new Error('Could not read your token balance. Try Max again.')
+      if (!paysGasFromInput) {
+        const next = parseUnits(balance, fromToken.decimals) * BigInt(pct) / 100n
+        if (next <= 0n) throw new Error('No spendable balance.')
+        if (!controller.signal.aborted) setAmountIn(formatUnits(next, fromToken.decimals))
+        return
+      }
       const result = await resolveSwapMaxAmount({
         balance, decimals: fromToken.decimals, places: fromToken.decimals,
         percentage: pct, paysGas: Boolean(paysGasFromInput), currentAmount: amountIn,
@@ -917,6 +962,7 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
           const candidates = source ? [source]
             : sameChain && sources.includes('lifi') ? ['lifi' as const, ...sources.filter((route) => route !== 'lifi')]
             : sources
+          let lastError: unknown
           for (const candidate of candidates) {
             if (controller.signal.aborted) throw new Error(SWAP_GAS_UNAVAILABLE)
             try {
@@ -926,8 +972,10 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
               return budget
             } catch (error) {
               if (source || controller.signal.aborted) throw error
+              lastError = error
             }
           }
+          if (lastError instanceof Error) throw lastError
           throw new Error(SWAP_GAS_UNAVAILABLE)
         },
       })
@@ -1044,6 +1092,7 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
     if (storedSwap) {
       pendingSwapRef.current = storedSwap
       setPendingMainnetSwap(storedSwap)
+      notifyTrackedSwap(storedSwap)
       return
     }
 
@@ -1064,7 +1113,6 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
     swappingRef.current = true
     setIsSwapping(true)
     setTxError(null)
-    setPendingNotice(null)
     const broadcastId = addBroadcast({
       type: 'swap',
       ...SWAP_BROADCAST_STATES.pending,
@@ -1081,17 +1129,6 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
         networkMode: 'mainnet',
       },
     })
-
-    const notifySubmitted = (stage: 'approve' | 'swap', toAmount: string, txHash?: string) => {
-      updateBroadcast(broadcastId, {
-        ...SWAP_BROADCAST_STATES[stage === 'approve' ? 'approvalSubmitted' : 'submitted'],
-        details: {
-          toAmount,
-          txHash,
-          explorerUrl: txHash ? getExplorerTxUrl(selectedChain, txHash, 'mainnet') : undefined,
-        },
-      })
-    }
 
     const acceptProposal = (proposal: SwapTabQuote) => {
       setQuote(proposal)
@@ -1118,12 +1155,11 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
           watchKind: proposed.external.request.source === 'lifi' ? 'lifi' : 'receipt', bridge: proposed.external.bridge,
         } : 'request' in proposed ? {} : { watchKind: 'receipt' }),
       }
-      notifySubmitted(stage, proposed.toAmountFormatted, hash)
+      notifyTrackedSwap(pending)
       savePendingMainnetSwap(connectedAddress, pending)
       if (currentOwnerRef.current.toLowerCase() === connectedAddress.toLowerCase()) {
         pendingSwapRef.current = pending
         setPendingMainnetSwap(pending)
-        setIsPendingStale(false)
       }
       if (hash && stage === 'swap') addTransaction({
         type: 'swap', amount: proposed.fromAmount, amountIn: proposed.fromAmount, tokenSymbol: proposed.fromToken.symbol,
@@ -1179,19 +1215,27 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
         }
         const fresh = await fetchSwapTabQuote({
           chainKey: selectedChain, destination, fromToken, toToken, amount: quote.fromAmount,
-          fromAddress: sender, recipient, slippageBps, stopLimit: quote.toAmountMinFormatted,
+          fromAddress: sender, recipient, slippageBps,
           allowanceStrategy: CIRCLE_SWAP_ALLOWANCE, allowFallback: false,
         }, true)
         if (!('request' in fresh)) throw new Error('Circle has no executable route. Select another offer.')
         const routeTools = (item: CircleQuote) => item.estimate.route?.steps.map((step) => step.tool).join('|')
-        const fees = (item: CircleQuote) => item.estimate.fees?.filter((fee) => fee.type !== 'gas')
+        const feeShape = (item: CircleQuote) => item.estimate.fees
+          ?.filter((fee) => fee.type !== 'gas')
+          .map(({ type, token, component }) => `${type}:${token}:${component ?? ''}`)
+          .join('|')
         const previousGas = comparisonGas(quote)
         const freshGas = comparisonGas(fresh)
         const gasChanged = (previousGas === null) !== (freshGas === null) || Number(freshGas) > Number(previousGas)
+        // CCTP V2 cross-chain USDC quotes return stopLimit === estimatedOutput (0 buffer);
+        // apply slippageBps so micro-USDC forward-fee ticks do not reject the swap.
+        const approvedMin = quote.toAmount === quote.toAmountMin
+          ? BigInt(quote.toAmountMin) * BigInt(10_000 - slippageBps) / 10_000n
+          : BigInt(quote.toAmountMin)
         if (fresh.toolName !== quote.toolName || routeTools(fresh) !== routeTools(quote) ||
           JSON.stringify(fresh.customFee) !== JSON.stringify(quote.customFee) ||
-          gasChanged || JSON.stringify(fees(fresh)) !== JSON.stringify(fees(quote)) ||
-          !isFreshQuoteWithinApprovedMinimum(quote, fresh) || BigInt(fresh.toAmountMin) < BigInt(quote.toAmountMin)) {
+          gasChanged || feeShape(fresh) !== feeShape(quote) ||
+          BigInt(fresh.toAmount) < approvedMin || BigInt(fresh.toAmountMin) < approvedMin) {
           acceptProposal(fresh)
           throw new Error('The route, fee, or minimum changed. The updated quote is shown in Swap Routes. Select Swap to continue.')
         }
@@ -1232,10 +1276,10 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
       const normalized = normalizeAppError(err)
       const canceled = normalized.isCanceled || isUserCanceledError(err)
       const message = canceled ? USER_CANCELED_MESSAGE : normalized.message || err?.message || 'Swap failed.'
-      if (currentOwnerRef.current.toLowerCase() === connectedAddress.toLowerCase()) setTxError(message)
       // A published swap is resolved by its receipt/status poller even if execution timed out.
       if (loadPendingMainnetSwap(connectedAddress)?.stage !== 'swap') {
         updateBroadcast(broadcastId, {
+          type: 'swap',
           ...SWAP_BROADCAST_STATES[canceled ? 'canceled' : 'failed'],
           message,
         })
@@ -1244,6 +1288,24 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
       swappingRef.current = false
       setIsSwapping(false)
     }
+  }
+
+  autoContinueAfterApprovalRef.current = (tracked) => {
+    if (!isOpen || !quote || !fromToken || !toToken || swappingRef.current || maxRequest.current) return
+    if (
+      tracked.chainKey !== selectedChain ||
+      tracked.destination !== destination ||
+      tracked.tokenIn !== fromToken.symbol ||
+      tracked.tokenOut !== toToken.symbol ||
+      tracked.amountIn !== quote.fromAmount
+    ) return
+    if (!navigator.locks) {
+      void executeSelectedSwap()
+      return
+    }
+    void navigator.locks.request(pendingSwapKey(connectedAddress), { ifAvailable: true }, async (lock) => {
+      if (lock) await executeSelectedSwap()
+    })
   }
 
   const handleExecuteSwap = async (event: React.FormEvent) => {
@@ -1477,10 +1539,8 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
 
   if (!isOpen && !isInline) return null
 
-  const activeNetName = MAINNET_NETWORKS[selectedChain]?.name || selectedChain.replace(/_/g, ' ')
-  const activeNetShort = MAINNET_NETWORKS[selectedChain]?.shortName || activeNetName
-  const destinationNetName = MAINNET_NETWORKS[destination]?.name || destination.replace(/_/g, ' ')
-  const destinationNetShort = MAINNET_NETWORKS[destination]?.shortName || destinationNetName
+  const activeNetName = getSwapNetworkName(selectedChain)
+  const destinationNetName = getSwapNetworkName(destination)
 
   const headerActions = (
     <>
@@ -1538,6 +1598,7 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
     >
       {successData ? (
         <SwapSuccessReceipt
+          networkMode="mainnet"
           amountIn={successData.amountIn}
           amountOut={successData.amountOut}
           estimatedOutput={successData.estimatedOutput}
@@ -1550,13 +1611,16 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
           txHash={successData.txHash}
           destTxHash={successData.destTxHash}
           isCrossChain={Boolean(successData.destTxHash)}
-          explorerUrl={successData.explorerUrl || getExplorerTxUrl(selectedChain, successData.txHash, 'mainnet')}
+          explorerUrl={successData.sourceExplorerUrl || getExplorerTxUrl(successData.source || selectedChain, successData.txHash, 'mainnet')}
+          sourceExplorerUrl={successData.sourceExplorerUrl || getExplorerTxUrl(successData.source || selectedChain, successData.txHash, 'mainnet')}
+          destExplorerUrl={successData.destExplorerUrl}
           isInline={isInline}
           recipient={successData.recipient || connectedAddress}
           connectedAddress={connectedAddress}
           rate={successData.rate}
           slippage={`${(slippageBps / 100).toFixed(2)}%`}
           networkFee={successData.networkFee}
+          approvalFee={successData.approvalFee}
           swapProvider={successData.toolName}
           onSwapAgain={() => {
             setSuccessData(null)
@@ -1577,66 +1641,7 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
             </div>
           )}
 
-          {pendingSwap && pendingSwap.owner.toLowerCase() === connectedAddress.toLowerCase() && (
-            <div role="status" className="arc-card flex items-start justify-between gap-2 p-3 text-xs">
-              <div className="flex items-start gap-2 min-w-0">
-                <Clock aria-hidden="true" className="h-4 w-4 shrink-0" />
-                <div className="min-w-0 space-y-1">
-                  <p>{pendingSwap.stage === 'approve' ? 'Waiting for token approval confirmation.'
-                    : !pendingSwap.txHash ? 'Waiting for Circle to publish the swap transaction.'
-                      : pendingSwap.chainKey !== pendingSwap.destination && sourceConfirmedHash === pendingSwap.txHash
-                        ? 'Source confirmed. Waiting for delivery on the destination network.'
-                        : 'Waiting for source transaction confirmation.'}</p>
-                  {isPendingStale && (
-                    <p className="text-[11px] text-[var(--secondary-colors--sky-sync)]">
-                      Taking longer than expected. If you canceled or replaced this transaction in your wallet, dismiss to unlock swapping.
-                    </p>
-                  )}
-                  {pendingSwap.explorerUrl && <a className="underline focus-visible:outline-[var(--purple-1)]" href={pendingSwap.explorerUrl} target="_blank" rel="noreferrer">View source transaction</a>}
-                </div>
-              </div>
-              {!isSwapping && (
-                <button
-                  type="button"
-                  title="Only dismiss if you canceled, replaced, or already verified this transaction."
-                  onClick={() => {
-                    savePendingMainnetSwap(pendingSwap.owner, null)
-                    pendingSwapRef.current = null
-                    setPendingMainnetSwap(null)
-                    setIsPendingStale(false)
-                    setSourceConfirmedHash(undefined)
-                    setPendingNotice('Pending swap tracking dismissed. Verify your wallet or explorer before submitting again.')
-                  }}
-                  className="shrink-0 text-[11px] underline underline-offset-2 text-[var(--secondary-colors--sky-sync)] hover:text-[var(--base-colors--white)] focus-visible:outline-2 focus-visible:outline-[var(--purple-1)] cursor-pointer"
-                >
-                  Dismiss
-                </button>
-              )}
-            </div>
-          )}
-
-          {pendingNotice && (
-            <div className="flex items-start gap-2.5 px-3.5 py-2.5 rounded-xl bg-[var(--earned-green)]/10 border border-[var(--earned-green)]/25 text-xs text-[var(--earned-green)]">
-              <ShieldCheck className="w-4 h-4 shrink-0 mt-0.5 text-[var(--earned-green)]" />
-              <span className="flex-1 leading-relaxed">{pendingNotice}</span>
-              <button
-                type="button"
-                onClick={() => setPendingNotice(null)}
-                className="shrink-0 text-[11px] text-[var(--earned-green)] hover:text-[var(--base-colors--white)] underline underline-offset-2 cursor-pointer"
-              >
-                Dismiss
-              </button>
-            </div>
-          )}
-
-          {txError === USER_CANCELED_MESSAGE ? (
-            <SwapErrorAlert error={txError} isCanceledError />
-          ) : txError && (
-            <div className="flex items-start gap-2.5 px-3.5 py-2.5 rounded-xl bg-[var(--secondary-colors--burnt-block)]/25 border border-[var(--secondary-colors--miner-clay)]/35 text-xs text-[var(--secondary-colors--miner-clay)]">
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-[var(--secondary-colors--miner-clay)]" />
-              <span className="break-words">{txError}</span>
-            </div>
-          )}
+          {txError && <SwapErrorAlert error={txError} isCanceledError={txError === USER_CANCELED_MESSAGE} />}
 
           {isShortOnlyByGasBuffer && funding && (
             <div className="flex items-start justify-between gap-2.5 px-3.5 py-2.5 rounded-xl bg-[var(--secondary-colors--blockstream-gold)]/10 border border-[var(--secondary-colors--blockstream-gold)]/25 text-xs text-[var(--secondary-colors--token-sand)]">
@@ -1682,7 +1687,8 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
                 tokenSymbol={fromToken.symbol}
                 tokenIcon={getSwapTokenIcon(fromToken)}
                 chainKey={selectedChain}
-                chainName={activeNetShort}
+                chainName={activeNetName}
+                chainNameOptions={SWAP_NETWORK_NAMES}
                 tokenButtonAriaLabel={`Select pay token and network. Current: ${fromToken.symbol} on ${activeNetName}`}
                 onSelectToken={() => {
                   setPickerDraftChain(selectedChain)
@@ -1719,7 +1725,8 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
                 tokenSymbol={toToken.symbol}
                 tokenIcon={getSwapTokenIcon(toToken)}
                 chainKey={destination}
-                chainName={destinationNetShort}
+                chainName={destinationNetName}
+                chainNameOptions={SWAP_NETWORK_NAMES}
                 tokenButtonAriaLabel={`Select receive token and network. Current: ${toToken.symbol} on ${destinationNetName}`}
                 onSelectToken={() => {
                   setPickerDraftChain(destination)

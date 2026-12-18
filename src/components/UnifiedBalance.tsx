@@ -12,13 +12,14 @@ import AssetDistributionList from './unified/AssetDistributionList'
 import DepositPanel, {
   type EvmConnectorLike,
   type ExecuteUcwContractFn,
+  type PollUcwChallengeTxFn,
   type SendModularUserOpFn,
 } from './unified/DepositPanel'
 
 import UsdcIcon from '../assets/Token-Icon/USDC Token.svg'
 import { getChainIconId, isSolanaChain } from '../config/chainMeta'
 import { getGatewaySupportedChainsForMode } from '../config/gatewayConfig'
-import { getExplorerTxUrl } from '../config/networks/networkRegistry'
+import { getExplorerTxUrl, type NetworkMode } from '../config/networks/networkRegistry'
 import { getOptimisticDelta, recordOptimisticDelta } from '../services/optimisticGatewayTracker'
 import {
   buildDepositHistoryEntry,
@@ -28,7 +29,8 @@ import {
 } from '../utils/depositFlow'
 import { formatUsdcAmount } from '../utils/formatNumber'
 import { addTransaction } from '../utils/history'
-import { normalizeAppError } from '../utils/errorNormalizer'
+import { formatBroadcastErrorMessage, normalizeAppError } from '../utils/errorNormalizer'
+import { useBroadcast, type BroadcastDetails } from './BroadcastNotification'
 import type { TabNavigationOptions } from '../types/marketplace'
 
 // ── Props ────────────────────────────────────────────────────────────────────
@@ -38,6 +40,7 @@ interface UnifiedBalanceProps {
   activeAuthSource?: 'passkey' | 'ucw' | 'evm' | null
   sendModularUserOp?: SendModularUserOpFn
   executeUcwContract?: ExecuteUcwContractFn
+  pollUcwChallengeTx?: PollUcwChallengeTxFn
   walletConnected?: boolean
   /** True when a Testnet-only Passkey (or unconfigured UCW) session is paused because the app is in Mainnet mode. */
   hasPausedTestnetWallet?: boolean
@@ -46,6 +49,29 @@ interface UnifiedBalanceProps {
 
 const SYNC_FEEDBACK_MS = 1800
 
+export function buildSolanaRecoveryBroadcastDetails(params: {
+  mode: NetworkMode
+  recipient: string
+  amount?: string
+  chain?: string
+  memo?: string
+  txHash?: string
+  explorerUrl?: string
+}): BroadcastDetails {
+  const network = params.chain || (params.mode === 'mainnet' ? 'Solana' : 'Solana_Devnet')
+  return {
+    ...(params.amount ? { amount: params.amount } : {}),
+    tokenSymbol: 'USDC',
+    tokenIcon: UsdcIcon,
+    recipient: params.recipient,
+    network,
+    networkMode: params.mode,
+    ...(params.memo ? { memo: params.memo } : {}),
+    ...(params.txHash ? { txHash: params.txHash } : {}),
+    ...(params.explorerUrl ? { explorerUrl: params.explorerUrl } : {}),
+  }
+}
+
 // ── Component ────────────────────────────────────────────────────────────────
 export default function UnifiedBalance({
   connector,
@@ -53,6 +79,7 @@ export default function UnifiedBalance({
   activeAuthSource,
   sendModularUserOp,
   executeUcwContract,
+  pollUcwChallengeTx,
   walletConnected,
   hasPausedTestnetWallet = false,
   onNavigate,
@@ -63,6 +90,7 @@ export default function UnifiedBalance({
   const solanaWallet = multiChainWallet?.solana
   const refreshSolanaBalance = multiChainWallet?.refreshSolanaBalance
   const { mode, isMainnet } = useNetworkMode()
+  const { addBroadcast, updateBroadcast } = useBroadcast()
   const activeSolana = useMemo(
     () => resolveActiveSolanaSession(solanaWallet, mode),
     [solanaWallet, mode]
@@ -231,6 +259,27 @@ export default function UnifiedBalance({
 
   const canUseSolanaActions = Boolean(solanaAddress && solanaProvider && solanaGatewayBalance > 0)
 
+  const reportSolanaRecoveryFailure = useCallback(
+    (broadcastId: string, err: unknown, recipient: string, amount?: string) => {
+      const normalized = normalizeAppError(err)
+      const isCanceled = normalized.isCanceled
+      setRecoveryNotice({ kind: 'error', text: normalized.message })
+      updateBroadcast(broadcastId, {
+        type: 'send',
+        title: isCanceled ? 'Solana Recovery Canceled' : 'Solana Recovery Failed',
+        status: isCanceled ? 'canceled' : 'failed',
+        badgeText: isCanceled ? 'Canceled' : 'Failed',
+        message: formatBroadcastErrorMessage(normalized),
+        details: buildSolanaRecoveryBroadcastDetails({
+          mode,
+          recipient,
+          amount,
+        }),
+      })
+    },
+    [mode, updateBroadcast]
+  )
+
   const handleInitiateSolanaRecovery = useCallback(async () => {
     if (!solanaAddress || !solanaProvider || recoveryBusy) return
     const trimmed = recoveryAmount.trim()
@@ -244,6 +293,18 @@ export default function UnifiedBalance({
     }
     setRecoveryBusy('initiate')
     setRecoveryNotice(null)
+    const broadcastId = addBroadcast({
+      type: 'send',
+      title: 'Initiating Solana Recovery...',
+      status: 'pending',
+      badgeText: 'Pending',
+      details: buildSolanaRecoveryBroadcastDetails({
+        mode,
+        recipient: solanaAddress,
+        amount: trimmed,
+        memo: '7-day trustless delay',
+      }),
+    })
     try {
       const { initiateSolanaRemoveFund } = await import('../services/solanaGatewayService')
       const res = await initiateSolanaRemoveFund({
@@ -252,6 +313,24 @@ export default function UnifiedBalance({
         amount: trimmed,
         mode,
       })
+      const explorerUrl =
+        res.explorerUrl ||
+        (res.txHash ? getExplorerTxUrl(res.chain, res.txHash, mode) : undefined)
+      updateBroadcast(broadcastId, {
+        type: 'send',
+        title: 'Solana Recovery Initiated',
+        status: 'success',
+        badgeText: 'Confirmed',
+        details: buildSolanaRecoveryBroadcastDetails({
+          mode,
+          recipient: solanaAddress,
+          amount: res.amount,
+          chain: res.chain,
+          memo: res.withdrawalBlock ? `Activation slot: ${res.withdrawalBlock}` : '7-day trustless delay',
+          txHash: res.txHash,
+          explorerUrl,
+        }),
+      })
       setRecoveryAmount('')
       setRecoveryNotice({
         kind: 'success',
@@ -259,22 +338,60 @@ export default function UnifiedBalance({
       })
       void refresh()
     } catch (err) {
-      setRecoveryNotice({ kind: 'error', text: normalizeAppError(err).message })
+      reportSolanaRecoveryFailure(broadcastId, err, solanaAddress, trimmed)
     } finally {
       setRecoveryBusy(null)
     }
-  }, [solanaAddress, solanaProvider, recoveryBusy, recoveryAmount, solanaGatewayBalance, mode, refresh])
+  }, [
+    solanaAddress,
+    solanaProvider,
+    recoveryBusy,
+    recoveryAmount,
+    solanaGatewayBalance,
+    mode,
+    refresh,
+    addBroadcast,
+    updateBroadcast,
+    reportSolanaRecoveryFailure,
+  ])
 
   const handleCompleteSolanaRecovery = useCallback(async () => {
     if (!solanaAddress || !solanaProvider || recoveryBusy) return
     setRecoveryBusy('complete')
     setRecoveryNotice(null)
+    const broadcastId = addBroadcast({
+      type: 'send',
+      title: 'Completing Solana Recovery...',
+      status: 'pending',
+      badgeText: 'Pending',
+      details: buildSolanaRecoveryBroadcastDetails({
+        mode,
+        recipient: solanaAddress,
+      }),
+    })
     try {
       const { completeSolanaRemoveFund } = await import('../services/solanaGatewayService')
       const res = await completeSolanaRemoveFund({
         providerType: solanaProvider,
         ownerAddress: solanaAddress,
         mode,
+      })
+      const explorerUrl =
+        res.explorerUrl ||
+        (res.txHash ? getExplorerTxUrl(res.chain, res.txHash, mode) : undefined)
+      updateBroadcast(broadcastId, {
+        type: 'send',
+        title: 'Solana Recovery Completed',
+        status: 'success',
+        badgeText: 'Confirmed',
+        details: buildSolanaRecoveryBroadcastDetails({
+          mode,
+          recipient: solanaAddress,
+          amount: res.amount,
+          chain: res.chain,
+          txHash: res.txHash,
+          explorerUrl,
+        }),
       })
       setRecoveryNotice({
         kind: 'success',
@@ -283,11 +400,21 @@ export default function UnifiedBalance({
       if (refreshSolanaBalance) void refreshSolanaBalance()
       void refresh()
     } catch (err) {
-      setRecoveryNotice({ kind: 'error', text: normalizeAppError(err).message })
+      reportSolanaRecoveryFailure(broadcastId, err, solanaAddress)
     } finally {
       setRecoveryBusy(null)
     }
-  }, [solanaAddress, solanaProvider, recoveryBusy, mode, refresh, refreshSolanaBalance])
+  }, [
+    solanaAddress,
+    solanaProvider,
+    recoveryBusy,
+    mode,
+    refresh,
+    refreshSolanaBalance,
+    addBroadcast,
+    updateBroadcast,
+    reportSolanaRecoveryFailure,
+  ])
 
   const showBalanceSkeleton = Boolean(effectiveWalletAddress) && loading && !gatewayHasData
   const displayBalance =
@@ -648,6 +775,7 @@ export default function UnifiedBalance({
           activeAuthSource={activeAuthSource}
           sendModularUserOp={sendModularUserOp}
           executeUcwContract={executeUcwContract}
+          pollUcwChallengeTx={pollUcwChallengeTx}
           walletBalances={walletBalances}
           walletBalancesLoading={walletLoading}
           walletBalancesFetching={isWalletFetching}

@@ -8,6 +8,9 @@ vi.mock('wagmi', () => ({
 }))
 
 import PoolsTab from '../PoolsTab'
+import { buildEarnBroadcastDetails } from '../mainnet/EarnActionModal'
+import { BroadcastCard } from '../../BroadcastNotification'
+import { formatBroadcastErrorMessage, normalizeAppError } from '../../../utils/errorNormalizer'
 import { NetworkModeProvider } from '../../../context/NetworkModeContext'
 import { normalizeEarnVaults } from '../../../services/earnService'
 import { earnPositionsQueryKey, earnVaultsQueryKey } from '../../../hooks/useEarnVaults'
@@ -125,5 +128,64 @@ describe('Mainnet DeFi Step 1: Circle App Kit Earn & PoolsTab Dual-Mode', () => 
       'Arc',
       '0xabcd000000000000000000000000000000001234',
     ])
+  })
+
+  it('renders Earn vault deposits and withdrawals as pool notifications instead of Circle Gateway', () => {
+    const txHash = '0x' + 'a'.repeat(64)
+    const vault = { name: 'Galaxy USDC', protocol: 'MORPHO' as const, asset: 'USDC', currentApy: 0.042 }
+
+    const depositHtml = renderToStaticMarkup(
+      React.createElement(BroadcastCard, {
+        broadcast: {
+          id: 'earn-deposit',
+          type: 'pool',
+          title: 'Deposited into Galaxy USDC',
+          status: 'success',
+          badgeText: 'Confirmed',
+          details: buildEarnBroadcastDetails(vault, 'deposit', '100', { txHash }),
+        },
+        onRemove: vi.fn(),
+      })
+    )
+    expect(depositHtml).toContain('Galaxy USDC (MORPHO)')
+    expect(depositHtml).toContain('4.20% APY')
+    expect(depositHtml).toContain('USDC')
+    expect(depositHtml).not.toContain('Circle Gateway')
+    expect(depositHtml).toContain(`https://explorer.arc.io/tx/${txHash}`)
+
+    const withdrawHtml = renderToStaticMarkup(
+      React.createElement(BroadcastCard, {
+        broadcast: {
+          id: 'earn-withdraw',
+          type: 'pool',
+          title: 'Withdrawn from Galaxy USDC',
+          status: 'pending',
+          badgeText: 'Pending',
+          details: buildEarnBroadcastDetails(vault, 'withdraw', '50'),
+        },
+        onRemove: vi.fn(),
+      })
+    )
+    expect(withdrawHtml).toContain('Galaxy USDC (MORPHO)')
+    expect(withdrawHtml).toContain('50')
+    expect(withdrawHtml).toContain('USDC')
+    expect(withdrawHtml).not.toContain('af-USDC')
+
+    const failedMsg = formatBroadcastErrorMessage(normalizeAppError({ code: 4001, message: 'User rejected' }))
+    const failedHtml = renderToStaticMarkup(
+      React.createElement(BroadcastCard, {
+        broadcast: {
+          id: 'earn-canceled',
+          type: 'pool',
+          title: 'Transaction Canceled',
+          status: 'canceled',
+          badgeText: 'Canceled',
+          message: failedMsg,
+          details: buildEarnBroadcastDetails(vault, 'deposit', '100'),
+        },
+        onRemove: vi.fn(),
+      })
+    )
+    expect(failedHtml).toContain('Transaction canceled by user. Try again whenever you are ready.')
   })
 })

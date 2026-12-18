@@ -336,6 +336,7 @@ export default function SessionKeyModal({
         details: {
           sessionAction: 'fund',
           network: 'Arc_Testnet',
+          networkMode: 'testnet',
           sessionScope: 'copilot',
           budgetUsdc,
         },
@@ -349,6 +350,7 @@ export default function SessionKeyModal({
     let liveBal = enclaveBalance
     let broadcastId: string | null = null
     let fundingTxHash: string | undefined = undefined
+    let fundingChallengeId: string | undefined = undefined
 
     // 1. FUNDING TRANSACTION FIRST (if funding needed)
     if (toFund > 0) {
@@ -365,6 +367,7 @@ export default function SessionKeyModal({
           amount: toFund.toFixed(2),
           tokenSymbol: 'USDC',
           network: 'Arc_Testnet',
+          networkMode: 'testnet',
           enclaveAddress: pubKey,
           userAddress: walletAddress,
           durationHours: Number(durationHours),
@@ -396,6 +399,7 @@ export default function SessionKeyModal({
                     amount: toFund.toFixed(2),
                     tokenSymbol: 'USDC',
                     network: 'Arc_Testnet',
+                    networkMode: 'testnet',
                     enclaveAddress: pubKey,
                     userAddress: walletAddress,
                     durationHours: Number(durationHours),
@@ -406,6 +410,8 @@ export default function SessionKeyModal({
                   },
                 })
               }
+            } else if (res?.challengeId) {
+              fundingChallengeId = res.challengeId
             }
           } else {
             throw new Error('Circle UCW transfer handler unavailable')
@@ -471,6 +477,7 @@ export default function SessionKeyModal({
                   amount: toFund.toFixed(2),
                   tokenSymbol: 'USDC',
                   network: 'Arc_Testnet',
+                  networkMode: 'testnet',
                   enclaveAddress: pubKey,
                   userAddress: walletAddress,
                   durationHours: Number(durationHours),
@@ -513,7 +520,6 @@ export default function SessionKeyModal({
     if (broadcastId) {
       updateBroadcast(broadcastId, {
         badgeText: 'Activating',
-        message: 'Funding confirmed on Arc Testnet. Activating session policy...',
       })
     } else {
       broadcastId = addBroadcast({
@@ -529,6 +535,7 @@ export default function SessionKeyModal({
           enclaveAddress: pubKey,
           userAddress: walletAddress,
           network: 'Arc_Testnet',
+          networkMode: 'testnet',
           sessionScope: 'copilot',
         },
       })
@@ -561,7 +568,6 @@ export default function SessionKeyModal({
           status: 'success',
           title: isCurrentlyActive ? 'Session Budget Updated' : 'Session Activated & Funded',
           badgeText: 'Success',
-          message: 'Autonomous Enclave is active with zero-popup authority on Arc Testnet.',
           details: {
             sessionAction: isCurrentlyActive ? 'update' : 'fund',
             amount: toFund > 0 ? toFund.toFixed(2) : undefined,
@@ -571,9 +577,22 @@ export default function SessionKeyModal({
             enclaveAddress: pubKey,
             userAddress: walletAddress,
             network: 'Arc_Testnet',
+            networkMode: 'testnet',
             sessionScope: 'copilot',
             txHash: fundingTxHash,
           },
+          txPoller:
+            toFund > 0 && !fundingTxHash && fundingChallengeId && ucwHandlers?.pollChallengeTx
+              ? () => ucwHandlers.pollChallengeTx(fundingChallengeId, 'ARC-TESTNET')
+              : undefined,
+          onTxResolved:
+            toFund > 0 && !fundingTxHash && fundingChallengeId && ucwHandlers?.pollChallengeTx
+              ? () => {
+                  void fetchEnclaveUsdcBalance(pubKey)
+                    .then((bal) => setEnclaveBalance(bal))
+                    .catch(() => {})
+                }
+              : undefined,
         })
       }
 
@@ -613,6 +632,7 @@ export default function SessionKeyModal({
         enclaveAddress: targetPubKey,
         userAddress: walletAddress,
         network: 'Arc_Testnet',
+        networkMode: 'testnet',
         sessionScope: 'copilot',
       },
     })
@@ -634,10 +654,10 @@ export default function SessionKeyModal({
             enclaveAddress: targetPubKey,
             userAddress: walletAddress,
             network: 'Arc_Testnet',
+            networkMode: 'testnet',
             sessionScope: 'copilot',
             txHash: res.txHash,
           },
-          message: `Successfully swept ${sweptAmount} USDC back to your wallet.`,
         })
       } else {
         soundService.play('error')
@@ -673,6 +693,7 @@ export default function SessionKeyModal({
         details: {
           sessionAction: 'sweep',
           network: 'Arc_Testnet',
+          networkMode: 'testnet',
           sessionScope: 'copilot',
         },
       })
@@ -689,6 +710,7 @@ export default function SessionKeyModal({
         enclaveAddress: targetPubKey,
         userAddress: walletAddress,
         network: 'Arc_Testnet',
+        networkMode: 'testnet',
         sessionScope: 'copilot',
       },
     })
@@ -713,12 +735,10 @@ export default function SessionKeyModal({
             enclaveAddress: targetPubKey,
             userAddress: walletAddress,
             network: 'Arc_Testnet',
+            networkMode: 'testnet',
             sessionScope: 'copilot',
             txHash: sweepRes.txHash,
           },
-          message: hasSweptFunds
-            ? `Successfully swept ${sweepRes.sweptAmountUsdc.toFixed(2)} USDC back to your wallet.`
-            : 'Session successfully revoked. No remaining balance to sweep.',
         })
       } else {
         soundService.play('error')
@@ -776,6 +796,7 @@ export default function SessionKeyModal({
         enclaveAddress: targetPubKey,
         userAddress: walletAddress,
         network: 'Arc_Testnet',
+        networkMode: 'testnet',
         sessionScope: 'copilot',
       },
       message: 'Local session policy was force-reset. Enclave key cleared from memory.',
@@ -1384,11 +1405,9 @@ export default function SessionKeyModal({
                     enclaveAddress: ephemeralAddress || sessionConfig?.sessionPublicKey,
                     userAddress: walletAddress,
                     network: 'Arc_Testnet',
+                    networkMode: 'testnet',
                     sessionScope: 'copilot',
                   },
-                  message: nextVal
-                    ? 'Authorized transactions within caps execute without confirmation pop-ups.'
-                    : 'Transactions will require manual confirmation prompts.',
                 })
               }
             }}
@@ -1411,11 +1430,9 @@ export default function SessionKeyModal({
                       enclaveAddress: ephemeralAddress || sessionConfig?.sessionPublicKey,
                       userAddress: walletAddress,
                       network: 'Arc_Testnet',
+                      networkMode: 'testnet',
                       sessionScope: 'copilot',
                     },
-                    message: nextVal
-                      ? 'Authorized transactions within caps execute without confirmation pop-ups.'
-                      : 'Transactions will require manual confirmation prompts.',
                   })
                 }
               }

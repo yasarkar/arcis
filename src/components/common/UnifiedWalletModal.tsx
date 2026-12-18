@@ -1305,7 +1305,7 @@ export const UnifiedWalletModal: React.FC<UnifiedWalletModalProps> = ({
           <div className="border-t border-white/[0.08] w-full" />
         </div>
 
-        {/* Web2 / Passkey Log In / Sign Up Button (enabled on Mainnet when VITE_CIRCLE_APP_ID_MAINNET is configured) */}
+        {/* Web2 / Passkey Log In / Sign Up Button (enabled on Mainnet when VITE_CIRCLE_MAINNET_APP_ID is configured) */}
         {(() => {
           const ucwMainnetReady = isUcwMainnetConfigured()
           const circleAuthBlockedOnMainnet = isMainnet && !ucwMainnetReady

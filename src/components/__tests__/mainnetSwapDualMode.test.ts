@@ -9,7 +9,8 @@ vi.mock('wagmi', () => ({
 
 import SwapModal from '../SwapModal'
 import { AssetInputPanel } from '../fintech/AssetInputPanel'
-import { isMainnetSwapDestinationAllowed } from '../swap/MainnetSwapView'
+import { MainnetSwapView, isMainnetSwapDestinationAllowed } from '../swap/MainnetSwapView'
+import { pendingSwapKey } from '../../services/swap/pendingMainnetSwap'
 import {
   DEFAULT_STARRED_CHAINS,
   toggleStarredChain,
@@ -35,6 +36,42 @@ const BASE_USDC = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913'
 const ZERO_ADDR = '0x0000000000000000000000000000000000000000'
 
 describe('Mainnet DeFi Step 3: Non-Custodial Mainnet Swap', () => {
+  it('keeps a restored swap locked without inline tracking actions or status cards', () => {
+    const txHash = '0x' + 'a'.repeat(64)
+    const pending = JSON.stringify({
+      owner: TEST_WALLET, stage: 'swap', chainKey: 'Base', destination: 'Arc',
+      txHash, broadcastId: 'restored', createdAt: Date.now(),
+    })
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => key === pendingSwapKey(TEST_WALLET) ? pending : null,
+    })
+    try {
+      const html = renderToStaticMarkup(React.createElement(QueryClientProvider, { client: new QueryClient() },
+        React.createElement(BroadcastProvider, null, React.createElement(MainnetSwapView, {
+          isOpen: true, isInline: true, connectedAddress: TEST_WALLET, provider: { request: vi.fn() }, authSource: 'evm',
+          onClose: vi.fn(), onSuccess: vi.fn(),
+        }))))
+      expect(html).toContain('AWAITING CONFIRMATION')
+      expect(html).not.toContain('Stop tracking')
+      expect(html).not.toContain('View transaction')
+      expect(html).not.toContain('Waiting for source transaction')
+      expect(html).not.toContain('Waiting for delivery')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it.each(['delivering', 'approvalConfirmed', 'verifyDelivery'] as const)('renders %s title and badge without extra guidance message on the swap broadcast', state => {
+    const html = renderToStaticMarkup(React.createElement(BroadcastCard, {
+      broadcast: { id: 'swap', type: 'swap', ...SWAP_BROADCAST_STATES[state], message: 'Swap guidance' },
+      onRemove: vi.fn(),
+    }))
+    expect(html).toContain(SWAP_BROADCAST_STATES[state].title)
+    expect(html).toContain(SWAP_BROADCAST_STATES[state].badgeText)
+    expect(html).not.toContain('Swap guidance')
+    expect(html).not.toContain(SWAP_BROADCAST_STATES.success.title)
+  })
+
   it('renders the shared wallet cancellation alert in amber', () => {
     const markup = renderToStaticMarkup(React.createElement(SwapErrorAlert, {
       error: USER_CANCELED_MESSAGE,
@@ -318,6 +355,13 @@ describe('Mainnet DeFi Step 3: Non-Custodial Mainnet Swap', () => {
       for (const chainKey of MAINNET_SWAP_CHAIN_KEYS) {
         const markup = render('5', chainKey)
         expect(markup).toContain(`on ${MAINNET_NETWORKS[chainKey].name}"`)
+        for (const side of ['pay', 'receive']) {
+          const button = markup.split(`aria-label="Select ${side} token and network.`)[1]?.split('</button>')[0]
+          expect(button).toContain(`<span>${MAINNET_NETWORKS[chainKey].name}</span>`)
+          const sizingLabels = button?.match(/whitespace-pre select-none">([^<]+)</)?.[1].split('\n')
+          expect(sizingLabels).toEqual(expect.arrayContaining(MAINNET_SWAP_CHAIN_KEYS.map(key => MAINNET_NETWORKS[key].name)))
+          expect(sizingLabels).toContain('Avalanche')
+        }
         expect(markup).toContain('SWAP ROUTES')
       }
     } finally {

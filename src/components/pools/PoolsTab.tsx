@@ -39,15 +39,8 @@ interface PoolsTabProps {
   walletConnected: boolean
   provider?: unknown
   authSource?: 'passkey' | 'ucw' | 'evm' | null
-  executeUcwContract?: (params: any) => Promise<{ success: boolean; txHash?: string; error?: string }>
-  addToast?: (
-    title: string,
-    description: string,
-    type?: 'info' | 'success' | 'warning' | 'error' | 'pending',
-    txHash?: string,
-    network?: string
-  ) => string
-  removeToast?: (id: string) => void
+  executeUcwContract?: (params: any) => Promise<{ success: boolean; txHash?: string; hashPending?: boolean; challengeId?: string; error?: string }>
+  pollUcwChallengeTx?: (challengeId?: string, blockchain?: string) => Promise<string | undefined>
 }
 
 export default function PoolsTab(props: PoolsTabProps) {
@@ -71,8 +64,7 @@ function TestnetPoolsTab({
   provider,
   authSource,
   executeUcwContract,
-  addToast,
-  removeToast,
+  pollUcwChallengeTx,
 }: PoolsTabProps) {
   const {
     pools,
@@ -206,10 +198,10 @@ function TestnetPoolsTab({
 
   const { addBroadcast, updateBroadcast } = useBroadcast()
 
-  // Unified notifier helper: Emits both Broadcast Notification & optional Toast
+  // Unified notifier helper backed by BroadcastNotification
   const notifyPending = (
     title: string,
-    message: string,
+    _message: string,
     details?: any,
     type: BroadcastType = 'pool'
   ) => {
@@ -218,67 +210,93 @@ function TestnetPoolsTab({
       title,
       status: 'pending',
       badgeText: 'Pending',
-      message,
-      details,
+      details: details ? { ...details, networkMode: details.networkMode ?? 'testnet' } : { networkMode: 'testnet' },
     })
-    const toastId = addToast ? addToast(title, message, 'pending') : undefined
-    return { broadcastId, toastId, type }
+    return { broadcastId, type }
   }
 
   const notifySuccess = (
-    ids: { broadcastId: string; toastId?: string; type?: BroadcastType },
+    ids: { broadcastId: string; type?: BroadcastType },
     title: string,
-    message: string,
+    _message: string,
     txHash?: string,
-    details?: any
+    details?: any,
+    badgeText: string = 'Confirmed',
+    challengeId?: string
   ) => {
-    if (ids.toastId && removeToast) removeToast(ids.toastId)
-    if (addToast) addToast(title, message, 'success', txHash, 'Arc Testnet')
+    const resolvedNetwork = details?.network || 'Arc_Testnet'
+    const resolvedMode = details?.networkMode ?? 'testnet'
+    if (!txHash && challengeId && pollUcwChallengeTx) {
+      updateBroadcast(ids.broadcastId, {
+        type: ids.type || 'pool',
+        status: 'pending',
+        badgeText: 'Indexing',
+        details: {
+          ...details,
+          network: resolvedNetwork,
+          networkMode: resolvedMode,
+          indexingOnChain: true,
+        },
+        txPoller: () => pollUcwChallengeTx(challengeId, 'ARC-TESTNET'),
+        pendingSuccess: {
+          title,
+          badgeText,
+        },
+        onTxResolved: () => {
+          refreshBalances()
+          refreshGatewayBalance()
+        },
+      })
+      return
+    }
     updateBroadcast(ids.broadcastId, {
       type: ids.type || 'pool',
       status: 'success',
       title,
-      badgeText: 'Confirmed',
-      message,
-      details: { ...details, txHash, network: details?.network || 'Arc_Testnet' },
+      badgeText,
+      details: { ...details, txHash, network: resolvedNetwork, networkMode: resolvedMode },
     })
   }
 
   const notifyError = (
-    ids: { broadcastId: string; toastId?: string; type?: BroadcastType },
+    ids: { broadcastId: string; type?: BroadcastType },
     defaultTitle: string,
     err: any,
     details?: any
   ) => {
-    if (ids.toastId && removeToast) removeToast(ids.toastId)
     const isCanceled = isUserCanceled(err) || err?.isCanceled === true || err?.code === 4001
     const title = isCanceled ? (defaultTitle.includes('Withdraw') ? 'Withdrawal Canceled' : 'Transaction Canceled') : defaultTitle
     const message = isCanceled
       ? 'You canceled the confirmation request in your wallet. No balance was deducted.'
       : (formatWalletError(err) || err?.shortMessage || err?.message || 'Transaction failed on Arc Testnet')
 
-    if (addToast) addToast(title, message, isCanceled ? 'warning' : 'error')
     updateBroadcast(ids.broadcastId, {
       type: ids.type || 'pool',
       status: isCanceled ? 'canceled' : 'failed',
       title,
       badgeText: isCanceled ? 'Canceled' : 'Failed',
       message,
-      details,
+      details: details ? { ...details, networkMode: details.networkMode ?? 'testnet' } : { networkMode: 'testnet' },
     })
   }
 
   const handleClaimAll = async () => {
     if (userTotalClaimableRewardsUsd < 0.005) {
-      if (addToast) {
-        addToast(
-          'Nothing to Harvest',
-          'No accrued fees or yield to harvest yet (minimum 0.01 USDC).',
-          'info',
-          undefined,
-          'Arc Testnet'
-        )
-      }
+      addBroadcast({
+        type: 'pool',
+        title: 'Nothing to Harvest Yet',
+        status: 'info',
+        badgeText: 'Min 0.01 USDC',
+        details: {
+          poolName: 'All Active Pools',
+          isClaimAll: true,
+          amount: userTotalClaimableRewardsUsd.toFixed(4),
+          tokenSymbol: 'USDC',
+          tokenIcon: UsdcIcon,
+          network: 'Arc_Testnet',
+          networkMode: 'testnet',
+        },
+      })
       return
     }
 
@@ -317,7 +335,7 @@ function TestnetPoolsTab({
       if (res.isCanceled && res.successfulPools && res.successfulPools.length > 0) {
         notifySuccess(
           notif,
-          'Partial Harvest',
+          'Partial Harvest (Remaining Canceled)',
           `Harvested ${res.totalClaimed} USDC from ${res.successfulPools.join(', ')}. Remaining harvest requests were canceled in wallet.`,
           res.txHash,
           {
@@ -329,13 +347,14 @@ function TestnetPoolsTab({
             tokenSymbol: 'USDC',
             tokenIcon: UsdcIcon,
             network: 'Arc_Testnet',
-          }
+          },
+          'Partial'
         )
       } else if (res.failedPools && res.failedPools.length > 0) {
         if (res.successfulPools && res.successfulPools.length > 0) {
           notifySuccess(
             notif,
-            'Partial Harvest',
+            'Partial Harvest (Some Failed)',
             `Harvested ${res.totalClaimed} USDC from ${res.successfulPools.join(', ')}. Note: Harvest failed for ${res.failedPools.join(', ')}.`,
             res.txHash,
             {
@@ -347,10 +366,11 @@ function TestnetPoolsTab({
               tokenSymbol: 'USDC',
               tokenIcon: UsdcIcon,
               network: 'Arc_Testnet',
-            }
+            },
+            'Partial'
           )
         } else {
-          notifyError(notif, 'Withdrawal Failed', new Error(`Withdrawal failed for: ${res.failedPools.join(', ')}`), {
+          notifyError(notif, 'Harvest Failed', new Error(`Harvest failed for: ${res.failedPools.join(', ')}`), {
             poolName: 'All Active Pools',
             isClaimAll: true,
             poolApy: formattedAvgApy,
@@ -382,7 +402,7 @@ function TestnetPoolsTab({
       refreshBalances()
       refreshGatewayBalance()
     } catch (err: any) {
-      notifyError(notif, 'Withdrawal Failed', err, {
+      notifyError(notif, 'Harvest Failed', err, {
         poolName: 'All Active Pools',
         isClaimAll: true,
         poolApy: formattedAvgApy,
@@ -404,15 +424,22 @@ function TestnetPoolsTab({
     const poolApy = targetPool?.apy
 
     if (earnedUsd < 0.01) {
-      if (addToast) {
-        addToast(
-          'Minimum Claim Threshold',
-          `Accrued fees are below the minimum distribution threshold ($0.01 USDC). Current: $${earnedUsd.toFixed(4)} USDC.`,
-          'info',
-          undefined,
-          'Arc Testnet'
-        )
-      }
+      addBroadcast({
+        type: 'pool',
+        title: 'Below Minimum Claim ($0.01)',
+        status: 'info',
+        badgeText: 'Min 0.01 USDC',
+        details: {
+          poolId,
+          poolName,
+          amount: earnedUsd.toFixed(4),
+          tokenSymbol: 'USDC',
+          tokenIcon: UsdcIcon,
+          poolApy,
+          network: 'Arc_Testnet',
+          networkMode: 'testnet',
+        },
+      })
       return
     }
 
@@ -454,7 +481,7 @@ function TestnetPoolsTab({
       refreshBalances()
       refreshGatewayBalance()
     } catch (err: any) {
-      notifyError(notif, 'Withdrawal Failed', err, {
+      notifyError(notif, 'Harvest Failed', err, {
         poolId,
         poolName,
         amount: earnedUsd.toFixed(2),
@@ -554,7 +581,9 @@ function TestnetPoolsTab({
           tokenIcon,
           poolApy,
           network: 'Arc_Testnet',
-        }
+        },
+        'Confirmed',
+        (txResult as { challengeId?: string }).challengeId
       )
 
       if (txResult?.txHash && walletAddress) {
@@ -642,7 +671,9 @@ function TestnetPoolsTab({
           poolShare: result.poolShare,
           poolApy,
           network: 'Arc_Testnet',
-        }
+        },
+        'Confirmed',
+        (result as { challengeId?: string }).challengeId
       )
 
       if (result?.txHash && walletAddress) {
@@ -736,7 +767,9 @@ function TestnetPoolsTab({
           iconB,
           poolApy,
           network: 'Arc_Testnet',
-        }
+        },
+        'Confirmed',
+        (result as { challengeId?: string }).challengeId
       )
 
       if (result?.txHash && walletAddress) {
@@ -792,36 +825,20 @@ function TestnetPoolsTab({
     const targetPool = pools.find((p) => p.id === poolId)
     const poolName = targetPool?.name || 'LP Pool'
     const poolApy = targetPool?.apy
-    const lpTokenSymbol = targetPool?.lpTokenSymbol || (
-      poolId === 'usdc-cirbtc-pool' || poolName.toLowerCase().includes('cirbtc') || poolName.toLowerCase().includes('btc')
-        ? 'af-USDC-cirBTC'
-        : poolId === 'usdc-weth-pool' || poolName.toLowerCase().includes('weth') || poolName.toLowerCase().includes('eth')
-          ? 'af-USDC-WETH'
-          : poolId === 'usdc-eurc-stable-pool' || poolName.toLowerCase().includes('eurc')
-            ? 'af-USDC-EURC'
-            : 'af-USDC'
-    )
-    const tokenIcon = (lpTokenSymbol.includes('cirBTC') || lpTokenSymbol.includes('BTC') || poolId.includes('btc'))
-      ? CirBtcIcon
-      : (lpTokenSymbol.includes('WETH') || lpTokenSymbol.includes('ETH') || poolId.includes('weth'))
-        ? WethIcon
-        : (lpTokenSymbol.includes('EURC') || poolId.includes('eurc'))
-          ? EurcIcon
-          : UsdcIcon
+    const baseLpWithdrawDetails = {
+      poolId,
+      poolName,
+      poolAction: 'withdraw' as const,
+      amount: withdrawUsd,
+      tokenSymbol: 'USD',
+      poolApy,
+      network: 'Arc_Testnet',
+    }
 
     const notif = notifyPending(
       'Removing Liquidity...',
       `Removing $${withdrawUsd} USD from ${poolName} (${payoutMode === 'usdc' ? '100% USDC' : 'Dual Payout'})`,
-      {
-        poolId,
-        poolName,
-        poolAction: 'withdraw',
-        amount: withdrawUsd,
-        tokenSymbol: 'USD',
-        tokenIcon,
-        poolApy,
-        network: 'Arc_Testnet',
-      },
+      baseLpWithdrawDetails,
       'pool'
     )
 
@@ -831,20 +848,15 @@ function TestnetPoolsTab({
       if (result.autoSwapFailed) {
         notifySuccess(
           notif,
-          'Liquidity Removed (Auto-Swap Incomplete)',
+          'Removed — Auto-Swap Incomplete',
           `Successfully removed $${withdrawUsd} USD from ${poolName}. Note: Auto-swap of ${result.counterTokenSymbol || 'counter token'} to USDC failed. Your tokens remain safely in your wallet.`,
           result.txHash,
           {
-            poolId,
-            poolName,
-            poolAction: 'withdraw',
+            ...baseLpWithdrawDetails,
             lpAmount: result.lpBurned,
-            amount: withdrawUsd,
-            tokenSymbol: 'USD',
-            tokenIcon,
-            poolApy,
-            network: 'Arc_Testnet',
-          }
+          },
+          'Partial',
+          (result as { challengeId?: string }).challengeId
         )
       } else {
         notifySuccess(
@@ -853,16 +865,11 @@ function TestnetPoolsTab({
           `Successfully removed $${withdrawUsd} USD from ${poolName}`,
           result.txHash,
           {
-            poolId,
-            poolName,
-            poolAction: 'withdraw',
+            ...baseLpWithdrawDetails,
             lpAmount: result.lpBurned,
-            amount: withdrawUsd,
-            tokenSymbol: 'USD',
-            tokenIcon,
-            poolApy,
-            network: 'Arc_Testnet',
-          }
+          },
+          'Confirmed',
+          (result as { challengeId?: string }).challengeId
         )
       }
 
@@ -889,15 +896,7 @@ function TestnetPoolsTab({
       refreshBalances()
       refreshGatewayBalance()
     } catch (err: any) {
-      notifyError(notif, 'Withdrawal Failed', err, {
-        poolId,
-        poolName,
-        poolAction: 'withdraw',
-        amount: withdrawUsd,
-        tokenSymbol: 'USD',
-        tokenIcon,
-        network: 'Arc_Testnet',
-      })
+      notifyError(notif, 'Withdrawal Failed', err, baseLpWithdrawDetails)
       throw err
     }
   }
@@ -945,7 +944,9 @@ function TestnetPoolsTab({
           toSymbol: tokenOut,
           toIcon,
           network: 'Arc_Testnet',
-        }
+        },
+        'Confirmed',
+        (result as { challengeId?: string }).challengeId
       )
       return result
     } catch (err: any) {
@@ -1007,7 +1008,6 @@ function TestnetPoolsTab({
 
     try {
       let effectiveDepositAmount = amountUsdc
-      let gatewayMintTxHash: string | undefined
 
       // Step 1: Real Circle Gateway cross-chain teleportation if source is not Arc
       if (effectiveSourceChain !== 'Arc_Testnet' && effectiveSourceChain !== 'native' && provider) {
@@ -1022,7 +1022,6 @@ function TestnetPoolsTab({
             sourceChainDef: sourceDef,
             destinationChainDef: arcTestnet,
           })
-          gatewayMintTxHash = gatewayRes?.mintTxHash
           if (gatewayRes?.effectiveAmount && parseFloat(gatewayRes.effectiveAmount) > 0) {
             effectiveDepositAmount = gatewayRes.effectiveAmount
           }
@@ -1054,8 +1053,9 @@ function TestnetPoolsTab({
           destChain: 'Arc_Testnet',
           network: 'Arc_Testnet',
           poolApy: targetPool?.apy,
-          mintTxHash: gatewayMintTxHash,
-        }
+        },
+        'Confirmed',
+        (txResult as { challengeId?: string }).challengeId
       )
 
       if (txResult?.txHash && walletAddress) {

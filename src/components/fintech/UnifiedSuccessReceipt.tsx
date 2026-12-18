@@ -20,6 +20,7 @@ import { TOKEN_ICON_MAP } from '../../config/tokenIcons'
 import { useNetworkMode } from '../../context/NetworkModeContext'
 import { formatSubscriptZero } from '../../utils/formatNumber'
 import { ChainIcon } from '../common/ChainIcon'
+import { RouterIcon } from '../common/RouterIcon'
 
 export function resolveReceiptTokenIcon(symbol?: string, explicitIcon?: string): string | undefined {
   const clean = symbol?.trim()
@@ -413,13 +414,34 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
     })
   }
 
+  // Preserve exact on-chain precision for mainnet swap fees (avoid 5-decimal rounding or <0.00001 masking).
+  const preserveExactMainnetSwapFee = type === 'swap' && effectiveNetworkMode === 'mainnet'
+  const formatExactSwapFee = (fee?: string): string | undefined => {
+    if (!fee) return fee
+    return fee.replace(/\d+(?:\.\d+)?e-\d+/gi, (match) => {
+      const val = parseFloat(match)
+      if (!Number.isFinite(val) || val <= 0) return match
+      const [lead, exp] = match.toLowerCase().split('e')
+      const exponent = Math.abs(parseInt(exp, 10))
+      const [intPart, decPart = ''] = lead.split('.')
+      const zeros = Math.max(0, exponent - 1)
+      return `0.${'0'.repeat(zeros)}${intPart}${decPart}`.replace(/0+$/, '')
+    })
+  }
+
   const displayGasFee = useMemo(
     () => (rawGasFee ? formatCompactFee(rawGasFee) ?? rawGasFee : null),
     [rawGasFee]
   )
-  const formattedNetworkFee = useMemo(() => formatCompactFee(networkFee), [networkFee])
+  const formattedNetworkFee = useMemo(
+    () => (preserveExactMainnetSwapFee ? formatExactSwapFee(networkFee) : formatCompactFee(networkFee)),
+    [networkFee, preserveExactMainnetSwapFee]
+  )
   const formattedDestinationFee = useMemo(() => formatCompactFee(destinationFee), [destinationFee])
-  const formattedApprovalFee = useMemo(() => formatCompactFee(approvalFee), [approvalFee])
+  const formattedApprovalFee = useMemo(
+    () => (preserveExactMainnetSwapFee ? formatExactSwapFee(approvalFee) : formatCompactFee(approvalFee)),
+    [approvalFee, preserveExactMainnetSwapFee]
+  )
 
   const sourceFeeValue = formattedNetworkFee ?? '0.00 USDC'
   const formattedActualGasUsdc = useMemo(() => {
@@ -911,9 +933,12 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
           )}
 
           {type === 'swap' && swapProvider && (
-            <div className="flex items-center justify-between text-slate-400 text-[11px] font-medium pt-1 border-t border-slate-800/60">
+            <div className={`flex items-center justify-between text-slate-400 ${isInline ? 'text-[11px] font-medium pt-1 border-t border-slate-800/60' : 'text-xs sm:text-[13px] pt-1.5 border-t border-white/[0.04]'}`}>
               <span>Route Provider:</span>
-              <span className="text-slate-200 font-mono text-[11px] font-semibold">{swapProvider}</span>
+              <span className={`inline-flex items-center gap-1.5 text-slate-200 font-mono font-semibold ${isInline ? 'text-[11px]' : 'text-xs sm:text-[13px]'}`}>
+                <RouterIcon name={swapProvider} compact />
+                <span>{swapProvider}</span>
+              </span>
             </div>
           )}
 

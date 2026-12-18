@@ -15,7 +15,6 @@ import {
 } from 'lucide-react'
 import { ChainIcon } from './common/ChainIcon'
 import { isAddress } from 'viem'
-import { useBroadcast } from './BroadcastNotification'
 import CircleIcon from '../assets/Token-Icon/CIRCLE Token.svg'
 import UsdcIcon from '../assets/Token-Icon/USDC Token.svg'
 import EurcIcon from '../assets/Token-Icon/EURC Token.svg'
@@ -28,13 +27,6 @@ interface FaucetModalProps {
   onClose: () => void
   connectedAddress?: string
   onSuccess?: () => void
-  addToast?: (
-    title: string,
-    description: string,
-    type?: 'info' | 'success' | 'warning' | 'error' | 'pending',
-    txHash?: string,
-    network?: string
-  ) => string
 }
 
 interface NativeTokenConfig {
@@ -122,7 +114,6 @@ export default function FaucetModal({
   connectedAddress = '',
   onSuccess,
 }: FaucetModalProps) {
-  const { addBroadcast, updateBroadcast } = useBroadcast()
   const [recipientAddress, setRecipientAddress] = useState(connectedAddress)
   const [recipientError, setRecipientError] = useState<string | null>(null)
   const [selectedNetwork, setSelectedNetwork] = useState<FaucetNetwork>(
@@ -235,53 +226,18 @@ export default function FaucetModal({
 
     if (isArc) {
       if (!requestUsdc && !requestEurc) {
-        addBroadcast({
-          type: 'faucet',
-          title: 'No Token Selected',
-          status: 'failed',
-          badgeText: 'Faucet',
-          message: 'Please select USDC or EURC to request.',
-          autoClose: true,
-          autoCloseDelay: 5000,
-        })
+        setRecipientError('Please select USDC or EURC to request.')
         return
       }
     } else {
       if (!requestUsdc && !requestEurc && !requestNative) {
-        addBroadcast({
-          type: 'faucet',
-          title: 'No Token Selected',
-          status: 'failed',
-          badgeText: 'Faucet',
-          message: 'Please select at least one token to request.',
-          autoClose: true,
-          autoCloseDelay: 5000,
-        })
+        setRecipientError('Please select at least one token to request.')
         return
       }
     }
 
-    const selectedTokenList: string[] = []
-    if (requestUsdc) selectedTokenList.push('USDC')
-    if (requestEurc) selectedTokenList.push('EURC')
-    if (!isArc && requestNative) selectedTokenList.push(selectedNetwork.nativeSymbol)
-    const tokenSummary = selectedTokenList.join(' + ')
-
     setIsLoading(true)
     setRecipientError(null)
-
-    const broadcastId = addBroadcast({
-      type: 'faucet',
-      title: `Requesting ${tokenSummary} Faucet...`,
-      status: 'pending',
-      badgeText: 'Faucet',
-      message: `Sending faucet drip request on ${selectedNetwork.name}...`,
-      details: {
-        faucetTokens: tokenSummary,
-        network: selectedNetwork.name,
-        recipient: trimmedAddress ? `${trimmedAddress.slice(0, 6)}...${trimmedAddress.slice(-4)}` : undefined,
-      },
-    })
 
     try {
       const response = await fetch('/api/faucet', {
@@ -308,38 +264,9 @@ export default function FaucetModal({
           result.details?.message ||
           'Failed to request testnet tokens.'
 
-        updateBroadcast(broadcastId, {
-          type: 'faucet',
-          title: 'Faucet Request Failed',
-          status: 'failed',
-          badgeText: 'Failed',
-          message: errorDetail,
-          details: {
-            faucetTokens: tokenSummary,
-            network: selectedNetwork.name,
-            recipient: trimmedAddress ? `${trimmedAddress.slice(0, 8)}...${trimmedAddress.slice(-6)}` : undefined,
-          },
-          autoClose: true,
-          autoCloseDelay: 7000,
-        })
+        setRecipientError(errorDetail)
         return
       }
-
-      // Success
-      updateBroadcast(broadcastId, {
-        type: 'faucet',
-        title: 'Faucet Request Successful! 🎉',
-        status: 'success',
-        badgeText: 'Success',
-        message: `Your requested ${tokenSummary} on ${selectedNetwork.name} have been sent to your wallet.`,
-        details: {
-          faucetTokens: tokenSummary,
-          network: selectedNetwork.name,
-          recipient: trimmedAddress ? `${trimmedAddress.slice(0, 6)}...${trimmedAddress.slice(-4)}` : undefined,
-        },
-        autoClose: true,
-        autoCloseDelay: 6000,
-      })
 
       if (onSuccess) {
         onSuccess()
@@ -349,15 +276,7 @@ export default function FaucetModal({
       const errMessage =
         err.message || 'An error occurred while connecting to the server.'
 
-      updateBroadcast(broadcastId, {
-        type: 'faucet',
-        title: 'Connection Error',
-        status: 'failed',
-        badgeText: 'Failed',
-        message: errMessage,
-        autoClose: true,
-        autoCloseDelay: 7000,
-      })
+      setRecipientError(errMessage)
     } finally {
       setIsLoading(false)
     }

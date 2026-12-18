@@ -21,7 +21,7 @@ import {
   getGatewaySupportedChainsForMode,
   getUsdcAddressesForMode,
 } from '../../config/gatewayConfig'
-import { getActiveArcKey, type NetworkMode } from '../../config/networks/networkRegistry'
+import { getActiveArcKey, getExplorerTxUrl, type NetworkMode } from '../../config/networks/networkRegistry'
 import { isAuthSourceAllowedInMode, isSolanaProviderAllowedInMode } from '../../config/walletAuthPolicy'
 import { useNetworkMode } from '../../context/NetworkModeContext'
 import {
@@ -59,7 +59,18 @@ export type SendModularUserOpFn = (
 ) => Promise<{ success: boolean; txHash?: string; error?: string }>
 export type ExecuteUcwContractFn = (
   params: ExecuteContractCallParams
-) => Promise<{ success: boolean; txHash?: string; error?: string }>
+) => Promise<{
+  success: boolean
+  txHash?: string
+  hashPending?: boolean
+  challengeId?: string
+  error?: string
+}>
+
+export type PollUcwChallengeTxFn = (
+  challengeId?: string,
+  blockchain?: string
+) => Promise<string | undefined>
 
 /** Minimal structural type for the wagmi connector used to access the EIP-1193 provider. */
 export interface EvmConnectorLike {
@@ -73,6 +84,7 @@ interface DepositPanelProps {
   activeAuthSource?: 'passkey' | 'ucw' | 'evm' | null
   sendModularUserOp?: SendModularUserOpFn
   executeUcwContract?: ExecuteUcwContractFn
+  pollUcwChallengeTx?: PollUcwChallengeTxFn
   walletBalances: WalletBalancesRecord
   walletBalancesLoading: boolean
   walletBalancesFetching: boolean
@@ -94,6 +106,7 @@ export default function DepositPanel({
   activeAuthSource,
   sendModularUserOp,
   executeUcwContract,
+  pollUcwChallengeTx,
   walletBalances,
   walletBalancesLoading,
   walletBalancesFetching,
@@ -456,6 +469,7 @@ export default function DepositPanel({
         tokenSymbol: DEPOSIT_TOKEN,
         sourceChain: depositChain,
         network: depositChain,
+        networkMode: effectiveMode,
       },
     })
 
@@ -518,6 +532,11 @@ export default function DepositPanel({
         const targetBlockchain = mapChainKeyToCircleBlockchain(depositChain)
 
         // Step 1: Approve Gateway Wallet
+        updateBroadcast(broadcastId, {
+          title: `Approving ${DEPOSIT_TOKEN} for Gateway...`,
+          status: 'pending',
+          badgeText: 'Approval',
+        })
         const approveRes = await executeUcwContract({
           contractAddress: tokenAddress,
           abiFunctionSignature: 'approve(address,uint256)',
@@ -540,6 +559,22 @@ export default function DepositPanel({
         }
 
         // Step 2: Deposit to Gateway Wallet
+        updateBroadcast(broadcastId, {
+          title: 'Approval Confirmed — Depositing to Gateway...',
+          status: 'pending',
+          badgeText: 'Depositing',
+          details: {
+            amount: normalizedAmount,
+            tokenSymbol: DEPOSIT_TOKEN,
+            sourceChain: depositChain,
+            network: depositChain,
+            networkMode: effectiveMode,
+            txHash: approveTxHash,
+            explorerUrl: approveTxHash
+              ? getExplorerTxUrl(depositChain, approveTxHash, effectiveMode)
+              : undefined,
+          },
+        })
         const depositRes = await executeUcwContract({
           contractAddress: gatewayWallet,
           abiFunctionSignature: 'deposit(address,uint256)',
@@ -550,6 +585,45 @@ export default function DepositPanel({
           throw new Error(depositRes.error || 'Gateway deposit challenge was not authorized.')
         }
         txHash = depositRes.txHash || ''
+
+        if (!txHash) {
+          const depositChallengeId = depositRes.challengeId
+          const canPollHash = Boolean(depositChallengeId && pollUcwChallengeTx)
+          updateBroadcast(broadcastId, {
+            type: 'deposit',
+            title: 'Deposit Submitted — Confirmation Pending',
+            status: 'pending',
+            badgeText: canPollHash ? 'Indexing' : 'Pending',
+            details: {
+              amount: normalizedAmount,
+              tokenSymbol: DEPOSIT_TOKEN,
+              sourceChain: depositChain,
+              network: depositChain,
+              networkMode: effectiveMode,
+              recipient: isSolanaDeposit && solanaAddress ? solanaAddress : walletAddress,
+              indexingOnChain: canPollHash,
+            },
+            txPoller: canPollHash
+              ? () => pollUcwChallengeTx!(depositChallengeId, targetBlockchain)
+              : undefined,
+            pendingSuccess: {
+              title: 'Deposit Completed Successfully',
+              badgeText: 'Confirmed',
+            },
+            onTxResolved: (resolvedHash) => {
+              onSuccess({
+                amount: normalizedAmount,
+                chainKey: depositChain,
+                txHash: resolvedHash,
+                approveTxHash,
+                networkFee,
+                approvalFee,
+                feeSponsored,
+              })
+            },
+          })
+          return
+        }
 
         // Read the REAL fees from both receipts (gasUsed × effectiveGasPrice). The UCW wallet
         // pays its own gas, so these amounts are genuinely charged to the user.
@@ -591,7 +665,9 @@ export default function DepositPanel({
           tokenSymbol: DEPOSIT_TOKEN,
           sourceChain: depositChain,
           network: depositChain,
+          networkMode: effectiveMode,
           txHash,
+          explorerUrl: txHash ? getExplorerTxUrl(depositChain, txHash, effectiveMode) : undefined,
           recipient: isSolanaDeposit && solanaAddress ? solanaAddress : walletAddress,
         },
       })
@@ -630,6 +706,7 @@ export default function DepositPanel({
           tokenSymbol: DEPOSIT_TOKEN,
           sourceChain: depositChain,
           network: depositChain,
+          networkMode: effectiveMode,
         },
       })
     } finally {

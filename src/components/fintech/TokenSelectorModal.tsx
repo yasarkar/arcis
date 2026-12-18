@@ -5,6 +5,7 @@ import { useBodyScrollLock } from '../../hooks/useBodyScrollLock'
 import { Search, X, Check, Plus, ArrowLeft, Loader2, AlertCircle, Trash2, Star } from 'lucide-react'
 import { PinnedTokenIcon, PinnedNetworkIcon } from '../common/PinnedIcons'
 import { ChainIcon } from '../common/ChainIcon'
+import { Tooltip } from '../common/Tooltip'
 import type { ChainItem } from './ChainSelectorModal'
 import { formatUnits, erc20Abi, isAddress } from 'viem'
 import { getResilientPublicClient, resilientReadContract } from '../../services/rpc'
@@ -78,6 +79,11 @@ export function validateCustomErc20Metadata(
   return { symbol: cleanSymbol, decimals: dec }
 }
 
+function chainTooltipText(chain: ChainItem, starred: boolean): string {
+  if (chain.disabled) return chain.disabledReason || `${chain.name} is unavailable for this route`
+  return starred ? 'Right-click to unstar' : 'Right-click to star'
+}
+
 function formatTokenBalance(raw: bigint, decimals: number): string {
   const formatted = formatUnits(raw, decimals)
   const [whole, frac] = formatted.split('.')
@@ -106,6 +112,7 @@ function hasPositiveBalance(balance?: string): boolean {
 }
 
 const STARRED_CHAINS_STORAGE_KEY = 'arcis:swap:starred-chains:v1'
+const CHAIN_TOOLTIP_DELAY_MS = 400
 export const DEFAULT_STARRED_CHAINS = ['Arc', 'Base', 'Ethereum', 'Arbitrum']
 const QUICK_TOKEN_ORDER = ['ETH', 'USDC', 'USDT', 'WETH', 'EURC', 'WBTC', 'cirBTC']
 
@@ -164,10 +171,10 @@ export const TokenSelectorModal: React.FC<TokenSelectorModalProps> = ({
   const [chainContextMenu, setChainContextMenu] = useState<{
     chain: string
     section: 'popular' | 'all'
-    x: number
-    y: number
+    bounds: React.CSSProperties
   } | null>(null)
   const searchInputRef = useRef<HTMLInputElement>(null)
+  const chainMenuActionRef = useRef<HTMLButtonElement>(null)
   const customInputRef = useRef<HTMLInputElement>(null)
 
   useBodyScrollLock(isOpen)
@@ -270,16 +277,11 @@ export const TokenSelectorModal: React.FC<TokenSelectorModalProps> = ({
     }
   }, [view])
 
-  // Close chain context menu on outside click
   useEffect(() => {
     if (!chainContextMenu) return
     const closeMenu = () => setChainContextMenu(null)
-    window.addEventListener('click', closeMenu)
     window.addEventListener('resize', closeMenu)
-    return () => {
-      window.removeEventListener('click', closeMenu)
-      window.removeEventListener('resize', closeMenu)
-    }
+    return () => window.removeEventListener('resize', closeMenu)
   }, [chainContextMenu])
 
   // ESC key to close
@@ -428,12 +430,21 @@ export const TokenSelectorModal: React.FC<TokenSelectorModalProps> = ({
   ) => {
     e.preventDefault()
     e.stopPropagation()
-    const rect = e.currentTarget.getBoundingClientRect()
-    const menuHeight = 46
-    const y = rect.bottom + 6 + menuHeight > window.innerHeight
-      ? Math.max(8, rect.top - menuHeight - 6)
-      : rect.bottom + 6
-    setChainContextMenu({ chain, section, x: rect.left, y })
+    const row = e.currentTarget
+    const rect = row.getBoundingClientRect()
+    const next = row.nextElementSibling?.getBoundingClientRect()
+    // DOM rectangles include the body's CSS zoom, but fixed coordinates don't.
+    const zoom = parseFloat(window.getComputedStyle(document.body).zoom) || 1
+    const height = (next?.height ?? rect.height) / zoom
+    const below = next ? next.top / zoom : rect.bottom / zoom + 2
+    const top = below + height <= window.innerHeight / zoom
+      ? below
+      : Math.max(0, rect.top / zoom - height - 2)
+    setChainContextMenu({
+      chain,
+      section,
+      bounds: { left: rect.left / zoom, top, width: rect.width / zoom, height },
+    })
   }
 
   const handleToggleStarChain = (chain: string) => {
@@ -581,6 +592,13 @@ export const TokenSelectorModal: React.FC<TokenSelectorModalProps> = ({
   return createPortal(
     <div
       className="fixed inset-0 z-[300] flex items-center justify-center p-4 bg-black/75 backdrop-blur-md animate-fade-in overscroll-contain touch-none"
+      onClickCapture={(e) => {
+        if (!chainContextMenu || chainMenuActionRef.current?.contains(e.target as Node)) return
+        // Consume the dismissal click before it selects a token or closes the modal.
+        e.preventDefault()
+        e.stopPropagation()
+        setChainContextMenu(null)
+      }}
       onClick={onClose}
     >
       <div
@@ -812,7 +830,6 @@ export const TokenSelectorModal: React.FC<TokenSelectorModalProps> = ({
                     {showSameChainOption && sameChainItem && (
                       <button
                         type="button"
-                        title={`${sameChainItem.name} (Same Chain)`}
                         onClick={() => onSelectChain(sameChainItem.chain)}
                         className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-left transition-all border cursor-pointer ${
                           activeChainKey === sameChainItem.chain
@@ -831,9 +848,6 @@ export const TokenSelectorModal: React.FC<TokenSelectorModalProps> = ({
                           </div>
                           <span className="text-[14px] font-medium truncate">Same Chain</span>
                         </div>
-                        <span className="text-[10px] text-slate-400 truncate max-w-[60px] shrink-0">
-                          {sameChainItem.shortName || sameChainItem.name}
-                        </span>
                       </button>
                     )}
 
@@ -852,29 +866,37 @@ export const TokenSelectorModal: React.FC<TokenSelectorModalProps> = ({
                                 key={`featured-${c.chain}`}
                                 onContextMenu={(e) => openChainContextMenu(e, c.chain, 'popular')}
                               >
-                                <button
-                                  type="button"
-                                  disabled={c.disabled}
-                                  title={c.disabled ? (c.disabledReason || `${c.name} is unavailable for this route`) : `${c.name} (Right-click to unstar)`}
-                                  onClick={() => {
-                                    if (c.disabled) return
-                                    onSelectChain(c.chain)
-                                  }}
-                                  className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left transition-all border ${
-                                    isContextTarget
-                                      ? 'bg-white/[0.08] border-indigo-400/75 ring-1 ring-indigo-400/40 text-white'
-                                      : c.disabled
-                                        ? 'opacity-40 cursor-not-allowed border-transparent text-slate-500'
-                                        : isActive
-                                          ? 'bg-white/[0.1] border-white/[0.14] text-white cursor-pointer'
-                                          : 'border-transparent hover:bg-white/[0.05] text-slate-200 hover:text-white cursor-pointer'
-                                  }`}
+                                <Tooltip
+                                  content={chainTooltipText(c, true)}
+                                  hoverDelayMs={CHAIN_TOOLTIP_DELAY_MS}
+                                  portal
+                                  className={c.disabled ? 'w-full align-top cursor-not-allowed' : 'w-full align-top'}
+                                  align="start"
+                                  contentClassName={chainContextMenu ? 'invisible' : ''}
                                 >
-                                  <div className="w-5 h-5 rounded-full overflow-hidden flex items-center justify-center shrink-0">
-                                    <ChainIcon chainKeyOrIconId={c.chain} name={c.name} size={20} className="rounded-full" />
-                                  </div>
-                                  <span className="text-xs font-medium truncate">{c.name}</span>
-                                </button>
+                                  <button
+                                    type="button"
+                                    disabled={c.disabled}
+                                    onClick={() => {
+                                      if (c.disabled) return
+                                      onSelectChain(c.chain)
+                                    }}
+                                    className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left transition-all border ${
+                                      isContextTarget
+                                        ? 'bg-white/[0.08] border-indigo-400/75 ring-1 ring-indigo-400/40 text-white'
+                                        : c.disabled
+                                          ? 'pointer-events-none opacity-40 border-transparent text-slate-500'
+                                          : isActive
+                                            ? 'bg-white/[0.1] border-white/[0.14] text-white cursor-pointer'
+                                            : 'border-transparent hover:bg-white/[0.05] text-slate-200 hover:text-white cursor-pointer'
+                                    }`}
+                                  >
+                                    <div className="w-5 h-5 rounded-full overflow-hidden flex items-center justify-center shrink-0">
+                                      <ChainIcon chainKeyOrIconId={c.chain} name={c.name} size={20} className="rounded-full" />
+                                    </div>
+                                    <span className="text-xs font-medium truncate">{c.name}</span>
+                                  </button>
+                                </Tooltip>
                               </div>
                             )
                           })}
@@ -901,34 +923,42 @@ export const TokenSelectorModal: React.FC<TokenSelectorModalProps> = ({
                                 key={c.chain}
                                 onContextMenu={(e) => openChainContextMenu(e, c.chain, 'all')}
                               >
-                                <button
-                                  type="button"
-                                  disabled={c.disabled}
-                                  title={c.disabled ? (c.disabledReason || `${c.name} is unavailable for this route`) : `${c.name} (Right-click to ${isFeatured ? 'unstar' : 'star'})`}
-                                  onClick={() => {
-                                    if (c.disabled) return
-                                    onSelectChain(c.chain)
-                                  }}
-                                  className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-left transition-all border ${
-                                    isContextTarget
-                                      ? 'bg-white/[0.08] border-indigo-400/75 ring-1 ring-indigo-400/40 text-white'
-                                      : c.disabled
-                                        ? 'opacity-40 cursor-not-allowed border-transparent text-slate-500'
-                                        : isActive
-                                          ? 'bg-white/[0.1] border-white/[0.14] text-white cursor-pointer'
-                                          : 'border-transparent hover:bg-white/[0.05] text-slate-300 hover:text-white cursor-pointer'
-                                  }`}
+                                <Tooltip
+                                  content={chainTooltipText(c, isFeatured)}
+                                  hoverDelayMs={CHAIN_TOOLTIP_DELAY_MS}
+                                  portal
+                                  className={c.disabled ? 'w-full align-top cursor-not-allowed' : 'w-full align-top'}
+                                  align="start"
+                                  contentClassName={chainContextMenu ? 'invisible' : ''}
                                 >
-                                  <div className="flex items-center gap-2.5 min-w-0">
-                                    <div className="w-5 h-5 rounded-full overflow-hidden flex items-center justify-center shrink-0">
-                                      <ChainIcon chainKeyOrIconId={c.chain} name={c.name} size={24} className="rounded-full" />
+                                  <button
+                                    type="button"
+                                    disabled={c.disabled}
+                                    onClick={() => {
+                                      if (c.disabled) return
+                                      onSelectChain(c.chain)
+                                    }}
+                                    className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-left transition-all border ${
+                                      isContextTarget
+                                        ? 'bg-white/[0.08] border-indigo-400/75 ring-1 ring-indigo-400/40 text-white'
+                                        : c.disabled
+                                          ? 'pointer-events-none opacity-40 border-transparent text-slate-500'
+                                          : isActive
+                                            ? 'bg-white/[0.1] border-white/[0.14] text-white cursor-pointer'
+                                            : 'border-transparent hover:bg-white/[0.05] text-slate-300 hover:text-white cursor-pointer'
+                                    }`}
+                                  >
+                                    <div className="flex items-center gap-2.5 min-w-0">
+                                      <div className="w-5 h-5 rounded-full overflow-hidden flex items-center justify-center shrink-0">
+                                        <ChainIcon chainKeyOrIconId={c.chain} name={c.name} size={24} className="rounded-full" />
+                                      </div>
+                                      <span className="text-[14px] font-medium truncate">{c.name}</span>
                                     </div>
-                                    <span className="text-[14px] font-medium truncate">{c.name}</span>
-                                  </div>
-                                  {isFeatured && (
-                                    <Star className="w-3 h-3 shrink-0 fill-indigo-400/90 text-indigo-400/90" />
-                                  )}
-                                </button>
+                                    {isFeatured && (
+                                      <Star className="w-3 h-3 shrink-0 fill-indigo-400/90 text-indigo-400/90" />
+                                    )}
+                                  </button>
+                                </Tooltip>
                               </div>
                             )
                           })
@@ -1129,7 +1159,7 @@ export const TokenSelectorModal: React.FC<TokenSelectorModalProps> = ({
                                       <span className="font-semibold text-xs sm:text-[13px] text-white leading-tight truncate">
                                         {t.symbol}
                                       </span>
-                                      {hasChainSwitcher && t.isNative && (
+                                      {hasChainSwitcher && !isAllChains && t.isNative && (
                                         <span className="px-1.5 py-0.5 rounded-md bg-white/[0.06] border border-white/[0.08] text-[9px] font-medium text-slate-300 leading-none shrink-0">
                                           Gas Token
                                         </span>
@@ -1154,9 +1184,7 @@ export const TokenSelectorModal: React.FC<TokenSelectorModalProps> = ({
                                       </span>
                                     </div>
                                   )}
-                                  {isSelected && (
-                                    <Check className="w-4 h-4 text-indigo-400" />
-                                  )}
+                          
                                 </div>
                               </button>
                             )
@@ -1177,19 +1205,20 @@ export const TokenSelectorModal: React.FC<TokenSelectorModalProps> = ({
       {chainContextMenu && (
         <div
           role="menu"
-          style={{ left: chainContextMenu.x, top: chainContextMenu.y }}
+          style={chainContextMenu.bounds}
           onClick={(e) => e.stopPropagation()}
           onContextMenu={(e) => e.preventDefault()}
-          className="fixed z-[350] min-w-[152px] rounded-2xl p-1.5 border border-white/[0.12] bg-[#161b30]/98 shadow-2xl shadow-black/70 backdrop-blur-md animate-scale-in"
+          className="fixed z-[350] rounded-xl p-0.5 border border-white/[0.12] bg-[#161b30]/98 shadow-2xl shadow-black/70 backdrop-blur-md animate-scale-in"
         >
           {(() => {
             const isStarred = starredChains.includes(chainContextMenu.chain)
             return (
               <button
+                ref={chainMenuActionRef}
                 type="button"
                 role="menuitem"
                 onClick={() => handleToggleStarChain(chainContextMenu.chain)}
-                className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-white hover:bg-white/[0.08] transition-colors cursor-pointer"
+                className="w-full h-full flex items-center gap-2.5 px-3 rounded-xl text-xs font-medium text-white hover:bg-white/[0.08] transition-colors cursor-pointer"
               >
                 <Star
                   className={`w-3.5 h-3.5 shrink-0 ${

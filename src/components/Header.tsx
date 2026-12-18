@@ -27,6 +27,7 @@ import {
   getActiveArcKey,
   getArcExplorerUrl,
   getEvmChainIdsForMode,
+  getNetworkByChainId,
   resolveModeCounterpartChain,
 } from '../config/networks/networkRegistry'
 import { ensureNetwork } from '../services/chainSwitchService'
@@ -478,7 +479,7 @@ function Header({
 
                   {/* ArcScan Explorer */}
                   <a
-                    href={getExplorerAddressUrl(activeArcKey, mscaAddress)}
+                    href={getExplorerAddressUrl(activeArcKey, mscaAddress, mode)}
                     target="_blank"
                     rel="noopener noreferrer"
                     onClick={() => setIsPasskeyMenuOpen(false)}
@@ -579,7 +580,7 @@ function Header({
 
                   {/* ArcScan Explorer */}
                   <a
-                    href={getExplorerAddressUrl(activeArcKey, ucwAddress)}
+                    href={getExplorerAddressUrl(activeArcKey, ucwAddress, mode)}
                     target="_blank"
                     rel="noopener noreferrer"
                     onClick={() => setIsCircleMenuOpen(false)}
@@ -642,7 +643,7 @@ function Header({
               </button>
 
               <a
-                href={getExplorerAddressUrl(activeSolanaKey, solana.address)}
+                href={getExplorerAddressUrl(activeSolanaKey, solana.address, mode)}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="text-slate-400 hover:text-purple-300 p-0.5 transition"
@@ -689,7 +690,7 @@ function Header({
               </button>
 
               <a
-                href={getExplorerAddressUrl('Injective_Testnet', injective.address)}
+                href={getExplorerAddressUrl(isMainnet ? 'Injective' : 'Injective_Testnet', injective.address, mode)}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="text-slate-400 hover:text-blue-300 p-0.5 transition"
@@ -828,7 +829,11 @@ function Header({
                     {/* Explorer Link */}
                     {effectiveAddress && (
                       <a
-                        href={getExplorerAddressUrl(evmChain?.name || activeArcKey, effectiveAddress)}
+                        href={getExplorerAddressUrl(
+                          (evmChainId && getNetworkByChainId(evmChainId)?.key) || evmChain?.name || activeArcKey,
+                          effectiveAddress,
+                          mode
+                        )}
                         target="_blank"
                         rel="noopener noreferrer"
                         onClick={() => setIsEvmMenuOpen(false)}

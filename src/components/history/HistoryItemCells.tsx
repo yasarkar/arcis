@@ -412,8 +412,8 @@ export function HistoryRecipient({
     item.poolName &&
     (item.type === 'add_liquidity' || item.type === 'remove_liquidity' || item.type === 'harvest')
   ) {
-    const targetChain = item.sourceChain || 'Arc_Testnet'
-    const explorerUrl = item.recipient ? getAddressExplorerLink(item.recipient, targetChain) : undefined
+    const targetChain = item.sourceChain || (item.networkMode === 'mainnet' ? 'Arc' : 'Arc_Testnet')
+    const explorerUrl = item.recipient ? getAddressExplorerLink(item.recipient, targetChain, item.networkMode) : undefined
     const hoverKey = item.recipient?.toLowerCase() || `pool:${item.poolName.toLowerCase()}`
     const isMatch = Boolean(hoveredRecipient && hoveredRecipient === hoverKey)
     return (
@@ -479,8 +479,8 @@ export function HistoryRecipient({
 
   const normRecipient = item.recipient.toLowerCase()
   const isMatch = Boolean(hoveredRecipient && normRecipient && hoveredRecipient === normRecipient)
-  const targetChain = item.destChain || item.sourceChain || 'Arc_Testnet'
-  const explorerUrl = getAddressExplorerLink(item.recipient, targetChain)
+  const targetChain = item.destChain || item.sourceChain || (item.networkMode === 'mainnet' ? 'Arc' : 'Arc_Testnet')
+  const explorerUrl = getAddressExplorerLink(item.recipient, targetChain, item.networkMode)
 
   return (
     <div className="inline-flex items-center gap-1 min-w-0">
@@ -567,7 +567,7 @@ export function HistoryHashActions({
   return (
     <div className="inline-flex items-center gap-1 font-mono whitespace-nowrap">
       <a
-        href={getExplorerLink(txHash, chainKey)}
+        href={getExplorerLink(txHash, chainKey, item.networkMode)}
         target="_blank"
         rel="noopener noreferrer"
         className="inline-flex items-center text-slate-200 hover:text-white hover:underline decoration-white/30 underline-offset-4 font-medium transition-all group/tx select-none cursor-pointer"

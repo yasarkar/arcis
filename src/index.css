@@ -1604,6 +1604,16 @@
   .animate-aps-orbit {
     animation: none !important;
   }
+
+  .animate-slide-in-left {
+    animation: none !important;
+    transform: none !important;
+    opacity: 1 !important;
+  }
+
+  .broadcast-timer-bar {
+    animation: none !important;
+  }
 }
 
 @media (min-width: 1024px) {

@@ -60,6 +60,7 @@ import { normalizeAppError } from '../utils/errorNormalizer'
 import { addTransaction } from '../utils/history'
 import { logger } from '../utils/logger'
 import { saveRecipient } from '../utils/recentRecipients'
+import { isValidInjectiveAddress, isValidSolanaAddress } from '../utils/address'
 import { formatDynamicAmount } from '../utils/formatNumber'
 import { CHAIN_NATIVE_MAP, getDisplayTokenSymbol } from '../utils/tokenUtils'
 import { useBroadcast } from './BroadcastNotification'
@@ -144,20 +145,11 @@ export function isValidAmountInput(raw: string, maxDecimals: number): boolean {
   return parseFloat(trimmed) > 0
 }
 
-const SOLANA_BASE58_PATTERN = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/
-const INJECTIVE_BECH32_PATTERN = /^inj1[02-9ac-hj-np-z]{38,}$/
-
 export function isValidEvmAddress(addr: string): boolean {
   return isAddress(addr, { strict: true })
 }
 
-export function isValidSolanaAddress(addr: string): boolean {
-  return SOLANA_BASE58_PATTERN.test(addr)
-}
-
-export function isValidInjectiveAddress(addr: string): boolean {
-  return INJECTIVE_BECH32_PATTERN.test(addr)
-}
+export { isValidSolanaAddress, isValidInjectiveAddress }
 
 /** Resolves the appropriate tokenAddress parameter for Circle UCW transfers */
 export function resolveUcwTokenAddress(
@@ -1009,18 +1001,20 @@ export default function SendModal({
       : getDisplayTokenSymbol(selectedChain, token)
     const tokenIcon = isCustom ? undefined : getTokenIcon(displayToken) || getTokenIcon(token)
     const effectiveToken = sendMode === 'gateway' ? 'USDC' : displayToken
+    const effectiveTokenIcon = sendMode === 'gateway' ? UsdcIcon : tokenIcon
 
     const broadcastId = addBroadcast({
       type: 'send',
-      title: sendMode === 'gateway' ? `Sending ${effectiveToken} via Gateway...` : `Sending ${displayToken}...`,
+      title: sendMode === 'gateway' ? `Sending ${effectiveToken} via Gateway...` : `Sending ${effectiveToken}...`,
       status: 'pending',
       badgeText: 'Pending',
       details: {
         amount,
         tokenSymbol: effectiveToken,
-        tokenIcon: sendMode === 'gateway' ? UsdcIcon : tokenIcon,
+        tokenIcon: effectiveTokenIcon,
         recipient,
         network: selectedChain,
+        networkMode,
         memo: isMemoContext && memoText.trim() ? memoText.trim() : undefined,
       },
     })
@@ -1043,6 +1037,7 @@ export default function SendModal({
             tokenIcon,
             recipient,
             network: selectedChain,
+            networkMode,
           },
         })
         return
@@ -1073,25 +1068,53 @@ export default function SendModal({
           throw new Error(ucwResult.error || 'Transfer authorization was canceled or failed.')
         }
         if (!ucwResult.txHash) {
-          // The challenge was submitted but Circle has not published an on-chain hash yet. Reporting
-          // success here would record a transfer with no verifiable hash and a fake explorer link.
+          // The challenge was submitted but Circle has not published an on-chain hash yet. Keep
+          // the broadcast pending with background polling instead of reporting premature success.
           const pendingText =
             'Transfer submitted to your Circle wallet, but the on-chain transaction hash is not ' +
             'available yet. Check your transaction history before retrying — it may still settle.'
           setError(pendingText)
           setIsSending(false)
+          const challengeId = ucwResult.challengeId
+          const canPollHash = Boolean(challengeId && pollUcwChallengeTx)
           updateBroadcast(broadcastId, {
             type: 'send',
             title: 'Transfer Submitted — Confirmation Pending',
             status: 'pending',
-            badgeText: 'Pending',
-            message: pendingText,
+            badgeText: canPollHash ? 'Indexing' : 'Pending',
             details: {
               amount,
               tokenSymbol: displayToken,
               tokenIcon,
               recipient,
               network: selectedChain,
+              networkMode,
+              indexingOnChain: canPollHash,
+            },
+            txPoller: canPollHash
+              ? () => pollUcwChallengeTx!(challengeId!, circleBlockchain)
+              : undefined,
+            pendingSuccess: {
+              title: `${displayToken} Transferred Successfully`,
+              badgeText: 'Confirmed',
+            },
+            onTxResolved: (resolvedHash) => {
+              refetchWalletBalances()
+              refreshGatewayBalances()
+              if (isChainSolana) setUcwSolanaRefreshNonce((n) => n + 1)
+              addTransaction({
+                type: 'send',
+                txHash: resolvedHash,
+                amount,
+                tokenSymbol: displayToken,
+                sourceChain: selectedChain,
+                networkMode,
+                recipient,
+                userAddress: connectedAddress,
+                status: 'success',
+                isPrivate: isPrivateSend,
+              })
+              onSuccess?.(amount, resolvedHash)
             },
           })
           return
@@ -1127,6 +1150,7 @@ export default function SendModal({
             tokenIcon,
             recipient,
             network: selectedChain,
+            networkMode,
             txHash,
             explorerUrl,
           },
@@ -1175,6 +1199,7 @@ export default function SendModal({
             tokenIcon,
             recipient,
             network: selectedChain,
+            networkMode,
           },
         })
         return
@@ -1205,6 +1230,7 @@ export default function SendModal({
                 tokenIcon: UsdcIcon,
                 recipient,
                 network: selectedChain,
+                networkMode,
               },
             })
             return
@@ -1255,6 +1281,7 @@ export default function SendModal({
                 tokenIcon: UsdcIcon,
                 recipient,
                 network: selectedChain,
+                networkMode,
               },
             })
             return
@@ -1339,16 +1366,19 @@ export default function SendModal({
 
           updateBroadcast(broadcastId, {
             type: 'send',
-            title: `${displayToken} Transferred Successfully`,
+            title: `${effectiveToken} Transferred Successfully`,
             status: 'success',
             badgeText: 'Confirmed',
             details: {
               amount,
-              tokenSymbol: 'USDC',
-              tokenIcon: UsdcIcon,
+              tokenSymbol: effectiveToken,
+              tokenIcon: effectiveTokenIcon,
               recipient,
+              sourceChain: effectiveSourceChain,
               network: selectedChain,
+              networkMode,
               txHash,
+              explorerUrl,
             },
           })
 
@@ -1416,8 +1446,10 @@ export default function SendModal({
                 tokenIcon,
                 recipient,
                 network: selectedChain,
+                networkMode,
                 memo: memoText.trim(),
                 txHash,
+                explorerUrl,
               },
             })
 
@@ -1472,7 +1504,9 @@ export default function SendModal({
                 tokenIcon,
                 recipient,
                 network: selectedChain,
+                networkMode,
                 txHash,
+                explorerUrl,
               },
             })
 
@@ -1517,10 +1551,11 @@ export default function SendModal({
           message: errMsg,
           details: {
             amount,
-            tokenSymbol: sendMode === 'gateway' ? 'USDC' : displayToken,
-            tokenIcon: sendMode === 'gateway' ? UsdcIcon : tokenIcon,
+            tokenSymbol: effectiveToken,
+            tokenIcon: effectiveTokenIcon,
             recipient,
             network: selectedChain,
+            networkMode,
             memo: isMemoContext && memoText.trim() ? memoText.trim() : undefined,
           },
         })
@@ -1537,10 +1572,11 @@ export default function SendModal({
         message: errorText,
         details: {
           amount,
-          tokenSymbol: displayToken,
-          tokenIcon,
+          tokenSymbol: effectiveToken,
+          tokenIcon: effectiveTokenIcon,
           recipient,
           network: selectedChain,
+          networkMode,
         },
       })
     }

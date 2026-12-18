@@ -21,7 +21,7 @@ import {
 } from '../../../services/borrowService'
 import { useBodyScrollLock } from '../../../hooks/useBodyScrollLock'
 import { addTransaction } from '../../../utils/history'
-import { normalizeAppError } from '../../../utils/errorNormalizer'
+import { formatBroadcastErrorMessage, normalizeAppError } from '../../../utils/errorNormalizer'
 import { FintechActionButton } from '../../fintech/FintechActionButton'
 import { UnifiedSuccessReceipt } from '../../fintech/UnifiedSuccessReceipt'
 import { useBroadcast } from '../../BroadcastNotification'
@@ -58,6 +58,28 @@ const HEALTH_PRESETS = [
   { label: 'Balanced (1.5x)', hf: 1.5 },
   { label: 'Aggressive (1.25x)', hf: 1.25 },
 ] as const
+
+export function buildBorrowBroadcastDetails(params: {
+  collateralSymbol: string
+  loanSymbol: string
+  tokenSymbol: string
+  amount: string
+  protocol?: string
+  txHash?: string
+  explorerUrl?: string
+}) {
+  const protocolLabel = (params.protocol || 'Morpho').toUpperCase() === 'MORPHO' ? 'Morpho' : params.protocol
+  return {
+    amount: params.amount,
+    tokenSymbol: params.tokenSymbol,
+    tokenIcon: getAssetIcon(params.tokenSymbol),
+    network: 'Arc',
+    networkMode: 'mainnet' as const,
+    poolName: `${params.collateralSymbol} / ${params.loanSymbol} (${protocolLabel})`,
+    ...(params.txHash ? { txHash: params.txHash } : {}),
+    ...(params.explorerUrl ? { explorerUrl: params.explorerUrl } : {}),
+  }
+}
 
 export default function BorrowActionModal({
   target,
@@ -198,16 +220,21 @@ export default function BorrowActionModal({
           ? `Adding ${amount} ${collateralSymbol} collateral`
           : `Closing ${collateralSymbol}/${loanSymbol} loan`
 
+    const pendingAmount = needsAmount ? amount.trim() : activeLoan?.borrowedAmount || '0'
+    const marketProtocol = activeMarket?.protocol
+
     const broadcastId = addBroadcast({
       type: 'pool',
       title: `${actionTitle}...`,
       status: 'pending',
       badgeText: 'Pending',
-      details: {
-        amount: needsAmount ? amount.trim() : activeLoan?.borrowedAmount || '0',
+      details: buildBorrowBroadcastDetails({
+        collateralSymbol,
+        loanSymbol,
         tokenSymbol: activeTokenSymbol,
-        network: 'Arc',
-      },
+        amount: pendingAmount,
+        protocol: marketProtocol,
+      }),
     })
 
     setIsSubmitting(true)
@@ -247,12 +274,15 @@ export default function BorrowActionModal({
         title: `${actionTitle} confirmed`,
         status: 'success',
         badgeText: 'Confirmed',
-        details: {
-          amount: result.amount,
+        details: buildBorrowBroadcastDetails({
+          collateralSymbol,
+          loanSymbol,
           tokenSymbol: activeTokenSymbol,
-          network: 'Arc',
+          amount: result.amount,
+          protocol: marketProtocol,
           txHash: result.txHash,
-        },
+          explorerUrl: result.explorerUrl,
+        }),
       })
 
       addTransaction({
@@ -276,16 +306,26 @@ export default function BorrowActionModal({
     } catch (err: any) {
       const normalized = normalizeAppError(err)
       setError(normalized.message)
+      const failedTitle = isMarketMode
+        ? 'Borrow Failed'
+        : loanAction === 'repay'
+          ? 'Repay Failed'
+          : loanAction === 'collateral'
+            ? 'Add Collateral Failed'
+            : 'Close Loan Failed'
       updateBroadcast(broadcastId, {
         type: 'pool',
-        title: normalized.isCanceled ? 'Transaction Canceled' : `${actionTitle} Failed`,
+        title: normalized.isCanceled ? 'Transaction Canceled' : failedTitle,
         status: normalized.isCanceled ? 'canceled' : 'failed',
         badgeText: normalized.isCanceled ? 'Canceled' : 'Failed',
-        details: {
-          amount: needsAmount ? amount.trim() : activeLoan?.borrowedAmount || '0',
+        message: formatBroadcastErrorMessage(normalized),
+        details: buildBorrowBroadcastDetails({
+          collateralSymbol,
+          loanSymbol,
           tokenSymbol: activeTokenSymbol,
-          network: 'Arc',
-        },
+          amount: pendingAmount,
+          protocol: marketProtocol,
+        }),
       })
     } finally {
       setIsSubmitting(false)

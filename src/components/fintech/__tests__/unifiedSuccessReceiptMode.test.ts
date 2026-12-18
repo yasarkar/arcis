@@ -22,7 +22,7 @@ describe('UnifiedSuccessReceipt networkMode explorer & fallback resolution', () 
       )
     )
 
-    expect(html).toContain(`https://arcscan.app/tx/${TX_HASH}`)
+    expect(html).toContain(`https://explorer.arc.io/tx/${TX_HASH}`)
     expect(html).not.toContain('testnet.arcscan.app')
     expect(html).not.toContain('Arc Testnet')
   })
@@ -60,5 +60,25 @@ describe('UnifiedSuccessReceipt networkMode explorer & fallback resolution', () 
     )
 
     expect(html).toContain(`https://testnet.arcscan.app/tx/${TX_HASH}`)
+  })
+
+  it('renders the route provider icon alongside the label on swap receipts', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(UnifiedSuccessReceipt, {
+        type: 'swap',
+        networkMode: 'mainnet',
+        amountIn: '10',
+        amountOut: '9.98',
+        tokenIn: 'USDC',
+        tokenOut: 'EURC',
+        swapProvider: 'Uniswap',
+        txHash: TX_HASH,
+        isInline: true,
+      })
+    )
+
+    expect(html).toContain('Route Provider:')
+    expect(html).toContain('Uniswap')
+    expect(html).toContain('<img')
   })
 })

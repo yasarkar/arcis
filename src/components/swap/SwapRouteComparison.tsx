@@ -1,6 +1,7 @@
 import { useId, useState } from 'react'
 import { ChevronDown, ChevronUp, CircleAlert, Clock, RefreshCw, Route } from 'lucide-react'
 import { formatUnits } from 'viem'
+import { RouterIcon } from '../common/RouterIcon'
 import { FintechCard } from '../fintech/FintechCard'
 import { formatDynamicAmount } from '../../utils/formatNumber'
 import { getSwapBalanceUsd } from '../../utils/swapAmountUtils'
@@ -17,33 +18,6 @@ export type RouteOffer =
   | { status: 'ready'; quote: SwapTabQuote }
 
 export type RouteOffers = Partial<Record<ArcSwapSource, RouteOffer>>
-
-const routerIcons = import.meta.glob<string>('../../assets/swap-routers/*.svg', {
-  eager: true, import: 'default', query: '?url',
-})
-const routerIconAliases: Record<string, string> = {
-  acrossv4: 'across',
-  de: 'de1',
-  deexchange: 'de1',
-  lifi: 'lifiintentsdex',
-  lifiintents: 'lifiintentsdex',
-  nordsternfinance: 'nordstern',
-  relay: 'relaydepository',
-  sushi: 'sushiswap',
-  sushiswapaggregator: 'sushiswap',
-  uniswapv2: 'uniswap',
-  uniswapv3: 'uniswap',
-  uniswapv4: 'uniswap',
-}
-
-function RouterIcon({ name, compact = false }: { name: string; compact?: boolean }) {
-  const key = name.toLowerCase().replace(/[^a-z0-9]/g, '')
-  const url = routerIcons[`../../assets/swap-routers/${routerIconAliases[key] ?? key}.svg`]
-  const size = compact ? 'size-4' : 'size-6'
-  return url
-    ? <img src={url} alt="" className={`${size} shrink-0 rounded-md object-contain`} />
-    : <Route aria-hidden="true" className={`${size} shrink-0 text-[var(--secondary-colors--sky-sync)]`} />
-}
 
 const usdFormatter = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
 const priceImpactFormatter = new Intl.NumberFormat('en-US', {

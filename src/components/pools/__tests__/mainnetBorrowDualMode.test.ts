@@ -8,6 +8,9 @@ vi.mock('wagmi', () => ({
 }))
 
 import MainnetBorrowView from '../mainnet/MainnetBorrowView'
+import { buildBorrowBroadcastDetails } from '../mainnet/BorrowActionModal'
+import { BroadcastCard } from '../../BroadcastNotification'
+import { formatBroadcastErrorMessage, normalizeAppError } from '../../../utils/errorNormalizer'
 import {
   classifyHealthFactor,
   normalizeBorrowLoans,
@@ -126,5 +129,56 @@ describe('Mainnet DeFi Step 2: Circle App Kit Borrow (Arc Mainnet Morpho)', () =
       'Arc',
       TEST_WALLET.toLowerCase(),
     ])
+  })
+
+  it('renders Morpho borrow notifications with market name and concise error explanation', () => {
+    const txHash = '0x' + 'b'.repeat(64)
+    const successHtml = renderToStaticMarkup(
+      React.createElement(BroadcastCard, {
+        broadcast: {
+          id: 'borrow-success',
+          type: 'pool',
+          title: 'Borrowing 500 USDC confirmed',
+          status: 'success',
+          badgeText: 'Confirmed',
+          details: buildBorrowBroadcastDetails({
+            collateralSymbol: 'cirBTC',
+            loanSymbol: 'USDC',
+            tokenSymbol: 'USDC',
+            amount: '500',
+            protocol: 'MORPHO',
+            txHash,
+          }),
+        },
+        onRemove: vi.fn(),
+      })
+    )
+    expect(successHtml).toContain('cirBTC / USDC (Morpho)')
+    expect(successHtml).toContain('500')
+    expect(successHtml).toContain(`https://explorer.arc.io/tx/${txHash}`)
+
+    const failedMsg = formatBroadcastErrorMessage(normalizeAppError(new Error('insufficient balance')))
+    const failedHtml = renderToStaticMarkup(
+      React.createElement(BroadcastCard, {
+        broadcast: {
+          id: 'borrow-failed',
+          type: 'pool',
+          title: 'Borrow Failed',
+          status: 'failed',
+          badgeText: 'Failed',
+          message: failedMsg,
+          details: buildBorrowBroadcastDetails({
+            collateralSymbol: 'cirBTC',
+            loanSymbol: 'USDC',
+            tokenSymbol: 'USDC',
+            amount: '500',
+            protocol: 'MORPHO',
+          }),
+        },
+        onRemove: vi.fn(),
+      })
+    )
+    expect(failedHtml).toContain('Amount exceeds available balance. Enter a lower amount or top up your wallet.')
+    expect(failedHtml).not.toContain('Liquidity Vault')
   })
 })

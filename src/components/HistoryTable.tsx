@@ -96,7 +96,7 @@ export function getDefaultHistoryNetworksForMode(mode: NetworkMode): Array<{ id:
       { id: 'arc', name: 'Arc', rawKey: 'Arc' },
       { id: 'base', name: 'Base', rawKey: 'Base' },
       { id: 'ethereum', name: 'Ethereum', rawKey: 'Ethereum' },
-      { id: 'avalanche', name: 'Avalanche C-Chain', rawKey: 'Avalanche' },
+      { id: 'avalanche', name: 'Avalanche', rawKey: 'Avalanche' },
       { id: 'arbitrum', name: 'Arbitrum One', rawKey: 'Arbitrum' },
       { id: 'optimism', name: 'OP Mainnet', rawKey: 'Optimism' },
       { id: 'polygon', name: 'Polygon PoS', rawKey: 'Polygon' },

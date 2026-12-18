@@ -19,7 +19,7 @@ import { useWalletTestnetBalances } from '../../../hooks/useWalletTestnetBalance
 import { useBodyScrollLock } from '../../../hooks/useBodyScrollLock'
 import { getExplorerAddressUrl } from '../../../config/networks/networkRegistry'
 import { addTransaction } from '../../../utils/history'
-import { normalizeAppError } from '../../../utils/errorNormalizer'
+import { formatBroadcastErrorMessage, normalizeAppError } from '../../../utils/errorNormalizer'
 import { FintechActionButton } from '../../fintech/FintechActionButton'
 import { UnifiedSuccessReceipt } from '../../fintech/UnifiedSuccessReceipt'
 import { useBroadcast } from '../../BroadcastNotification'
@@ -42,6 +42,25 @@ function formatCompactUsd(value: number): string {
   if (value >= 1_000_000) return `$${(value / 1_000_000).toFixed(2)}M`
   if (value >= 1_000) return `$${(value / 1_000).toFixed(1)}K`
   return `$${value.toFixed(2)}`
+}
+
+export function buildEarnBroadcastDetails(
+  vault: Pick<EarnVault, 'name' | 'protocol' | 'asset' | 'currentApy'>,
+  action: 'deposit' | 'withdraw',
+  amount: string,
+  extra?: { txHash?: string; explorerUrl?: string }
+) {
+  return {
+    amount,
+    tokenSymbol: vault.asset,
+    tokenIcon: vault.asset === 'EURC' ? EurcIcon : UsdcIcon,
+    network: 'Arc',
+    networkMode: 'mainnet' as const,
+    poolName: `${vault.name} (${vault.protocol})`,
+    poolAction: action,
+    ...(vault.currentApy > 0 ? { poolApy: (vault.currentApy * 100).toFixed(2) } : {}),
+    ...extra,
+  }
 }
 
 export default function EarnActionModal({
@@ -164,15 +183,11 @@ export default function EarnActionModal({
     }
 
     const broadcastId = addBroadcast({
-      type: action === 'deposit' ? 'deposit' : 'pool',
+      type: 'pool',
       title: action === 'deposit' ? `Depositing into ${vault.name}...` : `Withdrawing from ${vault.name}...`,
       status: 'pending',
       badgeText: 'Pending',
-      details: {
-        amount: amount.trim(),
-        tokenSymbol: vault.asset,
-        network: 'Arc',
-      },
+      details: buildEarnBroadcastDetails(vault, action, amount.trim()),
     })
 
     setIsSubmitting(true)
@@ -193,16 +208,14 @@ export default function EarnActionModal({
             })
 
       updateBroadcast(broadcastId, {
-        type: action === 'deposit' ? 'deposit' : 'pool',
+        type: 'pool',
         title: action === 'deposit' ? `Deposited into ${vault.name}` : `Withdrawn from ${vault.name}`,
         status: 'success',
         badgeText: 'Confirmed',
-        details: {
-          amount: result.amount,
-          tokenSymbol: vault.asset,
-          network: 'Arc',
+        details: buildEarnBroadcastDetails(vault, action, result.amount, {
           txHash: result.txHash,
-        },
+          explorerUrl: result.explorerUrl,
+        }),
       })
 
       addTransaction({
@@ -224,15 +237,12 @@ export default function EarnActionModal({
       const normalized = normalizeAppError(err)
       setError(normalized.message)
       updateBroadcast(broadcastId, {
-        type: action === 'deposit' ? 'deposit' : 'pool',
+        type: 'pool',
         title: normalized.isCanceled ? 'Transaction Canceled' : `Earn ${action === 'deposit' ? 'Deposit' : 'Withdrawal'} Failed`,
         status: normalized.isCanceled ? 'canceled' : 'failed',
         badgeText: normalized.isCanceled ? 'Canceled' : 'Failed',
-        details: {
-          amount: amount.trim(),
-          tokenSymbol: vault.asset,
-          network: 'Arc',
-        },
+        message: formatBroadcastErrorMessage(normalized),
+        details: buildEarnBroadcastDetails(vault, action, amount.trim()),
       })
     } finally {
       setIsSubmitting(false)

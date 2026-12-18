@@ -176,7 +176,7 @@ describe('Phase 6 & 7 Dual-Mode Guards: AI Services (x402), Copilot, and Circle 
   })
 
   it('pauses Circle UCW/Passkey in Mainnet mode and falls back to EVM or null without disconnecting', () => {
-    vi.stubEnv('VITE_CIRCLE_APP_ID_MAINNET', '')
+    vi.stubEnv('VITE_CIRCLE_MAINNET_APP_ID', '')
     setServerUcwMainnetConfigured(false)
     expect(isAuthSourceAllowedInMode('evm', 'mainnet')).toBe(true)
     expect(isAuthSourceAllowedInMode('ucw', 'mainnet')).toBe(false)
@@ -234,8 +234,8 @@ describe('Phase 6 & 7 Dual-Mode Guards: AI Services (x402), Copilot, and Circle 
     expect(validateCircleBlockchainForApiKey('ARC-TESTNET', 'LIVE_API_KEY:abc:def').allowed).toBe(false)
     expect(validateCircleBlockchainForApiKey('ARC', 'LIVE_API_KEY:abc:def').allowed).toBe(true)
 
-    const origCircleKey = process.env.CIRCLE_API_KEY
-    process.env.CIRCLE_API_KEY = 'TEST_API_KEY:unit:test'
+    const origCircleKey = process.env.CIRCLE_TESTNET_API_KEY
+    process.env.CIRCLE_TESTNET_API_KEY = 'TEST_API_KEY:unit:test'
     try {
       const res = await ucwPost(
         new Request('http://localhost:3000/api/ucw?action=createUserWallet', {
@@ -251,8 +251,8 @@ describe('Phase 6 & 7 Dual-Mode Guards: AI Services (x402), Copilot, and Circle 
       const json = await res.json()
       expect(json.code).toBe('CIRCLE_ENV_MISMATCH')
     } finally {
-      if (origCircleKey === undefined) delete process.env.CIRCLE_API_KEY
-      else process.env.CIRCLE_API_KEY = origCircleKey
+      if (origCircleKey === undefined) delete process.env.CIRCLE_TESTNET_API_KEY
+      else process.env.CIRCLE_TESTNET_API_KEY = origCircleKey
     }
   })
 })

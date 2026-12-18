@@ -7,7 +7,8 @@ vi.mock('wagmi', () => ({
   useAccount: () => ({ isConnected: false, address: undefined, chainId: undefined }),
 }))
 
-import UnifiedBalance from '../../UnifiedBalance'
+import UnifiedBalance, { buildSolanaRecoveryBroadcastDetails } from '../../UnifiedBalance'
+import { BroadcastCard } from '../../BroadcastNotification'
 import { NetworkModeProvider } from '../../../context/NetworkModeContext'
 import { gatewayBalancesQueryKey, gatewayPoolIdForMode } from '../../../hooks/useGatewayBalance'
 import { walletTestnetBalancesQueryKey } from '../../../hooks/useWalletTestnetBalances'
@@ -189,5 +190,51 @@ describe('UnifiedBalance Dual-Mode (Testnet / Mainnet) Integration', () => {
     expect(html).toContain('Mainnet')
     expect(html).toContain('Deposit')
     expect(html).not.toContain('Testnet-only')
+  })
+
+  it('builds Solana trustless recovery broadcast details and renders Solana explorer links per mode', () => {
+    const solAddress = '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU'
+    const solSig = '5J7X8n4vZ1q2W3e4R5t6Y7u8I9o0P1a2S3d4F5g6H7j8K9L1m2N3p4Q5r6S7t8U9v'
+
+    const mainnetDetails = buildSolanaRecoveryBroadcastDetails({
+      mode: 'mainnet',
+      recipient: solAddress,
+      amount: '42.50',
+      memo: 'Activation slot: 318004120',
+      txHash: solSig,
+      explorerUrl: `https://explorer.solana.com/tx/${solSig}`,
+    })
+    expect(mainnetDetails.network).toBe('Solana')
+    expect(mainnetDetails.networkMode).toBe('mainnet')
+
+    const testnetDetails = buildSolanaRecoveryBroadcastDetails({
+      mode: 'testnet',
+      recipient: solAddress,
+      amount: '15.00',
+    })
+    expect(testnetDetails.network).toBe('Solana_Devnet')
+
+    const html = renderToStaticMarkup(
+      React.createElement(
+        NetworkModeProvider,
+        { initialMode: 'mainnet' },
+        React.createElement(BroadcastCard, {
+          broadcast: {
+            id: 'sol-recovery',
+            type: 'send',
+            title: 'Solana Recovery Initiated',
+            status: 'success',
+            badgeText: 'Confirmed',
+            details: mainnetDetails,
+          },
+          onRemove: () => {},
+        })
+      )
+    )
+    expect(html).toContain('Solana')
+    expect(html).toContain('42.5')
+    expect(html).toContain(`https://explorer.solana.com/address/${solAddress}`)
+    expect(html).toContain(`https://explorer.solana.com/tx/${solSig}`)
+    expect(html).toContain('Activation slot: 318004120')
   })
 })

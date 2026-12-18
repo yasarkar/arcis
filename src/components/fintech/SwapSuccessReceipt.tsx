@@ -1,7 +1,9 @@
 import React from 'react'
+import type { NetworkMode } from '../../config/networks/networkRegistry'
 import { UnifiedSuccessReceipt } from './UnifiedSuccessReceipt'
 
 export interface SwapSuccessReceiptProps {
+  networkMode?: NetworkMode
   amountIn: string
   amountOut: string
   estimatedOutput?: boolean
@@ -14,6 +16,8 @@ export interface SwapSuccessReceiptProps {
   txHash?: string
   destTxHash?: string
   explorerUrl?: string
+  sourceExplorerUrl?: string
+  destExplorerUrl?: string
   isCrossChain?: boolean
   onSwapAgain: () => void
   onClose?: () => void
@@ -27,12 +31,15 @@ export interface SwapSuccessReceiptProps {
   fee?: string
   /** Exact network fee read from the mined receipt (gasUsed × effectiveGasPrice). */
   networkFee?: string
+  /** Exact network fee paid by a preceding ERC-20 approval transaction, if any. */
+  approvalFee?: string
   swapProvider?: string
   showMethod?: boolean
   showPriority?: boolean
 }
 
 export const SwapSuccessReceipt: React.FC<SwapSuccessReceiptProps> = ({
+  networkMode,
   amountIn,
   amountOut,
   estimatedOutput,
@@ -45,6 +52,8 @@ export const SwapSuccessReceipt: React.FC<SwapSuccessReceiptProps> = ({
   txHash,
   destTxHash,
   explorerUrl,
+  sourceExplorerUrl,
+  destExplorerUrl,
   isCrossChain = false,
   onSwapAgain,
   onClose,
@@ -57,6 +66,7 @@ export const SwapSuccessReceipt: React.FC<SwapSuccessReceiptProps> = ({
   speedTier,
   fee,
   networkFee,
+  approvalFee,
   swapProvider,
   showMethod = false,
   showPriority = false,
@@ -64,6 +74,7 @@ export const SwapSuccessReceipt: React.FC<SwapSuccessReceiptProps> = ({
   return (
     <UnifiedSuccessReceipt
       type="swap"
+      networkMode={networkMode}
       amountIn={amountIn}
       amountOut={amountOut}
       estimatedOutput={estimatedOutput}
@@ -76,6 +87,8 @@ export const SwapSuccessReceipt: React.FC<SwapSuccessReceiptProps> = ({
       txHash={txHash}
       destTxHash={destTxHash}
       explorerUrl={explorerUrl}
+      sourceExplorerUrl={sourceExplorerUrl}
+      destExplorerUrl={destExplorerUrl}
       isCrossChain={isCrossChain}
       onActionAgain={onSwapAgain}
       onClose={onClose}
@@ -89,6 +102,7 @@ export const SwapSuccessReceipt: React.FC<SwapSuccessReceiptProps> = ({
       speedTier={showPriority ? speedTier : undefined}
       fee={fee}
       networkFee={networkFee}
+      approvalFee={approvalFee}
     />
   )
 }

@@ -14,6 +14,8 @@ export interface TooltipProps {
   showArrow?: boolean
   disabled?: boolean
   portal?: boolean
+  /** Delay pointer hover in portal mode. Keyboard focus stays immediate. */
+  hoverDelayMs?: number
   className?: string
   contentClassName?: string
 }
@@ -27,11 +29,13 @@ export const Tooltip: React.FC<TooltipProps> = ({
   showArrow = true,
   disabled = false,
   portal = false,
+  hoverDelayMs = 0,
   className = '',
   contentClassName = '',
 }) => {
   const triggerRef = useRef<HTMLDivElement>(null)
-  const [portalOpen, setPortalOpen] = useState(false)
+  const portalEnabled = portal && !disabled && Boolean(content)
+  const [portalState, setPortalState] = useState<'closed' | 'waiting' | 'open'>('closed')
   const [portalStyle, setPortalStyle] = useState<React.CSSProperties | null>(null)
 
   const updatePortalPosition = useCallback(() => {
@@ -92,17 +96,28 @@ export const Tooltip: React.FC<TooltipProps> = ({
     })
   }, [align, position])
 
-  useEffect(() => {
-    if (!portal || !portalOpen || typeof window === 'undefined') return
+  const openPortal = useCallback(() => {
     updatePortalPosition()
-    const handleDismiss = () => setPortalOpen(false)
+    setPortalState('open')
+  }, [updatePortalPosition])
+
+  useEffect(() => {
+    if (portalState === 'closed' || typeof window === 'undefined') return
+    if (!portalEnabled) {
+      setPortalState('closed')
+      return
+    }
+    if (portalState === 'open') updatePortalPosition()
+    const timer = portalState === 'waiting' ? window.setTimeout(openPortal, hoverDelayMs) : undefined
+    const handleDismiss = () => setPortalState('closed')
     window.addEventListener('scroll', handleDismiss, true)
     window.addEventListener('resize', handleDismiss)
     return () => {
+      window.clearTimeout(timer)
       window.removeEventListener('scroll', handleDismiss, true)
       window.removeEventListener('resize', handleDismiss)
     }
-  }, [portal, portalOpen, updatePortalPosition])
+  }, [portalEnabled, portalState, hoverDelayMs, openPortal, updatePortalPosition])
 
   if (disabled || !content) {
     return <>{children}</>
@@ -149,19 +164,17 @@ export const Tooltip: React.FC<TooltipProps> = ({
       <div
         ref={triggerRef}
         onMouseEnter={() => {
-          updatePortalPosition()
-          setPortalOpen(true)
+          if (portalState === 'open') return
+          if (hoverDelayMs > 0) setPortalState('waiting')
+          else openPortal()
         }}
-        onMouseLeave={() => setPortalOpen(false)}
-        onFocus={() => {
-          updatePortalPosition()
-          setPortalOpen(true)
-        }}
-        onBlur={() => setPortalOpen(false)}
+        onMouseLeave={() => setPortalState('closed')}
+        onFocus={openPortal}
+        onBlur={() => setPortalState('closed')}
         className={`relative inline-flex items-center ${className}`}
       >
         {children}
-        {portalOpen &&
+        {portalState === 'open' &&
           portalStyle &&
           typeof document !== 'undefined' &&
           createPortal(

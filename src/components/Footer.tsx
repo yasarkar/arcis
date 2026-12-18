@@ -9,6 +9,8 @@ import {
 } from 'lucide-react'
 import customLogo from '../assets/Arcis-Icon.svg'
 import { ARC_METADATA } from '../config/arcChain'
+import { getArcExplorerUrl } from '../config/networks/networkRegistry'
+import { useNetworkMode } from '../context/NetworkModeContext'
 import { logger } from '../utils/logger'
 
 /** Scoped logger: a swallowed localStorage failure must still be visible in diagnostics. */
@@ -23,6 +25,8 @@ interface FooterProps {
 
 // P08: memoized — both props are stable callbacks, so shell re-renders skip Footer.
 function Footer({ onNavigate, onOpenFaucet }: FooterProps) {
+  const { mode } = useNetworkMode()
+  const activeExplorerUrl = getArcExplorerUrl(mode)
   const [email, setEmail] = useState('')
   const [isSubscribed, setIsSubscribed] = useState(false)
 
@@ -165,7 +169,7 @@ function Footer({ onNavigate, onOpenFaucet }: FooterProps) {
             <ul className="flex flex-col gap-2 text-sm text-slate-400">
               <li>
                 <a
-                  href={ARC_METADATA.explorerUrl}
+                  href={activeExplorerUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="hover:text-white transition-colors inline-flex items-center gap-1"

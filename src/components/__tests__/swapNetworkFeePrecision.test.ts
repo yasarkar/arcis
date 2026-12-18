@@ -72,4 +72,37 @@ describe('Swap Receipt Network Fee Precision (Max 5 Decimals)', () => {
     expect(markup).toContain('Network Fee:')
     expect(markup).toContain('&lt;0.00001 USDC')
   })
+
+  it('preserves exact on-chain network fee and approval fee on mainnet swaps without 5-decimal rounding or <0.00001 masking', () => {
+    const srcHash = `0x${'11'.repeat(32)}`
+    const dstHash = `0x${'22'.repeat(32)}`
+    const markup = renderToStaticMarkup(
+      React.createElement(UnifiedSuccessReceipt, {
+        type: 'swap',
+        networkMode: 'mainnet',
+        sourceChain: 'Ethereum',
+        destChain: 'Arbitrum',
+        isCrossChain: true,
+        txHash: srcHash,
+        destTxHash: dstHash,
+        sourceExplorerUrl: `https://etherscan.io/tx/${srcHash}`,
+        destExplorerUrl: `https://arbiscan.io/tx/${dstHash}`,
+        amountIn: '0.05',
+        amountOut: '0.04992',
+        tokenIn: 'ETH',
+        tokenOut: 'ETH',
+        networkFee: '0.000007422 ETH',
+        approvalFee: '0.00000315 ETH',
+        onActionAgain: () => {},
+      })
+    )
+
+    expect(markup).toContain('Network Fee:')
+    expect(markup).toContain('0.000007422 ETH')
+    expect(markup).not.toContain('&lt;0.00001')
+    expect(markup).toContain('Approval Fee:')
+    expect(markup).toContain('0.00000315 ETH')
+    expect(markup).toContain(`https://etherscan.io/tx/${srcHash}`)
+    expect(markup).toContain(`https://arbiscan.io/tx/${dstHash}`)
+  })
 })

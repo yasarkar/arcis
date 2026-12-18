@@ -90,10 +90,9 @@ describe('DepositPanel render', () => {
     expect(markup).toMatch(/<button type="submit" disabled=""/)
   })
 
-  it('blocks unconfigured Circle UCW deposits on Mainnet with a config notice, and allows UCW when VITE_CIRCLE_APP_ID_MAINNET is set', () => {
-    const prev = process.env.VITE_CIRCLE_APP_ID_MAINNET
+  it('blocks unconfigured Circle UCW deposits on Mainnet with a config notice, and allows UCW when VITE_CIRCLE_MAINNET_APP_ID is set', () => {
     try {
-      delete process.env.VITE_CIRCLE_APP_ID_MAINNET
+      vi.stubEnv('VITE_CIRCLE_MAINNET_APP_ID', '')
       const blockedMarkup = renderPanel({
         networkMode: 'mainnet',
         activeAuthSource: 'ucw',
@@ -105,7 +104,7 @@ describe('DepositPanel render', () => {
       expect(blockedMarkup).not.toContain('currently supported on Testnet only')
       expect(blockedMarkup).toMatch(/<button type="submit" disabled=""/)
 
-      process.env.VITE_CIRCLE_APP_ID_MAINNET = 'mainnet-app-id-test'
+      vi.stubEnv('VITE_CIRCLE_MAINNET_APP_ID', 'mainnet-app-id-test')
       const allowedMarkup = renderPanel({
         networkMode: 'mainnet',
         activeAuthSource: 'ucw',
@@ -116,8 +115,7 @@ describe('DepositPanel render', () => {
       expect(allowedMarkup).not.toContain('role="alert"')
       expect(allowedMarkup).not.toMatch(/<button type="submit" disabled=""/)
     } finally {
-      if (prev === undefined) delete process.env.VITE_CIRCLE_APP_ID_MAINNET
-      else process.env.VITE_CIRCLE_APP_ID_MAINNET = prev
+      vi.unstubAllEnvs()
     }
   })
 
