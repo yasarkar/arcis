@@ -16,8 +16,8 @@ export const ACTIVE_ARC_KEY = IS_TESTNET ? 'Arc_Testnet' : 'Arc'
 
 // Environment-based RPC overrides for Arc (strictly isolated between Testnet and Mainnet)
 export const customArcRpc = (
-  (typeof process !== 'undefined' && process.env && process.env.VITE_ARC_RPC_URL) ||
-  (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_ARC_RPC_URL) ||
+  (typeof process !== 'undefined' && process.env && process.env.VITE_ARC_TESTNET_RPC_URL) ||
+  (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_ARC_TESTNET_RPC_URL) ||
   ''
 ).trim()
 

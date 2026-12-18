@@ -19,8 +19,8 @@ const provider = getAddress(manifest.provider.address.toLowerCase())
 
 beforeEach(() => {
   vi.unstubAllEnvs()
-  vi.stubEnv('X402_TREASURY_ADDRESS', '')
-  vi.stubEnv('VITE_EVM_TREASURY_ADDRESS', '')
+  vi.stubEnv('X402_TESTNET_TREASURY_ADDRESS', '')
+  vi.stubEnv('VITE_TESTNET_EVM_TREASURY_ADDRESS', '')
 })
 
 afterEach(() => {
@@ -34,14 +34,14 @@ describe('resolveSettlementRoute', () => {
   })
 
   it('routes a fee-bearing call to the treasury', () => {
-    vi.stubEnv('X402_TREASURY_ADDRESS', treasury)
+    vi.stubEnv('X402_TESTNET_TREASURY_ADDRESS', treasury)
     const route = resolveSettlementRoute({ provider: { address: manifest.provider.address }, pricing: { protocolFeeBps: 50 } })
     expect(route).toEqual({ payTo: getAddress(treasury.toLowerCase()), feeBps: 50 })
     expect(route?.payTo.toLowerCase()).not.toBe(provider.toLowerCase())
   })
 
   it('falls back to the protocol treasury already configured for the rest of the app', () => {
-    vi.stubEnv('VITE_EVM_TREASURY_ADDRESS', treasury)
+    vi.stubEnv('VITE_TESTNET_EVM_TREASURY_ADDRESS', treasury)
     expect(resolveSettlementRoute({ provider: { address: manifest.provider.address }, pricing: { protocolFeeBps: 50 } })?.payTo).toBe(
       getAddress(treasury.toLowerCase())
     )
@@ -50,13 +50,13 @@ describe('resolveSettlementRoute', () => {
   it('refuses a fee-bearing call when no usable treasury exists', () => {
     expect(resolveSettlementRoute({ provider: { address: manifest.provider.address }, pricing: { protocolFeeBps: 50 } })).toBeNull()
     // A token contract could never pay a provider out of the collected fees.
-    vi.stubEnv('X402_TREASURY_ADDRESS', ARC_TESTNET_TOKENS.USDC)
+    vi.stubEnv('X402_TESTNET_TREASURY_ADDRESS', ARC_TESTNET_TOKENS.USDC)
     expect(resolveX402TreasuryAddress()).toBeNull()
     expect(resolveSettlementRoute({ provider: { address: manifest.provider.address }, pricing: { protocolFeeBps: 50 } })).toBeNull()
   })
 
   it('clamps an out-of-range fee instead of computing a negative payout', () => {
-    vi.stubEnv('X402_TREASURY_ADDRESS', treasury)
+    vi.stubEnv('X402_TESTNET_TREASURY_ADDRESS', treasury)
     expect(resolveSettlementRoute({ provider: { address: manifest.provider.address }, pricing: { protocolFeeBps: -10 } })).toEqual({
       payTo: provider,
       feeBps: 0,
@@ -65,7 +65,7 @@ describe('resolveSettlementRoute', () => {
   })
 
   it('refuses a manifest whose provider address is not an address', () => {
-    vi.stubEnv('X402_TREASURY_ADDRESS', treasury)
+    vi.stubEnv('X402_TESTNET_TREASURY_ADDRESS', treasury)
     expect(resolveSettlementRoute({ provider: { address: 'not-an-address' }, pricing: { protocolFeeBps: 50 } })).toBeNull()
   })
 })

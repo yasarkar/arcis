@@ -62,7 +62,7 @@ export function parseCircleAuthError(err: any): string {
   const code = err?.code || err?.response?.data?.code || err?.statusCode || err?.status;
 
   if (code === 401 || String(code) === '401' || msg.includes('401') || msg.toLowerCase().includes('invalid credentials')) {
-    return 'Circle API authentication error (401). Please verify your Circle API key (CIRCLE_API_KEY).';
+    return 'Circle API authentication error (401). Please verify the Circle API key for the selected network.';
   }
   if (code === 429 || String(code) === '429' || msg.includes('429') || msg.toLowerCase().includes('rate limit')) {
     return 'Too many requests. Please wait a moment and try again.';
@@ -224,10 +224,11 @@ export function useUserControlledWallet() {
     return '';
   });
 
+  const appIdName = mode === 'mainnet' ? 'VITE_CIRCLE_MAINNET_APP_ID' : 'VITE_CIRCLE_TESTNET_APP_ID';
   const circleAppId =
     mode === 'mainnet'
-      ? (import.meta.env.VITE_CIRCLE_APP_ID_MAINNET || '').trim()
-      : (import.meta.env.VITE_CIRCLE_APP_ID || '').trim();
+      ? (import.meta.env.VITE_CIRCLE_MAINNET_APP_ID || '').trim()
+      : (import.meta.env.VITE_CIRCLE_TESTNET_APP_ID || '').trim();
 
   const sdkRef = useRef<any>(null);
   const initPromiseRef = useRef<Promise<any> | null>(null);
@@ -486,7 +487,7 @@ export function useUserControlledWallet() {
   // Asynchronous SDK Initializer with promise caching and non-blocking deviceId negotiation
   const initializeSdk = useCallback(async () => {
     if (!circleAppId) {
-      console.error("VITE_CIRCLE_APP_ID is missing. Circle User-Controlled Wallets cannot initialize.");
+      console.error(`${appIdName} is missing. Circle User-Controlled Wallets cannot initialize.`);
       return null;
     }
     if (sdkRef.current) return sdkRef.current;
@@ -621,7 +622,7 @@ export function useUserControlledWallet() {
     setError(null);
     try {
       if (!circleAppId) {
-        const errMsg = 'VITE_CIRCLE_APP_ID is not configured in environment variables (check .env file).';
+        const errMsg = `${appIdName} is not configured in environment variables (check .env file).`;
         setError(errMsg);
         setAuthPhase('error');
         setIsLoading(false);
@@ -718,7 +719,7 @@ export function useUserControlledWallet() {
     setError(null);
     try {
       if (!circleAppId) {
-        const errMsg = 'VITE_CIRCLE_APP_ID is not configured in environment variables.';
+        const errMsg = `${appIdName} is not configured in environment variables.`;
         setError(errMsg);
         setAuthPhase('error');
         setIsLoading(false);
@@ -803,7 +804,7 @@ export function useUserControlledWallet() {
     try {
       const uId = userIdInput || `user_${Date.now()}`;
       if (!circleAppId) {
-        const errMsg = 'VITE_CIRCLE_APP_ID is not configured in environment variables.';
+        const errMsg = `${appIdName} is not configured in environment variables.`;
         setError(errMsg);
         setIsLoading(false);
         return { success: false, error: errMsg };
@@ -912,7 +913,7 @@ export function useUserControlledWallet() {
       localStorage.setItem(ucwStorageKey('auth_method', mode), provider);
 
       if (!circleAppId) {
-        const errMsg = `${mode === 'mainnet' ? 'VITE_CIRCLE_APP_ID_MAINNET' : 'VITE_CIRCLE_APP_ID'} is not configured in environment variables.`;
+        const errMsg = `${appIdName} is not configured in environment variables.`;
         setError(errMsg);
         setIsLoading(false);
         return { success: false, error: errMsg };

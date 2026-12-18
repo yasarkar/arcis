@@ -67,7 +67,7 @@ export const hyperEVMTestnet = defineChain({
   blockExplorers: {
     default: {
       name: 'HyperEVM Explorer',
-      url: 'https://testnet-explorer.hyperliquid.xyz',
+      url: 'https://app.hyperliquid-testnet.xyz/explorer',
     },
   },
   contracts: MULTICALL3_CONTRACTS,
@@ -93,7 +93,7 @@ export const seiTestnet = defineChain({
     },
   },
   blockExplorers: {
-    default: { name: 'SeiTrace', url: 'https://seitrace.com/?chain=atlantic-2' },
+    default: { name: 'SeiScan', url: 'https://testnet.seiscan.io' },
   },
   contracts: MULTICALL3_CONTRACTS,
   testnet: true,
@@ -203,7 +203,7 @@ export const monadTestnet = defineChain({
     },
   },
   blockExplorers: {
-    default: { name: 'Monad Explorer', url: 'https://testnet.monadexplorer.com' },
+    default: { name: 'MonadScan', url: 'https://testnet.monadscan.com' },
   },
   contracts: MULTICALL3_CONTRACTS,
   testnet: true,
@@ -222,7 +222,7 @@ export const inkTestnet = defineChain({
     },
   },
   blockExplorers: {
-    default: { name: 'Ink Explorer', url: 'https://explorer.sepolia.inkonchain.com' },
+    default: { name: 'Ink Explorer', url: 'https://explorer-sepolia.inkonchain.com' },
   },
   contracts: MULTICALL3_CONTRACTS,
   testnet: true,
@@ -260,7 +260,7 @@ export const plumeTestnet = defineChain({
     },
   },
   blockExplorers: {
-    default: { name: 'Plume Explorer', url: 'https://testnet-explorer.plumenetwork.xyz' },
+    default: { name: 'Plume Explorer', url: 'https://testnet-explorer.plume.org' },
   },
   contracts: MULTICALL3_CONTRACTS,
   testnet: true,
@@ -279,7 +279,7 @@ export const injectiveTestnet = defineChain({
     },
   },
   blockExplorers: {
-    default: { name: 'Injective Explorer', url: 'https://testnet.explorer.injective.network' },
+    default: { name: 'Injective Explorer', url: 'https://testnet.blockscout.injective.network' },
   },
   contracts: MULTICALL3_CONTRACTS,
   testnet: true,
@@ -298,7 +298,7 @@ export const xdcApothem = defineChain({
     },
   },
   blockExplorers: {
-    default: { name: 'Blocksscan', url: 'https://apothem.blocksscan.io' },
+    default: { name: 'XDCScan', url: 'https://testnet.xdcscan.com' },
   },
   contracts: MULTICALL3_CONTRACTS,
   testnet: true,
@@ -328,7 +328,7 @@ export const cronosTestnet = defineChain({
     public: { http: ['https://evm-t3.cronos.org', 'https://cronos-testnet.drpc.org', 'https://338.rpc.thirdweb.com'] },
   },
   blockExplorers: {
-    default: { name: 'Cronos Explorer', url: 'https://explorer.cronos.org/testnet' },
+    default: { name: 'Cronos Explorer', url: 'https://explorer.cronos.com/testnet' },
   },
   contracts: MULTICALL3_CONTRACTS,
   testnet: true,
@@ -358,7 +358,7 @@ export const morphTestnet = defineChain({
     public: { http: ['https://rpc-hoodi.morphl2.io'] },
   },
   blockExplorers: {
-    default: { name: 'Morph Explorer', url: 'https://explorer-hoodi.morphl2.io' },
+    default: { name: 'Morph Explorer', url: 'https://explorer-hoodi.morph.network' },
   },
   contracts: MULTICALL3_CONTRACTS,
   testnet: true,
@@ -801,7 +801,7 @@ export const TESTNET_NETWORKS: Record<string, NetworkConfig> = {
       primary: 'https://rpc.hyperliquid-testnet.xyz/evm',
       fallbacks: [],
     },
-    blockExplorers: { name: 'HyperEVM Explorer', url: 'https://testnet-explorer.hyperliquid.xyz' },
+    blockExplorers: { name: 'HyperEVM Explorer', url: 'https://app.hyperliquid-testnet.xyz/explorer' },
     tokens: {
       USDC: '0x2B3370eE501B4a559b57D449569354196457D8Ab',
     },
@@ -846,7 +846,7 @@ export const TESTNET_NETWORKS: Record<string, NetworkConfig> = {
         'https://1328.rpc.thirdweb.com',
       ],
     },
-    blockExplorers: { name: 'SeiTrace', url: 'https://seitrace.com/?chain=atlantic-2' },
+    blockExplorers: { name: 'SeiScan', url: 'https://testnet.seiscan.io' },
     tokens: {
       USDC: '0x4fCF1784B31630811181f670Aea7A7bEF803eaED',
     },
@@ -1064,7 +1064,7 @@ export const TESTNET_NETWORKS: Record<string, NetworkConfig> = {
       primary: 'https://testnet-rpc.monad.xyz',
       fallbacks: ['https://monad-testnet.drpc.org'],
     },
-    blockExplorers: { name: 'Monad Explorer', url: 'https://testnet.monadexplorer.com' },
+    blockExplorers: { name: 'MonadScan', url: 'https://testnet.monadscan.com' },
     tokens: {
       USDC: '0x534b2f3A21130d7a60830c2Df862319e593943A3',
     },
@@ -1107,7 +1107,7 @@ export const TESTNET_NETWORKS: Record<string, NetworkConfig> = {
       primary: 'https://rpc-gel-sepolia.inkonchain.com',
       fallbacks: ['https://ink-sepolia.drpc.org'],
     },
-    blockExplorers: { name: 'Ink Explorer', url: 'https://explorer.sepolia.inkonchain.com' },
+    blockExplorers: { name: 'Ink Explorer', url: 'https://explorer-sepolia.inkonchain.com' },
     tokens: {
       USDC: '0xFabab97dCE620294D2B0b0e46C68964e326300Ac',
       EURC: '0x14e4Ae1e59676865C8C76362E2D13156880315D6',
@@ -1194,7 +1194,7 @@ export const TESTNET_NETWORKS: Record<string, NetworkConfig> = {
       primary: 'https://testnet-rpc.plume.org',
       fallbacks: ['https://plume-testnet.drpc.org'],
     },
-    blockExplorers: { name: 'Plume Explorer', url: 'https://testnet-explorer.plumenetwork.xyz' },
+    blockExplorers: { name: 'Plume Explorer', url: 'https://testnet-explorer.plume.org' },
     tokens: {
       USDC: '0xcB5f30e335672893c7eb944B374c196392C19D18',
     },
@@ -1237,7 +1237,7 @@ export const TESTNET_NETWORKS: Record<string, NetworkConfig> = {
       primary: 'https://k8s.testnet.json-rpc.injective.network',
       fallbacks: [],
     },
-    blockExplorers: { name: 'Injective Explorer', url: 'https://testnet.explorer.injective.network' },
+    blockExplorers: { name: 'Injective Explorer', url: 'https://testnet.blockscout.injective.network' },
     tokens: {
       USDC: '0x0C382e685bbeeFE5d3d9C29e29E341fEE8E84C5d',
     },
@@ -1280,7 +1280,7 @@ export const TESTNET_NETWORKS: Record<string, NetworkConfig> = {
       primary: 'https://erpc.apothem.network',
       fallbacks: ['https://rpc.apothem.network'],
     },
-    blockExplorers: { name: 'Blocksscan', url: 'https://apothem.blocksscan.io' },
+    blockExplorers: { name: 'XDCScan', url: 'https://testnet.xdcscan.com' },
     tokens: {
       USDC: '0xb5AB69F7bBada22B28e79C8FFAECe55eF1c771D4',
     },
@@ -1369,7 +1369,7 @@ export const TESTNET_NETWORKS: Record<string, NetworkConfig> = {
         'https://338.rpc.thirdweb.com',
       ],
     },
-    blockExplorers: { name: 'Cronos Explorer', url: 'https://explorer.cronos.org/testnet' },
+    blockExplorers: { name: 'Cronos Explorer', url: 'https://explorer.cronos.com/testnet' },
     tokens: {
       USDC: '0xEb33dc5fac03833e132593659e1dE7256aB59794',
       EURC: '0x31f7538adb53cF16350e6B0c89d03D91b7D12c46',
@@ -1456,7 +1456,7 @@ export const TESTNET_NETWORKS: Record<string, NetworkConfig> = {
       primary: 'https://rpc-hoodi.morphl2.io',
       fallbacks: [],
     },
-    blockExplorers: { name: 'Morph Explorer', url: 'https://explorer-hoodi.morphl2.io' },
+    blockExplorers: { name: 'Morph Explorer', url: 'https://explorer-hoodi.morph.network' },
     tokens: {
       USDC: '0x7433b41C6c5e1d58D4Da99483609520255ab661B',
     },

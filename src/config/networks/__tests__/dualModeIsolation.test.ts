@@ -45,6 +45,14 @@ describe('Dual-Mode Isolation Guard (All 26 Testnet + 26 Mainnet Networks)', () 
       expect(getTokenAddress(key, 'USDC'), `USDC address for ${key}`).toBe(net.tokens.USDC)
 
       const explorerUrl = getExplorerTxUrl(key, '0x1234', 'mainnet').toLowerCase()
+      expect(explorerUrl, `Mainnet explorer for ${key}`).toMatch(/^https:\/\//)
+      expect(net.blockExplorers.url, `Mainnet net.blockExplorers for ${key}`).toMatch(/^https:\/\//)
+      if (net.viemChain.blockExplorers?.default) {
+        // Custom defineChain entries must stay synced with net.blockExplorers
+        if (!['Ethereum', 'Base', 'Arbitrum', 'Optimism', 'Polygon', 'Avalanche'].includes(key)) {
+          expect(net.viemChain.blockExplorers.default.url).toBe(net.blockExplorers.url)
+        }
+      }
       for (const marker of TESTNET_URL_MARKERS) {
         expect(explorerUrl, `Mainnet explorer for ${key} must not contain "${marker}"`).not.toContain(marker)
       }
@@ -70,6 +78,21 @@ describe('Dual-Mode Isolation Guard (All 26 Testnet + 26 Mainnet Networks)', () 
     for (const [key, net] of Object.entries(TESTNET_NETWORKS)) {
       expect(getNetwork(key)?.testnet, `getNetwork(${key}).testnet`).toBe(true)
       expect(getTokenAddress(key, 'USDC'), `USDC address for ${key}`).toBe(net.tokens.USDC)
+      expect(net.blockExplorers.url, `Testnet net.blockExplorers for ${key}`).toMatch(/^https:\/\//)
+      if (net.viemChain.blockExplorers?.default) {
+        if (
+          ![
+            'Ethereum_Sepolia',
+            'Base_Sepolia',
+            'Arbitrum_Sepolia',
+            'Optimism_Sepolia',
+            'Polygon_Amoy_Testnet',
+            'Avalanche_Fuji',
+          ].includes(key)
+        ) {
+          expect(net.viemChain.blockExplorers.default.url).toBe(net.blockExplorers.url)
+        }
+      }
 
       if (net.ui.isSolana) continue
 

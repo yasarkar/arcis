@@ -26,7 +26,7 @@ function normalizeAddress(value: string | undefined | null): Address | null {
   }
 }
 
-export const X402_TREASURY_ADDRESS_ENV = 'X402_TREASURY_ADDRESS'
+export const X402_TREASURY_ADDRESS_ENV = 'X402_TESTNET_TREASURY_ADDRESS'
 
 function readEnv(name: string): string {
   const local = typeof process !== 'undefined' && process.env ? process.env[name] : undefined
@@ -37,12 +37,12 @@ function readEnv(name: string): string {
 /**
  * The address that receives fee-bearing paid calls, or null when none is configured.
  *
- * `X402_TREASURY_ADDRESS` is the dedicated server setting; `VITE_EVM_TREASURY_ADDRESS` is accepted
+ * `X402_TESTNET_TREASURY_ADDRESS` is the dedicated server setting; `VITE_TESTNET_EVM_TREASURY_ADDRESS` is accepted
  * as a fallback because it already names the protocol treasury for the rest of the app. The address
  * is audited with the same guard as provider payouts (no token/Gateway/zero addresses).
  */
 export function resolveX402TreasuryAddress(): Address | null {
-  const raw = readEnv(X402_TREASURY_ADDRESS_ENV) || readEnv('VITE_EVM_TREASURY_ADDRESS')
+  const raw = readEnv(X402_TREASURY_ADDRESS_ENV) || readEnv('VITE_TESTNET_EVM_TREASURY_ADDRESS')
   const address = normalizeAddress(raw)
   if (!address || !auditPayoutAddress(address).usable) return null
   return address

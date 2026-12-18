@@ -30,11 +30,11 @@ describe('x402 payout-address guard', () => {
   })
 
   it('requires an explicit operator confirmation before settlement may run', () => {
-    vi.stubEnv('X402_PAYOUT_ADDRESSES_CONFIRMED', '')
+    vi.stubEnv('X402_TESTNET_PAYOUT_ADDRESSES_CONFIRMED', '')
     expect(arePayoutAddressesConfirmed()).toBe(false)
-    vi.stubEnv('X402_PAYOUT_ADDRESSES_CONFIRMED', 'true')
+    vi.stubEnv('X402_TESTNET_PAYOUT_ADDRESSES_CONFIRMED', 'true')
     expect(arePayoutAddressesConfirmed()).toBe(true)
-    vi.stubEnv('X402_PAYOUT_ADDRESSES_CONFIRMED', 'TRUE')
+    vi.stubEnv('X402_TESTNET_PAYOUT_ADDRESSES_CONFIRMED', 'TRUE')
     expect(arePayoutAddressesConfirmed()).toBe(true)
   })
 })

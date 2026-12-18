@@ -61,5 +61,5 @@ export function auditManifestPayout(manifest: { provider: { address: string } })
 export function arePayoutAddressesConfirmed(): boolean {
   const globalEnv = (typeof globalThis !== 'undefined' && (globalThis as any).process?.env) || {}
   const localEnv = (typeof process !== 'undefined' && process.env) || {}
-  return String(localEnv.X402_PAYOUT_ADDRESSES_CONFIRMED ?? globalEnv.X402_PAYOUT_ADDRESSES_CONFIRMED ?? '').trim().toLowerCase() === 'true'
+  return String(localEnv.X402_TESTNET_PAYOUT_ADDRESSES_CONFIRMED ?? globalEnv.X402_TESTNET_PAYOUT_ADDRESSES_CONFIRMED ?? '').trim().toLowerCase() === 'true'
 }

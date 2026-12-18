@@ -302,13 +302,16 @@ describe('Centralized Master Network Registry', () => {
         'https://explorer.solana.com/address/SolAddr?cluster=devnet'
       )
       expect(getExplorerTxUrl('Sei_Testnet', '0xsei')).toBe(
-        'https://seitrace.com/tx/0xsei?chain=atlantic-2'
+        'https://testnet.seiscan.io/tx/0xsei'
       )
       expect(getExplorerTxUrl('Injective_Testnet', '0xinj')).toBe(
-        'https://testnet.explorer.injective.network/transaction/0xinj'
+        'https://testnet.blockscout.injective.network/tx/0xinj'
+      )
+      expect(getExplorerAddressUrl('injective', '0xinjaddr')).toBe(
+        'https://testnet.blockscout.injective.network/address/0xinjaddr'
       )
       expect(getExplorerAddressUrl('injective', 'inj1abc')).toBe(
-        'https://testnet.explorer.injective.network/account/inj1abc'
+        'https://testnet.injscan.com/account/inj1abc'
       )
       expect(getExplorerName('Arc_Testnet')).toBe('ArcScan')
       expect(getExplorerTxUrl('Arc_Testnet', '')).toBe('#')
@@ -342,7 +345,7 @@ describe('Centralized Master Network Registry', () => {
       const sol = SUPPORTED_SEND_CHAINS.find((c) => c.chain === 'Solana_Devnet')
       const sei = SUPPORTED_SEND_CHAINS.find((c) => c.chain === 'Sei_Testnet')
       expect(sol?.explorerUrl).toBe('https://explorer.solana.com/tx/{hash}?cluster=devnet')
-      expect(sei?.explorerUrl).toBe('https://seitrace.com/tx/{hash}?chain=atlantic-2')
+      expect(sei?.explorerUrl).toBe('https://testnet.seiscan.io/tx/{hash}')
     })
 
     it('contains all 26 Circle/Arc mainnet networks with 13 Gateway chains and mode-aware resolution', () => {
@@ -358,9 +361,12 @@ describe('Centralized Master Network Registry', () => {
       expect(resolveNetworkKey('base', 'mainnet')).toBe('Base')
       expect(resolveNetworkKey('monad', 'mainnet')).toBe('Monad')
       expect(resolveNetworkKey('xlayer', 'mainnet')).toBe('X_Layer')
-      expect(getExplorerTxUrl('arc', '0xabc', 'mainnet')).toBe('https://arcscan.app/tx/0xabc')
+      expect(getExplorerTxUrl('arc', '0xabc', 'mainnet')).toBe('https://explorer.arc.io/tx/0xabc')
       expect(getExplorerTxUrl('solana', 'sig123', 'mainnet')).toBe('https://explorer.solana.com/tx/sig123')
-      expect(getExplorerTxUrl('injective', '0xinj', 'mainnet')).toBe('https://injscan.com/transaction/0xinj')
+      expect(getExplorerAddressUrl('Arbitrum One', '0xaddr', 'mainnet')).toBe('https://arbiscan.io/address/0xaddr')
+      expect(getExplorerAddressUrl('OP Mainnet', '0xaddr', 'mainnet')).toBe('https://optimistic.etherscan.io/address/0xaddr')
+      expect(getExplorerTxUrl('injective', '0xinj', 'mainnet')).toBe('https://blockscout.injective.network/tx/0xinj')
+      expect(getExplorerAddressUrl('injective', 'inj1abc', 'mainnet')).toBe('https://injscan.com/account/inj1abc')
 
       // Arc Mainnet RPC resolution must stay strictly isolated from Arc Testnet RPCs
       const arcMainResolved = resolveChainAndFallbacks('Arc')

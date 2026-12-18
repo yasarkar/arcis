@@ -65,15 +65,15 @@ export function resolveActiveSolanaSession(
 let serverUcwMainnetConfigured: boolean | null = null
 let inFlightServerCheck: Promise<boolean> | null = null
 
-/** Updates the cached server-side CIRCLE_API_KEY_MAINNET availability flag (null resets to unknown). */
+/** Updates the cached server-side CIRCLE_MAINNET_API_KEY availability flag (null resets to unknown). */
 export function setServerUcwMainnetConfigured(value: boolean | null): void {
   serverUcwMainnetConfigured = value
   if (value === null) inFlightServerCheck = null
 }
 
 /**
- * True when the frontend has a Circle Mainnet App ID configured (`VITE_CIRCLE_APP_ID_MAINNET`)
- * and the server has not reported `CIRCLE_API_KEY_MAINNET` as missing.
+ * True when the frontend has a Circle Mainnet App ID configured (`VITE_CIRCLE_MAINNET_APP_ID`)
+ * and the server has not reported `CIRCLE_MAINNET_API_KEY` as missing.
  * Without both, Circle UCW remains safely paused on Mainnet so Testnet credentials never leak.
  */
 export function isUcwMainnetConfigured(appIdOverride?: string | null): boolean {
@@ -82,19 +82,19 @@ export function isUcwMainnetConfigured(appIdOverride?: string | null): boolean {
   }
   const viteVal =
     typeof import.meta !== 'undefined' && (import.meta as any).env
-      ? (import.meta as any).env.VITE_CIRCLE_APP_ID_MAINNET
+      ? (import.meta as any).env.VITE_CIRCLE_MAINNET_APP_ID
       : undefined
   const procVal =
     typeof process !== 'undefined' && process.env
-      ? process.env.VITE_CIRCLE_APP_ID_MAINNET
+      ? process.env.VITE_CIRCLE_MAINNET_APP_ID
       : undefined
-  const hasAppId = Boolean(String(viteVal || procVal || '').trim())
+  const hasAppId = Boolean(String(procVal ?? viteVal ?? '').trim())
   return hasAppId && serverUcwMainnetConfigured !== false
 }
 
 /**
  * Queries `/api/ucw?action=budgetStatus` once to verify that the server also has
- * `CIRCLE_API_KEY_MAINNET` configured. Fails open to the client App ID check on
+ * `CIRCLE_MAINNET_API_KEY` configured. Fails open to the client App ID check on
  * transient network errors so a momentary blip never hides a valid wallet.
  */
 export async function fetchUcwMainnetServerConfigured(): Promise<boolean> {
@@ -129,7 +129,7 @@ export async function fetchUcwMainnetServerConfigured(): Promise<boolean> {
 /**
  * Determines whether a wallet auth source is eligible to act as the active signer in a network mode.
  * - Passkey MSCA remains Testnet-only because Circle Gateway burn intents require EOA ECDSA signatures.
- * - Circle UCW (EOA) is eligible on Mainnet once `VITE_CIRCLE_APP_ID_MAINNET` is configured.
+ * - Circle UCW (EOA) is eligible on Mainnet once `VITE_CIRCLE_MAINNET_APP_ID` is configured.
  */
 export function isAuthSourceAllowedInMode(
   source: WalletAuthSource | null | undefined,
@@ -188,7 +188,7 @@ export function resolveActiveAuthSource(input: ResolveAuthSourceInput): WalletAu
 }
 
 /**
- * Validates that a requested Circle blockchain identifier matches the configured CIRCLE_API_KEY
+ * Validates that a requested Circle blockchain identifier matches the Circle API key for the requested network
  * environment prefix (`TEST_API_KEY:` for Testnet vs `LIVE_API_KEY:` for Mainnet).
  */
 export function validateCircleBlockchainForApiKey(

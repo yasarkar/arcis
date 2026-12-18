@@ -5,7 +5,7 @@
 // - Arc L1 Native USDC Gas Calculations & Dynamic Options
 // - Module Protocol Fee Rates (Send, Swap, Bridge) & Circle AppKit Revenue Sharing
 import { parseGwei } from 'viem'
-import { ACTIVE_ARC_KEY, getExplorerAddressUrl } from './networks/networkRegistry.js'
+import { APP_ENV, ACTIVE_ARC_KEY, getExplorerAddressUrl } from './networks/networkRegistry.js'
 
 // ─────────────────────────────────────────────────────────────
 // 0. ENVIRONMENT ACCESS
@@ -13,17 +13,22 @@ import { ACTIVE_ARC_KEY, getExplorerAddressUrl } from './networks/networkRegistr
 // same modules through tsx (`npm run start`), where it is undefined. Read process.env first and
 // guard the Vite access, the same way src/config/networks/networkRegistry.ts does.
 // ─────────────────────────────────────────────────────────────
-const ENV_EVM_TREASURY = (typeof process !== 'undefined' && process.env && process.env.VITE_EVM_TREASURY_ADDRESS) || (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_EVM_TREASURY_ADDRESS)
-const ENV_SOLANA_TREASURY = (typeof process !== 'undefined' && process.env && process.env.VITE_SOLANA_TREASURY_ADDRESS) || (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_SOLANA_TREASURY_ADDRESS)
-const ENV_INJECTIVE_TREASURY = (typeof process !== 'undefined' && process.env && process.env.VITE_INJECTIVE_TREASURY_ADDRESS) || (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_INJECTIVE_TREASURY_ADDRESS)
-const ENV_BRIDGE_FEE_ENABLED = (typeof process !== 'undefined' && process.env && process.env.VITE_BRIDGE_FEE_ENABLED) || (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_BRIDGE_FEE_ENABLED)
-const ENV_BRIDGE_FEE_BPS = (typeof process !== 'undefined' && process.env && process.env.VITE_BRIDGE_FEE_BPS) || (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_BRIDGE_FEE_BPS)
-const ENV_BRIDGE_FEE_MIN_USDC = (typeof process !== 'undefined' && process.env && process.env.VITE_BRIDGE_FEE_MIN_USDC) || (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_BRIDGE_FEE_MIN_USDC)
-const ENV_BRIDGE_FEE_MAX_USDC = (typeof process !== 'undefined' && process.env && process.env.VITE_BRIDGE_FEE_MAX_USDC) || (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_BRIDGE_FEE_MAX_USDC)
-const ENV_BRIDGE_FEE_RECIPIENT = (typeof process !== 'undefined' && process.env && process.env.VITE_BRIDGE_FEE_RECIPIENT) || (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_BRIDGE_FEE_RECIPIENT)
-const ENV_SWAP_FEE_ENABLED = (typeof process !== 'undefined' && process.env && process.env.VITE_SWAP_FEE_ENABLED) || (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_SWAP_FEE_ENABLED)
-const ENV_SWAP_FEE_BPS = (typeof process !== 'undefined' && process.env && process.env.VITE_SWAP_FEE_BPS) || (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_SWAP_FEE_BPS)
-const ENV_SWAP_FEE_RECIPIENT = (typeof process !== 'undefined' && process.env && process.env.VITE_SWAP_FEE_RECIPIENT) || (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_SWAP_FEE_RECIPIENT)
+function feeEnv(setting: string): string | undefined {
+  const key = `VITE_${APP_ENV.toUpperCase()}_${setting}`
+  return (typeof process !== 'undefined' ? process.env?.[key] : undefined) ?? import.meta.env?.[key]
+}
+
+const ENV_EVM_TREASURY = feeEnv('EVM_TREASURY_ADDRESS')
+const ENV_SOLANA_TREASURY = feeEnv('SOLANA_TREASURY_ADDRESS')
+const ENV_INJECTIVE_TREASURY = feeEnv('INJECTIVE_TREASURY_ADDRESS')
+const ENV_BRIDGE_FEE_ENABLED = feeEnv('BRIDGE_FEE_ENABLED')
+const ENV_BRIDGE_FEE_BPS = feeEnv('BRIDGE_FEE_BPS')
+const ENV_BRIDGE_FEE_MIN_USDC = feeEnv('BRIDGE_FEE_MIN_USDC')
+const ENV_BRIDGE_FEE_MAX_USDC = feeEnv('BRIDGE_FEE_MAX_USDC')
+const ENV_BRIDGE_FEE_RECIPIENT = feeEnv('BRIDGE_FEE_RECIPIENT')
+const ENV_SWAP_FEE_ENABLED = feeEnv('SWAP_FEE_ENABLED')
+const ENV_SWAP_FEE_BPS = feeEnv('SWAP_FEE_BPS')
+const ENV_SWAP_FEE_RECIPIENT = feeEnv('SWAP_FEE_RECIPIENT')
 
 // ─────────────────────────────────────────────────────────────
 // 1. MULTI-CHAIN TREASURY ADDRESSES & RESOLUTION

@@ -113,8 +113,8 @@ function readEnv(key: string): string | undefined {
 }
 
 // ── Active Pool Version ───────────────────────────────────────────────────────
-// Directly reads VITE_POOL_VERSION from env (defaults to 'v4').
-export const POOL_VERSION: string = (readEnv('VITE_POOL_VERSION') || 'v4').toLowerCase()
+// Directly reads VITE_TESTNET_POOL_VERSION from env (defaults to 'v4').
+export const POOL_VERSION: string = (readEnv('VITE_TESTNET_POOL_VERSION') || 'v4').toLowerCase()
 export const POOL_VERSION_V4 = POOL_VERSION === 'v4'
 
 // ── Contract Address Helpers ──────────────────────────────────────────────────
@@ -124,14 +124,14 @@ const v4Address = (value: string | undefined, fallback: `0x${string}` = V4_ZERO)
 
 // ── Active Contract Addresses ─────────────────────────────────────────────────
 export const POOL_CONTRACTS = {
-  STABLE_SWAP_POOL: v4Address(readEnv('VITE_POOL_V4_STABLE_SWAP'), '0xC3EdDA15AdfaC31ADfC23aC86dC96d791f72bE8a'),
-  CONSTANT_PRODUCT_POOL: v4Address(readEnv('VITE_POOL_V4_CONSTANT_PRODUCT'), '0xf0e5f1d5C36a8362D96A8a43a441c6bb29416349'),
-  YIELD_VAULT: v4Address(readEnv('VITE_POOL_V4_YIELD_VAULT'), '0xb2a6D2BF896b431a77FB9198519fE334Caf39e9A'),
-  WETH_POOL: v4Address(readEnv('VITE_POOL_V4_WETH_POOL'), '0x4fB42dBbA5AD26723106bd56cA647dEb4a75Cd90'),
-  EURC_WETH_POOL: v4Address(readEnv('VITE_POOL_V4_EURC_WETH_POOL'), '0x94f1fB8ab07146BB2C1f2A9AF155d51413a45809'),
-  EURC_CIRBTC_POOL: v4Address(readEnv('VITE_POOL_V4_EURC_CIRBTC_POOL'), '0x4e46D1D72897Ed90a18E94e974491EEfacFf8f6d'),
-  CIRBTC_WETH_POOL: v4Address(readEnv('VITE_POOL_V4_CIRBTC_WETH_POOL'), '0xBb8e2abA93D55f28C252F211DD7fd04A649ee7F3'),
-  ARCIS_SWAP_ROUTER: v4Address(readEnv('VITE_POOL_V4_ROUTER'), '0x22733d5C4C91C7BEF2BED43e3f3F42B2d91DfcD4'),
+  STABLE_SWAP_POOL: v4Address(readEnv('VITE_TESTNET_POOL_V4_STABLE_SWAP'), '0xC3EdDA15AdfaC31ADfC23aC86dC96d791f72bE8a'),
+  CONSTANT_PRODUCT_POOL: v4Address(readEnv('VITE_TESTNET_POOL_V4_CONSTANT_PRODUCT'), '0xf0e5f1d5C36a8362D96A8a43a441c6bb29416349'),
+  YIELD_VAULT: v4Address(readEnv('VITE_TESTNET_POOL_V4_YIELD_VAULT'), '0xb2a6D2BF896b431a77FB9198519fE334Caf39e9A'),
+  WETH_POOL: v4Address(readEnv('VITE_TESTNET_POOL_V4_WETH_POOL'), '0x4fB42dBbA5AD26723106bd56cA647dEb4a75Cd90'),
+  EURC_WETH_POOL: v4Address(readEnv('VITE_TESTNET_POOL_V4_EURC_WETH_POOL'), '0x94f1fB8ab07146BB2C1f2A9AF155d51413a45809'),
+  EURC_CIRBTC_POOL: v4Address(readEnv('VITE_TESTNET_POOL_V4_EURC_CIRBTC_POOL'), '0x4e46D1D72897Ed90a18E94e974491EEfacFf8f6d'),
+  CIRBTC_WETH_POOL: v4Address(readEnv('VITE_TESTNET_POOL_V4_CIRBTC_WETH_POOL'), '0xBb8e2abA93D55f28C252F211DD7fd04A649ee7F3'),
+  ARCIS_SWAP_ROUTER: v4Address(readEnv('VITE_TESTNET_POOL_V4_ROUTER'), '0x22733d5C4C91C7BEF2BED43e3f3F42B2d91DfcD4'),
   USDC: ARC_TOKENS.USDC,
   EURC: ARC_TOKENS.EURC,
   cirBTC: ARC_TOKENS.cirBTC,

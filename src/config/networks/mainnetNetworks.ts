@@ -44,7 +44,7 @@ export const arcMainnet = defineChain({
     },
   },
   blockExplorers: {
-    default: { name: 'ArcScan', url: 'https://arcscan.app' },
+    default: { name: 'Arc Explorer', url: 'https://explorer.arc.io' },
   },
   contracts: MULTICALL3_CONTRACTS,
   testnet: false,
@@ -104,7 +104,7 @@ export const unichainMainnet = defineChain({
     public: { http: ['https://mainnet.unichain.org', 'https://unichain-rpc.publicnode.com', 'https://unichain.drpc.org'] },
   },
   blockExplorers: {
-    default: { name: 'Uniscan', url: 'https://unichain.blockscout.com' },
+    default: { name: 'Uniscan', url: 'https://uniscan.xyz' },
   },
   contracts: MULTICALL3_CONTRACTS,
   formatters: opStackChainConfig.formatters,
@@ -197,7 +197,7 @@ export const injectiveMainnet = defineChain({
     public: { http: ['https://sentry.evm-rpc.injective.network'] },
   },
   blockExplorers: {
-    default: { name: 'InjScan', url: 'https://injscan.com' },
+    default: { name: 'Injective Explorer', url: 'https://blockscout.injective.network' },
   },
   contracts: MULTICALL3_CONTRACTS,
   testnet: false,
@@ -287,7 +287,7 @@ export const pharosMainnet = defineChain({
     public: { http: ['https://rpc.pharos.xyz'] },
   },
   blockExplorers: {
-    default: { name: 'Pharos Scan', url: 'https://pharos.socialscan.io' },
+    default: { name: 'Pharos Scan', url: 'https://www.pharosscan.xyz' },
   },
   contracts: MULTICALL3_CONTRACTS,
   testnet: false,
@@ -381,7 +381,7 @@ export const MAINNET_NETWORKS: Record<string, NetworkConfig> = {
       primary: ARC_MAINNET_HTTP_RPCS[0],
       fallbacks: ARC_MAINNET_HTTP_RPCS.slice(1),
     },
-    blockExplorers: { name: 'ArcScan', url: 'https://arcscan.app' },
+    blockExplorers: { name: 'Arc Explorer', url: 'https://explorer.arc.io' },
     tokens: {
       USDC: '0x3600000000000000000000000000000000000000',
       EURC: '0xbEf5f6d51CB62b58e6A8f77868681825C6fe21c1',
@@ -617,7 +617,7 @@ export const MAINNET_NETWORKS: Record<string, NetworkConfig> = {
 
   Avalanche: {
     key: 'Avalanche',
-    name: 'Avalanche C-Chain',
+    name: 'Avalanche',
     shortName: 'AVAX',
     chainId: avalanche.id,
     testnet: false,
@@ -651,7 +651,7 @@ export const MAINNET_NETWORKS: Record<string, NetworkConfig> = {
     gatewayContracts: GATEWAY_CONTRACTS.mainnet,
     ui: {
       iconId: 'avalanche-fuji',
-      name: 'Avalanche C-Chain',
+      name: 'Avalanche',
       color: '#ef4444',
       gradient: 'linear-gradient(135deg, #ef4444, #dc2626)',
     },
@@ -799,7 +799,7 @@ export const MAINNET_NETWORKS: Record<string, NetworkConfig> = {
       primary: 'https://mainnet.unichain.org',
       fallbacks: ['https://unichain-rpc.publicnode.com', 'https://unichain.drpc.org'],
     },
-    blockExplorers: { name: 'Uniscan', url: 'https://unichain.blockscout.com' },
+    blockExplorers: { name: 'Uniscan', url: 'https://uniscan.xyz' },
     tokens: {
       USDC: '0x078D782b760474a361dDA0AF3839290b0EF57AD6',
     },
@@ -1071,7 +1071,7 @@ export const MAINNET_NETWORKS: Record<string, NetworkConfig> = {
       primary: 'https://sentry.evm-rpc.injective.network',
       fallbacks: [],
     },
-    blockExplorers: { name: 'InjScan', url: 'https://injscan.com' },
+    blockExplorers: { name: 'Injective Explorer', url: 'https://blockscout.injective.network' },
     tokens: {
       USDC: '0xa00C59fF5a080D2b954d0c75e46E22a0c371235a',
     },
@@ -1300,7 +1300,7 @@ export const MAINNET_NETWORKS: Record<string, NetworkConfig> = {
       primary: 'https://rpc.pharos.xyz',
       fallbacks: [],
     },
-    blockExplorers: { name: 'Pharos Scan', url: 'https://pharos.socialscan.io' },
+    blockExplorers: { name: 'Pharos Scan', url: 'https://www.pharosscan.xyz' },
     tokens: {
       USDC: '0xC879C018dB60520F4355C26eD1a6D572cdAC1815',
     },

@@ -470,26 +470,33 @@ function formatExplorerUrl(baseUrl: string, pathSegment: string): string {
   return query ? `${cleanBase}${pathSegment}?${query}` : `${cleanBase}${pathSegment}`
 }
 
+function getInjectiveCosmosExplorerUrl(net?: NetworkConfig, mode: NetworkMode = APP_ENV): string {
+  const isTest = net ? net.testnet : mode === 'testnet'
+  return isTest ? 'https://testnet.injscan.com' : 'https://injscan.com'
+}
+
 /** Resolves the transaction link on the appropriate block explorer for any chain. */
 export function getExplorerTxUrl(chainKeyOrName?: string, txHash?: string, mode: NetworkMode = APP_ENV): string {
   if (!txHash) return '#'
   const net = resolveNetworkFuzzy(chainKeyOrName, mode)
+  const isInjective = net?.key.toLowerCase().includes('injective')
+  if (isInjective && !txHash.startsWith('0x')) {
+    return formatExplorerUrl(getInjectiveCosmosExplorerUrl(net, mode), `/transaction/${txHash}`)
+  }
   const baseUrl = net?.blockExplorers?.url || getDefaultExplorerBaseUrl(mode)
-  const segment = net?.key.toLowerCase().includes('injective')
-    ? `/transaction/${txHash}`
-    : `/tx/${txHash}`
-  return formatExplorerUrl(baseUrl, segment)
+  return formatExplorerUrl(baseUrl, `/tx/${txHash}`)
 }
 
 /** Resolves the address link on the appropriate block explorer for any chain. */
 export function getExplorerAddressUrl(chainKeyOrName?: string, address?: string, mode: NetworkMode = APP_ENV): string {
   if (!address) return '#'
   const net = resolveNetworkFuzzy(chainKeyOrName, mode)
+  const isInjective = net?.key.toLowerCase().includes('injective')
+  if (isInjective && address.startsWith('inj1')) {
+    return formatExplorerUrl(getInjectiveCosmosExplorerUrl(net, mode), `/account/${address}`)
+  }
   const baseUrl = net?.blockExplorers?.url || getDefaultExplorerBaseUrl(mode)
-  const segment = net?.key.toLowerCase().includes('injective')
-    ? `/account/${address}`
-    : `/address/${address}`
-  return formatExplorerUrl(baseUrl, segment)
+  return formatExplorerUrl(baseUrl, `/address/${address}`)
 }
 
 /** Returns the human-readable block explorer name (e.g. ArcScan, Basescan, Arbiscan). */
