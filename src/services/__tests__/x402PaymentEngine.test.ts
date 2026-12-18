@@ -108,7 +108,7 @@ describe('x402PaymentEngine & x402Client Unit Tests', () => {
     }
     vi.stubGlobal('localStorage', localStorageMock)
     vi.stubGlobal('sessionStorage', localStorageMock)
-    vi.stubEnv('ENABLE_GATEWAY_SETTLE', 'false')
+    vi.stubEnv('GATEWAY_TESTNET_SETTLE_ENABLED', 'false')
     vi.clearAllMocks()
   })
 

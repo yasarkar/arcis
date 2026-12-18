@@ -435,7 +435,76 @@ describe('extractMainnetSwapReceiptActuals', () => {
     expect(res.amountOut).toBe(BASE_ERC20_QUOTE.toAmountFormatted)
     expect(res.feeSymbol).toBe('ETH')
     expect(res.feeAmount).toBe('0.000006')
-    expect(res.networkFee).toBe('< 0.00001 ETH')
+    expect(res.networkFee).toBe('0.000006 ETH')
+  })
+
+  it('preserves exact on-chain precision on Ethereum, L2, OP-Stack (l1Fee + operatorFee), and legacy gasPrice receipts', () => {
+    const ETH_NATIVE = {
+      symbol: 'ETH',
+      name: 'Ethereum',
+      address: '0x0000000000000000000000000000000000000000' as const,
+      decimals: 18,
+      isNative: true,
+    }
+
+    // 1. Ethereum Mainnet: 184,321 gas * 0.134717 gwei = 0.000024831172157 ETH (no 5-dec rounding)
+    const ethActuals = extractMainnetSwapReceiptActuals({
+      receipt: {
+        gasUsed: 184_321n,
+        effectiveGasPrice: 134_717_000n,
+        logs: [],
+      },
+      chainKey: 'Ethereum',
+      toToken: ETH_NATIVE,
+      recipientAddress: WALLET,
+    })
+    expect(ethActuals.networkFeeSymbol).toBe('ETH')
+    expect(ethActuals.networkFeeAmount).toBe('0.000024831172157')
+    expect(ethActuals.networkFeeDisplay).toBe('0.00002483 ETH')
+
+    // 2. Arbitrum / low-gas L2: 0.0000003841 ETH (never masked as < 0.00001 ETH)
+    const arbActuals = extractMainnetSwapReceiptActuals({
+      receipt: {
+        gasUsed: 384_100n,
+        effectiveGasPrice: 1_000_000n, // 0.001 gwei
+        logs: [],
+      },
+      chainKey: 'Arbitrum',
+      toToken: ETH_NATIVE,
+      recipientAddress: WALLET,
+    })
+    expect(arbActuals.networkFeeDisplay).toBe('0.0000003841 ETH')
+
+    // 3. OP-Stack (Base): L2 execution + hex l1Fee + hex operatorFee
+    const opActuals = extractMainnetSwapReceiptActuals({
+      receipt: {
+        gasUsed: 100_000n,
+        effectiveGasPrice: 10_000_000n, // 0.000001 ETH
+        l1Fee: '0x2e90edd000' as any, // 200_000_000_000n = 0.0000002 ETH
+        operatorFee: '0x174876e800' as any, // 100_000_000_000n = 0.0000001 ETH
+        logs: [],
+      },
+      chainKey: 'Base',
+      toToken: ETH_NATIVE,
+      recipientAddress: WALLET,
+    })
+    expect(opActuals.networkFeeAmount).toBe('0.0000013')
+    expect(opActuals.networkFeeDisplay).toBe('0.0000013 ETH')
+
+    // 4. Legacy receipt with gasPrice fallback when effectiveGasPrice is absent
+    const legacyActuals = extractMainnetSwapReceiptActuals({
+      receipt: {
+        gasUsed: 21_000n,
+        effectiveGasPrice: undefined as any,
+        gasPrice: 30_000_000_000n, // 30 gwei -> 0.00063 POL
+        logs: [],
+      },
+      chainKey: 'Polygon',
+      toToken: ETH_NATIVE,
+      recipientAddress: WALLET,
+    })
+    expect(legacyActuals.networkFeeSymbol).toBe('POL')
+    expect(legacyActuals.networkFeeDisplay).toBe('0.00063 POL')
   })
 })
 

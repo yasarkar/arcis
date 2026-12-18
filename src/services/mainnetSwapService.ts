@@ -421,12 +421,69 @@ export function parseOptionalGasLimit(raw?: string): bigint | undefined {
   }
 }
 
+function parseOptionalReceiptWei(value: unknown): bigint | undefined {
+  if (typeof value === 'bigint') return value >= 0n ? value : undefined
+  if (typeof value === 'string') {
+    const trimmed = value.trim()
+    if (!trimmed) return undefined
+    try {
+      const parsed = BigInt(trimmed)
+      return parsed >= 0n ? parsed : undefined
+    } catch {
+      return undefined
+    }
+  }
+  return undefined
+}
+
+/**
+ * Formats an exact on-chain wei fee into a plain decimal string without float
+ * precision loss, scientific notation, or `< 0.00001` masking.
+ */
+export function formatMainnetOnchainFee(
+  totalFeeWei: bigint,
+  nativeDecimals: number,
+  nativeSymbol: string,
+): string {
+  const exact = formatUnits(totalFeeWei, nativeDecimals)
+  const dotIdx = exact.indexOf('.')
+  if (dotIdx === -1) return `${exact} ${nativeSymbol}`
+
+  const whole = exact.slice(0, dotIdx)
+  const frac = exact.slice(dotIdx + 1)
+
+  let keepDecimals = Math.min(nativeDecimals, 6)
+  if (whole === '0') {
+    const firstNonZero = frac.search(/[1-9]/)
+    if (firstNonZero === -1) return `0 ${nativeSymbol}`
+    keepDecimals = Math.min(nativeDecimals, Math.max(6, firstNonZero + 4))
+  }
+
+  if (frac.length <= keepDecimals) {
+    const trimmed = frac.replace(/0+$/, '')
+    return `${trimmed ? `${whole}.${trimmed}` : whole} ${nativeSymbol}`
+  }
+
+  const dropDecimals = nativeDecimals - keepDecimals
+  const divisor = 10n ** BigInt(dropDecimals)
+  const roundedScaled = (totalFeeWei + divisor / 2n) / divisor
+  const roundedStr = formatUnits(roundedScaled, keepDecimals)
+  const [rWhole, rFrac = ''] = roundedStr.split('.')
+  const trimmed = rFrac.replace(/0+$/, '')
+  return `${trimmed ? `${rWhole}.${trimmed}` : rWhole} ${nativeSymbol}`
+}
+
 /**
  * Extracts real on-chain received ERC-20 amount (sum of Transfer logs to recipient)
- * and exact gas cost (gasUsed * effectiveGasPrice + optional L2 l1Fee) from a mined receipt.
+ * and exact gas cost (gasUsed * (effectiveGasPrice ?? gasPrice) + optional OP-Stack l1Fee + operatorFee)
+ * from a mined receipt.
  */
 export function extractMainnetSwapReceiptActuals(params: {
-  receipt?: Pick<TransactionReceipt, 'gasUsed' | 'effectiveGasPrice' | 'logs'> & { l1Fee?: bigint }
+  receipt?: Pick<TransactionReceipt, 'gasUsed' | 'effectiveGasPrice' | 'logs'> & {
+    gasPrice?: bigint | Hex
+    l1Fee?: bigint | Hex | null
+    operatorFee?: bigint | Hex | null
+  }
   chainKey: string
   toToken: MainnetSwapToken
   recipientAddress: string
@@ -439,22 +496,20 @@ export function extractMainnetSwapReceiptActuals(params: {
   const nativeSymbol = net?.nativeCurrency.symbol || 'ETH'
   const nativeDecimals = net?.nativeCurrency.decimals ?? 18
 
-  // 1. Exact gas cost from receipt (including OP-Stack L1 data fee when present)
-  if (typeof receipt.gasUsed === 'bigint' && typeof receipt.effectiveGasPrice === 'bigint') {
-    const l2FeeWei = receipt.gasUsed * receipt.effectiveGasPrice
-    const l1FeeWei = typeof receipt.l1Fee === 'bigint' && receipt.l1Fee > 0n ? receipt.l1Fee : 0n
-    const totalFeeWei = l2FeeWei + l1FeeWei
+  // 1. Exact gas cost from receipt (including OP-Stack L1 data & operator fees when present)
+  const gasUsed = parseOptionalReceiptWei(receipt.gasUsed)
+  const effectiveGasPrice =
+    parseOptionalReceiptWei(receipt.effectiveGasPrice) ??
+    parseOptionalReceiptWei(receipt.gasPrice)
+  if (gasUsed !== undefined && effectiveGasPrice !== undefined) {
+    const executionFeeWei = gasUsed * effectiveGasPrice
+    const l1FeeWei = parseOptionalReceiptWei(receipt.l1Fee) ?? 0n
+    const operatorFeeWei = parseOptionalReceiptWei(receipt.operatorFee) ?? 0n
+    const totalFeeWei = executionFeeWei + l1FeeWei + operatorFeeWei
     if (totalFeeWei > 0n) {
-      const rawFeeStr = formatUnits(totalFeeWei, nativeDecimals)
-      const feeNum = Number.parseFloat(rawFeeStr)
-      if (Number.isFinite(feeNum) && feeNum > 0) {
-        actuals.networkFeeAmount = rawFeeStr
-        actuals.networkFeeSymbol = nativeSymbol
-        actuals.networkFeeDisplay =
-          feeNum < 0.00001
-            ? `< 0.00001 ${nativeSymbol}`
-            : `${Number.parseFloat(feeNum.toFixed(6))} ${nativeSymbol}`
-      }
+      actuals.networkFeeAmount = formatUnits(totalFeeWei, nativeDecimals)
+      actuals.networkFeeSymbol = nativeSymbol
+      actuals.networkFeeDisplay = formatMainnetOnchainFee(totalFeeWei, nativeDecimals, nativeSymbol)
     }
   }
 

@@ -12,13 +12,14 @@
 //   3. A joiner can never cancel the owner's poll.
 //   4. A failing runner is contained and still releases its key.
 
-import { describe, it, expect, afterEach } from 'vitest'
+import { describe, it, expect, afterEach, vi } from 'vitest'
 import {
   trackBridgeDelivery,
   isBridgeDeliveryTracked,
   cancelAllBridgeDeliveries,
   resetBridgeDeliveryTracking,
 } from '../bridgeDeliveryPoll'
+import { applyConfirmedDelivery } from '../bridge/bridgeDeliveryTracker'
 
 /** Lets the tracked runner's promise chain advance a few macrotasks. */
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
@@ -119,5 +120,90 @@ describe('bridge delivery poll registry', () => {
     expect(signals.every((signal) => signal.aborted)).toBe(true)
     expect(isBridgeDeliveryTracked('cctp:0x1')).toBe(false)
     expect(isBridgeDeliveryTracked('gateway:transfer-2')).toBe(false)
+  })
+
+  it('always publishes destExplorerUrl on destination confirmation for both direct and gateway bridges', async () => {
+    const destHash = '0x' + 'd'.repeat(64)
+    const burnHash = '0x' + 'b'.repeat(64)
+
+    for (const isGateway of [false, true]) {
+      const updateBroadcast = vi.fn()
+      const setIsBridgePending = vi.fn()
+      const setSuccessReceipt = vi.fn()
+      const onSuccess = vi.fn()
+
+      await applyConfirmedDelivery({
+        isGateway,
+        burnTxHash: burnHash,
+        destTxHash: destHash,
+        sourceChain: 'Arc_Testnet',
+        destChain: 'Base_Sepolia',
+        targetRecipient: '0x1111111111111111111111111111111111111111',
+        amount: '10',
+        deliveredTokenSymbol: 'USDC',
+        deliveredTokenIcon: undefined,
+        connectedAddress: '0x1111111111111111111111111111111111111111',
+        isPrivateBridge: false,
+        broadcastId: 'bridge-1',
+        networkMode: 'testnet',
+        receivedAmount: '10',
+        destFee: '0.01 USDC',
+        setSuccessReceipt,
+        setIsBridgePending,
+        updateBroadcast,
+        onSuccess,
+      })
+
+      expect(updateBroadcast).toHaveBeenCalledWith(
+        'bridge-1',
+        expect.objectContaining({
+          status: 'success',
+          badgeText: 'Confirmed',
+          details: expect.objectContaining({
+            network: 'Base_Sepolia',
+            txHash: destHash,
+            destTxHash: destHash,
+            explorerUrl: `https://sepolia.basescan.org/tx/${destHash}`,
+            destExplorerUrl: `https://sepolia.basescan.org/tx/${destHash}`,
+          }),
+        })
+      )
+      const details = updateBroadcast.mock.calls[0][1].details
+      expect(details.sourceExplorerUrl).toBeUndefined()
+      expect(details.sourceTxHash).toBeUndefined()
+    }
+  })
+
+  it('marks bridge broadcast as Failed when destination tx hash cannot resolve an explorer link', async () => {
+    const updateBroadcast = vi.fn()
+    const setIsBridgePending = vi.fn()
+
+    await applyConfirmedDelivery({
+      isGateway: false,
+      destTxHash: '',
+      sourceChain: 'Arc_Testnet',
+      destChain: 'Base_Sepolia',
+      targetRecipient: '0x1111111111111111111111111111111111111111',
+      amount: '10',
+      deliveredTokenSymbol: 'USDC',
+      deliveredTokenIcon: undefined,
+      connectedAddress: '0x1111111111111111111111111111111111111111',
+      isPrivateBridge: false,
+      broadcastId: 'bridge-fail',
+      networkMode: 'testnet',
+      setSuccessReceipt: vi.fn(),
+      setIsBridgePending,
+      updateBroadcast,
+      onSuccess: vi.fn(),
+    })
+
+    expect(setIsBridgePending).toHaveBeenCalledWith(false)
+    expect(updateBroadcast).toHaveBeenCalledWith(
+      'bridge-fail',
+      expect.objectContaining({
+        status: 'failed',
+        badgeText: 'Failed',
+      })
+    )
   })
 })

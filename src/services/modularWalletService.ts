@@ -41,8 +41,8 @@ const STORAGE_KEYS = {
 
 
 function getClientCredentials() {
-  const key = (import.meta.env.VITE_CLIENT_KEY as string)
-  const url = (import.meta.env.VITE_CLIENT_URL as string)
+  const key = (import.meta.env.VITE_CIRCLE_TESTNET_CLIENT_KEY as string)
+  const url = (import.meta.env.VITE_CIRCLE_TESTNET_CLIENT_URL as string)
   return { key, url }
 }
 

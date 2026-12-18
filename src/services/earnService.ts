@@ -1,6 +1,6 @@
 // src/services/earnService.ts
 // Circle App Kit Earn integration for Arc Mainnet (Morpho & Veda institutional vaults).
-// Read discovery runs via /api/earn (server-side CIRCLE_API_KEY + cache);
+// Read discovery runs via /api/earn (network-specific server-side Circle API key + cache);
 // deposit/withdraw/claim run strictly non-custodially via the user's connected browser wallet.
 
 import { AppKit } from '@circle-fin/app-kit'
