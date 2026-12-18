@@ -41,7 +41,7 @@ describe('History Testnet / Mainnet environment isolation', () => {
 
   it('resolves mainnet explorer links for mainnet history chains without falling back to testnet', () => {
     expect(getExplorerLink(TX_HASH, 'Base')).toBe(`https://basescan.org/tx/${TX_HASH}`)
-    expect(getExplorerLink(TX_HASH, 'Arc')).toBe(`https://arcscan.app/tx/${TX_HASH}`)
+    expect(getExplorerLink(TX_HASH, 'Arc')).toBe(`https://explorer.arc.io/tx/${TX_HASH}`)
     expect(getAddressExplorerLink(WALLET, 'Base')).toBe(`https://basescan.org/address/${WALLET}`)
     expect(getExplorerLink(TX_HASH, 'Base_Sepolia')).toBe(`https://sepolia.basescan.org/tx/${TX_HASH}`)
   })

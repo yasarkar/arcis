@@ -98,7 +98,7 @@ describe('safeStorage Resilience & Phase 1 V4 wiring', () => {
   })
 
   // The V4 switch is env-driven, so these cases must not depend on whatever `.env` happens to
-  // hold (a real deployment sets VITE_POOL_VERSION=v4). Each case loads a fresh module copy with
+  // hold (a real deployment sets VITE_TESTNET_POOL_VERSION=v4). Each case loads a fresh module copy with
   // a stubbed pool env and asserts how the active contract set resolves.
   describe('V4 wiring resolves from the pool env', () => {
     const ZERO = '0x0000000000000000000000000000000000000000'
@@ -108,10 +108,10 @@ describe('safeStorage Resilience & Phase 1 V4 wiring', () => {
       YIELD_VAULT: '0x3333333333333333333333333333333333333333',
     }
     const POOL_ENV_KEYS = [
-      'VITE_POOL_VERSION',
-      'VITE_POOL_V4_STABLE_SWAP',
-      'VITE_POOL_V4_CONSTANT_PRODUCT',
-      'VITE_POOL_V4_YIELD_VAULT',
+      'VITE_TESTNET_POOL_VERSION',
+      'VITE_TESTNET_POOL_V4_STABLE_SWAP',
+      'VITE_TESTNET_POOL_V4_CONSTANT_PRODUCT',
+      'VITE_TESTNET_POOL_V4_YIELD_VAULT',
     ] as const
 
     /** Re-evaluate poolsConfig against `env` (unset keys are blanked) and return the fresh module. */
@@ -123,12 +123,12 @@ describe('safeStorage Resilience & Phase 1 V4 wiring', () => {
       return fresh
     }
 
-    it('reads VITE_POOL_VERSION directly from env and sets POOL_VERSION / POOL_VERSION_V4 accordingly', async () => {
-      const freshV3 = await loadPoolsConfigWith({ VITE_POOL_VERSION: 'v3' })
+    it('reads VITE_TESTNET_POOL_VERSION directly from env and sets POOL_VERSION / POOL_VERSION_V4 accordingly', async () => {
+      const freshV3 = await loadPoolsConfigWith({ VITE_TESTNET_POOL_VERSION: 'v3' })
       expect(freshV3.POOL_VERSION).toBe('v3')
       expect(freshV3.POOL_VERSION_V4).toBe(false)
 
-      const freshV4 = await loadPoolsConfigWith({ VITE_POOL_VERSION: 'v4' })
+      const freshV4 = await loadPoolsConfigWith({ VITE_TESTNET_POOL_VERSION: 'v4' })
       expect(freshV4.POOL_VERSION).toBe('v4')
       expect(freshV4.POOL_VERSION_V4).toBe(true)
 
@@ -139,10 +139,10 @@ describe('safeStorage Resilience & Phase 1 V4 wiring', () => {
 
     it('respects configured pool addresses from environment variables', async () => {
       const fresh = await loadPoolsConfigWith({
-        VITE_POOL_VERSION: 'v4',
-        VITE_POOL_V4_STABLE_SWAP: CONFIGURED.STABLE,
-        VITE_POOL_V4_CONSTANT_PRODUCT: CONFIGURED.CONSTANT_PRODUCT,
-        VITE_POOL_V4_YIELD_VAULT: CONFIGURED.YIELD_VAULT,
+        VITE_TESTNET_POOL_VERSION: 'v4',
+        VITE_TESTNET_POOL_V4_STABLE_SWAP: CONFIGURED.STABLE,
+        VITE_TESTNET_POOL_V4_CONSTANT_PRODUCT: CONFIGURED.CONSTANT_PRODUCT,
+        VITE_TESTNET_POOL_V4_YIELD_VAULT: CONFIGURED.YIELD_VAULT,
       })
       expect(fresh.POOL_VERSION_V4).toBe(true)
       expect(fresh.POOL_CONTRACTS.STABLE_SWAP_POOL).toBe(CONFIGURED.STABLE)
@@ -155,10 +155,10 @@ describe('safeStorage Resilience & Phase 1 V4 wiring', () => {
 
     it('falls back to canonical Arc Testnet deployed addresses when environment address is empty or malformed', async () => {
       const fresh = await loadPoolsConfigWith({
-        VITE_POOL_VERSION: 'v4',
-        VITE_POOL_V4_STABLE_SWAP: '0xnot-an-address',
-        VITE_POOL_V4_CONSTANT_PRODUCT: '',
-        VITE_POOL_V4_YIELD_VAULT: 'invalid',
+        VITE_TESTNET_POOL_VERSION: 'v4',
+        VITE_TESTNET_POOL_V4_STABLE_SWAP: '0xnot-an-address',
+        VITE_TESTNET_POOL_V4_CONSTANT_PRODUCT: '',
+        VITE_TESTNET_POOL_V4_YIELD_VAULT: 'invalid',
       })
       expect(fresh.POOL_VERSION_V4).toBe(true)
       expect(fresh.POOL_CONTRACTS.STABLE_SWAP_POOL).toBe('0xC3EdDA15AdfaC31ADfC23aC86dC96d791f72bE8a')

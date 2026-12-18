@@ -166,10 +166,24 @@ export function formatDynamicAmount(
 /** Alias for formatSubscriptZero */
 export const formatCompactCryptoAmount = formatSubscriptZero
 
+const BROADCAST_STABLECOINS = new Set(['USDC', 'USDT', 'EURC', 'DAI', 'PYUSD', 'USDE', 'USD'])
+const BROADCAST_HIGH_UNIT_ASSETS = new Set(['CIRBTC', 'BTC', 'WBTC', 'CBBTC', 'ETH', 'WETH'])
+
+function getBroadcastMaxDecimals(numeric: number, symbol?: string): number {
+  const upper = symbol?.trim().toUpperCase() || ''
+  if (BROADCAST_STABLECOINS.has(upper)) return 3
+  if (BROADCAST_HIGH_UNIT_ASSETS.has(upper)) {
+    return numeric > 0 && numeric < 0.001 ? 6 : 3
+  }
+  return 4
+}
+
 /**
- * Formats token amounts for broadcast notification cards without trailing zeros
- * (e.g. 0.0010 -> "0.001", 5.00 -> "5", 1250.5 -> "1,250.5").
- * Amounts < 0.0001 are formatted as "< 0.0001".
+ * Formats token amounts for broadcast notification cards without trailing zeros.
+ * - Stablecoins (USDC, USDT, EURC, ...): up to 3 decimals (e.g. 1.564, < 0.001)
+ * - High-unit assets (cirBTC, ETH, WETH, ...): up to 3 decimals for >= 0.001 (e.g. 0.001001 -> 0.001),
+ *   or up to 6 decimals below 0.001 (e.g. 0.000001, < 0.000001)
+ * - Other tokens: up to 4 decimals
  * Text strings or non-numeric inputs pass through unchanged.
  */
 export function formatBroadcastAmount(
@@ -189,15 +203,16 @@ export function formatBroadcastAmount(
 
   if (numeric === 0) return '0'
 
-  const abs = Math.abs(numeric)
-  const isNegative = numeric < 0
-  const prefix = isNegative ? '-' : ''
+  const maxDecimals = getBroadcastMaxDecimals(numeric, symbol)
+  const threshold = 10 ** -maxDecimals
+  if (numeric > 0 && numeric < threshold) {
+    return `< ${threshold.toFixed(maxDecimals)}`
+  }
 
-  if (abs < 0.0001) return '< 0.0001'
-  return `${prefix}${abs.toLocaleString('en-US', {
+  return numeric.toLocaleString('en-US', {
     minimumFractionDigits: 0,
-    maximumFractionDigits: 4,
-  })}`
+    maximumFractionDigits: maxDecimals,
+  })
 }
 
 

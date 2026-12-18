@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { detectPoolCustomError, normalizeAppError } from '../errorNormalizer'
+import { detectPoolCustomError, formatBroadcastErrorMessage, normalizeAppError } from '../errorNormalizer'
 import { MIN_DIRECT_BRIDGE_AMOUNT } from '../../config/constants'
 
 describe('errorNormalizer', () => {
@@ -184,5 +184,20 @@ describe('EURC/cirBTC V4 pool custom errors', () => {
     expect(normalized.category).toBe('PASSKEY_AUTH')
     expect(normalized.title).toBe('Circle Client Key Unauthorized')
     expect(normalized.message).toContain('Circle Client Key is invalid or this domain')
+  })
+
+  it('keeps broadcast error messages concise when raw error messages are verbose', () => {
+    const shortMsg = formatBroadcastErrorMessage({
+      code: 'INSUFFICIENT_BALANCE',
+      message: 'Amount exceeds available balance. Enter a lower amount or top up your wallet.',
+    })
+    expect(shortMsg).toBe('Amount exceeds available balance. Enter a lower amount or top up your wallet.')
+
+    const verboseRevert = formatBroadcastErrorMessage({
+      code: 'CONTRACT_REVERT',
+      message: 'Smart contract rejected the transaction: ' + 'x'.repeat(160),
+    })
+    expect(verboseRevert.length).toBeLessThanOrEqual(140)
+    expect(verboseRevert).toBe('Smart contract rejected the transaction. Review parameters and token allowances.')
   })
 })

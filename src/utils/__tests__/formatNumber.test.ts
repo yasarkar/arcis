@@ -22,12 +22,22 @@ describe('formatDynamicAmount', () => {
 })
 
 describe('formatBroadcastAmount', () => {
-  it('formats token amounts without trailing zeros', () => {
+  it('formats stablecoins up to 3 decimals, high-unit assets up to 6 decimals below 0.001, and strips trailing zeros', () => {
+    expect(formatBroadcastAmount('1.564', 'USDC')).toBe('1.564')
     expect(formatBroadcastAmount('0.0010', 'USDC')).toBe('0.001')
-    expect(formatBroadcastAmount('0.0010', 'WETH')).toBe('0.001')
+    expect(formatBroadcastAmount('0.001001', 'EURC')).toBe('0.001')
+    expect(formatBroadcastAmount('0.0005', 'USDT')).toBe('< 0.001')
     expect(formatBroadcastAmount('5.00', 'USDC')).toBe('5')
     expect(formatBroadcastAmount('1250.50', 'USDC')).toBe('1,250.5')
-    expect(formatBroadcastAmount('0.00001', 'cirBTC')).toBe('< 0.0001')
+
+    expect(formatBroadcastAmount('0.0010', 'WETH')).toBe('0.001')
+    expect(formatBroadcastAmount('0.001001', 'ETH')).toBe('0.001')
+    expect(formatBroadcastAmount('0.00001', 'cirBTC')).toBe('0.00001')
+    expect(formatBroadcastAmount('0.000001', 'cirBTC')).toBe('0.000001')
+    expect(formatBroadcastAmount('0.0000001', 'cirBTC')).toBe('< 0.000001')
+
+    expect(formatBroadcastAmount('0.0005', 'SOL')).toBe('0.0005')
+    expect(formatBroadcastAmount('0.00001', 'SOL')).toBe('< 0.0001')
     expect(formatBroadcastAmount('Yield', 'USDC')).toBe('Yield')
   })
 })

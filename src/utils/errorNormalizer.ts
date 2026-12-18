@@ -948,26 +948,14 @@ export function formatErrorMessage(err: unknown): string {
 }
 
 /**
- * Convenience bridge to construct payload for BroadcastNotification drawer (100% English).
+ * Keeps broadcast notification error descriptions short, plain, and non-technical.
  */
-export function toBroadcastErrorPayload(
-  err: unknown,
-  actionName: string = 'Transaction'
-): {
-  status: 'canceled' | 'failed'
-  title: string
-  badgeText: string
-  message: string
-  isCanceled: boolean
-} {
-  const normalized = normalizeAppError(err)
-  const isCanceled = normalized.isCanceled
-
-  return {
-    status: isCanceled ? 'canceled' : 'failed',
-    title: isCanceled ? `${actionName} Canceled` : `${actionName} Failed`,
-    badgeText: isCanceled ? 'Canceled' : 'Failed',
-    message: normalized.message,
-    isCanceled,
-  }
+export function formatBroadcastErrorMessage(
+  normalized: Pick<ArcisAppError, 'code' | 'message'>,
+  maxLength: number = 140
+): string {
+  const msg = normalized.message?.trim()
+  if (msg && msg.length <= maxLength) return msg
+  if (normalized.code === 'CONTRACT_REVERT') return ERROR_DEFINITIONS.CONTRACT_REVERT.message
+  return ERROR_DEFINITIONS.UNKNOWN_ERROR.message
 }
