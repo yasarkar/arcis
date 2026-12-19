@@ -104,7 +104,6 @@ import {
   BridgeSettingsModal,
   BridgeRouteSelector,
   BridgeLegacyWethBanner,
-  BridgeGatewayHelper,
 } from './bridge'
 import {
   pollDestinationDelivery,
@@ -2024,19 +2023,6 @@ export default function BridgeModal({
             }}
             error={isInsufficient}
             disabled={isTransferring}
-          />
-
-          <BridgeGatewayHelper
-            bridgeMode={bridgeMode}
-            isInsufficient={isInsufficient}
-            sourceWalletBalance={sourceWalletBalance}
-            sourceChain={sourceChain}
-            onSwitchToDirect={() => {
-              setBridgeMode('direct')
-              setSpeedTier('fast')
-              setError(null)
-              setIsCanceledError(false)
-            }}
           />
 
           {isDirectCctpMinApplies && amount && parseFloat(amount) > 0 && parseFloat(amount) < MIN_DIRECT_BRIDGE_AMOUNT && (
