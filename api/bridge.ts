@@ -19,6 +19,7 @@ import {
   type BridgeDeliveryMode,
   type BridgeDeliveryRecord,
 } from './_utils/bridgeTracking.js'
+import { getBridgeEtaEstimate, type BridgeTransferSpeed } from './_utils/bridgeEta.js'
 import { getNetwork, type NetworkMode } from '../src/config/networks/networkRegistry.js'
 import { bridgeDeliveryWorkflow } from './_workflow/client.mjs'
 import type { BridgeDeliveryWorkflowInput } from '../workflows/bridgeDeliverySteps.js'
@@ -61,6 +62,12 @@ export async function POST(req: Request): Promise<Response> {
 
     const body = parsed.data as Record<string, unknown>
     const mode: BridgeDeliveryMode = body.mode === 'gateway' ? 'gateway' : 'direct'
+    const transferSpeed: BridgeTransferSpeed =
+      mode === 'gateway'
+        ? 'FAST'
+        : body.transferSpeed === 'SLOW'
+          ? 'SLOW'
+          : 'FAST'
     const sourceChain = String(body.sourceChain || '').trim()
     const destChain = String(body.destChain || '').trim()
     const amount = String(body.amount || '').trim()
@@ -147,6 +154,7 @@ export async function POST(req: Request): Promise<Response> {
     const record: BridgeDeliveryRecord = {
       deliveryKey,
       mode,
+      transferSpeed,
       networkMode,
       sourceChain,
       destChain,
@@ -171,6 +179,7 @@ export async function POST(req: Request): Promise<Response> {
     const workflowInput: BridgeDeliveryWorkflowInput = {
       deliveryKey,
       mode,
+      transferSpeed,
       networkMode,
       sourceChain,
       destChain,
@@ -211,6 +220,34 @@ export async function POST(req: Request): Promise<Response> {
 export async function GET(req: Request): Promise<Response> {
   try {
     const url = new URL(req.url)
+    if (url.searchParams.get('eta') === '1') {
+      const mode: BridgeDeliveryMode = url.searchParams.get('mode') === 'gateway' ? 'gateway' : 'direct'
+      const speed: BridgeTransferSpeed =
+        mode === 'gateway'
+          ? 'FAST'
+          : url.searchParams.get('speed')?.toUpperCase() === 'SLOW'
+            ? 'SLOW'
+            : 'FAST'
+      const sourceChain = url.searchParams.get('sourceChain')?.trim() || ''
+      const destChain = url.searchParams.get('destChain')?.trim() || ''
+      const srcNet = getNetwork(sourceChain)
+      const destNet = getNetwork(destChain)
+      if (!srcNet || !destNet || srcNet.testnet !== destNet.testnet) {
+        return apiError('Valid same-environment sourceChain and destChain are required.', 'INVALID_CHAIN', 400)
+      }
+      const networkMode: NetworkMode = srcNet.testnet === false ? 'mainnet' : 'testnet'
+      const eta = await getBridgeEtaEstimate({
+        networkMode,
+        mode,
+        transferSpeed: speed,
+        sourceChain,
+        destChain,
+      })
+      const res = apiSuccess({ eta })
+      res.headers.set('Cache-Control', 'public, max-age=30')
+      return res
+    }
+
     const address = url.searchParams.get('address')?.trim()
     const key = url.searchParams.get('key')?.trim()
     const wantsStream = url.searchParams.get('stream') === '1'

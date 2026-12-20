@@ -22,6 +22,7 @@ export type BridgeDeliveryStatus = 'pending' | 'confirmed' | 'failed' | 'expired
 export interface BridgeDeliveryRecord {
   deliveryKey: string
   mode: BridgeDeliveryMode
+  transferSpeed?: 'FAST' | 'SLOW'
   networkMode?: 'mainnet' | 'testnet'
   sourceChain: string
   destChain: string
