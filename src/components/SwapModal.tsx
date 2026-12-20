@@ -43,7 +43,7 @@ import {
 } from '../utils/swapAmountUtils'
 import { PrivacyLockButton } from './privacy/PrivacyLockButton'
 import { SWAP_BROADCAST_STATES, useBroadcast } from './BroadcastNotification'
-import { type SpeedTier } from '../config/feeTiers'
+import { ARC_GAS_LIMITS, estimateArcPriorityTiers, type SpeedTier } from '../config/feeTiers'
 import {
   getSwapFeeRecipient,
   SWAP_CUSTOM_FEE_CONFIG,
@@ -782,8 +782,10 @@ function TestnetSwapModal({
               : p.amountIn && p.amountOut
               ? `1 ${p.tokenIn} ≈ ${formatDynamicAmount(parseFloat(p.amountOut) / parseFloat(p.amountIn), { maxDecimals: 4 })} ${p.tokenOut}`
               : undefined,
-            slippage: `${(slippageTolerance * 100).toFixed(1)}%`,
-            speedTier: speedTier.charAt(0).toUpperCase() + speedTier.slice(1),
+            slippage: `${(() => { const p = Number((slippageTolerance * 100).toFixed(2)); return Number.isInteger(p) ? p.toFixed(1) : String(p) })()}%`,
+            speedTier: isArcNativeSwap && authSource !== 'passkey'
+              ? speedTier.charAt(0).toUpperCase() + speedTier.slice(1)
+              : undefined,
             fee: platformFeeAmount ? `${platformFeeAmount} ${p.tokenIn} (${platformFeePercent})` : undefined,
           })
           updateBroadcast(pending.broadcastId, {
@@ -903,6 +905,7 @@ function TestnetSwapModal({
     connectedAddress,
     isPrivateSwap,
     isArcNativeSwap,
+    authSource,
     rate,
     slippageTolerance,
     speedTier,
@@ -1044,8 +1047,10 @@ function TestnetSwapModal({
             : amountIn && estimatedOutput
             ? `1 ${tokenIn} ≈ ${formatDynamicAmount(parseFloat(estimatedOutput) / parseFloat(amountIn), { maxDecimals: 4 })} ${tokenOut}`
             : undefined,
-          slippage: `${(slippageTolerance * 100).toFixed(1)}%`,
-          speedTier: speedTier.charAt(0).toUpperCase() + speedTier.slice(1),
+          slippage: `${(() => { const p = Number((slippageTolerance * 100).toFixed(2)); return Number.isInteger(p) ? p.toFixed(1) : String(p) })()}%`,
+          speedTier: isArcNativeSwap && authSource !== 'passkey'
+            ? speedTier.charAt(0).toUpperCase() + speedTier.slice(1)
+            : undefined,
           fee: platformFeeAmount ? `${platformFeeAmount} ${tokenIn} (${platformFeePercent})` : undefined,
         })
 
@@ -1297,6 +1302,7 @@ function TestnetSwapModal({
       platformFeeAmount,
       platformFeePercent,
       speedTier,
+      authSource,
     })
   }, [
     estimatedOutput,
@@ -1314,6 +1320,7 @@ function TestnetSwapModal({
     quoteFees,
     fromChain,
     speedTier,
+    authSource,
   ])
 
   // Dynamic Button State
@@ -1403,6 +1410,17 @@ function TestnetSwapModal({
     isWrongSwapChain,
     swapTargetChain,
   ])
+
+  const supportsSpeedPriority = isArcNativeSwap && authSource !== 'passkey'
+  const swapFeeMode = authSource === 'ucw' ? 'circle-testnet' : 'arc-l1'
+  const arcSwapLiveFeeQuery = useQuery({
+    queryKey: ['arc-swap-priority-tiers', 'Arc_Testnet'],
+    enabled: (isOpen || isInline) && showSettings && supportsSpeedPriority && swapFeeMode === 'arc-l1',
+    queryFn: () =>
+      estimateArcPriorityTiers(getResilientPublicClient('Arc_Testnet'), ARC_GAS_LIMITS.contractInteraction),
+    refetchInterval: 15_000,
+    retry: false,
+  })
 
   if (!isOpen && !isInline) return null
 
@@ -1683,6 +1701,18 @@ function TestnetSwapModal({
     </FintechCard>
   )
 
+  const swapGasNotice = authSource === 'passkey'
+    ? {
+        badge: 'SPONSORED',
+        title: 'Gas Sponsored by Circle Gas Station',
+        description: 'Passkey swaps are gasless. Network fees and priority are managed automatically by the paymaster.',
+      }
+    : {
+        badge: 'WALLET MANAGED',
+        title: 'Network Managed Fees',
+        description: 'On this testnet route, network gas fees are determined automatically by Circle AppKit and your wallet at signing.',
+      }
+
   const settingsModalWindow = (
     <SwapSettingsModal
       isOpen={showSettings}
@@ -1694,8 +1724,14 @@ function TestnetSwapModal({
       onSelectPreset={handleSlippagePreset}
       onToggleCustom={handleToggleCustomSlippage}
       onChangeCustom={handleCustomSlippageChange}
-      speedTier={speedTier}
+      speedTier={supportsSpeedPriority ? speedTier : undefined}
       onSelectTier={handleSpeedTierChange}
+      feeMode={supportsSpeedPriority ? swapFeeMode : undefined}
+      sourceNetwork={supportsSpeedPriority ? { key: 'Arc_Testnet', name: 'Arc Testnet' } : undefined}
+      arcLiveFeePreview={
+        supportsSpeedPriority && swapFeeMode === 'arc-l1' ? arcSwapLiveFeeQuery.data : undefined
+      }
+      gasNotice={supportsSpeedPriority ? undefined : swapGasNotice}
       onSave={() => {
         updateWalletSettings({
           swapSlippageType: selectedSlippageType,

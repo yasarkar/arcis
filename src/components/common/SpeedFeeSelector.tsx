@@ -3,11 +3,18 @@
 import React from 'react'
 import { Zap, Rocket, Gauge } from 'lucide-react'
 import { formatGwei } from 'viem'
-import { SPEED_TIERS, type SpeedTier } from '../../config/feeTiers'
+import { SPEED_TIERS, type ArcPriorityTiersPreview, type SpeedTier } from '../../config/feeTiers'
 import type { estimateMainnetSwapPriorityTiers } from '../../services/swap/mainnetSwapPriority'
 import { ChainIcon } from './ChainIcon'
 
 export type MainnetFeePreview = Awaited<ReturnType<typeof estimateMainnetSwapPriorityTiers>> | 'unavailable'
+export type SpeedFeeMode = 'arc-l1' | 'evm' | 'circle' | 'circle-testnet'
+
+function formatGweiCompact(wei: bigint): string {
+  const num = Number(formatGwei(wei))
+  if (!Number.isFinite(num)) return formatGwei(wei)
+  return num >= 100 ? num.toFixed(0) : Number(num.toFixed(1)).toString()
+}
 
 interface SpeedFeeSelectorProps {
   selectedTier: SpeedTier
@@ -16,9 +23,11 @@ interface SpeedFeeSelectorProps {
   disabled?: boolean
   className?: string
   showFeeBreakdown?: boolean
+  feeMode?: SpeedFeeMode
   mainnetPriority?: 'evm' | 'circle'
   sourceNetwork?: { key: string; name: string }
   mainnetFeePreview?: MainnetFeePreview
+  arcLiveFeePreview?: ArcPriorityTiersPreview
 }
 
 export const SpeedFeeSelector: React.FC<SpeedFeeSelectorProps> = ({
@@ -28,17 +37,23 @@ export const SpeedFeeSelector: React.FC<SpeedFeeSelectorProps> = ({
   disabled = false,
   className = '',
   showFeeBreakdown = true,
+  feeMode,
   mainnetPriority,
   sourceNetwork,
   mainnetFeePreview,
+  arcLiveFeePreview,
 }) => {
-  const tiers: SpeedTier[] = mainnetPriority === 'circle'
+  const mode: SpeedFeeMode = feeMode ?? mainnetPriority ?? 'arc-l1'
+  const tiers: SpeedTier[] = mode === 'circle'
     ? ['standard', 'fast']
     : ['standard', 'fast', 'turbo']
 
   const getTierSubtitle = (tier: SpeedTier) => {
-    if (mainnetPriority === 'circle') return tier === 'standard' ? 'Medium fee' : 'High fee'
-    if (mainnetPriority === 'evm') {
+    if (mode === 'circle') return tier === 'standard' ? 'Medium fee' : 'High fee'
+    if (mode === 'circle-testnet') {
+      return { standard: 'Low fee', fast: 'Medium fee', turbo: 'High fee' }[tier]
+    }
+    if (mode === 'evm') {
       return { standard: 'Wallet default', fast: 'Higher tip', turbo: 'Highest tip' }[tier]
     }
 
@@ -55,12 +70,19 @@ export const SpeedFeeSelector: React.FC<SpeedFeeSelectorProps> = ({
   }
 
   const getFeeInfo = (tier: SpeedTier) => {
-    if (mainnetPriority === 'circle') {
+    if (mode === 'circle') {
       return tier === 'standard'
         ? { tag: 'MEDIUM', desc: 'Circle’s standard fee for the source network.', amount: 'At signing' }
         : { tag: 'HIGH', desc: 'Circle’s higher fee for priority on the source network.', amount: 'At signing' }
     }
-    if (mainnetPriority === 'evm') {
+    if (mode === 'circle-testnet') {
+      return {
+        standard: { tag: 'LOW', desc: 'Circle’s lower fee level for the source network.', amount: 'At signing' },
+        fast: { tag: 'MEDIUM', desc: 'Circle’s standard fee level for the source network.', amount: 'At signing' },
+        turbo: { tag: 'HIGH', desc: 'Circle’s higher fee level for priority on the source network.', amount: 'At signing' },
+      }[tier]
+    }
+    if (mode === 'evm') {
       const desc = {
         standard: 'Network reference. Your wallet sets the final fee.',
         fast: 'Higher tip for source network priority.',
@@ -78,6 +100,24 @@ export const SpeedFeeSelector: React.FC<SpeedFeeSelectorProps> = ({
         tag: `+${formatGwei(fees.maxPriorityFeePerGas)} Gwei tip`,
         desc,
         amount: `${formatGwei(fees.maxFeePerGas)} Gwei cap`,
+      }
+    }
+    const liveArc = arcLiveFeePreview?.[tier]
+    if (liveArc?.isDynamic) {
+      const maxFeeLabel = formatGweiCompact(liveArc.maxFeePerGas)
+      const tipLabel = formatGweiCompact(liveArc.maxPriorityFeePerGas)
+      const hasTip = liveArc.maxPriorityFeePerGas > 0n
+      const tag = hasTip ? `${maxFeeLabel} Gwei (+${tipLabel} Tip)` : `${maxFeeLabel} Gwei (Base)`
+      const desc =
+        tier === 'standard'
+          ? 'Live Arc base fee (110% cap) with economical observed priority tip.'
+          : tier === 'fast'
+            ? `Live Arc base fee (130% cap) with +${tipLabel} Gwei observed priority tip for faster inclusion.`
+            : `Live Arc base fee (175% cap) with +${tipLabel} Gwei high-percentile validator tip for priority execution.`
+      return {
+        amount: `~${liveArc.estimatedCostUsdc} USDC`,
+        desc,
+        tag,
       }
     }
     if (context === 'bridge') {
@@ -183,11 +223,13 @@ export const SpeedFeeSelector: React.FC<SpeedFeeSelectorProps> = ({
         {tiers.map((tier) => {
           const config = SPEED_TIERS[tier]
           const isSelected = selectedTier === tier
-          const isUnavailable = mainnetPriority === 'evm' && tier !== 'standard' &&
+          const isUnavailable = mode === 'evm' && tier !== 'standard' &&
             (mainnetFeePreview === 'unavailable' || mainnetFeePreview?.[tier] === null)
-          const badge = mainnetPriority
-            ? { standard: 'Default', fast: 'Priority', turbo: 'High tip' }[tier]
-            : config.badge
+          const badge = mode === 'circle-testnet'
+            ? { standard: 'Default', fast: 'Recommended', turbo: 'Priority' }[tier]
+            : mode === 'circle' || mode === 'evm'
+              ? { standard: 'Default', fast: 'Priority', turbo: 'High tip' }[tier]
+              : config.badge
 
           return (
             <button
@@ -248,7 +290,9 @@ export const SpeedFeeSelector: React.FC<SpeedFeeSelectorProps> = ({
           {/* Section Header */}
           <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-3 pt-4">
             <div className="text-[12px] font-semibold tracking-wide text-slate-300">
-              <span style={{ fontFamily: 'var(--font-app)' }}>NETWORK GAS & PRIORITY (GWEI)</span>
+              <span style={{ fontFamily: 'var(--font-app)' }}>
+                {mode === 'circle-testnet' ? 'CIRCLE NETWORK FEE LEVEL' : 'NETWORK GAS & PRIORITY (GWEI)'}
+              </span>
             </div>
             {sourceNetwork && (
               <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--color-brand-border)] px-2 py-0.5 text-[11px] font-mono text-[var(--secondary-colors--sky-sync)]">
@@ -267,7 +311,7 @@ export const SpeedFeeSelector: React.FC<SpeedFeeSelectorProps> = ({
               backdropFilter: 'blur(12px)',
             }}
           >
-            <div className="space-y-2 text-[11px]" aria-live={mainnetPriority === 'evm' ? 'polite' : undefined}>
+            <div className="space-y-2 text-[11px]" aria-live={mode === 'evm' ? 'polite' : undefined}>
               {tiers.map((tier) => {
                 const feeInfo = getFeeInfo(tier)
                 const isSelected = selectedTier === tier

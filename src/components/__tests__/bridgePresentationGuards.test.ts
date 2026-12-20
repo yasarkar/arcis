@@ -124,4 +124,16 @@ describe('bridge surface cleanup guards', () => {
     expect(bridgeModalSource).toContain('aria-label="Bridge speed and fee settings"')
     expect(bridgeModalSource).toContain('aria-label="Close bridge modal"')
   })
+
+  it('closes BridgeSettingsModal on Gateway mode / Escape and passes isCctpxRoute + dialog a11y', () => {
+    const settingsSource = readFileSync(new URL('../bridge/BridgeSettingsModal.tsx', import.meta.url), 'utf8')
+    expect(bridgeModalSource).toContain("if (bridgeMode === 'gateway' && showSettings)")
+    expect(bridgeModalSource).toContain("if (e.key === 'Escape') setShowSettings(false)")
+    expect(bridgeModalSource).toContain('isCctpxRoute={isCctpxRoute}')
+    expect(bridgeModalSource).toContain("const sourceGasTier: SpeedTier = authSource === 'ucw' ? speedTier : 'standard'")
+    expect(settingsSource).toContain('role="dialog"')
+    expect(settingsSource).toContain('aria-modal="true"')
+    expect(settingsSource).toContain('SLOW · Full finality')
+    expect(settingsSource).toContain('FAST · Pre-finality')
+  })
 })

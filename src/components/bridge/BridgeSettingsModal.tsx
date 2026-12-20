@@ -26,6 +26,7 @@ interface BridgeSettingsModalProps {
   onSave: () => void
   sourceChain?: string
   authSource?: 'passkey' | 'ucw' | 'evm' | null
+  isCctpxRoute?: boolean
   disabled?: boolean
 }
 
@@ -37,6 +38,7 @@ export const BridgeSettingsModal: React.FC<BridgeSettingsModalProps> = ({
   onSave,
   sourceChain = 'Arc',
   authSource,
+  isCctpxRoute = false,
   disabled = false,
 }) => {
   if (!isOpen || typeof document === 'undefined') return null
@@ -63,13 +65,17 @@ export const BridgeSettingsModal: React.FC<BridgeSettingsModalProps> = ({
     {
       id: 'standard',
       label: 'Standard',
-      badge: isFastFinalitySource ? 'Best Value' : '0 bps Fee',
+      badge: isFastFinalitySource ? 'Best Value' : isCctpxRoute ? 'Lower Fee' : '0 bps Fee',
       eta: standardEta,
-      protocolTag: 'SLOW · 0 bps CCTP fee',
+      protocolTag: isCctpxRoute ? 'SLOW · Full finality' : 'SLOW · 0 bps CCTP fee',
       gasTag: isUcw ? 'Circle MEDIUM gas' : 'Wallet gas at signing',
-      description: isFastFinalitySource
-        ? `${sourceName} already reaches hard finality in seconds — 0 bps Circle protocol fee (only destination forwarding applies).`
-        : `Waits for hard finality on ${sourceName} with 0 bps Circle Fast Transfer fee (only destination forwarding applies).`,
+      description: isCctpxRoute
+        ? isFastFinalitySource
+          ? `${sourceName} already reaches hard finality in seconds — pays only the destination forwarding leg in source native gas (1:1 received).`
+          : `Waits for hard finality on ${sourceName} with a lower native relayer fee (destination forwarding leg only; recipient receives 1:1).`
+        : isFastFinalitySource
+          ? `${sourceName} already reaches hard finality in seconds — 0 bps Circle protocol fee (only destination forwarding applies).`
+          : `Waits for hard finality on ${sourceName} with 0 bps Circle Fast Transfer fee (only destination forwarding applies).`,
       icon: <Gauge className="w-4 h-4" />,
     },
     {
@@ -77,11 +83,15 @@ export const BridgeSettingsModal: React.FC<BridgeSettingsModalProps> = ({
       label: 'Fast',
       badge: isFastFinalitySource ? undefined : 'Recommended',
       eta: fastEta,
-      protocolTag: 'FAST · Soft finality',
+      protocolTag: isCctpxRoute ? 'FAST · Pre-finality' : 'FAST · Soft finality',
       gasTag: isUcw ? 'Circle HIGH gas' : 'Wallet gas at signing',
-      description: isUcw
-        ? `Circle Fast Transfer attestation with HIGH source gas priority for the fastest confirmation from ${sourceName}.`
-        : `Circle Fast Transfer attestation for soft-finality speed from ${sourceName} (small route-based bps fee may apply).`,
+      description: isCctpxRoute
+        ? isUcw
+          ? `Circle pre-finality CCTP-X transfer with HIGH source gas priority from ${sourceName} (pre-finality + forwarding paid in native gas; 1:1 received).`
+          : `Circle pre-finality CCTP-X transfer from ${sourceName} (pre-finality + forwarding relayer fee paid in source native gas; recipient receives 1:1).`
+        : isUcw
+          ? `Circle Fast Transfer attestation with HIGH source gas priority for the fastest confirmation from ${sourceName}.`
+          : `Circle Fast Transfer attestation for soft-finality speed from ${sourceName} (small route-based bps fee may apply).`,
       icon: <Zap className="w-4 h-4" />,
     },
   ]
@@ -94,6 +104,9 @@ export const BridgeSettingsModal: React.FC<BridgeSettingsModalProps> = ({
       onClick={onClose}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Bridge Settings"
         className="w-full max-w-[480px] rounded-3xl p-6 sm:p-7 shadow-2xl relative border space-y-5 animate-scale-in"
         style={{
           background: 'linear-gradient(180deg, rgba(16, 20, 36, 0.98) 0%, rgba(10, 12, 22, 0.99) 100%)',

@@ -241,9 +241,10 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
     ? 'standard'
     : walletSettings.mainnetSwapSpeedTier
   const sourceNetwork = MAINNET_NETWORKS[selectedChain]
+  const canConfigureSpeed = ucwActive || !connectedAddress || (authSource !== 'passkey' && authSource !== 'ucw' && Boolean(provider))
   const priorityPreview = useQuery({
     queryKey: ['mainnet-swap-priority-tiers', sourceNetwork.chainId],
-    enabled: isOpen && showSettings && !ucwActive,
+    enabled: isOpen && showSettings && !ucwActive && canConfigureSpeed,
     queryFn: () => estimateMainnetSwapPriorityTiers(
       getResilientPublicClient(sourceNetwork.viemChain), selectedChain,
     ),
@@ -1876,11 +1877,16 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
         onToggleCustom={handleToggleCustomSlippage}
         onChangeCustom={handleCustomSlippageChange}
         customSlippageBounds={{ min: MAINNET_MIN_SLIPPAGE_BPS / 100, max: MAINNET_MAX_SLIPPAGE_BPS / 100, step: 0.05 }}
-        speedTier={speedTier}
-        onSelectTier={(tier) => updateWalletSettings({ mainnetSwapSpeedTier: tier })}
-        mainnetPriority={ucwActive ? 'circle' : 'evm'}
-        sourceNetwork={{ key: selectedChain, name: sourceNetwork.name }}
-        mainnetFeePreview={priorityPreview.isError ? 'unavailable' : priorityPreview.data}
+        speedTier={canConfigureSpeed ? speedTier : undefined}
+        onSelectTier={canConfigureSpeed ? (tier) => updateWalletSettings({ mainnetSwapSpeedTier: tier }) : undefined}
+        mainnetPriority={canConfigureSpeed ? (ucwActive ? 'circle' : 'evm') : undefined}
+        sourceNetwork={canConfigureSpeed ? { key: selectedChain, name: sourceNetwork.name } : undefined}
+        mainnetFeePreview={canConfigureSpeed ? (priorityPreview.isError ? 'unavailable' : priorityPreview.data) : undefined}
+        gasNotice={canConfigureSpeed ? undefined : {
+          badge: 'EVM REQUIRED',
+          title: 'EVM Wallet Required',
+          description: 'Connect an EVM browser wallet to configure mainnet gas priority and execute swaps.',
+        }}
         onSave={() => setShowSettings(false)}
         disabled={isSwapping}
       />

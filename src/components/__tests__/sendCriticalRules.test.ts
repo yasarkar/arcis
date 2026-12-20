@@ -93,5 +93,16 @@ describe('SendModal Gateway mode network restrictions & safeguards', () => {
   it('guarantees Morph Testnet is not in GATEWAY_DOMAINS_TESTNET', () => {
     expect(GATEWAY_DOMAINS_TESTNET['Morph_Testnet']).toBeUndefined()
   })
+
+  it('wires Mainnet & Testnet Transaction Settings honestly and hides settings in Gateway mode', () => {
+    expect(sendModalSource).toContain("sendMode !== 'gateway'")
+    expect(sendModalSource).toContain('mainnetPriority={isMainnet ? (isUcwSession ? \'circle\' : \'evm\') : undefined}')
+    expect(sendModalSource).toContain('feeMode={sendFeeMode}')
+    expect(sendModalSource).toContain("'circle-testnet'")
+    expect(sendModalSource).toContain('SPONSORED')
+    expect(sendModalSource).toContain('mainnetFeePreview={')
+    expect(sendModalSource).toContain('arcLiveFeePreview={')
+    expect(sendModalSource).toMatch(/sendToken\(provider,\s*selectedChain,\s*activeToken,\s*recipient,\s*amount,\s*\{[\s\S]*speedTier[\s\S]*networkMode/)
+  })
 })
 

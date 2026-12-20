@@ -11,6 +11,7 @@ import {
   X,
   Zap,
 } from 'lucide-react'
+import { useQuery } from '@tanstack/react-query'
 import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { erc20Abi, formatUnits, isAddress } from 'viem'
@@ -19,6 +20,7 @@ import {
   ARC_GAS_LIMITS,
   SPEED_TIERS,
   arcTransferFeeFallbackUsdc,
+  estimateArcPriorityTiers,
   getDynamicArcGasOptions,
   resolveArcActualFeeUsdc,
   type SpeedTier,
@@ -31,7 +33,7 @@ import {
   getChainIconId,
   getExplorerTxUrl,
 } from '../config/sendConfig'
-import { getActiveArcKey, getTokenAddress } from '../config/networks/networkRegistry'
+import { getActiveArcKey, getTokenAddress, MAINNET_NETWORKS } from '../config/networks/networkRegistry'
 import { useNetworkMode } from '../context/NetworkModeContext'
 import { MultiChainWalletContext } from '../context/MultiChainWalletContext'
 import { resolveActiveSolanaSession } from '../config/walletAuthPolicy'
@@ -54,6 +56,7 @@ import { transferFromGateway } from '../services/gatewayService'
 import { sendUsdcWithMemo } from '../services/memoService'
 import { getResilientPublicClient, resilientGetBalance, resilientReadContract } from '../services/rpc'
 import { estimateGas, resolveNativeActualFee, sendToken } from '../services/sendService'
+import { estimateMainnetSwapPriorityTiers } from '../services/swap/mainnetSwapPriority'
 import { gatewayMaxFeeUsdc } from '../utils/bridgeAmountUtils'
 import { normalizeCircleBlockchain } from '../utils/circleBlockchain'
 import { normalizeAppError } from '../utils/errorNormalizer'
@@ -65,7 +68,7 @@ import { formatDynamicAmount } from '../utils/formatNumber'
 import { CHAIN_NATIVE_MAP, getDisplayTokenSymbol } from '../utils/tokenUtils'
 import { useBroadcast } from './BroadcastNotification'
 import { ChainIcon } from './common/ChainIcon'
-import { SpeedFeeSelector } from './common/SpeedFeeSelector'
+import { SpeedFeeSelector, type SpeedFeeMode } from './common/SpeedFeeSelector'
 import { Tooltip } from './common/Tooltip'
 import {
   AssetInputPanel,
@@ -289,22 +292,45 @@ export default function SendModal({
   // Wallet-scoped transaction settings (isolated per connected wallet)
   const { settings: walletSettings, updateSettings: updateWalletSettings } = useWalletSettings(connectedAddress)
 
-  // Speed & Network Execution Priority
-  const [speedTier, setSpeedTier] = useState<SpeedTier>(walletSettings.sendSpeedTier)
+  // Speed & Network Execution Priority (Mainnet uses isolated mainnetSendSpeedTier)
+  const isMainnet = !isTestnet
+  const isUcwSession = authSource === 'ucw'
+  const isPasskeySession = authSource === 'passkey'
+  const normalizeSendSpeedTier = useCallback(
+    (tier: SpeedTier): SpeedTier =>
+      isMainnet && isUcwSession && tier === 'turbo' ? 'standard' : tier,
+    [isMainnet, isUcwSession]
+  )
+  const persistedSpeedTier = isMainnet
+    ? walletSettings.mainnetSendSpeedTier
+    : walletSettings.sendSpeedTier
+  const [speedTier, setSpeedTier] = useState<SpeedTier>(() =>
+    normalizeSendSpeedTier(persistedSpeedTier)
+  )
   const [showSettings, setShowSettings] = useState(false)
   const [isPrivateSend, setIsPrivateSend] = useState(false)
 
-  // Sync speedTier when wallet settings change (e.g. user connects a different wallet)
+  // Sync speedTier when wallet settings, network mode, or auth source changes
   useEffect(() => {
-    setSpeedTier(walletSettings.sendSpeedTier)
-  }, [walletSettings.sendSpeedTier])
+    setSpeedTier(normalizeSendSpeedTier(persistedSpeedTier))
+  }, [persistedSpeedTier, normalizeSendSpeedTier])
+
+  // Close settings modal if user switches into Gateway mode (no user gas controls)
+  useEffect(() => {
+    if (sendMode === 'gateway' && showSettings) {
+      setShowSettings(false)
+    }
+  }, [sendMode, showSettings])
 
   const handleSpeedTierChange = useCallback(
     (tier: SpeedTier) => {
-      setSpeedTier(tier)
-      updateWalletSettings({ sendSpeedTier: tier })
+      const normalized = normalizeSendSpeedTier(tier)
+      setSpeedTier(normalized)
+      updateWalletSettings(
+        isMainnet ? { mainnetSendSpeedTier: normalized } : { sendSpeedTier: normalized }
+      )
     },
-    [updateWalletSettings]
+    [isMainnet, normalizeSendSpeedTier, updateWalletSettings]
   )
 
   useBodyScrollLock(showSettings || (!isInline && isOpen))
@@ -333,6 +359,37 @@ export default function SendModal({
     )
   )
   const [showChainModal, setShowChainModal] = useState(false)
+
+  // Live EIP-1559 priority fee tiers for Transaction Settings (Mainnet & non-Arc EVM Testnets)
+  const activeSourceNetwork = getNetwork(selectedChain)
+  const mainnetSourceNetwork = isMainnet ? MAINNET_NETWORKS[selectedChain] : undefined
+  const sendFeeMode: SpeedFeeMode = isUcwSession
+    ? isMainnet
+      ? 'circle'
+      : 'circle-testnet'
+    : isTestnet && isArcKey(selectedChain)
+      ? 'arc-l1'
+      : 'evm'
+
+  const mainnetPriorityQuery = useQuery({
+    queryKey: ['mainnet-send-priority-tiers', activeSourceNetwork?.chainId],
+    enabled:
+      (isOpen || isInline) &&
+      showSettings &&
+      sendMode === 'direct' &&
+      !isUcwSession &&
+      !isPasskeySession &&
+      sendFeeMode === 'evm' &&
+      Boolean(activeSourceNetwork?.viemChain),
+    queryFn: () =>
+      estimateMainnetSwapPriorityTiers(
+        getResilientPublicClient(activeSourceNetwork!.viemChain),
+        selectedChain,
+        'Transaction Settings'
+      ),
+    refetchInterval: 15_000,
+    retry: false,
+  })
 
   // Sync selectedChain when initialChainKey updates (e.g. from Portfolio quick action)
   useEffect(() => {
@@ -412,6 +469,26 @@ export default function SendModal({
   const [memoText, setMemoText] = useState('')
   const [customMemoId, setCustomMemoId] = useState('')
   const [selectedPresetId, setSelectedPresetId] = useState<string | null>(null)
+
+  const arcPreviewGasLimit = memoText.trim().length > 0
+    ? ARC_GAS_LIMITS.memoTransfer
+    : token === 'USDC' && !isCustom
+      ? ARC_GAS_LIMITS.nativeTransfer
+      : ARC_GAS_LIMITS.erc20Transfer
+
+  const arcLiveFeeQuery = useQuery({
+    queryKey: ['arc-send-priority-tiers', selectedChain, arcPreviewGasLimit.toString()],
+    enabled:
+      (isOpen || isInline) &&
+      showSettings &&
+      sendMode === 'direct' &&
+      !isPasskeySession &&
+      sendFeeMode === 'arc-l1',
+    queryFn: () =>
+      estimateArcPriorityTiers(getResilientPublicClient(selectedChain), arcPreviewGasLimit),
+    refetchInterval: 15_000,
+    retry: false,
+  })
 
   const recordRecipient = useCallback(() => {
     if (recipient && recipient.trim()) {
@@ -616,7 +693,7 @@ export default function SendModal({
   const feeReserve = feeInSentAsset
     ? parseFloat(
       (estimatedFee || '').replace('<', '') ||
-      (isArcKey(selectedChain) ? arcTransferFeeFallbackUsdc(token, false, speedTier) : '0')
+      (isTestnet && isArcKey(selectedChain) ? arcTransferFeeFallbackUsdc(token, false, speedTier) : '0')
     ) || 0
     : gatewayFeeReserve
 
@@ -798,12 +875,17 @@ export default function SendModal({
               ? ARC_GAS_LIMITS.nativeTransfer
               : ARC_GAS_LIMITS.erc20Transfer
 
-          // 1. Highest-fidelity source: the same execution engine that will broadcast the tx
-          //    (Circle AppKit estimateSend) — its pricing matches what the signer applies.
-          // 2. Live Arc dynamic base fee (EIP-1559 heuristic) as second preference.
-          // 3. Static tier fallback only when no live source is reachable.
+          // On Arc Testnet, direct EVM sends & memo transfers sign with getDynamicArcGasOptions(speedTier),
+          // so prefer the live dynamic tier estimate first so Breakdown reflects the chosen speed tier.
           let quoted: string | null = null
-          if (provider && recipientIsValid) {
+          if (isTestnet) {
+            const gasRes = await getDynamicArcGasOptions(
+              getResilientPublicClient(selectedChain),
+              speedTier,
+              gasLimit
+            )
+            quoted = gasRes.estimatedCostUsdc
+          } else if (provider && recipientIsValid) {
             try {
               const engineQuote = await estimateGas(
                 provider,
@@ -815,16 +897,8 @@ export default function SendModal({
               const feeNum = engineQuote?.fee ? parseFloat(formatUnits(BigInt(engineQuote.fee), 18)) : 0
               if (feeNum > 0) quoted = formatDynamicAmount(feeNum, { maxDecimals: 5, useGrouping: false })
             } catch {
-              // Engine quote unavailable — fall through to the dynamic base-fee estimate.
+              // Engine quote unavailable — UI shows "At signing" on Mainnet.
             }
-          }
-          if (!quoted) {
-            const gasRes = await getDynamicArcGasOptions(
-              getResilientPublicClient(selectedChain),
-              speedTier,
-              gasLimit
-            )
-            quoted = gasRes.estimatedCostUsdc
           }
           if (isMounted) {
             setEstimatedFee(quoted)
@@ -855,7 +929,7 @@ export default function SendModal({
       } catch (err) {
         if (isMounted) {
           setEstimatedFee(
-            isArcKey(selectedChain)
+            isTestnet && isArcKey(selectedChain)
               ? arcTransferFeeFallbackUsdc(token, memoText.trim().length > 0, speedTier)
               : null
           )
@@ -880,6 +954,7 @@ export default function SendModal({
     recipientIsValid,
     speedTier,
     memoText,
+    isTestnet,
   ])
 
   // Reset modal state on open
@@ -1044,8 +1119,9 @@ export default function SendModal({
       }
 
       try {
-        const circleFeeLevel: 'LOW' | 'MEDIUM' | 'HIGH' =
-          speedTier === 'turbo' ? 'HIGH' : speedTier === 'fast' ? 'MEDIUM' : 'LOW'
+        const circleFeeLevel: 'LOW' | 'MEDIUM' | 'HIGH' = isMainnet
+          ? (speedTier === 'standard' ? 'MEDIUM' : 'HIGH')
+          : (speedTier === 'turbo' ? 'HIGH' : speedTier === 'fast' ? 'MEDIUM' : 'LOW')
         const circleBlockchain = normalizeCircleBlockchain(selectedChain)
         const resolvedToken = isCustom ? customTokenResult?.symbol || activeToken : activeToken
         const resolvedAddress = resolveUcwTokenAddress(
@@ -1471,7 +1547,10 @@ export default function SendModal({
             })
             onSuccess?.(amount, txHash)
           } else {
-            const result = await sendToken(provider, selectedChain, activeToken, recipient, amount)
+            const result = await sendToken(provider, selectedChain, activeToken, recipient, amount, {
+              speedTier,
+              networkMode,
+            })
             const txHash = result.txHash || ''
 
             const explorerUrl = txHash ? getExplorerTxUrl(selectedChain, txHash, networkMode) : undefined
@@ -1723,26 +1802,69 @@ export default function SendModal({
         tooltip:
           sendMode === 'gateway'
             ? 'Zero network fee with instant (<1 sec) finality powered by Circle Gateway Unified Balance.'
-            : 'Dynamic pre-flight gas estimate based on real-time network base fees, priority tips, and simulation. Final gas fee is determined upon on-chain execution.',
+            : isMainnet
+              ? 'Estimated network fee from live simulation when available. Final fee is determined at signing.'
+              : 'Dynamic pre-flight gas estimate based on real-time network base fees, priority tips, and simulation. Final gas fee is determined upon on-chain execution.',
         value:
           sendMode === 'gateway' ? (
             '0.00 USDC'
           ) : estimatedFee ? (
             `${estimatedFee} ${CHAIN_NATIVE_MAP[selectedChain]?.symbol || 'USDC'}`
+          ) : isMainnet ? (
+            'At signing'
           ) : isArcKey(selectedChain) ? (
             `~${estimatedFee || arcTransferFeeFallbackUsdc(token, false, speedTier)} USDC`
           ) : (
             `<0.001 ${CHAIN_NATIVE_MAP[selectedChain]?.symbol || 'USDC'}`
           ),
       },
-      {
-        label: 'Estimated Arrival',
-        tooltip: 'The estimated time required for the transfer to achieve onchain finality.',
-        value:
-          sendMode === 'gateway'
-            ? '< 1 sec'
-            : SPEED_TIERS[speedTier]?.timeEstimate?.arcL1 || '< 5 sec',
-      },
+      ...(sendMode === 'gateway'
+        ? [
+            {
+              label: 'Estimated Arrival',
+              tooltip: 'The estimated time required for the transfer to achieve onchain finality.',
+              value: '< 1 sec',
+            },
+          ]
+        : isPasskeySession
+          ? [
+              {
+                label: 'Execution Priority',
+                tooltip: 'Passkey smart-account transfers are sponsored by Circle Gas Station.',
+                value: 'Sponsored (Gas Station)',
+              },
+            ]
+        : isMainnet || isUcwSession || !isArcKey(selectedChain)
+          ? [
+              {
+                label: 'Execution Priority',
+                tooltip: isUcwSession
+                  ? 'Circle network fee level applied when your Circle wallet signs this transfer.'
+                  : 'EIP-1559 priority fee setting applied on-chain. Standard lets your wallet choose the final fee.',
+                value: isUcwSession
+                  ? isMainnet
+                    ? speedTier === 'standard'
+                      ? 'Standard (Circle Medium)'
+                      : 'Fast (Circle High)'
+                    : speedTier === 'turbo'
+                      ? 'Turbo (Circle High)'
+                      : speedTier === 'fast'
+                        ? 'Fast (Circle Medium)'
+                        : 'Standard (Circle Low)'
+                  : speedTier === 'turbo'
+                    ? 'Turbo (+50% tip)'
+                    : speedTier === 'fast'
+                      ? 'Fast (+25% tip)'
+                      : 'Standard (Wallet default)',
+              },
+            ]
+          : [
+              {
+                label: 'Estimated Arrival',
+                tooltip: 'The estimated time required for the transfer to achieve onchain finality.',
+                value: SPEED_TIERS[speedTier]?.timeEstimate?.arcL1 || '< 5 sec',
+              },
+            ]),
       {
         label: 'Total Debited',
         tooltip: 'The total amount that will be deducted from your wallet balance including fees.',
@@ -1750,6 +1872,9 @@ export default function SendModal({
           if (!amount || amtNum <= 0) return `0.00 ${tokenSymbol}`
           if (sendMode === 'gateway') {
             return `${amount} ${tokenSymbol}`
+          }
+          if (isMainnet && !estimatedFee) {
+            return `${amount} ${tokenSymbol} + network fee`
           }
           const gasCost = estimatedFee
             ? parseFloat(estimatedFee.replace('<', ''))
@@ -1765,7 +1890,7 @@ export default function SendModal({
     ]
 
     return items
-  }, [sendMode, estimatedFee, speedTier, selectedChain, amount, token, tokenSymbol])
+  }, [sendMode, estimatedFee, speedTier, selectedChain, amount, token, tokenSymbol, isMainnet, isUcwSession, isPasskeySession])
 
   // Dynamic Button State
   const canSendFromActiveWallet = Boolean(
@@ -1885,19 +2010,21 @@ export default function SendModal({
         size="md"
       />
 
-      {/* Settings Toggle */}
-      <Tooltip content="Speed & fee preferences" position="bottom" align="end">
-        <button
-          type="button"
-          onClick={() => setShowSettings(!showSettings)}
-          className={`w-8 h-8 rounded-full flex items-center justify-center transition-all cursor-pointer ${showSettings
-              ? 'text-white bg-indigo-500/25 border border-indigo-500/40 shadow-sm'
-              : 'text-slate-400 hover:text-white bg-white/[0.04] hover:bg-white/[0.1] border border-white/[0.06]'
-            }`}
-        >
-          <Settings className="w-4 h-4" />
-        </button>
-      </Tooltip>
+      {/* Settings Toggle (hidden in Gateway mode where user gas priority does not apply) */}
+      {sendMode !== 'gateway' && (
+        <Tooltip content="Speed & fee preferences" position="bottom" align="end">
+          <button
+            type="button"
+            onClick={() => setShowSettings(!showSettings)}
+            className={`w-8 h-8 rounded-full flex items-center justify-center transition-all cursor-pointer ${showSettings
+                ? 'text-white bg-indigo-500/25 border border-indigo-500/40 shadow-sm'
+                : 'text-slate-400 hover:text-white bg-white/[0.04] hover:bg-white/[0.1] border border-white/[0.06]'
+              }`}
+          >
+            <Settings className="w-4 h-4" />
+          </button>
+        </Tooltip>
+      )}
 
       {/* Close button if modal */}
       {!isInline && (
@@ -2208,13 +2335,16 @@ export default function SendModal({
 
   // Settings Modal Window via Portal
   const settingsModalWindow =
-    showSettings && typeof document !== 'undefined'
+    showSettings && sendMode !== 'gateway' && typeof document !== 'undefined'
       ? createPortal(
         <div
           className="fixed inset-0 z-[250] flex items-center justify-center p-4 bg-black/70 backdrop-blur-md animate-fade-in overscroll-contain touch-none"
           onClick={() => setShowSettings(false)}
         >
           <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Transaction Settings"
             className="w-full max-w-[480px] rounded-3xl p-6 sm:p-7 shadow-2xl relative border space-y-5 animate-scale-in"
             style={{
               background: 'linear-gradient(180deg, rgba(16, 20, 36, 0.98) 0%, rgba(10, 12, 22, 0.99) 100%)',
@@ -2247,20 +2377,66 @@ export default function SendModal({
             </div>
 
             {/* Speed & Execution Priority Section */}
-            <div className="space-y-2 pt-1">
-              <SpeedFeeSelector
-                selectedTier={speedTier}
-                onSelectTier={handleSpeedTierChange}
-                context="send"
-                disabled={isSending}
-              />
-            </div>
+            {isPasskeySession ? (
+              <div className="space-y-2 pt-1">
+                <div className="flex items-center justify-between px-3">
+                  <span
+                    className="text-[12px] font-semibold tracking-wide text-[var(--secondary-colors--static-ether)]"
+                    style={{ fontFamily: 'var(--font-app)' }}
+                  >
+                    NETWORK GAS &amp; PRIORITY
+                  </span>
+                  <span className="text-[10px] font-mono font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full bg-[var(--purple-1)]/10 text-[var(--purple-1)] border border-[var(--purple-1)]/25">
+                    SPONSORED
+                  </span>
+                </div>
+                <div
+                  className="p-3.5 rounded-2xl border border-[var(--color-brand-border)] space-y-1"
+                  style={{ background: 'rgba(11, 13, 24, 0.65)' }}
+                >
+                  <div className="text-xs font-semibold text-[var(--base-colors--white)]">
+                    Gas Sponsored by Circle Gas Station
+                  </div>
+                  <p className="text-[11px] leading-relaxed text-[var(--fp-3)]">
+                    Passkey transfers are gasless. Network fees and priority are managed automatically by the paymaster.
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-2 pt-1">
+                <SpeedFeeSelector
+                  selectedTier={speedTier}
+                  onSelectTier={handleSpeedTierChange}
+                  context="send"
+                  disabled={isSending}
+                  feeMode={sendFeeMode}
+                  mainnetPriority={isMainnet ? (isUcwSession ? 'circle' : 'evm') : undefined}
+                  sourceNetwork={{
+                    key: selectedChain,
+                    name:
+                      activeSourceNetwork?.name ||
+                      mainnetSourceNetwork?.name ||
+                      selectedChain.replace(/_/g, ' '),
+                  }}
+                  mainnetFeePreview={
+                    sendFeeMode === 'evm'
+                      ? (mainnetPriorityQuery.isError ? 'unavailable' : mainnetPriorityQuery.data)
+                      : undefined
+                  }
+                  arcLiveFeePreview={sendFeeMode === 'arc-l1' ? arcLiveFeeQuery.data : undefined}
+                />
+              </div>
+            )}
 
-            {/* Save button */}
+            {/* Save / Close button */}
             <button
               type="button"
               onClick={() => {
-                updateWalletSettings({ sendSpeedTier: speedTier })
+                if (!isPasskeySession) {
+                  updateWalletSettings(
+                    isMainnet ? { mainnetSendSpeedTier: speedTier } : { sendSpeedTier: speedTier }
+                  )
+                }
                 setShowSettings(false)
               }}
               className="w-full flex items-center justify-center gap-2 py-3.5 px-6 rounded-full text-xs sm:text-sm font-semibold tracking-wide text-white transition-all duration-200 cursor-pointer shadow-lg shadow-purple-500/25 hover:scale-[1.01] hover:brightness-110 active:scale-[0.98]"
@@ -2270,8 +2446,14 @@ export default function SendModal({
                 boxShadow: '0 6px 24px rgba(152, 150, 255, 0.3)',
               }}
             >
-              <Save className="w-4 h-4 text-white" />
-              <span>Save Settings</span>
+              {isPasskeySession ? (
+                <span>Close</span>
+              ) : (
+                <>
+                  <Save className="w-4 h-4 text-white" />
+                  <span>Save Settings</span>
+                </>
+              )}
             </button>
           </div>
         </div>,

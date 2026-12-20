@@ -200,6 +200,23 @@ export default function BridgeModal({
   // Mode Selection: 'direct' or 'gateway'
   const [bridgeMode, setBridgeMode] = useState<'direct' | 'gateway'>('direct')
 
+  // Close settings when switching to Gateway mode (no direct CCTP speed controls)
+  useEffect(() => {
+    if (bridgeMode === 'gateway' && showSettings) {
+      setShowSettings(false)
+    }
+  }, [bridgeMode, showSettings])
+
+  // Close Bridge Settings modal on Escape
+  useEffect(() => {
+    if (!showSettings) return
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowSettings(false)
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [showSettings])
+
   const handleSpeedTierChange = (tier: SpeedTier) => {
     const normalized = normalizeBridgeSpeedTier(tier)
     setSpeedTier(normalized)
@@ -460,11 +477,14 @@ export default function BridgeModal({
       : 0
   const isInsufficient = parsedAmount > 0 ? requiredDebit > parseFloat(activeBalance) : false
 
+  // EVM Direct Bridge leaves source gas to the wallet at signing; only UCW adjusts source gas priority.
+  const sourceGasTier: SpeedTier = authSource === 'ucw' ? speedTier : 'standard'
+
   const arcNativeGasReserveUsdc =
     isArcChain(sourceChain) && bridgeMode === 'direct' && isUsdc
       ? Math.max(
           0.01,
-          ((ESTIMATED_CCTP_BURN_GAS * (SPEED_TIERS[speedTier] || SPEED_TIERS.fast).arcGas.maxFeePerGasGwei) /
+          ((ESTIMATED_CCTP_BURN_GAS * (SPEED_TIERS[sourceGasTier] || SPEED_TIERS.standard).arcGas.maxFeePerGasGwei) /
             1_000_000_000) *
             2
         )
@@ -711,7 +731,7 @@ export default function BridgeModal({
             : sourceGasRaw
           : await estimateLiveSourceGasFee({
               sourceChain,
-              speedTier,
+              speedTier: sourceGasTier,
               extraGasUnits: extraWrapGas,
             })
 
@@ -806,7 +826,7 @@ export default function BridgeModal({
 
         const liveGas = await estimateLiveSourceGasFee({
           sourceChain,
-          speedTier,
+          speedTier: sourceGasTier,
           extraGasUnits: extraWrapGas,
         })
         if (isCurrent() && liveGas !== null) {
@@ -827,7 +847,7 @@ export default function BridgeModal({
         if (isCurrent()) {
           const liveGas = await estimateLiveSourceGasFee({
             sourceChain,
-            speedTier,
+            speedTier: sourceGasTier,
             extraGasUnits: extraWrapGas,
           })
           if (isCurrent() && liveGas !== null) {
@@ -859,6 +879,7 @@ export default function BridgeModal({
     destChain,
     bridgeMode,
     speedTier,
+    sourceGasTier,
     platformFeeCharged,
     provider,
     recipient,
@@ -1981,12 +2002,12 @@ export default function BridgeModal({
             ? '0.00 USDC'
             : isCctpxRoute
               ? `${estimatedSourceGas ?? (isArcChain(sourceChain)
-                  ? `~${formatDynamicAmount((ESTIMATED_CCTP_BURN_GAS * SPEED_TIERS[speedTier].arcGas.maxFeePerGasGwei) / 1_000_000_000, { maxDecimals: 4 })} USDC`
+                  ? `~${formatDynamicAmount((ESTIMATED_CCTP_BURN_GAS * SPEED_TIERS[sourceGasTier].arcGas.maxFeePerGasGwei) / 1_000_000_000, { maxDecimals: 4 })} USDC`
                   : sourceChain === 'Ethereum'
                     ? '~0.003-0.015 ETH'
                     : `< 0.001 ${CHAIN_NATIVE_MAP[sourceChain]?.symbol || 'ETH'}`)}${cctpxRelayerFee ? ` + ~${formatFeeDecimals(cctpxRelayerFee)} ${CHAIN_NATIVE_MAP[sourceChain]?.symbol || 'ETH'}` : ''}`
               : estimatedSourceGas ?? (isArcChain(sourceChain)
-                  ? `~${formatDynamicAmount((ESTIMATED_CCTP_BURN_GAS * SPEED_TIERS[speedTier].arcGas.maxFeePerGasGwei) / 1_000_000_000, { maxDecimals: 4 })} USDC`
+                  ? `~${formatDynamicAmount((ESTIMATED_CCTP_BURN_GAS * SPEED_TIERS[sourceGasTier].arcGas.maxFeePerGasGwei) / 1_000_000_000, { maxDecimals: 4 })} USDC`
                   : sourceChain === 'Ethereum'
                     ? '~0.003-0.015 ETH'
                     : `< 0.001 ${CHAIN_NATIVE_MAP[sourceChain]?.symbol || 'ETH'}`),
@@ -2028,6 +2049,7 @@ export default function BridgeModal({
     estimatedSourceGas,
     bridgeMode,
     speedTier,
+    sourceGasTier,
     platformFeeCharged,
     platformFeeAmount,
     sourceChain,
@@ -2379,6 +2401,7 @@ export default function BridgeModal({
       }}
       sourceChain={sourceChain}
       authSource={authSource}
+      isCctpxRoute={isCctpxRoute}
       disabled={isTransferring}
     />
   )

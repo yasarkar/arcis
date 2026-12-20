@@ -1,10 +1,16 @@
 import React from 'react'
 import { createPortal } from 'react-dom'
 import { Settings, X, AlertTriangle, Save } from 'lucide-react'
-import { SpeedFeeSelector, type MainnetFeePreview } from '../common/SpeedFeeSelector'
-import type { SpeedTier } from '../../config/feeTiers'
-import { POOL_MAX_SLIPPAGE_BPS } from '../../config/poolsConfig'
+import { SpeedFeeSelector, type MainnetFeePreview, type SpeedFeeMode } from '../common/SpeedFeeSelector'
+import type { ArcPriorityTiersPreview, SpeedTier } from '../../config/feeTiers'
+import { POOL_MAX_SLIPPAGE_BPS, POOL_MIN_SLIPPAGE_BPS } from '../../config/poolsConfig'
 import type { SlippagePreset } from '../../types/walletSettings'
+
+export interface SwapGasNotice {
+  badge: string
+  title: string
+  description: string
+}
 
 export interface SwapSettingsModalProps {
   isOpen: boolean
@@ -19,9 +25,12 @@ export interface SwapSettingsModalProps {
   customSlippageBounds?: { min: number; max: number; step: number }
   speedTier?: SpeedTier
   onSelectTier?: (tier: SpeedTier) => void
+  feeMode?: SpeedFeeMode
   mainnetPriority?: 'evm' | 'circle'
   sourceNetwork?: React.ComponentProps<typeof SpeedFeeSelector>['sourceNetwork']
   mainnetFeePreview?: MainnetFeePreview
+  arcLiveFeePreview?: ArcPriorityTiersPreview
+  gasNotice?: SwapGasNotice
   onSave: () => void
   disabled?: boolean
 }
@@ -39,15 +48,30 @@ export const SwapSettingsModal: React.FC<SwapSettingsModalProps> = ({
   customSlippageBounds,
   speedTier,
   onSelectTier,
+  feeMode,
   mainnetPriority,
   sourceNetwork,
   mainnetFeePreview,
+  arcLiveFeePreview,
+  gasNotice,
   onSave,
   disabled = false,
 }) => {
   if (!isOpen || typeof document === 'undefined') return null
 
   const hasSpeedSettings = speedTier !== undefined && onSelectTier !== undefined
+  const minSlippagePct = customSlippageBounds?.min ?? POOL_MIN_SLIPPAGE_BPS / 100
+  const maxSlippagePct = customSlippageBounds?.max ?? POOL_MAX_SLIPPAGE_BPS / 100
+  const rawSlippagePct = Number((slippageTolerance * 100).toFixed(2))
+  const formattedSlippagePct = Number.isInteger(rawSlippagePct)
+    ? rawSlippagePct.toFixed(1)
+    : String(rawSlippagePct)
+  const parsedCustomSlippage = Number.parseFloat(customSlippage.replace(',', '.'))
+  const isSlippageOutOfBounds =
+    selectedSlippageType === 'custom' &&
+    customSlippage.trim() !== '' &&
+    Number.isFinite(parsedCustomSlippage) &&
+    (parsedCustomSlippage < minSlippagePct || parsedCustomSlippage > maxSlippagePct)
 
   return createPortal(
     <div
@@ -99,7 +123,7 @@ export const SwapSettingsModal: React.FC<SwapSettingsModalProps> = ({
               <span style={{ fontFamily: 'var(--font-app)' }}>SLIPPAGE TOLERANCE</span>
             </div>
             <span className="text-xs text-[var(--purple-1)] font-semibold font-mono px-2 py-0.5 rounded-full bg-[var(--purple-1)]/10 border border-[var(--purple-1)]/20 mr-3">
-              {(slippageTolerance * 100).toFixed(customSlippageBounds ? 2 : 1)}%
+              {formattedSlippagePct}%
             </span>
           </div>
 
@@ -155,9 +179,9 @@ export const SwapSettingsModal: React.FC<SwapSettingsModalProps> = ({
                 <div className="relative">
                   <input
                     type="number"
-                    step={customSlippageBounds?.step ?? 0.1}
-                    min={customSlippageBounds?.min ?? 0.01}
-                    max={customSlippageBounds?.max ?? POOL_MAX_SLIPPAGE_BPS / 100}
+                    step={customSlippageBounds?.step ?? 0.05}
+                    min={minSlippagePct}
+                    max={maxSlippagePct}
                     aria-label="Custom slippage tolerance (%)"
                     disabled={disabled}
                     placeholder="e.g. 1.5"
@@ -170,6 +194,14 @@ export const SwapSettingsModal: React.FC<SwapSettingsModalProps> = ({
                     %
                   </span>
                 </div>
+                {isSlippageOutOfBounds && (
+                  <div className="flex gap-2 text-xs text-[var(--secondary-colors--token-sand)] bg-[var(--secondary-colors--blockstream-gold)]/10 border border-[var(--secondary-colors--blockstream-gold)]/20 p-2 rounded-xl">
+                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>
+                      Clamped to allowed range ({minSlippagePct}%–{maxSlippagePct}%). Applied: {formattedSlippagePct}%.
+                    </span>
+                  </div>
+                )}
                 {isHighSlippageWarning && (
                   <div className="flex gap-2 text-xs text-[var(--secondary-colors--token-sand)] bg-[var(--secondary-colors--blockstream-gold)]/10 border border-[var(--secondary-colors--blockstream-gold)]/20 p-2 rounded-xl">
                     <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
@@ -182,19 +214,46 @@ export const SwapSettingsModal: React.FC<SwapSettingsModalProps> = ({
         </div>
 
         {/* Speed Priority Section */}
-        {hasSpeedSettings && (
+        {hasSpeedSettings ? (
           <div className="space-y-2 pt-1">
             <SpeedFeeSelector
               selectedTier={speedTier}
               onSelectTier={onSelectTier}
               context="swap"
+              feeMode={feeMode}
               mainnetPriority={mainnetPriority}
               sourceNetwork={sourceNetwork}
               mainnetFeePreview={mainnetFeePreview}
+              arcLiveFeePreview={arcLiveFeePreview}
               disabled={disabled}
             />
           </div>
-        )}
+        ) : gasNotice ? (
+          <div className="space-y-2 pt-1">
+            <div className="flex items-center justify-between px-3">
+              <span
+                className="text-[12px] font-semibold tracking-wide text-[var(--secondary-colors--static-ether)]"
+                style={{ fontFamily: 'var(--font-app)' }}
+              >
+                NETWORK GAS &amp; PRIORITY
+              </span>
+              <span className="text-[10px] font-mono font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full bg-[var(--purple-1)]/10 text-[var(--purple-1)] border border-[var(--purple-1)]/25">
+                {gasNotice.badge}
+              </span>
+            </div>
+            <div
+              className="p-3.5 rounded-2xl border border-[var(--color-brand-border)] space-y-1"
+              style={{ background: 'rgba(11, 13, 24, 0.65)' }}
+            >
+              <div className="text-xs font-semibold text-[var(--base-colors--white)]">
+                {gasNotice.title}
+              </div>
+              <p className="text-[11px] leading-relaxed text-[var(--fp-3)]">
+                {gasNotice.description}
+              </p>
+            </div>
+          </div>
+        ) : null}
 
         {/* Save button */}
         <button
