@@ -23,6 +23,7 @@ export interface ExecuteContractCallParams {
   amount?: string;
   blockchain?: string;
   walletId?: string;
+  feeLevel?: 'LOW' | 'MEDIUM' | 'HIGH';
 }
 
 export interface SignTypedDataParams {
@@ -1130,6 +1131,7 @@ export function useUserControlledWallet() {
       amount?: string;
       blockchain?: string;
       walletId?: string;
+      feeLevel?: 'LOW' | 'MEDIUM' | 'HIGH';
     }): Promise<{
       success: boolean;
       txHash?: string;
@@ -1171,6 +1173,7 @@ export function useUserControlledWallet() {
               amount: params.amount,
               blockchain: targetBlockchain,
               walletId: params.walletId,
+              ...(params.feeLevel ? { feeLevel: params.feeLevel } : {}),
               networkMode: mode,
             }),
           });

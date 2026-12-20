@@ -11,6 +11,7 @@ export {
   ARC_GAS_LIMITS,
   extractBaseFeeFromHeaderExtraData,
   getDynamicArcGasOptions,
+  estimateArcPriorityTiers,
   calculateArcGasCostFromFee,
   calculateStaticTierGasCostUsdc,
   arcTransferGasLimit,
@@ -18,5 +19,6 @@ export {
   resolveArcActualFeeUsdc,
   getObservedArcPriorityFee,
   type ArcActualFeeResult,
+  type ArcPriorityTiersPreview,
   type DynamicArcGasResult,
 } from './fees.js'
