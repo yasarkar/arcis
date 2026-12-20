@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 const listWalletsMock = vi.fn()
 const createTransactionMock = vi.fn()
+const createContractExecutionChallengeMock = vi.fn()
 const getWalletTokenBalanceMock = vi.fn()
 const getUserChallengeMock = vi.fn()
 const getTransactionMock = vi.fn()
@@ -10,6 +11,7 @@ vi.mock('@circle-fin/user-controlled-wallets', () => ({
   initiateUserControlledWalletsClient: () => ({
     listWallets: listWalletsMock,
     createTransaction: createTransactionMock,
+    createUserTransactionContractExecutionChallenge: createContractExecutionChallengeMock,
     getWalletTokenBalance: getWalletTokenBalanceMock,
     getUserChallenge: getUserChallengeMock,
     getTransaction: getTransactionMock,
@@ -25,6 +27,7 @@ describe('api/ucw createTransfer Mainnet guards', () => {
     vi.restoreAllMocks()
     listWalletsMock.mockReset()
     createTransactionMock.mockReset()
+    createContractExecutionChallengeMock.mockReset()
     getWalletTokenBalanceMock.mockReset()
     getUserChallengeMock.mockReset()
     getTransactionMock.mockReset()
@@ -151,5 +154,57 @@ describe('api/ucw createTransfer Mainnet guards', () => {
     expect(balRes.status).toBe(200)
     expect(balBody.exists).toBe(true)
     expect(balBody.balances).toHaveLength(1)
+  })
+
+  it('forwards validated feeLevel (LOW / MEDIUM / HIGH) on createContractExecution and defaults invalid values to MEDIUM', async () => {
+    const originalTestnetKey = process.env.CIRCLE_TESTNET_API_KEY
+    process.env.CIRCLE_TESTNET_API_KEY = 'TEST_API_KEY:test:secret'
+    try {
+      listWalletsMock.mockResolvedValue({
+        data: {
+          wallets: [
+            { id: 'arc-wallet-1', address: '0x1111111111111111111111111111111111111111', blockchain: 'ARC-TESTNET' },
+          ],
+        },
+      })
+      createContractExecutionChallengeMock.mockResolvedValue({ data: { challengeId: 'ch-exec-1' } })
+
+      const cases: Array<{ input?: string; expected: 'LOW' | 'MEDIUM' | 'HIGH' }> = [
+        { input: 'LOW', expected: 'LOW' },
+        { input: 'HIGH', expected: 'HIGH' },
+        { input: 'high', expected: 'HIGH' },
+        { input: 'INVALID', expected: 'MEDIUM' },
+        { input: undefined, expected: 'MEDIUM' },
+      ]
+
+      for (const { input, expected } of cases) {
+        createContractExecutionChallengeMock.mockClear()
+        const req = new Request('http://localhost:3000/api/ucw?action=createContractExecution&networkMode=testnet', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            userToken: 'tok-exec',
+            contractAddress: '0x2222222222222222222222222222222222222222',
+            callData: '0x12345678',
+            blockchain: 'ARC-TESTNET',
+            ...(input !== undefined ? { feeLevel: input } : {}),
+            networkMode: 'testnet',
+          }),
+        })
+        const res = await POST(req)
+        expect(res.status).toBe(200)
+        expect(createContractExecutionChallengeMock).toHaveBeenCalledWith(
+          expect.objectContaining({
+            fee: {
+              type: 'level',
+              config: { feeLevel: expected },
+            },
+          })
+        )
+      }
+    } finally {
+      if (originalTestnetKey === undefined) delete process.env.CIRCLE_TESTNET_API_KEY
+      else process.env.CIRCLE_TESTNET_API_KEY = originalTestnetKey
+    }
   })
 })

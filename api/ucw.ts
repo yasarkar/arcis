@@ -604,13 +604,16 @@ export async function POST(req: Request) {
       const mawBlock = await enforceMainnetMawBudget(networkMode, resolvedWalletAddress || targetWalletId);
       if (mawBlock) return mawBlock;
 
+      const rawFeeLevel = sanitizeString(body.feeLevel, 16).toUpperCase() || "MEDIUM";
+      const validFeeLevel = (rawFeeLevel === "LOW" || rawFeeLevel === "HIGH") ? rawFeeLevel : "MEDIUM";
+
       const execParams: any = {
         userToken,
         contractAddress,
         fee: {
           type: "level",
           config: {
-            feeLevel: "MEDIUM",
+            feeLevel: validFeeLevel,
           },
         },
       };
