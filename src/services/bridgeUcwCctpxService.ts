@@ -59,6 +59,7 @@ export type ExecuteUcwContractFn = (params: {
   callData?: string
   amount?: string
   blockchain?: string
+  feeLevel?: 'LOW' | 'MEDIUM' | 'HIGH'
 }) => Promise<{
   success: boolean
   txHash?: string
@@ -79,6 +80,8 @@ export interface UcwCctpxParams {
   onStepProgress?: (step: 'approving' | 'burning' | 'completed') => void
   /** Circle quotes a PRE_FINALITY fee item for FAST only; defaults to FAST. */
   speed?: 'FAST' | 'SLOW'
+  /** Circle UCW source-chain gas priority (`MEDIUM` for Standard, `HIGH` for Fast). */
+  feeLevel?: 'LOW' | 'MEDIUM' | 'HIGH'
   /** Test seam — production uses the platform fetch. */
   fetchImpl?: typeof globalThis.fetch
 }
@@ -675,6 +678,7 @@ export async function executeUcwCctpxBridge(
       contractAddress: plan.approve.to,
       callData: plan.approve.data,
       blockchain,
+      ...(params.feeLevel ? { feeLevel: params.feeLevel } : {}),
     })
 
     if (!approveRes.success) {
@@ -730,6 +734,7 @@ export async function executeUcwCctpxBridge(
     callData: plan.transfer.data,
     ...(transferValue > 0n ? { amount: formatUnits(transferValue, nativeDecimals) } : {}),
     blockchain,
+    ...(params.feeLevel ? { feeLevel: params.feeLevel } : {}),
   })
 
   if (!transferRes.success) {

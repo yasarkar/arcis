@@ -375,7 +375,7 @@ export async function fetchCctpForwardQuote(
   sourceChain: string,
   destChain: string,
   finalityThreshold: number = 1000,
-  options: { fresh?: boolean; mode?: NetworkMode; tokenSymbol?: string } = {}
+  options: { fresh?: boolean; mode?: NetworkMode; tokenSymbol?: string; allowZeroForwardFee?: boolean } = {}
 ): Promise<CctpForwardQuote | null> {
   const srcNet = getNetwork(sourceChain)
   const effectiveMode: NetworkMode = options.mode ?? (srcNet?.testnet === false ? 'mainnet' : 'testnet')
@@ -422,7 +422,7 @@ export async function fetchCctpForwardQuote(
           throw new Error('CCTP forward fees endpoint returned no usable forwardFee')
         }
         const forwardFeeSubunits = BigInt(forwardFeeRaw)
-        if (forwardFeeSubunits <= 0n) {
+        if (options.allowZeroForwardFee ? forwardFeeSubunits < 0n : forwardFeeSubunits <= 0n) {
           throw new Error('CCTP forward fees endpoint quoted a zero forward fee')
         }
 
@@ -490,6 +490,8 @@ export interface UcwBridgeParams {
   destinationCaller?: Hex
   maxFee?: bigint
   minFinalityThreshold?: number
+  /** Circle UCW source-chain gas priority (`MEDIUM` for Standard, `HIGH` for Fast). */
+  feeLevel?: 'LOW' | 'MEDIUM' | 'HIGH'
   /**
    * Resolves a challenge's broadcast hash when Circle has not published it yet.
    *
@@ -510,6 +512,7 @@ export interface UcwBridgeParams {
     callData?: string
     amount?: string
     blockchain?: string
+    feeLevel?: 'LOW' | 'MEDIUM' | 'HIGH'
   }) => Promise<{ success: boolean; txHash?: string; error?: string }>
   onStepProgress?: (step: 'approving' | 'burning' | 'completed') => void
 }
@@ -594,6 +597,7 @@ export async function executeUcwBridgeTransfer(
     destinationCaller,
     maxFee,
     minFinalityThreshold,
+    feeLevel,
     tokenSymbol,
     resolveChallengeTx,
     executeUcwContract,
@@ -769,6 +773,7 @@ export async function executeUcwBridgeTransfer(
       abiFunctionSignature: 'approve(address,uint256)',
       abiParameters: [tokenMessenger, approvalAmount.toString()],
       blockchain: circleBlockchain,
+      ...(feeLevel ? { feeLevel } : {}),
     })
 
     if (!approveRes.success) {
@@ -844,6 +849,7 @@ export async function executeUcwBridgeTransfer(
       : 'depositForBurn(uint256,uint32,bytes32,address,bytes32,uint256,uint32)',
     abiParameters: forwardingHookData ? [...burnArgs, forwardingHookData] : burnArgs,
     blockchain: circleBlockchain,
+    ...(feeLevel ? { feeLevel } : {}),
   })
 
   if (!burnRes.success) {

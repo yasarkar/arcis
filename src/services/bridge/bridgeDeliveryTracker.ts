@@ -59,6 +59,7 @@ export const BRIDGE_STAGE_LABELS: Record<ServerBridgeDeliveryStage, string> = {
 
 export interface DestinationDeliveryPollParams {
   isGateway: boolean
+  transferSpeed?: 'FAST' | 'SLOW'
   gatewayTransferId?: string
   burnTxHash?: string
   mintTxHash?: string
@@ -211,6 +212,7 @@ async function trackViaServerWorkflowSse(
 
   const {
     isGateway,
+    transferSpeed,
     gatewayTransferId,
     burnTxHash,
     mintTxHash,
@@ -235,6 +237,7 @@ async function trackViaServerWorkflowSse(
       signal,
       body: JSON.stringify({
         mode: isGateway ? 'gateway' : 'direct',
+        ...(transferSpeed ? { transferSpeed } : {}),
         ...(networkMode ? { networkMode } : {}),
         sourceChain,
         destChain,
@@ -414,6 +417,7 @@ export async function pollDestinationDelivery(
 ): Promise<void> {
   const {
     isGateway,
+    transferSpeed,
     gatewayTransferId,
     burnTxHash,
     mintTxHash,
