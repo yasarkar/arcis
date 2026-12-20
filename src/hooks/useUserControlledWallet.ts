@@ -89,6 +89,15 @@ export function parseCircleAuthError(err: any): string {
   if (code === 155134 || String(code) === '155134') {
     return 'Verification code does not match. Please verify the code sent to your email.';
   }
+  if (code === 155139 || String(code) === '155139') {
+    return 'Social login token expired. Please try signing in again.';
+  }
+  if (code === 155140 || String(code) === '155140') {
+    return 'Circle rejected the SSO token (155140): verify that the Google Client ID in Circle Developer Console matches VITE_GOOGLE_CLIENT_ID for this network (Testnet/Mainnet).';
+  }
+  if (code === 155143 || String(code) === '155143' || code === 155144 || String(code) === '155144') {
+    return 'Device login token expired or invalid. Please try signing in again.';
+  }
   if (code === 155146 || String(code) === '155146') {
     return 'Security lock applied due to 3 failed attempts. Please request a new verification code.';
   }
@@ -322,6 +331,10 @@ export function useUserControlledWallet() {
         sessionStorage.removeItem(ucwStorageKey('oauth_dek', mode));
         localStorage.removeItem(ucwStorageKey('oauth_dt', mode));
         localStorage.removeItem(ucwStorageKey('oauth_dek', mode));
+        // Clear Circle SDK's OAuth markers so a failed social login cannot block future getDeviceId() calls.
+        localStorage.removeItem('socialLoginProvider');
+        localStorage.removeItem('state');
+        localStorage.removeItem('nonce');
       } catch {
         // Storage access fallback
       }
@@ -521,33 +534,37 @@ export function useUserControlledWallet() {
           }
         }
 
-        const sdk = new W3SSdk(
-          {
-            appSettings: { appId: circleAppId },
-            loginConfigs: {
-              deviceToken: storedDeviceToken,
-              deviceEncryptionKey: storedDeviceEncryptionKey,
-              google: {
-                clientId: import.meta.env.VITE_GOOGLE_CLIENT_ID || '',
-                redirectUri: window.location.origin,
-                selectAccountPrompt: true,
-              },
-              facebook: {
-                appId: import.meta.env.VITE_FACEBOOK_APP_ID || '',
-                redirectUri: window.location.origin,
-              },
-              apple: {
-                clientId: import.meta.env.VITE_APPLE_CLIENT_ID || '',
-                redirectUri: window.location.origin,
-              } as any,
+        const sdkConfigs = {
+          appSettings: { appId: circleAppId },
+          loginConfigs: {
+            deviceToken: storedDeviceToken,
+            deviceEncryptionKey: storedDeviceEncryptionKey,
+            google: {
+              clientId: import.meta.env.VITE_GOOGLE_CLIENT_ID || '',
+              redirectUri: window.location.origin,
+              selectAccountPrompt: true,
             },
+            facebook: {
+              appId: import.meta.env.VITE_FACEBOOK_APP_ID || '',
+              redirectUri: window.location.origin,
+            },
+            apple: {
+              clientId: import.meta.env.VITE_APPLE_CLIENT_ID || '',
+              redirectUri: window.location.origin,
+            } as any,
           },
-          (err: unknown, result: unknown) => {
-            if (onLoginCompleteRef.current) {
-              onLoginCompleteRef.current(err, result);
-            }
+        };
+        const sdkLoginCallback = (err: unknown, result: unknown) => {
+          if (onLoginCompleteRef.current) {
+            onLoginCompleteRef.current(err, result);
           }
-        );
+        };
+
+        const sdk = new W3SSdk(sdkConfigs, sdkLoginCallback);
+        // W3SSdk's singleton constructor returns the existing instance without updating its configs on mode switch.
+        if ((sdk as any)?.configs?.appSettings?.appId !== circleAppId && typeof sdk.updateConfigs === 'function') {
+          sdk.updateConfigs(sdkConfigs, sdkLoginCallback);
+        }
 
         // Instantly register SDK instance so methods can execute without waiting for iframe handshake
         sdkRef.current = sdk;
@@ -595,7 +612,7 @@ export function useUserControlledWallet() {
     })();
 
     return initPromiseRef.current;
-  }, [circleAppId]);
+  }, [circleAppId, mode]);
 
   // Ensure SDK is fully ready before triggering user interactions
   const ensureSdk = useCallback(async (): Promise<any> => {
@@ -1021,7 +1038,7 @@ export function useUserControlledWallet() {
       setIsLoading(false);
       return { success: false, error: errMsg };
     }
-  }, [circleAppId, sdkInstance, deviceId, ensureSdk]);
+  }, [circleAppId, sdkInstance, deviceId, ensureSdk, mode, userToken]);
 
   // Helper: resolve the blockchain param through the shared fail-closed whitelist.
   // The previous substring heuristic collapsed unknown chains into ETH-SEPOLIA
@@ -1505,6 +1522,10 @@ export function useUserControlledWallet() {
         sessionStorage.removeItem(ucwStorageKey('oauth_dek', mode));
         localStorage.removeItem(ucwStorageKey('oauth_dt', mode));
         localStorage.removeItem(ucwStorageKey('oauth_dek', mode));
+        // Clear Circle SDK's OAuth markers so a failed social login cannot block future getDeviceId() calls.
+        localStorage.removeItem('socialLoginProvider');
+        localStorage.removeItem('state');
+        localStorage.removeItem('nonce');
       } catch {
         // Storage access fallback
       }
