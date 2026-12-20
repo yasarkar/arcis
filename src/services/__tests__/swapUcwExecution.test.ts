@@ -161,4 +161,34 @@ describe('Swap UCW Execution Tests', () => {
     expect(result.status).toBe('FAILED')
     expect(result.isCanceled).toBe(true)
   })
+
+  it('forwards speedTier as Circle feeLevel on approve and swap even without validateFunding', async () => {
+    vi.mocked(resilientReadContract)
+      .mockResolvedValueOnce(100_000_000_000n)
+      .mockResolvedValueOnce(100_000_000_000n)
+      .mockResolvedValueOnce(0n)
+
+    const mockExecuteUcw = vi.fn()
+      .mockResolvedValueOnce({ success: true, txHash: `0x${'d'.repeat(64)}` })
+      .mockResolvedValueOnce({ success: true, txHash: `0x${'e'.repeat(64)}` })
+    const receiptWait = vi.spyOn(await import('../rpc'), 'resilientWaitForReceipt')
+    receiptWait.mockImplementation(async (_client: unknown, hash: string) => ({
+      status: 'success', receipt: { transactionHash: hash, status: 'success' },
+    }) as any)
+
+    const result = await executeSwap({
+      fromChain: 'Arc_Testnet',
+      tokenIn: 'USDC',
+      tokenOut: 'EURC',
+      amountIn: '10',
+      recipientAddress: '0x1111111111111111111111111111111111111111',
+      authSource: 'ucw',
+      speedTier: 'turbo',
+      executeUcwContract: mockExecuteUcw,
+    })
+
+    expect(result.status).toBe('DONE')
+    expect(mockExecuteUcw).toHaveBeenNthCalledWith(1, expect.objectContaining({ feeLevel: 'HIGH' }))
+    expect(mockExecuteUcw).toHaveBeenNthCalledWith(2, expect.objectContaining({ feeLevel: 'HIGH' }))
+  })
 })

@@ -4,13 +4,14 @@ import { ARC_MIN_BASE_FEE_FLOOR, type SpeedTier } from '../../config/feeTiers'
 export async function estimateMainnetSwapPriorityTiers(
   client: Pick<PublicClient, 'estimateFeesPerGas'>,
   chain: string,
+  settingsLabel: string = 'Swap Settings',
 ) {
   const estimate = await client.estimateFeesPerGas({ chain: undefined, type: 'eip1559' }).catch(() => null)
   if (typeof estimate?.maxFeePerGas !== 'bigint' ||
       typeof estimate.maxPriorityFeePerGas !== 'bigint' ||
       estimate.maxFeePerGas <= estimate.maxPriorityFeePerGas ||
       estimate.maxPriorityFeePerGas < 0n) {
-    throw new Error('Network priority fees are unavailable. Retry or select Standard in Swap Settings.')
+    throw new Error(`Network priority fees are unavailable. Retry or select Standard in ${settingsLabel}.`)
   }
 
   const standard = {
@@ -40,11 +41,12 @@ export async function getMainnetSwapPriorityFees(
   client: Pick<PublicClient, 'estimateFeesPerGas'>,
   chain: string,
   tier?: SpeedTier,
+  settingsLabel: string = 'Swap Settings',
 ) {
   if (!tier || tier === 'standard') return undefined
-  const fees = (await estimateMainnetSwapPriorityTiers(client, chain))[tier]
+  const fees = (await estimateMainnetSwapPriorityTiers(client, chain, settingsLabel))[tier]
   if (!fees) {
-    throw new Error('This network returned no priority fee. Select Standard in Swap Settings.')
+    throw new Error(`This network returned no priority fee. Select Standard in ${settingsLabel}.`)
   }
   return fees
 }

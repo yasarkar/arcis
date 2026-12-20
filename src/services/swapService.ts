@@ -827,7 +827,7 @@ export async function executeSwap(params: SwapExecuteParams): Promise<SwapExecut
             abiFunctionSignature: 'approve(address,uint256)',
             abiParameters: [routerAddress, exactApprovalAmount(amountInUnits).toString()],
             blockchain: 'ARC-TESTNET',
-            ...(params.validateFunding ? { feeLevel } : {}),
+            feeLevel,
           })
 
           if (!approveRes.success) {
@@ -884,7 +884,7 @@ export async function executeSwap(params: SwapExecuteParams): Promise<SwapExecut
             feeBps,
           }),
           blockchain: 'ARC-TESTNET',
-          ...(params.validateFunding ? { feeLevel } : {}),
+          feeLevel,
         })
 
         if (!swapRes.success) {

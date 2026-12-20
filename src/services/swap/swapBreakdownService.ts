@@ -24,6 +24,7 @@ export interface BuildSwapBreakdownParams {
   platformFeeAmount: string | null
   platformFeePercent: string
   speedTier: SpeedTier
+  authSource?: 'passkey' | 'ucw' | 'evm' | null
 }
 
 export function buildSwapBreakdown({
@@ -42,6 +43,7 @@ export function buildSwapBreakdown({
   platformFeeAmount,
   platformFeePercent,
   speedTier,
+  authSource,
 }: BuildSwapBreakdownParams): BreakdownItem[] {
   if (!estimatedOutput || !rate || isEstimating) return []
 
@@ -85,20 +87,32 @@ export function buildSwapBreakdown({
   const lpFeeDisplay = `${lpFeeFormatted} ${tokenIn} ${lpPoolName}`
 
   const tierConfig = SPEED_TIERS[speedTier] || SPEED_TIERS.fast
+  const isPasskeyGasless = isArcNative && authSource === 'passkey'
+  const isUcwArc = isArcNative && authSource === 'ucw'
+  const ucwFeeLevel = ({ standard: 'LOW', fast: 'MEDIUM', turbo: 'HIGH' } as const)[speedTier] ?? 'MEDIUM'
 
-  const executionTimeValue =
-    tierConfig.timeEstimate.swap === 'Instant'
+  const executionTimeValue = isPasskeyGasless
+    ? '< 500 ms (Gas Station)'
+    : tierConfig.timeEstimate.swap === 'Instant'
       ? '< 500 ms (Instant)'
       : `${tierConfig.timeEstimate.swap} (${tierConfig.label})`
 
-  const rawNetworkFeeValue =
-    fromChain === 'Arc_Testnet'
-      ? `~${tierConfig.arcGas?.estimatedCostUsdc || '0.00053'} USDC`
-      : '< 0.001 ETH'
+  const rawNetworkFeeValue = isPasskeyGasless
+    ? '0.00 USDC (Sponsored)'
+    : isUcwArc
+      ? `Circle (${ucwFeeLevel})`
+      : fromChain === 'Arc_Testnet'
+        ? `~${tierConfig.arcGas?.estimatedCostUsdc || '0.00053'} USDC`
+        : '< 0.001 ETH'
   const networkFeeValue = rawNetworkFeeValue.replace(/(\d+)\.(\d{6,})/g, (_m, intPart, decPart) => {
     const rounded = (Math.round(parseFloat(`${intPart}.${decPart}`) * 1e5) / 1e5).toFixed(5)
     return parseFloat(rounded).toString()
   })
+  const networkFeeTooltip = isPasskeyGasless
+    ? 'Gas fees are sponsored by Circle Gas Station for Passkey smart accounts.'
+    : isUcwArc
+      ? 'Circle Programmable Wallets estimates and applies the selected fee level at signing.'
+      : 'Estimated smart contract execution gas fee paid natively in USDC on Arc.'
 
   return [
     {
@@ -114,11 +128,14 @@ export function buildSwapBreakdown({
     {
       label: 'Slippage Tolerance',
       tooltip: 'The maximum price difference tolerated before the transaction automatically reverts.',
-      value: `${(slippageTolerance * 100).toFixed(1)}%`,
+      value: (() => {
+        const pct = Number((slippageTolerance * 100).toFixed(2))
+        return `${Number.isInteger(pct) ? pct.toFixed(1) : String(pct)}%`
+      })(),
     },
     {
       label: 'Network Fee',
-      tooltip: 'Estimated smart contract execution gas fee paid natively in USDC on Arc.',
+      tooltip: networkFeeTooltip,
       value: networkFeeValue,
     },
     {

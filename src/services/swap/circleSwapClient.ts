@@ -237,7 +237,7 @@ export async function executeCircleSwap(params: {
           const result = await ucw.execute({
             contractAddress: tx.to, callData: tx.data, walletId: ucw.wallet.id,
             blockchain: ucw.wallet.blockchain,
-            ...(params.speedTier && params.speedTier !== 'standard' ? { feeLevel: 'HIGH' } : {}),
+            feeLevel: params.speedTier && params.speedTier !== 'standard' ? 'HIGH' : 'MEDIUM',
             ...(tx.value && BigInt(tx.value) > 0n ? { amount: formatUnits(BigInt(tx.value), net.nativeCurrency.decimals) } : {}),
           })
           if ('challengeId' in result && typeof result.challengeId === 'string' && !result.txHash) {

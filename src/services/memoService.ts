@@ -28,6 +28,7 @@ import {
   getResilientPublicClient,
   resilientWaitForReceipt,
 } from './rpc'
+import { getMainnetSwapPriorityFees } from './swap/mainnetSwapPriority'
 import {
   MEMO_ABI,
   MEMO_CONTRACT_ADDRESS,
@@ -165,21 +166,29 @@ export async function sendUsdcWithMemo(
   console.log(`[Arc Memo Service] Memo ID: ${memoId}`)
   console.log(`[Arc Memo Service] Speed Tier: ${tier}`)
 
-  // Dynamically resolve Arc L1 gas parameters from RPC (EWMA base fee, 20 Gwei floor, speed tier)
-  const gasOptions = await getDynamicArcGasOptions(publicClient, tier, ARC_GAS_LIMITS.memoTransfer)
-  console.log(
-    `[Arc Memo Service] Dynamic Gas: maxFee=${gasOptions.maxFeePerGas.toString()} wei (source: ${gasOptions.source}), estCost=${gasOptions.estimatedCostUsdc} USDC`
-  )
+  let gasFeeOverrides: { maxFeePerGas: bigint; maxPriorityFeePerGas: bigint } | undefined
+  if (mode === 'mainnet') {
+    gasFeeOverrides = await getMainnetSwapPriorityFees(publicClient, arcKey, tier, 'Transaction Settings')
+  } else {
+    // Dynamically resolve Arc L1 gas parameters from RPC (EWMA base fee, 20 Gwei floor, speed tier)
+    const gasOptions = await getDynamicArcGasOptions(publicClient, tier, ARC_GAS_LIMITS.memoTransfer)
+    gasFeeOverrides = {
+      maxFeePerGas: gasOptions.maxFeePerGas,
+      maxPriorityFeePerGas: gasOptions.maxPriorityFeePerGas,
+    }
+    console.log(
+      `[Arc Memo Service] Dynamic Gas: maxFee=${gasOptions.maxFeePerGas.toString()} wei (source: ${gasOptions.source}), estCost=${gasOptions.estimatedCostUsdc} USDC`
+    )
+  }
 
-  // 4. Send transaction to Memo contract with dynamic EIP-1559 gas parameters
+  // 4. Send transaction to Memo contract with EIP-1559 gas parameters (wallet default on Mainnet Standard)
   const txHash = await walletClient.writeContract({
     address: MEMO_CONTRACT_ADDRESS,
     abi: MEMO_ABI,
     functionName: 'memo',
     args: [usdcAddress, transferCalldata, memoId, memoBytes],
     account: senderAddress,
-    maxFeePerGas: gasOptions.maxFeePerGas,
-    maxPriorityFeePerGas: gasOptions.maxPriorityFeePerGas,
+    ...(gasFeeOverrides ?? {}),
   })
 
   console.log(`[Arc Memo Service] Tx submitted: ${txHash}. Waiting for confirmation...`)
@@ -197,9 +206,9 @@ export async function sendUsdcWithMemo(
   }
 
   // Calculate actual gas fee paid on Arc L1 (18 decimals native USDC accounting)
-  const effectiveGasPrice = receipt.effectiveGasPrice || gasOptions.maxFeePerGas
+  const effectiveGasPrice = receipt.effectiveGasPrice ?? gasFeeOverrides?.maxFeePerGas ?? 0n
   const actualGasCostWei = receipt.gasUsed * effectiveGasPrice
-  const gasFeeUsdc = (Number(actualGasCostWei) / 1e18).toFixed(5)
+  const gasFeeUsdc = effectiveGasPrice > 0n ? (Number(actualGasCostWei) / 1e18).toFixed(5) : ''
 
   console.log(
     `[Arc Memo Service] Confirmed in block ${receipt.blockNumber} (Gas Used: ${receipt.gasUsed.toString()}, Cost: ${gasFeeUsdc} USDC)`

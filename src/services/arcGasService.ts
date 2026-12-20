@@ -255,6 +255,24 @@ export async function getDynamicArcGasOptions(
   }
 }
 
+export type ArcPriorityTiersPreview = Record<SpeedTier, DynamicArcGasResult>
+
+/**
+ * Fetches live dynamic Arc L1 gas previews for all three speed tiers using the
+ * exact same `getDynamicArcGasOptions` calculation that execution signs with.
+ */
+export async function estimateArcPriorityTiers(
+  client?: any,
+  gasLimit: bigint = ARC_GAS_LIMITS.erc20Transfer
+): Promise<ArcPriorityTiersPreview> {
+  const [standard, fast, turbo] = await Promise.all([
+    getDynamicArcGasOptions(client, 'standard', gasLimit),
+    getDynamicArcGasOptions(client, 'fast', gasLimit),
+    getDynamicArcGasOptions(client, 'turbo', gasLimit),
+  ])
+  return { standard, fast, turbo }
+}
+
 /**
  * Calculates estimated Arc L1 gas cost in USDC from gas units and maxFeePerGas.
  * Formula: (gasLimit * maxFeePerGas) / 10^18 USDC

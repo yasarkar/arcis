@@ -1,6 +1,6 @@
 import { AppKit, Blockchain } from '@circle-fin/app-kit'
 import { createViemAdapterFromProvider, createViemAdapterFromPrivateKey } from '@circle-fin/adapter-viem-v2'
-import { createPublicClient, createWalletClient, defineChain, http, erc20Abi, formatUnits } from 'viem'
+import { createPublicClient, createWalletClient, defineChain, http, erc20Abi, formatUnits, numberToHex } from 'viem'
 import type { SendParams } from '@circle-fin/app-kit'
 import { arcTestnet, ARC_METADATA, ARC_TESTNET_TOKENS, IS_TESTNET } from '../config/arcChain'
 import {
@@ -10,7 +10,10 @@ import {
   getTokenAddress,
   MAINNET_NETWORKS,
   TESTNET_NETWORKS,
+  type NetworkMode,
 } from '../config/networks/networkRegistry'
+import { getDynamicArcGasOptions, type SpeedTier } from '../config/feeTiers'
+import { getMainnetSwapPriorityFees } from './swap/mainnetSwapPriority'
 import { CHAIN_DEFS } from '../config/chainMeta'
 import { getResilientPublicClient, resilientReadContract } from './rpc'
 import { setSpendingCeiling } from './spendingCeilingService'
@@ -501,6 +504,81 @@ export async function estimateGas(
 }
 
 /**
+ * Wraps an EIP-1193 provider so selected speed tiers inject live EIP-1559
+ * maxFeePerGas / maxPriorityFeePerGas on eth_sendTransaction:
+ * - Arc Testnet: applies dynamic Arc L1 gas options for every tier (standard / fast / turbo).
+ * - Mainnet & non-Arc EVM Testnets: leaves standard untouched (wallet default) and injects
+ *   live EIP-1559 priority tips (+25% / +50%) for fast / turbo.
+ */
+export function wrapProviderWithMainnetPriority(
+  provider: any,
+  chain: string,
+  speedTier?: SpeedTier,
+  networkMode?: NetworkMode,
+): any {
+  const isArcTestnet = chain === 'Arc_Testnet' && networkMode !== 'mainnet'
+  if (
+    !provider ||
+    typeof provider.request !== 'function' ||
+    !speedTier ||
+    (!isArcTestnet && speedTier === 'standard')
+  ) {
+    return provider
+  }
+
+  const { viemChain } = resolveViemChainAndRpc({ chain, name: chain })
+
+  return new Proxy(provider, {
+    get(target, prop, receiver) {
+      if (prop === 'request') {
+        return async (args: { method: string; params?: unknown[] }) => {
+          if (args?.method === 'eth_sendTransaction' && Array.isArray(args.params) && args.params[0]) {
+            const client = getResilientPublicClient(viemChain)
+            let fees: { maxFeePerGas: bigint; maxPriorityFeePerGas: bigint } | undefined
+            if (isArcTestnet) {
+              fees = await getDynamicArcGasOptions(client, speedTier)
+            } else if (networkMode === 'mainnet') {
+              fees = await getMainnetSwapPriorityFees(
+                client,
+                chain,
+                speedTier,
+                'Transaction Settings',
+              )
+            } else {
+              // Default Testnet sendSpeedTier is 'fast'; L2 testnets that report 0 tip must fall back to wallet gas instead of blocking sends.
+              try {
+                fees = await getMainnetSwapPriorityFees(
+                  client,
+                  chain,
+                  speedTier,
+                  'Transaction Settings',
+                )
+              } catch (err) {
+                console.warn(`[sendService] Testnet priority fee unavailable on ${chain}; falling back to wallet default gas:`, err)
+                fees = undefined
+              }
+            }
+            if (fees) {
+              const [tx, ...rest] = args.params as [Record<string, unknown>, ...unknown[]]
+              const prioritized: Record<string, unknown> = {
+                ...tx,
+                maxFeePerGas: numberToHex(fees.maxFeePerGas),
+                maxPriorityFeePerGas: numberToHex(fees.maxPriorityFeePerGas),
+              }
+              delete prioritized.gasPrice
+              return target.request({ ...args, params: [prioritized, ...rest] })
+            }
+          }
+          return target.request(args)
+        }
+      }
+      const value = Reflect.get(target, prop, receiver)
+      return typeof value === 'function' ? value.bind(target) : value
+    },
+  })
+}
+
+/**
  * Executes a token send operation on a specific chain using the App Kit SDK.
  */
 export async function sendToken(
@@ -508,9 +586,16 @@ export async function sendToken(
   chain: string,
   token: string,
   recipientAddress: string,
-  amount: string
+  amount: string,
+  options?: { speedTier?: SpeedTier; networkMode?: NetworkMode }
 ) {
-  const adapter = await createViemAdapter(provider)
+  const effectiveProvider = wrapProviderWithMainnetPriority(
+    provider,
+    chain,
+    options?.speedTier,
+    options?.networkMode,
+  )
+  const adapter = await createViemAdapter(effectiveProvider)
   const resolvedToken = resolveSendTokenIdentifier(chain, token)
   const sendParams: SendParams = {
     from: { adapter, chain: chain as Blockchain },

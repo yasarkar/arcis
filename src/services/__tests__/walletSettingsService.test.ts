@@ -142,6 +142,19 @@ describe('walletSettingsService', () => {
     expect(walletSettingsService.getWalletSettings('0x456').mainnetSwapSpeedTier).toBe('standard')
   })
 
+  it('keeps Mainnet send priority independent of Testnet and defaults to standard', () => {
+    const wallet = '0x789'
+    mockStorage[getWalletSettingsStorageKey(wallet)] = JSON.stringify({ sendSpeedTier: 'turbo' })
+    expect(walletSettingsService.getWalletSettings(wallet).mainnetSendSpeedTier).toBe('standard')
+
+    walletSettingsService.setWalletSettings(wallet, { mainnetSendSpeedTier: 'fast' })
+    expect(walletSettingsService.getWalletSettings(wallet)).toMatchObject({
+      mainnetSendSpeedTier: 'fast',
+      sendSpeedTier: 'turbo',
+    })
+    expect(walletSettingsService.getWalletSettings('0x456').mainnetSendSpeedTier).toBe('standard')
+  })
+
   it('dispatches a window event when settings are updated or reset', () => {
     const wallet = '0x789'
 
