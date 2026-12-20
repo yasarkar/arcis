@@ -27,6 +27,8 @@ vi.mock('../../config/walletConfigStore', () => ({
 }))
 
 import Header from '../Header'
+import { NetworkModeProvider } from '../../context/NetworkModeContext'
+import { setServerUcwMainnetConfigured } from '../../config/walletAuthPolicy'
 
 describe('Header Single Wallet Exclusivity', () => {
   it('renders Connect Wallet trigger when no wallet is connected (Circle trigger moved into Connect Wallet modal)', () => {
@@ -102,6 +104,40 @@ describe('Header Single Wallet Exclusivity', () => {
     expect(html).not.toContain('Circle &amp; Passkey')
     // Connect Wallet trigger is not visible because EVM is already connected
     expect(html).not.toContain('Connect Wallet')
+  })
+
+  it('renders Circle UCW pill and hides Connect Wallet on Mainnet when Mainnet UCW is configured', () => {
+    mocks.account.isConnected = false
+    mocks.account.address = undefined
+    mocks.multiChain.solana.isConnected = false
+    mocks.multiChain.injective.isConnected = false
+
+    vi.stubEnv('VITE_CIRCLE_MAINNET_APP_ID', '80061f30-test-mainnet-app-id')
+    setServerUcwMainnetConfigured(true)
+    try {
+      const ucwAddr = '0xaaaa22223333444455556666777788889999bbbb'
+      const html = renderToStaticMarkup(
+        React.createElement(
+          NetworkModeProvider,
+          { initialMode: 'mainnet' },
+          React.createElement(Header, {
+            activeTab: 'home',
+            setActiveTab: vi.fn(),
+            walletConnected: true,
+            walletAddress: ucwAddr,
+            isUcwConnected: true,
+            ucwAddress: ucwAddr,
+            activeAuthSource: 'ucw',
+          })
+        )
+      )
+
+      expect(html).toContain('0xaaaa...bbbb')
+      expect(html).not.toContain('Connect Wallet')
+    } finally {
+      vi.unstubAllEnvs()
+      setServerUcwMainnetConfigured(null)
+    }
   })
 })
 

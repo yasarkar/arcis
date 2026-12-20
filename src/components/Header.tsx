@@ -34,6 +34,7 @@ import { ensureNetwork } from '../services/chainSwitchService'
 import { useNetworkMode, type NetworkMode } from '../context/NetworkModeContext'
 import { getExplorerAddressUrl } from '../config/sendConfig'
 import { useMultiChainWallet } from '../hooks/useMultiChainWallet'
+import { isAuthSourceAllowedInMode } from '../config/walletAuthPolicy'
 import { prefetchHistory } from '../utils/history'
 import { formatDisplayAddress } from '../utils/address'
 
@@ -76,11 +77,9 @@ function Header({
   mscaAddress,
   activeAuthSource,
   onSelectActiveAuthSource,
-  onOpenCircleAuth,
   onDisconnectUcw,
   onDisconnectPasskey,
   onOpenFaucet,
-  isRestoring,
   onOpenPortfolio,
 }: HeaderProps) {
   const { mode, isTestnet, isMainnet, setMode } = useNetworkMode()
@@ -123,15 +122,17 @@ function Header({
   const isEvmWalletConnected = Boolean(isEvmConnected || (walletConnected && activeAuthSource === 'evm'))
   const isUnsupportedNetwork = Boolean(
     isEvmWalletConnected &&
-      evmChainId &&
-      chains.length > 0 &&
-      (!chains.some((c) => c.id === evmChainId) || !modeEvmChainIds.includes(evmChainId))
+    evmChainId &&
+    chains.length > 0 &&
+    (!chains.some((c) => c.id === evmChainId) || !modeEvmChainIds.includes(evmChainId))
   )
 
   const { solana, disconnectSolana, injective, disconnectInjective } = useMultiChainWallet()
 
-  // Single-wallet exclusivity: Circle Group (Passkey / UCW — Testnet-only) vs Other Group (EVM / Solana / Injective)
-  const isCircleConnected = !isMainnet && Boolean((isPasskeyConnected && mscaAddress) || (isUcwConnected && ucwAddress))
+  // Single-wallet exclusivity: Circle Group (Passkey is Testnet-only; UCW is allowed on Mainnet when configured) vs Other Group
+  const isPasskeyActiveInMode = Boolean(isAuthSourceAllowedInMode('passkey', mode) && isPasskeyConnected && mscaAddress)
+  const isUcwActiveInMode = Boolean(isAuthSourceAllowedInMode('ucw', mode) && isUcwConnected && ucwAddress)
+  const isCircleConnected = isPasskeyActiveInMode || isUcwActiveInMode
   const isOtherConnected = Boolean(isEvmWalletConnected || (solana.isConnected && solana.address) || (injective.isConnected && injective.address))
 
   // In single-wallet mode, only one group is active and rendered when connected:
@@ -212,9 +213,8 @@ function Header({
 
   return (
     <header
-      className={`sticky top-3 ${
-        isAnyMenuOpen ? 'z-[10002]' : 'z-50'
-      } px-3 sm:px-6 md:px-8 lg:px-10 xl:px-12 w-full max-w-[1920px] 2xl:max-w-full mx-auto transition-all duration-300`}
+      className={`sticky top-3 ${isAnyMenuOpen ? 'z-[10002]' : 'z-50'
+        } px-3 sm:px-6 md:px-8 lg:px-10 xl:px-12 w-full max-w-[1920px] 2xl:max-w-full mx-auto transition-all duration-300`}
       style={{
         zIndex: isAnyMenuOpen ? 10002 : undefined,
       }}
@@ -246,66 +246,66 @@ function Header({
 
           {/* Direct Testnet / Mainnet Segmented Switcher (hidden during Testnet-only Passkey sessions) */}
           {!hideNetworkSwitcher && (
-          <div
-            role="group"
-            aria-label="Network environment"
-            className="flex items-center p-0.5 rounded-full backdrop-blur-xl shrink-0"
-            style={{
-              background: 'rgba(255, 255, 255, 0.035)',
-              border: '1px solid rgba(255, 255, 255, 0.07)',
-              boxShadow: 'inset 0 1px 2px rgba(0, 0, 0, 0.25)',
-            }}
-          >
-            <button
-              type="button"
-              onClick={() => handleModeSwitch('testnet')}
-              aria-pressed={isTestnet}
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] transition-all duration-200 cursor-pointer whitespace-nowrap"
+            <div
+              role="group"
+              aria-label="Network environment"
+              className="flex items-center p-0.5 rounded-full backdrop-blur-xl shrink-0"
               style={{
-                fontFamily: 'var(--fonts--space-mono)',
-                fontWeight: isTestnet ? 600 : 400,
-                letterSpacing: '0.4px',
-                color: isTestnet ? 'var(--base-colors--white)' : 'var(--fp-4)',
-                background: isTestnet ? 'rgba(233, 161, 63, 0.16)' : 'transparent',
-                border: isTestnet ? '1px solid rgba(233, 161, 63, 0.4)' : '1px solid transparent',
+                background: 'rgba(255, 255, 255, 0.035)',
+                border: '1px solid rgba(255, 255, 255, 0.07)',
+                boxShadow: 'inset 0 1px 2px rgba(0, 0, 0, 0.25)',
               }}
             >
-              <span
-                aria-hidden="true"
-                className="w-1.5 h-1.5 rounded-full shrink-0"
+              <button
+                type="button"
+                onClick={() => handleModeSwitch('testnet')}
+                aria-pressed={isTestnet}
+                className="flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] transition-all duration-200 cursor-pointer whitespace-nowrap"
                 style={{
-                  background: isTestnet ? 'var(--secondary-colors--blockstream-gold)' : 'var(--fp-4)',
-                  boxShadow: isTestnet ? '0 0 6px rgba(233, 161, 63, 0.7)' : 'none',
+                  fontFamily: 'var(--fonts--space-mono)',
+                  fontWeight: isTestnet ? 600 : 400,
+                  letterSpacing: '0.4px',
+                  color: isTestnet ? 'var(--base-colors--white)' : 'var(--fp-4)',
+                  background: isTestnet ? 'rgba(233, 161, 63, 0.16)' : 'transparent',
+                  border: isTestnet ? '1px solid rgba(233, 161, 63, 0.4)' : '1px solid transparent',
                 }}
-              />
-              <span>Testnet</span>
-            </button>
+              >
+                <span
+                  aria-hidden="true"
+                  className="w-1.5 h-1.5 rounded-full shrink-0"
+                  style={{
+                    background: isTestnet ? 'var(--secondary-colors--blockstream-gold)' : 'var(--fp-4)',
+                    boxShadow: isTestnet ? '0 0 6px rgba(233, 161, 63, 0.7)' : 'none',
+                  }}
+                />
+                <span>Testnet</span>
+              </button>
 
-            <button
-              type="button"
-              onClick={() => handleModeSwitch('mainnet')}
-              aria-pressed={isMainnet}
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] transition-all duration-200 cursor-pointer whitespace-nowrap"
-              style={{
-                fontFamily: 'var(--fonts--space-mono)',
-                fontWeight: isMainnet ? 600 : 400,
-                letterSpacing: '0.4px',
-                color: isMainnet ? 'var(--base-colors--white)' : 'var(--fp-4)',
-                background: isMainnet ? 'rgba(1, 208, 98, 0.16)' : 'transparent',
-                border: isMainnet ? '1px solid rgba(1, 208, 98, 0.42)' : '1px solid transparent',
-              }}
-            >
-              <span
-                aria-hidden="true"
-                className="w-1.5 h-1.5 rounded-full shrink-0"
+              <button
+                type="button"
+                onClick={() => handleModeSwitch('mainnet')}
+                aria-pressed={isMainnet}
+                className="flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] transition-all duration-200 cursor-pointer whitespace-nowrap"
                 style={{
-                  background: isMainnet ? 'var(--earned-green)' : 'var(--fp-4)',
-                  boxShadow: isMainnet ? '0 0 6px rgba(1, 208, 98, 0.75)' : 'none',
+                  fontFamily: 'var(--fonts--space-mono)',
+                  fontWeight: isMainnet ? 600 : 400,
+                  letterSpacing: '0.4px',
+                  color: isMainnet ? 'var(--base-colors--white)' : 'var(--fp-4)',
+                  background: isMainnet ? 'rgba(1, 208, 98, 0.16)' : 'transparent',
+                  border: isMainnet ? '1px solid rgba(1, 208, 98, 0.42)' : '1px solid transparent',
                 }}
-              />
-              <span>Mainnet</span>
-            </button>
-          </div>
+              >
+                <span
+                  aria-hidden="true"
+                  className="w-1.5 h-1.5 rounded-full shrink-0"
+                  style={{
+                    background: isMainnet ? 'var(--earned-green)' : 'var(--fp-4)',
+                    boxShadow: isMainnet ? '0 0 6px rgba(1, 208, 98, 0.75)' : 'none',
+                  }}
+                />
+                <span>Mainnet</span>
+              </button>
+            </div>
           )}
         </div>
 
@@ -409,7 +409,7 @@ function Header({
           </div>
 
           {/* 1. Circle Modular Passkey MSCA Connected State */}
-          {isCircleActive && isPasskeyConnected && mscaAddress && (
+          {isCircleActive && isPasskeyActiveInMode && mscaAddress && (
             <div className={`relative shrink-0 ${isPasskeyMenuOpen ? 'z-[10005]' : ''}`} ref={passkeyMenuRef}>
               <button
                 type="button"
@@ -427,9 +427,8 @@ function Header({
                 </span>
                 <ChevronDown
                   size={12}
-                  className={`text-white transition-transform duration-200 shrink-0 ${
-                    isPasskeyMenuOpen ? 'rotate-180 text-blue-100' : 'opacity-70'
-                  }`}
+                  className={`text-white transition-transform duration-200 shrink-0 ${isPasskeyMenuOpen ? 'rotate-180 text-blue-100' : 'opacity-70'
+                    }`}
                 />
               </button>
 
@@ -511,7 +510,7 @@ function Header({
           )}
 
           {/* 2. Circle UCW Connected State */}
-          {isCircleActive && isUcwConnected && ucwAddress && (
+          {isCircleActive && isUcwActiveInMode && ucwAddress && (
             <div className={`relative shrink-0 ${isCircleMenuOpen ? 'z-[10005]' : ''}`} ref={circleMenuRef}>
               <button
                 type="button"
@@ -774,9 +773,8 @@ function Header({
                   </span>
                   <ChevronDown
                     size={12}
-                    className={`transition-transform duration-200 shrink-0 ${
-                      isEvmMenuOpen ? 'rotate-180 text-white' : 'opacity-70 text-slate-400'
-                    }`}
+                    className={`transition-transform duration-200 shrink-0 ${isEvmMenuOpen ? 'rotate-180 text-white' : 'opacity-70 text-slate-400'
+                      }`}
                   />
                 </button>
 

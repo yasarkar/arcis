@@ -144,6 +144,8 @@ async function persistUcwSession(
   },
   mode: NetworkMode = 'testnet'
 ): Promise<boolean> {
+  // establishSession requires userToken; skip pre-auth device-token calls until login completes.
+  if (!payload.userToken) return false;
   try {
     const res = await fetch('/api/ucw?action=establishSession', {
       method: 'POST',
@@ -381,25 +383,66 @@ export function useUserControlledWallet() {
 
           const targetSdk = sdkRef.current || sdkInstance;
 
-          if (initData.success && initData.challengeId && targetSdk) {
-            console.log("[Circle UCW] User requires wallet creation challenge. Executing challengeId:", initData.challengeId);
-            targetSdk.setAuthentication({ userToken: uToken, encryptionKey: eKey });
+          const runSetupChallenge = (challengeId: string, label: string) =>
+            new Promise<void>((resolve, reject) => {
+              let settled = false;
+              let uiShown = false;
+              const finish = (err?: Error) => {
+                if (settled) return;
+                settled = true;
+                clearTimeout(timeoutId);
+                window.removeEventListener('message', onChallengeMessage);
+                if (err) reject(err);
+                else resolve();
+              };
 
-            await new Promise<void>((resolve, reject) => {
-              targetSdk.execute(initData.challengeId, (cErr: any) => {
+              const onChallengeMessage = (event: MessageEvent) => {
+                if (event.origin !== 'https://pw-auth.circle.com' || !event.data || typeof event.data !== 'object') return;
+                const keys = Object.keys(event.data);
+                console.log(`[Circle UCW] ${label} iframe event:`, keys.join(', '));
+                if (event.data.showUi) {
+                  uiShown = true;
+                } else if (event.data.onError) {
+                  const msg = parseCircleAuthError(event.data.error);
+                  finish(new Error(msg));
+                } else if (event.data.onClose) {
+                  // W3SSdk's onClose removes the iframe without invoking execute()'s callback.
+                  finish(new Error('Wallet setup window was closed before completion. Please try again.'));
+                }
+              };
+
+              const timeoutId = setTimeout(() => {
+                if (!uiShown) {
+                  cleanupCircleIframe();
+                  finish(new Error('Circle wallet setup timed out waiting for confirmation iframe. Check Brave Shields / AdBlock / popup blockers and try again.'));
+                }
+              }, 20000);
+
+              window.addEventListener('message', onChallengeMessage);
+              cleanupCircleIframe();
+              // Reset SDK's stale readiness flag from the prior OTP/OAuth iframe and guarantee active appId.
+              if ('receivedResponseFromService' in targetSdk) {
+                targetSdk.receivedResponseFromService = false;
+              }
+              if (typeof targetSdk.setAppSettings === 'function') {
+                targetSdk.setAppSettings({ appId: circleAppId });
+              }
+              targetSdk.setAuthentication({ userToken: uToken, encryptionKey: eKey });
+
+              targetSdk.execute(challengeId, (cErr: any) => {
                 if (cErr) {
-                  console.error("[Circle UCW] Challenge execution error:", cErr);
-                  const msg = parseCircleAuthError(cErr);
-                  setError(msg);
-                  setAuthPhase('error');
-                  setIsLoading(false);
-                  reject(new Error(msg));
+                  console.error(`[Circle UCW] ${label} execution error:`, cErr);
+                  finish(new Error(parseCircleAuthError(cErr)));
                   return;
                 }
-                console.log("[Circle UCW] Challenge executed successfully!");
-                resolve();
+                console.log(`[Circle UCW] ${label} executed successfully!`);
+                finish();
               });
             });
+
+          if (initData.success && initData.challengeId && targetSdk) {
+            console.log("[Circle UCW] User requires wallet creation challenge. Executing challengeId:", initData.challengeId);
+            await runSetupChallenge(initData.challengeId, 'initializeUser challenge');
           }
 
           // Fetch user wallets and ensure an Arc wallet exists for the active mode
@@ -432,21 +475,7 @@ export function useUserControlledWallet() {
             }
 
             if (cwData.success && cwData.challengeId && targetSdk) {
-              targetSdk.setAuthentication({ userToken: uToken, encryptionKey: eKey });
-              await new Promise<void>((resolve, reject) => {
-                targetSdk.execute(cwData.challengeId, (cwErr: any) => {
-                  if (cwErr) {
-                    console.error("[Circle UCW] createUserWallet challenge error:", cwErr);
-                    const msg = parseCircleAuthError(cwErr);
-                    setError(msg);
-                    setAuthPhase('error');
-                    setIsLoading(false);
-                    reject(new Error(msg));
-                    return;
-                  }
-                  resolve();
-                });
-              });
+              await runSetupChallenge(cwData.challengeId, 'createUserWallet challenge');
             }
 
             // Refetch wallets to guarantee Arc wallet is loaded
@@ -491,7 +520,7 @@ export function useUserControlledWallet() {
         }
       }
     }
-  }, [sdkInstance, mode, defaultArcBlockchain]);
+  }, [sdkInstance, mode, defaultArcBlockchain, circleAppId]);
 
   // Keep latest onLoginComplete callback reference
   useEffect(() => {
