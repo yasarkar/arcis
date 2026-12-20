@@ -400,17 +400,17 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
   const showSourceFeeRow = Boolean(networkFee) || (sourceFeeGasless && type === 'bridge')
   const sourceFeeLabel = type === 'bridge' ? 'Source Network Fee:' : 'Network Fee:'
 
-  // Represent tiny sub-precision amounts as <0.00001 instead of rounding to 0.
+  // Represent tiny sub-precision amounts as <0.000001 instead of rounding to 0.
   const formatCompactFee = (fee?: string): string | undefined => {
     if (!fee) return fee
-    return fee.replace(/(\d+(?:\.\d+)?e-\d+)|(\d+)\.(\d{6,})/gi, (match, sciPart, intPart, decPart) => {
+    return fee.replace(/(\d+(?:\.\d+)?e-\d+)|(\d+)\.(\d{7,})/gi, (match, sciPart, intPart, decPart) => {
       const val = sciPart ? parseFloat(sciPart) : parseFloat(`${intPart}.${decPart}`)
       if (!Number.isFinite(val)) return match
-      if (val > 0 && val < 0.00001) {
-        return '<0.00001'
+      if (val > 0 && val < 0.000001) {
+        return '<0.000001'
       }
-      const rounded = (Math.round(val * 1e5) / 1e5).toFixed(5)
-      return parseFloat(rounded).toString()
+      const rounded = (Math.round(val * 1e6) / 1e6).toFixed(6)
+      return rounded.replace(/\.?0+$/, '') || '0'
     })
   }
 

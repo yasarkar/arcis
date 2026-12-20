@@ -1,8 +1,22 @@
 import React from 'react'
 import { createPortal } from 'react-dom'
-import { Settings, X, Save } from 'lucide-react'
-import { SpeedFeeSelector } from '../common/SpeedFeeSelector'
+import { Settings, X, Save, Gauge, Zap } from 'lucide-react'
 import type { SpeedTier } from '../../config/feeTiers'
+import { getBridgeEtaBaseline } from '../../utils/bridgeAmountUtils'
+import { getChainDisplayName } from '../../config/bridgeConfig'
+
+const FAST_HARD_FINALITY_CHAINS = new Set([
+  'Arc',
+  'Arc_Testnet',
+  'Avalanche',
+  'Polygon',
+  'HyperEVM',
+  'Monad',
+  'Sei',
+  'Sonic',
+  'XDC',
+  'Injective',
+])
 
 interface BridgeSettingsModalProps {
   isOpen: boolean
@@ -10,6 +24,8 @@ interface BridgeSettingsModalProps {
   speedTier: SpeedTier
   onSelectTier: (tier: SpeedTier) => void
   onSave: () => void
+  sourceChain?: string
+  authSource?: 'passkey' | 'ucw' | 'evm' | null
   disabled?: boolean
 }
 
@@ -19,9 +35,58 @@ export const BridgeSettingsModal: React.FC<BridgeSettingsModalProps> = ({
   speedTier,
   onSelectTier,
   onSave,
+  sourceChain = 'Arc',
+  authSource,
   disabled = false,
 }) => {
   if (!isOpen || typeof document === 'undefined') return null
+
+  // Direct CCTP has two real protocol speeds (SLOW vs FAST); legacy 'turbo' maps to 'fast'.
+  const activeTier: 'standard' | 'fast' = speedTier === 'standard' ? 'standard' : 'fast'
+  const isUcw = authSource === 'ucw'
+  const sourceName = getChainDisplayName(sourceChain)
+  const isFastFinalitySource = FAST_HARD_FINALITY_CHAINS.has(sourceChain)
+
+  const standardEta = getBridgeEtaBaseline({ mode: 'direct', speed: 'SLOW', sourceChain }).label
+  const fastEta = getBridgeEtaBaseline({ mode: 'direct', speed: 'FAST', sourceChain }).label
+
+  const options: Array<{
+    id: 'standard' | 'fast'
+    label: string
+    badge?: string
+    eta: string
+    protocolTag: string
+    gasTag: string
+    description: string
+    icon: React.ReactNode
+  }> = [
+    {
+      id: 'standard',
+      label: 'Standard',
+      badge: isFastFinalitySource ? 'Best Value' : '0 bps Fee',
+      eta: standardEta,
+      protocolTag: 'SLOW · 0 bps CCTP fee',
+      gasTag: isUcw ? 'Circle MEDIUM gas' : 'Wallet gas at signing',
+      description: isFastFinalitySource
+        ? `${sourceName} already reaches hard finality in seconds — 0 bps Circle protocol fee (only destination forwarding applies).`
+        : `Waits for hard finality on ${sourceName} with 0 bps Circle Fast Transfer fee (only destination forwarding applies).`,
+      icon: <Gauge className="w-4 h-4" />,
+    },
+    {
+      id: 'fast',
+      label: 'Fast',
+      badge: isFastFinalitySource ? undefined : 'Recommended',
+      eta: fastEta,
+      protocolTag: 'FAST · Soft finality',
+      gasTag: isUcw ? 'Circle HIGH gas' : 'Wallet gas at signing',
+      description: isUcw
+        ? `Circle Fast Transfer attestation with HIGH source gas priority for the fastest confirmation from ${sourceName}.`
+        : `Circle Fast Transfer attestation for soft-finality speed from ${sourceName} (small route-based bps fee may apply).`,
+      icon: <Zap className="w-4 h-4" />,
+    },
+  ]
+
+  const activeOption = options.find((o) => o.id === activeTier) ?? options[1]
 
   return createPortal(
     <div
@@ -48,7 +113,9 @@ export const BridgeSettingsModal: React.FC<BridgeSettingsModalProps> = ({
               <h3 className="text-base font-semibold text-white tracking-wide">
                 Bridge Settings
               </h3>
-              <p className="text-[11px] text-slate-400">Execution speed and network gas priority</p>
+              <p className="text-[11px] text-slate-400">
+                Circle CCTP finality speed{isUcw ? ' and Circle gas priority' : ''}
+              </p>
             </div>
           </div>
           <button
@@ -61,14 +128,56 @@ export const BridgeSettingsModal: React.FC<BridgeSettingsModalProps> = ({
           </button>
         </div>
 
-        {/* Speed & Execution Priority Section */}
-        <div className="space-y-2 pt-1">
-          <SpeedFeeSelector
-            selectedTier={speedTier}
-            onSelectTier={onSelectTier}
-            context="bridge"
-            disabled={disabled}
-          />
+        {/* Direct CCTP Transfer Speed Selector */}
+        <div className="space-y-3 pt-1">
+          <div className="flex items-center justify-between text-[11px] font-mono uppercase tracking-wider text-slate-400">
+            <span>CCTP Transfer Speed</span>
+            <span className="text-slate-300">{sourceName}</span>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5">
+            {options.map((opt) => {
+              const isSelected = activeTier === opt.id
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => onSelectTier(opt.id)}
+                  className={`text-left rounded-2xl p-3.5 border transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+                    isSelected
+                      ? 'bg-indigo-500/15 border-indigo-400/50 shadow-[0_0_20px_rgba(99,102,241,0.18)]'
+                      : 'bg-white/[0.03] border-white/[0.07] hover:bg-white/[0.06] hover:border-white/[0.14]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1.5 mb-2">
+                    <div className="flex items-center gap-1.5">
+                      <span className={isSelected ? 'text-indigo-300' : 'text-slate-400'}>
+                        {opt.icon}
+                      </span>
+                      <span className="text-sm font-semibold text-white">{opt.label}</span>
+                    </div>
+                    {opt.badge && (
+                      <span className="text-[9px] font-mono uppercase tracking-wider px-1.5 py-0.5 rounded-full bg-indigo-500/20 text-indigo-200 border border-indigo-400/30">
+                        {opt.badge}
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-xs font-mono text-slate-200 tabular-nums">{opt.eta}</div>
+                  <div className="text-[10px] font-mono text-slate-400 mt-1">{opt.protocolTag}</div>
+                </button>
+              )
+            })}
+          </div>
+
+          {/* Active option details */}
+          <div className="rounded-2xl p-3.5 bg-white/[0.025] border border-white/[0.06] space-y-2">
+            <div className="flex items-center justify-between gap-2 text-[11px] font-mono">
+              <span className="text-indigo-300">{activeOption.protocolTag}</span>
+              <span className="text-slate-300">{activeOption.gasTag}</span>
+            </div>
+            <p className="text-xs text-slate-400 leading-relaxed">{activeOption.description}</p>
+          </div>
         </div>
 
         {/* Save button */}

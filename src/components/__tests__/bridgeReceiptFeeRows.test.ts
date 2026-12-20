@@ -87,13 +87,14 @@ describe('bridge receipt fee rows', () => {
   it('shows the verified destination-chain fee in the destination native currency', () => {
     const markup = renderFees({
       platformFee: '0.50 USDC',
-      networkFee: '0.0000198 USDC',
+      networkFee: '0.00001502 ETH',
       // Arc -> Base: the destination mint's real gas is ETH on Base, not USDC.
       destinationFee: '0.0000011 ETH',
     })
 
+    expect(markup).toContain('0.000015 ETH')
     expect(markup).toContain('Destination Network Fee:')
-    expect(markup).toContain('&lt;0.00001 ETH')
+    expect(markup).toContain('0.000001 ETH')
   })
 
   it('omits the Destination Network Fee row until the destination mint is verified', () => {
@@ -157,7 +158,7 @@ describe('gateway fast transfer receipt rows', () => {
     expect(markup).toContain('Source Network Fee:')
     expect(markup).toContain('0.00 USDC')
     expect(markup).toContain('Destination Network Fee:')
-    expect(markup).toContain('&lt;0.00001 ETH')
+    expect(markup).toContain('0.000001 ETH')
   })
 
   it('orders the gateway rows Source Network Fee → Destination Network Fee', () => {

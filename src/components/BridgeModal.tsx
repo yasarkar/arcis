@@ -45,8 +45,9 @@ import {
   bridgeAmountForPercentage,
   gatewayMaxFeeUsdc,
   sumBridgeDeductedFees,
+  sumBridgeNativeRelayerFees,
   sumBridgeSourceGasFee,
-  getDirectCctpTimeEstimate,
+  getBridgeEtaBaseline,
 } from '../utils/bridgeAmountUtils'
 import { saveRecipient } from '../utils/recentRecipients'
 import { getExplorerTxUrl } from '../config/sendConfig'
@@ -106,11 +107,18 @@ import {
   BridgeLegacyWethBanner,
 } from './bridge'
 import {
+  ESTIMATED_ETH_WRAP_GAS,
+  createReadOnlyEstimateAdapter,
+  estimateLiveSourceGasFee,
+  fetchBridgeEta,
+  formatSourceGasAmount,
   pollDestinationDelivery,
   quoteDirectCctpFee,
   quoteUcwDirectBridgeFee,
   syncPendingBridgeDeliveries,
+  type BridgeEtaPayload,
 } from '../services/bridge'
+import { RATE_LIMIT_BACKOFF_MS } from '../utils/singleFlight'
 
 /** Scoped logger: bridge diagnostics must not be raw console output in production. */
 const bridgeLog = logger.createScope('BridgeModal')
@@ -132,6 +140,7 @@ interface BridgeModalProps {
     callData?: string
     amount?: string
     blockchain?: string
+    feeLevel?: 'LOW' | 'MEDIUM' | 'HIGH'
   }) => Promise<{ success: boolean; txHash?: string; error?: string }>
   signTypedData?: (params: {
     data: any
@@ -172,12 +181,18 @@ export default function BridgeModal({
   // Wallet-scoped transaction settings (isolated per connected wallet)
   const { settings: walletSettings, updateSettings: updateWalletSettings } = useWalletSettings(connectedAddress)
 
+  // Direct CCTP supports two real speeds (standard=SLOW, fast=FAST); normalize legacy 'turbo'.
+  const normalizeBridgeSpeedTier = (tier: SpeedTier): 'standard' | 'fast' =>
+    tier === 'standard' ? 'standard' : 'fast'
+
   // Speed & Priority Tier Selection
-  const [speedTier, setSpeedTier] = useState<SpeedTier>(walletSettings.bridgeSpeedTier)
+  const [speedTier, setSpeedTier] = useState<SpeedTier>(() =>
+    normalizeBridgeSpeedTier(walletSettings.bridgeSpeedTier)
+  )
   const [showSettings, setShowSettings] = useState(false)
 
   useEffect(() => {
-    setSpeedTier(walletSettings.bridgeSpeedTier)
+    setSpeedTier(normalizeBridgeSpeedTier(walletSettings.bridgeSpeedTier))
   }, [walletSettings.bridgeSpeedTier])
 
   useBodyScrollLock(showSettings || (!isInline && isOpen))
@@ -186,9 +201,10 @@ export default function BridgeModal({
   const [bridgeMode, setBridgeMode] = useState<'direct' | 'gateway'>('direct')
 
   const handleSpeedTierChange = (tier: SpeedTier) => {
-    setSpeedTier(tier)
+    const normalized = normalizeBridgeSpeedTier(tier)
+    setSpeedTier(normalized)
     setBridgeMode('direct')
-    updateWalletSettings({ bridgeSpeedTier: tier })
+    updateWalletSettings({ bridgeSpeedTier: normalized })
   }
 
   // Wallet & mode-aware universes for source and destination selectors
@@ -310,6 +326,9 @@ export default function BridgeModal({
   const canBridgeNonUsdc = bridgeMode === 'direct'
   const isSourceEthAutoWrap =
     canBridgeNonUsdc && authSource !== 'ucw' && canAutoWrapEth(sourceChain)
+  const isCctpxRoute =
+    bridgeMode === 'direct' &&
+    (selectedToken === 'WETH' || selectedToken === 'ETH' || selectedToken === 'cirBTC')
   const isUcwCctpxRoute =
     isUcwDirect && getUcwBridgeMechanism(selectedToken) === 'cctpx'
 
@@ -495,11 +514,35 @@ export default function BridgeModal({
   }, [])
 
   const [estimatedFee, setEstimatedFee] = useState<string | null>(null)
+  const [feeQuoteStatus, setFeeQuoteStatus] = useState<'idle' | 'loading' | 'ready' | 'unavailable'>('idle')
+  const [feeRetryNonce, setFeeRetryNonce] = useState(0)
+  const feeAutoRetriesRef = useRef(0)
   const [estimatedSourceGas, setEstimatedSourceGas] = useState<string | null>(null)
-  const [ucwCctpxRelayerFee, setUcwCctpxRelayerFee] = useState<string | null>(null)
+  const [cctpxRelayerFee, setCctpxRelayerFee] = useState<string | null>(null)
+  const [liveEta, setLiveEta] = useState<BridgeEtaPayload | null>(null)
+
+  useEffect(() => {
+    if ((!isOpen && !isInline) || !sourceChain || !destChain || sourceChain === destChain) {
+      setLiveEta(null)
+      return
+    }
+    const controller = new AbortController()
+    const speed: 'FAST' | 'SLOW' = speedTier === 'standard' ? 'SLOW' : 'FAST'
+    setLiveEta(null)
+    void fetchBridgeEta({
+      mode: bridgeMode,
+      speed,
+      sourceChain,
+      destChain,
+      signal: controller.signal,
+    }).then((eta) => {
+      if (!controller.signal.aborted) setLiveEta(eta)
+    })
+    return () => controller.abort()
+  }, [isOpen, isInline, bridgeMode, speedTier, sourceChain, destChain])
 
   const liveDeductedFee =
-    bridgeMode === 'direct' && !isUcwCctpxRoute && estimatedFee !== null
+    bridgeMode === 'direct' && !isCctpxRoute && estimatedFee !== null
       ? parseFloat(estimatedFee)
       : Number.NaN
   const isAmountBelowEstimatedFee =
@@ -522,8 +565,10 @@ export default function BridgeModal({
     setError(null)
     setIsCanceledError(false)
     setEstimatedFee(null)
+    setFeeQuoteStatus('idle')
+    feeAutoRetriesRef.current = 0
     setEstimatedSourceGas(null)
-    setUcwCctpxRelayerFee(null)
+    setCctpxRelayerFee(null)
     stopTrackedDeliveries()
   }, [stopTrackedDeliveries])
 
@@ -559,106 +604,251 @@ export default function BridgeModal({
     }
   }, [isOpen, connectedAddress])
 
+  // Reset automatic retry counter whenever quote inputs change
+  useEffect(() => {
+    feeAutoRetriesRef.current = 0
+  }, [amount, sourceChain, destChain, bridgeMode, speedTier, selectedToken, authSource])
+
+  // Auto-retry once the Circle rate-limit backoff window elapses so `—` upgrades live
+  useEffect(() => {
+    if (
+      feeQuoteStatus !== 'unavailable' ||
+      isTransferring ||
+      bridgeMode === 'gateway' ||
+      isCctpxRoute ||
+      !amount ||
+      parseFloat(amount) <= 0 ||
+      feeAutoRetriesRef.current >= 2
+    ) {
+      return
+    }
+    const retryTimer = setTimeout(() => {
+      feeAutoRetriesRef.current += 1
+      setFeeRetryNonce((n) => n + 1)
+    }, RATE_LIMIT_BACKOFF_MS + 500)
+    return () => clearTimeout(retryTimer)
+  }, [feeQuoteStatus, isTransferring, bridgeMode, isCctpxRoute, amount])
+
   // Debounced fee estimation
   useEffect(() => {
     if (isTransferring) return
 
     setEstimatedFee(null)
     setEstimatedSourceGas(null)
-    setUcwCctpxRelayerFee(null)
+    setCctpxRelayerFee(null)
 
     if (!amount || parseFloat(amount) <= 0) {
+      setFeeQuoteStatus('idle')
       return
     }
+
+    if (bridgeMode === 'gateway') {
+      setFeeQuoteStatus('ready')
+      return
+    }
+
+    setFeeQuoteStatus(isCctpxRoute ? 'ready' : 'loading')
 
     let isMounted = true
     const seq = ++estimateSeqRef.current
     const isCurrent = () => isMounted && estimateSeqRef.current === seq
+    const nativeInfo = CHAIN_NATIVE_MAP[sourceChain]
+    const nativeSymbol = nativeInfo?.symbol || 'ETH'
+    const extraWrapGas = selectedToken === 'ETH' ? ESTIMATED_ETH_WRAP_GAS : 0
+    const cctpxQuoteToken = selectedToken === 'ETH' ? 'WETH' : selectedToken
+    const quoteCctpxRelayer = () =>
+      quoteUcwCctpxRelayerFee({
+        tokenSymbol: cctpxQuoteToken,
+        amount,
+        sourceChain,
+        destChain,
+        recipientAddress: recipient || connectedAddress,
+        speed: speedTier === 'standard' ? 'SLOW' : 'FAST',
+      })
+        .then((quote) => quote.feeAmount)
+        .catch((feeErr: any) => {
+          bridgeLog.debug('CCTP-X fee quote unavailable:', feeErr?.message || feeErr)
+          return null
+        })
+
+    const applyFeeResult = (fee: string | null) => {
+      if (!isCurrent()) return
+      setEstimatedFee(fee)
+      if (fee !== null) {
+        feeAutoRetriesRef.current = 0
+        setFeeQuoteStatus('ready')
+      } else {
+        setFeeQuoteStatus('unavailable')
+      }
+    }
+
+    const estimateViaAppKit = async (adapter: any): Promise<boolean> => {
+      const cost = await estimateBridgeCost({
+        fromChain: sourceChain,
+        toChain: destChain,
+        amount,
+        token: selectedToken,
+        sourceAdapter: adapter,
+        recipientAddress: recipient || connectedAddress,
+        useForwarder: true,
+        transferSpeed: speedTier === 'standard' ? 'SLOW' : 'FAST',
+        ...(platformFeeCharged && {
+          customFee: {
+            value: formatFeeDecimals(platformFeeAmount),
+            recipientAddress: getBridgeFeeRecipient(sourceChain, networkMode),
+          },
+        }),
+      })
+      const sourceGasRaw = sumBridgeSourceGasFee(
+        cost?.gasFees as any,
+        sourceChain,
+        nativeInfo?.decimals ?? 18
+      )
+      const sourceGasValue =
+        sourceGasRaw !== null && sourceGasRaw > 0
+          ? selectedToken === 'ETH'
+            ? sourceGasRaw * (1 + ESTIMATED_ETH_WRAP_GAS / ESTIMATED_CCTP_BURN_GAS)
+            : sourceGasRaw
+          : await estimateLiveSourceGasFee({
+              sourceChain,
+              speedTier,
+              extraGasUnits: extraWrapGas,
+            })
+
+      if (isCurrent() && sourceGasValue !== null && sourceGasValue > 0) {
+        setEstimatedSourceGas(formatSourceGasAmount(sourceGasValue, nativeSymbol))
+      }
+
+      if (isCctpxRoute) {
+        const nativeRelayerFromSdk = sumBridgeNativeRelayerFees(cost?.fees as any, nativeSymbol)
+        const relayerFee =
+          nativeRelayerFromSdk > 0
+            ? formatFeeDecimals(nativeRelayerFromSdk, 8)
+            : await quoteCctpxRelayer()
+        if (isCurrent()) {
+          setEstimatedFee('0.00')
+          setFeeQuoteStatus('ready')
+          setCctpxRelayerFee(relayerFee)
+        }
+        return true
+      }
+
+      // Preserve a valid 0.00 deduction when App Kit returns a well-formed `cost.fees` array.
+      if (Array.isArray(cost?.fees)) {
+        const totalFeeInToken = sumBridgeDeductedFees(cost.fees as any, selectedToken)
+        applyFeeResult(formatFeeDecimals(totalFeeInToken))
+        return true
+      }
+      return false
+    }
+
     const getEstimation = async () => {
       try {
-        if (bridgeMode === 'gateway') return
-
         if (authSource === 'ucw') {
+          const liveGasPromise = estimateLiveSourceGasFee({ sourceChain, speedTier })
           if (isUcwCctpxRoute) {
-            const relayerFee = await quoteUcwCctpxRelayerFee({
-              tokenSymbol: selectedToken,
-              amount,
-              sourceChain,
-              destChain,
-              recipientAddress: recipient || connectedAddress,
-              speed: speedTier === 'standard' ? 'SLOW' : 'FAST',
-            })
-              .then((quote) => quote.feeAmount)
-              .catch((feeErr: any) => {
-                bridgeLog.debug('CCTP-X fee quote unavailable:', feeErr?.message || feeErr)
-                return null
-              })
+            const [relayerFee, liveGas] = await Promise.all([quoteCctpxRelayer(), liveGasPromise])
             if (isCurrent()) {
               setEstimatedFee('0.00')
-              setUcwCctpxRelayerFee(relayerFee)
+              setFeeQuoteStatus('ready')
+              setCctpxRelayerFee(relayerFee)
+              if (liveGas !== null) setEstimatedSourceGas(formatSourceGasAmount(liveGas, nativeSymbol))
             }
             return
           }
 
-          if (isCurrent()) {
-            setEstimatedFee(await quoteUcwDirectBridgeFee(speedTier, sourceChain, destChain, amount))
+          // For Mainnet EURC on UCW, IRIS has no EURC fee endpoint — use a read-only App Kit adapter.
+          if (selectedToken === 'EURC') {
+            const roAdapter = await createReadOnlyEstimateAdapter(
+              sourceChain,
+              connectedAddress || recipient
+            )
+            if (roAdapter) {
+              const handled = await estimateViaAppKit(roAdapter).catch(() => false)
+              if (handled) return
+            }
           }
+
+          const [ucwFee, liveGas] = await Promise.all([
+            quoteUcwDirectBridgeFee(speedTier, sourceChain, destChain, amount, selectedToken),
+            liveGasPromise,
+          ])
+          if (isCurrent() && liveGas !== null) {
+            setEstimatedSourceGas(formatSourceGasAmount(liveGas, nativeSymbol))
+          }
+          applyFeeResult(ucwFee)
           return
         }
 
         if (provider) {
           const adapter = await getEstimateAdapter(provider, sourceChain)
-          const cost = await estimateBridgeCost({
-            fromChain: sourceChain,
-            toChain: destChain,
-            amount,
-            token: selectedToken,
-            sourceAdapter: adapter,
-            recipientAddress: recipient || connectedAddress,
-            useForwarder: true,
-            transferSpeed: speedTier === 'standard' ? 'SLOW' : 'FAST',
-            ...(platformFeeCharged && {
-              customFee: {
-                value: formatFeeDecimals(platformFeeAmount),
-                recipientAddress: getBridgeFeeRecipient(sourceChain, networkMode),
-              },
-            }),
-          })
-          const totalFeeInUsdc = sumBridgeDeductedFees(cost?.fees as any)
-          const nativeInfo = CHAIN_NATIVE_MAP[sourceChain]
-          const sourceGasValue = sumBridgeSourceGasFee(
-            cost?.gasFees as any,
+          const handled = await estimateViaAppKit(adapter)
+          if (handled) return
+          const fallbackFee = await quoteDirectCctpFee(
+            speedTier,
             sourceChain,
-            nativeInfo?.decimals ?? 18
+            destChain,
+            amount,
+            selectedToken
           )
+          applyFeeResult(fallbackFee)
+          return
+        }
 
-          if (isCurrent()) {
-            setEstimatedSourceGas(
-              sourceGasValue !== null && sourceGasValue > 0
-                ? `${sourceGasValue < 0.0001 ? '< 0.0001' : `~${formatDynamicAmount(sourceGasValue, { maxDecimals: 5 })}`} ${nativeInfo?.symbol || 'ETH'}`
-                : null
-            )
-            setEstimatedFee(
-              totalFeeInUsdc > 0
-                ? formatFeeDecimals(totalFeeInUsdc)
-                : isUsdc
-                  ? await quoteDirectCctpFee(speedTier, sourceChain, destChain, amount)
-                  : '0.00'
-            )
+        // Disconnected / provider-less preview
+        if (selectedToken === 'EURC') {
+          const roAdapter = await createReadOnlyEstimateAdapter(sourceChain, recipient)
+          if (roAdapter) {
+            const handled = await estimateViaAppKit(roAdapter).catch(() => false)
+            if (handled) return
           }
         }
+
+        const liveGas = await estimateLiveSourceGasFee({
+          sourceChain,
+          speedTier,
+          extraGasUnits: extraWrapGas,
+        })
+        if (isCurrent() && liveGas !== null) {
+          setEstimatedSourceGas(formatSourceGasAmount(liveGas, nativeSymbol))
+        }
+        if (isCctpxRoute) {
+          const relayerFee = await quoteCctpxRelayer()
+          if (isCurrent()) {
+            setEstimatedFee('0.00')
+            setFeeQuoteStatus('ready')
+            setCctpxRelayerFee(relayerFee)
+          }
+        } else {
+          const fee = await quoteDirectCctpFee(speedTier, sourceChain, destChain, amount, selectedToken)
+          applyFeeResult(fee)
+        }
       } catch (err) {
-        if (isCurrent() && bridgeMode !== 'gateway') {
-          setEstimatedFee(
-            isUcwCctpxRoute || !isUsdc
-              ? '0.00'
-              : await quoteDirectCctpFee(speedTier, sourceChain, destChain, amount)
-          )
+        if (isCurrent()) {
+          const liveGas = await estimateLiveSourceGasFee({
+            sourceChain,
+            speedTier,
+            extraGasUnits: extraWrapGas,
+          })
+          if (isCurrent() && liveGas !== null) {
+            setEstimatedSourceGas(formatSourceGasAmount(liveGas, nativeSymbol))
+          }
+          if (isCctpxRoute) {
+            const relayerFee = await quoteCctpxRelayer()
+            if (isCurrent()) {
+              setEstimatedFee('0.00')
+              setFeeQuoteStatus('ready')
+              setCctpxRelayerFee(relayerFee)
+            }
+          } else {
+            const fee = await quoteDirectCctpFee(speedTier, sourceChain, destChain, amount, selectedToken)
+            applyFeeResult(fee)
+          }
         }
       }
     }
 
-    const timer = setTimeout(getEstimation, 400)
+    const timer = setTimeout(getEstimation, feeRetryNonce > 0 ? 0 : 400)
     return () => {
       isMounted = false
       clearTimeout(timer)
@@ -677,9 +867,11 @@ export default function BridgeModal({
     platformFeeAmount,
     authSource,
     selectedToken,
+    isCctpxRoute,
     isUcwCctpxRoute,
     getEstimateAdapter,
     networkMode,
+    feeRetryNonce,
   ])
 
   const attachChainBalance = useCallback(
@@ -977,6 +1169,7 @@ export default function BridgeModal({
             connectedAddress,
             executeUcwContract,
             speed: speedTier === 'standard' ? 'SLOW' : 'FAST',
+            feeLevel: speedTier === 'standard' ? 'MEDIUM' : 'HIGH',
             onStepProgress: (step) => {
               if (step === 'approving') {
                 updateBroadcast(broadcastId, {
@@ -1006,6 +1199,7 @@ export default function BridgeModal({
             useForwarder: true,
             tokenSymbol: selectedToken,
             minFinalityThreshold: speedTier === 'standard' ? 2000 : 1000,
+            feeLevel: speedTier === 'standard' ? 'MEDIUM' : 'HIGH',
             amount,
             sourceChain,
             destChain,
@@ -1264,11 +1458,12 @@ export default function BridgeModal({
       if (!isGateway && destinationConfirmed && !confirmedCctpReceivedAmount) {
         fallbackFee =
           estimatedFee ||
-          (isUcwCctpxRoute || !isUsdc
+          (isCctpxRoute || !isUsdc
             ? '0.00'
-            : authSource === 'ucw'
-              ? await quoteUcwDirectBridgeFee(speedTier, sourceChain, destChain, amount)
-              : await quoteDirectCctpFee(speedTier, sourceChain, destChain, amount))
+            : (authSource === 'ucw'
+                ? await quoteUcwDirectBridgeFee(speedTier, sourceChain, destChain, amount, selectedToken)
+                : await quoteDirectCctpFee(speedTier, sourceChain, destChain, amount, selectedToken)) ??
+              undefined)
       }
       const netAmount = resolveBridgeNetReceived({
         destinationConfirmed,
@@ -1376,6 +1571,7 @@ export default function BridgeModal({
           trackDelivery(deliveryKey, async (signal) => {
             await pollDestinationDelivery({
               isGateway,
+              transferSpeed: isGateway ? 'FAST' : speedTier === 'standard' ? 'SLOW' : 'FAST',
               gatewayTransferId,
               burnTxHash,
               mintTxHash,
@@ -1482,6 +1678,7 @@ export default function BridgeModal({
         trackDelivery(`cctp:${burnedTxHash.toLowerCase()}`, async (signal) => {
           await pollDestinationDelivery({
             isGateway: false,
+            transferSpeed: speedTier === 'standard' ? 'SLOW' : 'FAST',
             burnTxHash: burnedTxHash,
             mintTxHash: failedMintTxHash,
             sourceChain,
@@ -1677,7 +1874,7 @@ export default function BridgeModal({
   const breakdownItems = useMemo(() => {
     if (!amount || parseFloat(amount) <= 0) return []
 
-    const zeroFeeRoute = isUcwCctpxRoute
+    const zeroFeeRoute = isCctpxRoute
     const computedFee =
       bridgeMode === 'gateway' || zeroFeeRoute
         ? '0.00'
@@ -1689,9 +1886,30 @@ export default function BridgeModal({
     const netReceived = computedFeeNum === null
       ? null
       : Math.max(0, parseFloat(amount) - (Number.isFinite(computedFeeNum) ? computedFeeNum : 0))
+    const netReceivedDecimals =
+      selectedToken === 'cirBTC' || selectedToken === 'WETH' || selectedToken === 'ETH' ? 8 : 6
 
     const sourceName = getChainDisplayName(sourceChain)
     const destName = getChainDisplayName(destChain)
+
+    const effectiveSpeed: 'FAST' | 'SLOW' =
+      bridgeMode === 'gateway' ? 'FAST' : speedTier === 'standard' ? 'SLOW' : 'FAST'
+    const etaBaseline = getBridgeEtaBaseline({
+      mode: bridgeMode,
+      speed: effectiveSpeed,
+      sourceChain,
+    })
+    const etaValue = liveEta?.label ?? etaBaseline.label
+    const etaTooltip =
+      liveEta?.source === 'live_route'
+        ? `Measured from the last ${liveEta.sampleCount} confirmed transfers on ${sourceName} → ${destName} (median ${liveEta.p50Sec}s).`
+        : liveEta?.source === 'live_source'
+          ? `Measured from the last ${liveEta.sampleCount} confirmed transfers from ${sourceName} (median ${liveEta.p50Sec}s).`
+          : bridgeMode === 'gateway'
+            ? 'Expected end-to-end time for Circle Gateway burn attestation and destination mint confirmation.'
+            : `Expected time until bridged funds unlock on ${destName}, based on Circle CCTP finality rules for ${sourceName}.`
+
+    const gatewayFeeEst = bridgeMode === 'gateway' ? gatewayMaxFeeUsdc(parseFloat(amount) || 0) : 0
 
     const items: BreakdownItem[] = [
       {
@@ -1734,33 +1952,39 @@ export default function BridgeModal({
       {
         label: 'Net Received',
         tooltip:
-          selectedToken === 'ETH'
-            ? `1:1 Auto-Wrap: ${amount} ETH wrapped into WETH on ${sourceName}, arriving as WETH in your Arc destination wallet.`
-            : isUcwCctpxRoute
-              ? `1:1: Circle's CCTP-X relayer fee is paid on ${sourceName} in its native token, so the full ${amount} ${selectedToken} arrives in your destination wallet.`
-              : `The final net amount of ${selectedToken} that will arrive in your destination wallet.`,
+          netReceived === null
+            ? feeQuoteStatus === 'unavailable'
+              ? 'Live fee quote is currently unavailable — retrying automatically.'
+              : 'Fetching live fee quote...'
+            : selectedToken === 'ETH'
+              ? `1:1 Auto-Wrap: ${amount} ETH wrapped into WETH on ${sourceName}, arriving as WETH in your ${destName} wallet (Circle's CCTP-X relayer fee is paid separately in native gas).`
+              : isCctpxRoute
+                ? `1:1: Circle's CCTP-X relayer fee is paid on ${sourceName} in its native token, so the full ${amount} ${selectedToken} arrives in your destination wallet.`
+                : `The final net amount of ${selectedToken} that will arrive in your destination wallet.`,
         value:
           netReceived === null
             ? '—'
-            : `${formatFeeDecimals(netReceived)} ${selectedToken === 'ETH' ? 'WETH' : selectedToken}`,
+            : `${formatFeeDecimals(netReceived, netReceivedDecimals)} ${selectedToken === 'ETH' ? 'WETH' : selectedToken}`,
       },
       {
         label: 'Source Network Fee',
         tooltip:
           bridgeMode === 'gateway'
             ? 'Gateway Fast Transfer authorizes the burn with an off-chain EIP-712 signature: your wallet never submits a source-chain transaction, so you pay no source gas.'
-            : isUcwCctpxRoute
-              ? `Transaction gas to submit the bridge on ${sourceName}, plus Circle's CCTP-X relayer fee, which is paid in ${sourceName}'s native ${CHAIN_NATIVE_MAP[sourceChain]?.symbol || 'ETH'} on top of the bridged amount.`
+            : isCctpxRoute
+              ? selectedToken === 'ETH'
+                ? `Estimated ${sourceName} gas (including ETH → WETH wrap) plus Circle's CCTP-X relayer fee paid in native ${CHAIN_NATIVE_MAP[sourceChain]?.symbol || 'ETH'} on top of the bridged amount.`
+                : `Transaction gas to submit the bridge on ${sourceName}, plus Circle's CCTP-X relayer fee, which is paid in ${sourceName}'s native ${CHAIN_NATIVE_MAP[sourceChain]?.symbol || 'ETH'} on top of the bridged amount.`
               : 'Transaction gas fee required to initiate the bridge deposit on the source chain.',
         value:
           bridgeMode === 'gateway'
             ? '0.00 USDC'
-            : isUcwCctpxRoute
+            : isCctpxRoute
               ? `${estimatedSourceGas ?? (isArcChain(sourceChain)
                   ? `~${formatDynamicAmount((ESTIMATED_CCTP_BURN_GAS * SPEED_TIERS[speedTier].arcGas.maxFeePerGasGwei) / 1_000_000_000, { maxDecimals: 4 })} USDC`
                   : sourceChain === 'Ethereum'
                     ? '~0.003-0.015 ETH'
-                    : `< 0.001 ${CHAIN_NATIVE_MAP[sourceChain]?.symbol || 'ETH'}`)}${ucwCctpxRelayerFee ? ` + ~${formatFeeDecimals(ucwCctpxRelayerFee)} ${CHAIN_NATIVE_MAP[sourceChain]?.symbol || 'ETH'}` : ''}`
+                    : `< 0.001 ${CHAIN_NATIVE_MAP[sourceChain]?.symbol || 'ETH'}`)}${cctpxRelayerFee ? ` + ~${formatFeeDecimals(cctpxRelayerFee)} ${CHAIN_NATIVE_MAP[sourceChain]?.symbol || 'ETH'}` : ''}`
               : estimatedSourceGas ?? (isArcChain(sourceChain)
                   ? `~${formatDynamicAmount((ESTIMATED_CCTP_BURN_GAS * SPEED_TIERS[speedTier].arcGas.maxFeePerGasGwei) / 1_000_000_000, { maxDecimals: 4 })} USDC`
                   : sourceChain === 'Ethereum'
@@ -1779,13 +2003,19 @@ export default function BridgeModal({
             ? `${formatFeeDecimals(platformFeeAmount)} USDC`
             : '0.00 USDC',
       },
+      ...(bridgeMode === 'gateway'
+        ? [
+            {
+              label: 'Gateway Fee',
+              tooltip: `Circle Gateway debits a 0.005% transfer fee plus destination gas from your unified Gateway balance (maxFee ceiling ${formatFeeDecimals(gatewayFeeEst)} USDC). Your recipient still receives the full bridged amount.`,
+              value: `≤ ${formatFeeDecimals(gatewayFeeEst)} USDC`,
+            },
+          ]
+        : []),
       {
         label: 'Estimated Arrival',
-        tooltip: 'Expected time until the bridged funds are unlocked and available on the target network.',
-        value:
-          bridgeMode === 'gateway'
-            ? `${SPEED_TIERS.turbo.timeEstimate.gateway} (${SPEED_TIERS.turbo.shortLabel})`
-            : getDirectCctpTimeEstimate(speedTier, sourceChain),
+        tooltip: etaTooltip,
+        value: etaValue,
       },
     ]
 
@@ -1804,9 +2034,11 @@ export default function BridgeModal({
     destChain,
     selectedToken,
     isUsdc,
-    isUcwCctpxRoute,
-    ucwCctpxRelayerFee,
+    isCctpxRoute,
+    cctpxRelayerFee,
+    feeQuoteStatus,
     bridgeFeeConfig,
+    liveEta,
   ])
 
   if (!isOpen && !isInline) return null
@@ -1820,20 +2052,22 @@ export default function BridgeModal({
         size="md"
       />
 
-      <Tooltip content="Bridge speed & fee settings" position="bottom" align="end">
-        <button
-          type="button"
-          aria-label="Bridge speed and fee settings"
-          onClick={() => setShowSettings(!showSettings)}
-          className={`w-8 h-8 rounded-full flex items-center justify-center transition-all cursor-pointer ${
-            showSettings
-              ? 'text-white bg-indigo-500/25 border border-indigo-500/40 shadow-sm'
-              : 'text-slate-400 hover:text-white bg-white/[0.04] hover:bg-white/[0.1] border border-white/[0.06]'
-          }`}
-        >
-          <Settings className="w-4 h-4" />
-        </button>
-      </Tooltip>
+      {bridgeMode !== 'gateway' && (
+        <Tooltip content="Bridge speed & fee settings" position="bottom" align="end">
+          <button
+            type="button"
+            aria-label="Bridge speed and fee settings"
+            onClick={() => setShowSettings(!showSettings)}
+            className={`w-8 h-8 rounded-full flex items-center justify-center transition-all cursor-pointer ${
+              showSettings
+                ? 'text-white bg-indigo-500/25 border border-indigo-500/40 shadow-sm'
+                : 'text-slate-400 hover:text-white bg-white/[0.04] hover:bg-white/[0.1] border border-white/[0.06]'
+            }`}
+          >
+            <Settings className="w-4 h-4" />
+          </button>
+        </Tooltip>
+      )}
 
       {!isInline && (
         <button
@@ -2135,14 +2369,16 @@ export default function BridgeModal({
 
   const settingsModalWindow = (
     <BridgeSettingsModal
-      isOpen={showSettings}
+      isOpen={showSettings && bridgeMode !== 'gateway'}
       onClose={() => setShowSettings(false)}
       speedTier={speedTier}
       onSelectTier={handleSpeedTierChange}
       onSave={() => {
-        updateWalletSettings({ bridgeSpeedTier: speedTier })
+        updateWalletSettings({ bridgeSpeedTier: normalizeBridgeSpeedTier(speedTier) })
         setShowSettings(false)
       }}
+      sourceChain={sourceChain}
+      authSource={authSource}
       disabled={isTransferring}
     />
   )

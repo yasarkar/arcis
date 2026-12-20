@@ -102,7 +102,7 @@ describe('bridge surface cleanup guards', () => {
       bridgeModalSource.indexOf('const resetFormInputs = useCallback'),
       bridgeModalSource.indexOf('useClearOnWalletDisconnect(resetFormInputs)')
     )
-    expect(resetBlock).toContain('setUcwCctpxRelayerFee(null)')
+    expect(resetBlock).toContain('setCctpxRelayerFee(null)')
     expect(resetBlock).toContain('estimateAdapterRef.current = null')
   })
 
