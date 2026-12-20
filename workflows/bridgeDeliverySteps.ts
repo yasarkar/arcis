@@ -26,6 +26,7 @@ import {
   type BridgeDeliveryStatus,
 } from '../api/_utils/bridgeTracking.js'
 import { settleServerBridgeHistory } from '../api/_utils/historyStore.js'
+import { recordBridgeDeliveryDuration } from '../api/_utils/bridgeEta.js'
 import {
   getGatewayApiUrl,
   getUsdcAddressesForMode,
@@ -47,6 +48,7 @@ import { getExplorerTxUrl } from '../src/config/sendConfig.js'
 export interface BridgeDeliveryWorkflowInput {
   deliveryKey: string
   mode: BridgeDeliveryMode
+  transferSpeed?: 'FAST' | 'SLOW'
   networkMode?: NetworkMode
   sourceChain: string
   destChain: string
@@ -169,6 +171,64 @@ function createServerPublicClient(chainKey: string) {
     chain: net.viemChain,
     transport: transports.length > 1 ? fallback(transports) : transports[0],
   })
+}
+
+async function fetchTxBlockTimestampSec(chainKey: string, txHash?: string): Promise<number | null> {
+  if (!txHash || !/^0x[0-9a-fA-F]{64}$/.test(txHash)) return null
+  const client = createServerPublicClient(chainKey)
+  if (!client) return null
+  try {
+    const receipt = await client.getTransactionReceipt({ hash: txHash as Hex })
+    const block = await client.getBlock({ blockNumber: receipt.blockNumber })
+    const ts = Number(block.timestamp)
+    return Number.isFinite(ts) && ts > 0 ? ts : null
+  } catch {
+    return null
+  }
+}
+
+async function recordConfirmedDeliveryEta(
+  record: BridgeDeliveryRecord,
+  destTxHash: string,
+  effectiveMode: NetworkMode
+): Promise<void> {
+  try {
+    const now = Date.now()
+    let durationSec: number | null = null
+
+    if (record.mode === 'direct' && record.burnTxHash) {
+      const [burnTs, destTs] = await Promise.all([
+        fetchTxBlockTimestampSec(record.sourceChain, record.burnTxHash),
+        fetchTxBlockTimestampSec(record.destChain, destTxHash),
+      ])
+      if (burnTs !== null && destTs !== null && destTs > burnTs) {
+        durationSec = destTs - burnTs
+      }
+    } else if (record.mode === 'gateway') {
+      const destTs = await fetchTxBlockTimestampSec(record.destChain, destTxHash)
+      if (destTs !== null && destTs * 1000 >= record.createdAt) {
+        durationSec = Math.max(1, Math.round((destTs * 1000 - record.createdAt) / 1000))
+      }
+    }
+
+    if (durationSec === null && record.createdAt > 0 && now > record.createdAt) {
+      durationSec = Math.max(1, Math.round((now - record.createdAt) / 1000))
+    }
+
+    if (durationSec !== null) {
+      await recordBridgeDeliveryDuration({
+        networkMode: effectiveMode,
+        mode: record.mode,
+        transferSpeed: record.transferSpeed,
+        sourceChain: record.sourceChain,
+        destChain: record.destChain,
+        durationSec,
+        now,
+      })
+    }
+  } catch {
+    // ETA telemetry must never block or fail delivery settlement.
+  }
 }
 
 async function resolveDestGasFee(
@@ -374,6 +434,7 @@ export async function probeBridgeDeliveryStep(
   let record: BridgeDeliveryRecord = (await getBridgeDelivery(input.deliveryKey)) ?? {
     deliveryKey: input.deliveryKey,
     mode: input.mode,
+    ...(input.transferSpeed ? { transferSpeed: input.transferSpeed } : {}),
     ...(input.networkMode ? { networkMode: input.networkMode } : {}),
     sourceChain: input.sourceChain,
     destChain: input.destChain,
@@ -446,6 +507,7 @@ export async function probeBridgeDeliveryStep(
               record.receivedAmount = verified.receivedAmount
               record.destFee = verified.destFee
               await saveBridgeDelivery(record)
+              await recordConfirmedDeliveryEta(record, txHash, effectiveMode)
               await settleServerBridgeHistory({
                 sourceTxHash: record.burnTxHash,
                 destTxHash: txHash,
@@ -513,6 +575,7 @@ export async function probeBridgeDeliveryStep(
     record.receivedAmount = hit.receivedAmount
     record.destFee = hit.destFee
     await saveBridgeDelivery(record)
+    await recordConfirmedDeliveryEta(record, hit.destTxHash, effectiveMode)
     await settleServerBridgeHistory({
       sourceTxHash: record.burnTxHash,
       destTxHash: hit.destTxHash,

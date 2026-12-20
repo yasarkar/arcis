@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import {
   bridgeAmountForPercentage,
+  formatEtaRangeSeconds,
   gatewayMaxFeeUsdc,
+  getBridgeEtaBaseline,
   getDirectCctpTimeEstimate,
   maxBridgeAmount,
   sumBridgeDeductedFees,
+  sumBridgeNativeRelayerFees,
   sumBridgeSourceGasFee,
 } from '../bridgeAmountUtils'
 
@@ -104,6 +107,21 @@ describe('sumBridgeDeductedFees — Net Received must exclude the on-top platfor
     ).toBeCloseTo(0.06, 10)
   })
 
+  it('excludes native-gas CCTP-X relayer fees from deducted fees and extracts them via sumBridgeNativeRelayerFees', () => {
+    const cctpxFees = [
+      { type: 'provider', token: 'ETH', amount: '0.0012' },
+      { type: 'kit', token: 'ETH', amount: '0.0005' },
+    ]
+    expect(sumBridgeDeductedFees(cctpxFees, 'WETH')).toBe(0)
+    expect(sumBridgeDeductedFees(cctpxFees, 'cirBTC')).toBe(0)
+    expect(sumBridgeNativeRelayerFees(cctpxFees, 'ETH')).toBeCloseTo(0.0012, 10)
+    expect(sumBridgeNativeRelayerFees(cctpxFees, 'USDC')).toBe(0)
+
+    const arcCctpxFees = [{ type: 'provider', token: 'USDC', amount: '0.18' }]
+    expect(sumBridgeDeductedFees(arcCctpxFees, 'cirBTC')).toBe(0)
+    expect(sumBridgeNativeRelayerFees(arcCctpxFees, 'USDC')).toBeCloseTo(0.18, 10)
+  })
+
   it('ignores null, missing and unparsable amounts without throwing', () => {
     expect(sumBridgeDeductedFees([{ type: 'provider', amount: null }, { type: 'forwarder' }])).toBe(0)
     expect(sumBridgeDeductedFees([{ type: 'provider', amount: 'oops' }])).toBe(0)
@@ -147,12 +165,24 @@ describe('P2-3 live source gas sum & Standard CCTP ETA', () => {
     expect(sumBridgeSourceGasFee([], 'Ethereum', 18)).toBeNull()
   })
 
-  it('reports realistic Standard CCTP finality windows by source chain', () => {
-    expect(getDirectCctpTimeEstimate('standard', 'Arc')).toBe('1-2 min')
-    expect(getDirectCctpTimeEstimate('standard', 'Arc_Testnet')).toBe('1-2 min')
-    expect(getDirectCctpTimeEstimate('standard', 'Ethereum')).toBe('~13-19 min')
-    expect(getDirectCctpTimeEstimate('standard', 'Base')).toBe('~13-19 min')
-    expect(getDirectCctpTimeEstimate('fast', 'Ethereum')).toBe('15-30 sec')
+  it('reports realistic Standard & Fast CCTP finality windows by source chain (Layer 1)', () => {
+    expect(getDirectCctpTimeEstimate('standard', 'Arc')).toBe('~10-20 sec')
+    expect(getDirectCctpTimeEstimate('standard', 'Avalanche')).toBe('~15-30 sec')
+    expect(getDirectCctpTimeEstimate('standard', 'Polygon')).toBe('~15-30 sec')
+    expect(getDirectCctpTimeEstimate('standard', 'HyperEVM')).toBe('~15-25 sec')
+    expect(getDirectCctpTimeEstimate('standard', 'Ethereum')).toBe('~15-20 min')
+    expect(getDirectCctpTimeEstimate('standard', 'Base')).toBe('~15-20 min')
+    expect(getDirectCctpTimeEstimate('standard', 'Ink')).toBe('~30 min')
+    expect(getDirectCctpTimeEstimate('standard', 'Linea')).toBe('~6-32 hours')
+    expect(getDirectCctpTimeEstimate('fast', 'Ethereum')).toBe('~25-40 sec')
+    expect(getDirectCctpTimeEstimate('fast', 'Base')).toBe('~15-25 sec')
+    expect(getDirectCctpTimeEstimate('fast', 'Arc')).toBe('~10-25 sec')
+    expect(getBridgeEtaBaseline({ mode: 'gateway', speed: 'FAST', sourceChain: 'Base' }).label).toBe(
+      '~2-5 sec (Instant)'
+    )
+    expect(formatEtaRangeSeconds(18, 26)).toBe('~18-26 sec')
+    expect(formatEtaRangeSeconds(20, 22)).toBe('~20 sec')
+    expect(formatEtaRangeSeconds(900, 1140)).toBe('~15-19 min')
   })
 })
 
