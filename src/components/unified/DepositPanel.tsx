@@ -16,6 +16,7 @@ import { ChainIcon } from '../common/ChainIcon'
 import { encodeFunctionData, erc20Abi, parseUnits, type Hex } from 'viem'
 import { CHAIN_DEFS, CHAIN_META, getChainDisplayName, isSolanaChain } from '../../config/chainMeta'
 import {
+  GATEWAY_GAS_LIMITS,
   GATEWAY_WALLET_ABI,
   getGatewayContractsForMode,
   getGatewaySupportedChainsForMode,
@@ -33,12 +34,12 @@ import type { ExecuteContractCallParams } from '../../hooks/useUserControlledWal
 import type { WalletBalancesRecord } from '../../hooks/useWalletTestnetBalances'
 import type { SolanaWalletProvider } from '../../types/multiChainWallet'
 import { ensureHealthyWalletRpc, ensureNetwork } from '../../services/chainSwitchService'
+import { estimateDynamicArcGasReserveUnits } from '../../services/arcGasService'
 import { depositToGateway, resolvePaidNetworkFee } from '../../services/gatewayService'
 import { mapChainKeyToCircleBlockchain } from '../../services/gatewayUcwService'
 import type { UserOpCall } from '../../services/modularWalletService'
 import { getResilientPublicClient, resilientWaitForReceipt } from '../../services/rpc'
 import {
-  ARC_GAS_RESERVE_USDC,
   computeMaxDeposit,
   isArcChainKey,
   sanitizeDepositAmountInput,
@@ -380,11 +381,50 @@ export default function DepositPanel({
     resetDepositError()
   }
 
+  const [liveArcGasReserveUsdc, setLiveArcGasReserveUsdc] = useState<number | null>(null)
+  const [isArcGasReserveLoading, setIsArcGasReserveLoading] = useState(false)
+
+  // Live dynamic Arc L1 native-gas reserve (approve + deposit) so MAX never uses a static 0.05 USDC barrier.
+  useEffect(() => {
+    if (!isArcChainKey(depositChain)) {
+      setLiveArcGasReserveUsdc(null)
+      setIsArcGasReserveLoading(false)
+      return
+    }
+    let cancelled = false
+    setIsArcGasReserveLoading(true)
+    const client = getResilientPublicClient(depositChain)
+    estimateDynamicArcGasReserveUnits({
+      client,
+      gasLimit: GATEWAY_GAS_LIMITS.approve + GATEWAY_GAS_LIMITS.deposit,
+    })
+      .then(({ reserveUsdc }) => {
+        if (!cancelled) {
+          setLiveArcGasReserveUsdc(reserveUsdc)
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setLiveArcGasReserveUsdc(null)
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setIsArcGasReserveLoading(false)
+        }
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [depositChain])
+
   const handleMax = () => {
+    const isArcGas = Boolean(selectedWalletItem?.nativeToken?.isArcGas) || isArcChainKey(depositChain)
+    if (isArcGas && (isArcGasReserveLoading || liveArcGasReserveUsdc === null)) return
     const next = computeMaxDeposit(
       selectedWalletTokenBalance,
-      Boolean(selectedWalletItem?.nativeToken?.isArcGas),
-      ARC_GAS_RESERVE_USDC
+      isArcGas,
+      liveArcGasReserveUsdc ?? 0
     )
     setDepositAmount(next)
     resetDepositError()
@@ -945,8 +985,17 @@ export default function DepositPanel({
               <button
                 type="button"
                 onClick={handleMax}
-                disabled={depositing || isBalanceLoading || Number.parseFloat(selectedWalletTokenBalance) <= 0}
-                aria-label={`Set maximum deposit amount (${ARC_GAS_RESERVE_USDC} USDC reserved for gas on Arc)`}
+                disabled={
+                  depositing ||
+                  isBalanceLoading ||
+                  Number.parseFloat(selectedWalletTokenBalance) <= 0 ||
+                  (isArcChainKey(depositChain) && (isArcGasReserveLoading || liveArcGasReserveUsdc === null))
+                }
+                aria-label={
+                  isArcChainKey(depositChain) && liveArcGasReserveUsdc !== null
+                    ? `Set maximum deposit amount (${liveArcGasReserveUsdc} USDC dynamically reserved for gas on Arc)`
+                    : 'Set maximum deposit amount'
+                }
                 style={{
                   background: 'rgba(152, 150, 255, 0.12)',
                   border: '1px solid rgba(152, 150, 255, 0.3)',

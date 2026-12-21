@@ -14,6 +14,7 @@ import {
   type TransactionReceipt,
 } from 'viem'
 import { getResilientPublicClient, resilientReadContract, resilientWaitForReceipt } from './rpc/index.js'
+import { estimateDynamicArcGasReserveUnits } from './arcGasService.js'
 import { setSpendingCeiling } from './spendingCeilingService.js'
 import { exactApprovalAmount } from '../utils/approvalUtils.js'
 import { logger } from '../utils/logger.js'
@@ -396,16 +397,23 @@ export async function depositToGateway(
     })
 
     // On Arc (testnet & mainnet), USDC is the native gas token.
-    // Ensure user holds enough USDC for the deposit AND native gas fees (reserve 0.05 USDC = 50,000 units).
+    // Reserve live dynamic Arc L1 gas (approve + deposit) instead of a hardcoded 0.05 USDC floor.
     const isArcChain = chainKey === 'Arc_Testnet' || chainKey === 'Arc'
-    const gasReserve = isArcChain && tokenSymbol === 'USDC' ? parseUnits('0.05', 6) : 0n
+    let gasReserve = 0n
+    if (isArcChain && tokenSymbol === 'USDC') {
+      const { reserveUnits } = await estimateDynamicArcGasReserveUnits({
+        client: publicClient,
+        gasLimit: GATEWAY_GAS_LIMITS.approve + GATEWAY_GAS_LIMITS.deposit,
+      })
+      gasReserve = reserveUnits
+    }
     const requiredBalance = amountBaseUnits + gasReserve
 
     if (userBalance < requiredBalance) {
       if (isArcChain && tokenSymbol === 'USDC') {
         throw new Error(
           `Insufficient USDC balance on ${chainDef.name} for deposit + gas. ` +
-          `Your balance is ${(Number(userBalance) / 1e6).toFixed(6)} USDC, but depositing ${amount} USDC requires at least ${(Number(requiredBalance) / 1e6).toFixed(6)} USDC (reserving 0.05 USDC for gas).`
+          `Your balance is ${(Number(userBalance) / 1e6).toFixed(6)} USDC, but depositing ${amount} USDC requires at least ${(Number(requiredBalance) / 1e6).toFixed(6)} USDC (reserving ${formatUnits(gasReserve, 6)} USDC for gas).`
         )
       } else {
         throw new Error(

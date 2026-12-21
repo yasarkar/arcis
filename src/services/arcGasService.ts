@@ -258,6 +258,34 @@ export async function getDynamicArcGasOptions(
 export type ArcPriorityTiersPreview = Record<SpeedTier, DynamicArcGasResult>
 
 /**
+ * Computes a live, dynamic Arc native-USDC gas reserve (in 6-decimal USDC subunits
+ * and decimal USDC) from the active Arc RPC (`getDynamicArcGasOptions`).
+ *
+ * Scales automatically with Arc's EWMA base fee + observed priority tip and applies
+ * a 1.5x traffic-spike safety margin on top of `maxFeePerGas` (rounding up to the
+ * next micro-USDC so MAX never under-reserves gas).
+ */
+export async function estimateDynamicArcGasReserveUnits(params: {
+  client?: any
+  gasLimit: bigint
+  tier?: SpeedTier
+  safetyMultiplierBps?: bigint
+}): Promise<{ reserveUnits: bigint; reserveUsdc: number; isDynamic: boolean }> {
+  const { client, gasLimit, tier = 'fast', safetyMultiplierBps = 15_000n } = params
+  const gasOpts = await getDynamicArcGasOptions(client, tier, gasLimit)
+  const totalWei = (gasLimit * gasOpts.maxFeePerGas * safetyMultiplierBps) / 10_000n
+  // Convert 18-decimal Arc native USDC wei → 6-decimal USDC subunits (round up).
+  const WEI_PER_MICRO_USDC = 1_000_000_000_000n
+  const reserveUnits =
+    totalWei > 0n ? (totalWei + WEI_PER_MICRO_USDC - 1n) / WEI_PER_MICRO_USDC : 0n
+  return {
+    reserveUnits,
+    reserveUsdc: Number(formatUnits(reserveUnits, 6)),
+    isDynamic: gasOpts.isDynamic,
+  }
+}
+
+/**
  * Fetches live dynamic Arc L1 gas previews for all three speed tiers using the
  * exact same `getDynamicArcGasOptions` calculation that execution signs with.
  */

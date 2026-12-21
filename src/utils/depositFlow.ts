@@ -112,6 +112,7 @@ export function validateDepositAmount(raw: string, availableBalance: string): De
 /**
  * Computes the MAX deposit value. USDC gas must be reserved on Arc; on all other
  * chains the gas token is the native currency (not USDC), so the full balance is spendable.
+ * Truncates (never rounds up) to at most 6 USDC decimals so MAX never exceeds balance - reserve.
  */
 export function computeMaxDeposit(
   balance: string,
@@ -120,10 +121,12 @@ export function computeMaxDeposit(
 ): string {
   const parsed = Number.parseFloat(balance)
   if (!Number.isFinite(parsed) || parsed <= 0) return '0'
-  const max = reserveNativeGas ? parsed - gasReserve : parsed
+  const reserve = reserveNativeGas && Number.isFinite(gasReserve) && gasReserve > 0 ? gasReserve : 0
+  const max = parsed - reserve
   if (max <= 0) return '0'
-  const fixed = max.toFixed(2)
-  return fixed.replace(/\.00$/, '').replace(/(\.\d)0$/, '$1')
+  const truncated = Math.trunc(max * 1e6 + 1e-9) / 1e6
+  if (truncated <= 0) return '0'
+  return truncated.toFixed(6).replace(/\.?0+$/, '') || '0'
 }
 
 /** Sorts Gateway balances by descending balance, keeping zero-balance chains in API order. */

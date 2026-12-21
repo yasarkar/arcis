@@ -71,10 +71,12 @@ describe('depositFlow validation', () => {
 })
 
 describe('depositFlow MAX calculation', () => {
-  it('reserves native gas only on Arc', () => {
+  it('reserves native gas only on Arc and supports dynamic sub-0.05 reserves without rounding up', () => {
     expect(computeMaxDeposit('10.00', true)).toBe('9.95')
     expect(computeMaxDeposit('10.00', false)).toBe('10')
     expect(computeMaxDeposit('0.05', true)).toBe('0')
+    expect(computeMaxDeposit('0.34', true, 0.0111)).toBe('0.3289')
+    expect(computeMaxDeposit('0.34', true, 0.0148)).toBe('0.3252')
     expect(computeMaxDeposit('100.00', false)).toBe('100')
     expect(computeMaxDeposit('10.50', false)).toBe('10.5')
     expect(computeMaxDeposit('invalid', false)).toBe('0')
