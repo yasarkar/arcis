@@ -69,6 +69,8 @@ export interface GatewayTransferResult {
   sourceChain: string
   destinationChain: string
   recipient: string
+  /** Exact fee returned by Circle `/v1/transfer` (`fees.total`), or signed `≤ maxFee` ceiling. */
+  gatewayFee?: string
 }
 
 export interface GatewayTransferParams {
@@ -630,14 +632,20 @@ export async function resolvePaidNetworkFee(
 // local approximation.
 
 /**
- * The forwarding fee quote is dynamic: Circle's own `/estimate?enableForwarder=true`
- * value was a couple of subunits short in live testing ("Insufficient total maxFee
- * across intents to cover forwarding fee. Required additional: 0.000002").
- * Always apply a small safety buffer on top of the estimate.
+ * Dynamic safety buffer added on top of Circle's live `/v1/estimate` quote so
+ * gas spikes between quote and submission do not reject the burn intent.
+ * Chain-agnostic: scales proportionally (+5%, minimum +0.002 USDC) with no
+ * hardcoded per-chain fee table.
  */
-const FORWARDING_FEE_BUFFER_BPS = 500n // +5%
-const FORWARDING_FEE_BUFFER_DENOMINATOR = 10_000n
-const FORWARDING_FEE_MIN_BUFFER_UNITS = 2_000n // or +0.002 USDC, whichever is larger
+const GATEWAY_FEE_BUFFER_BPS = 500n // +5%
+const GATEWAY_FEE_BUFFER_DENOMINATOR = 10_000n
+const GATEWAY_FEE_MIN_BUFFER_UNITS = 2_000n // +0.002 USDC
+
+/** Probe address used by read-only UI fee quotes before a wallet/recipient is provided. */
+const GATEWAY_QUOTE_PROBE_ADDRESS = '0x000000000000000000000000000000000000dEaD' as const
+
+/** Probe amount (0.01 USDC) used to quote chain gas when the user has not typed an amount yet. */
+const GATEWAY_QUOTE_PROBE_UNITS = 10_000n
 
 /** Never-expiring burn-intent block-height ceiling (2^256 − 1). */
 export const MAX_BLOCK_HEIGHT = 2n ** 256n - 1n
@@ -659,22 +667,77 @@ export interface GatewayTransferSpecPayload {
   hookData: string
 }
 
+export interface GatewayFeeQuote {
+  /** Exact `maxFee` returned by Circle `/v1/estimate` (6-decimal USDC subunits). */
+  rawMaxFeeUnits: bigint
+  /** Buffered `maxFee` ceiling (`+5%`, min `+0.002 USDC`) for traffic-spike resilience. */
+  maxFeeUnits: bigint
+  /** Minimum fee required by execution (`maxFeeUnits` for UCW forwarder, `rawMaxFeeUnits` for EVM). */
+  minRequiredFeeUnits: bigint
+  /** `maxFeeUnits` as a decimal USDC number (for UI breakdown and MAX reserves). */
+  maxFeeUsdc: number
+  /** `minRequiredFeeUnits` as a decimal USDC number. */
+  minRequiredFeeUsdc: number
+  maxBlockHeight: bigint
+}
+
+/** Formats the Gateway fee for receipts: exact Circle `fees.total` when returned, else `≤ maxFee`. */
+export function formatGatewayTransferFee(
+  apiFeesTotal: string | number | undefined,
+  signedMaxFeeUnits: bigint
+): string {
+  if (apiFeesTotal !== undefined && apiFeesTotal !== null) {
+    const num = typeof apiFeesTotal === 'number' ? apiFeesTotal : parseFloat(String(apiFeesTotal))
+    if (Number.isFinite(num) && num > 0) {
+      return `${num.toFixed(6).replace(/\.?0+$/, '') || '0'} USDC`
+    }
+  }
+  const ceiling = formatUnits(signedMaxFeeUnits, 6).replace(/\.?0+$/, '') || '0'
+  return `≤ ${ceiling} USDC`
+}
+export function applyGatewayFeeBuffer(rawMaxFeeUnits: bigint): bigint {
+  if (rawMaxFeeUnits <= 0n) return 0n
+  const percentBuffer = (rawMaxFeeUnits * GATEWAY_FEE_BUFFER_BPS) / GATEWAY_FEE_BUFFER_DENOMINATOR
+  const buffer =
+    percentBuffer > GATEWAY_FEE_MIN_BUFFER_UNITS ? percentBuffer : GATEWAY_FEE_MIN_BUFFER_UNITS
+  return rawMaxFeeUnits + buffer
+}
+
+/**
+ * Picks the burn-intent `maxFee` given a live quote and the confirmed source balance:
+ * - Uses the full buffered ceiling when `balance >= amount + bufferedMaxFee`.
+ * - On tight balances (`amount + rawMaxFee <= balance < amount + bufferedMaxFee`),
+ *   clamps the safety margin to available headroom (`balance - amount`, still `>= rawMaxFee`).
+ * - Returns `null` when `balance < amount + rawMaxFee` (genuinely insufficient).
+ */
+export function resolveBoundedGatewayMaxFee(
+  rawMaxFeeUnits: bigint,
+  bufferedMaxFeeUnits: bigint,
+  burnValueUnits: bigint,
+  availableBalanceUnits: bigint
+): bigint | null {
+  if (availableBalanceUnits < burnValueUnits + rawMaxFeeUnits) return null
+  if (availableBalanceUnits >= burnValueUnits + bufferedMaxFeeUnits) return bufferedMaxFeeUnits
+  return availableBalanceUnits - burnValueUnits
+}
+
 /**
  * Asks Circle's Gateway `/estimate` endpoint for the canonical `maxFee` and
  * `maxBlockHeight` that must be encoded in the burn intent.
  *
- * With `useForwarder = true` the returned `maxFee` already covers the gas fee,
- * the 0.005% transfer fee and the forwarding fee, plus a small safety buffer
- * (the quote is dynamic and Circle's own value can be a few subunits short).
+ * With `useForwarder = true` the returned `maxFee` already includes the dynamic
+ * safety buffer (Circle's forwarding quote can move by a few subunits before
+ * submission). `rawMaxFee` preserves the unbuffered value returned by Circle.
  *
- * Returns `null` when the endpoint is unreachable so the caller can decide how
- * to proceed without signing an intent based on an unverified local estimate.
+ * Returns `null` when the endpoint is unreachable so callers fail closed
+ * instead of signing an intent with a guessed fee.
  */
 export async function estimateGatewayMaxFee(
   spec: GatewayTransferSpecPayload,
   useForwarder: boolean = false,
-  mode?: NetworkMode
-): Promise<{ maxFee: bigint; maxBlockHeight: bigint } | null> {
+  mode?: NetworkMode,
+  signal?: AbortSignal
+): Promise<{ rawMaxFee: bigint; maxFee: bigint; maxBlockHeight: bigint } | null> {
   try {
     const gatewayApiUrl = getGatewayApiUrl(mode)
     const response = await fetch(
@@ -682,6 +745,7 @@ export async function estimateGatewayMaxFee(
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal,
         body: JSON.stringify([{ spec }], (_key, value) =>
           typeof value === 'bigint' ? value.toString() : value
         ),
@@ -703,23 +767,112 @@ export async function estimateGatewayMaxFee(
       return null
     }
 
-    let maxFee = BigInt(burnIntent.maxFee)
+    const rawMaxFee = BigInt(burnIntent.maxFee)
     const maxBlockHeight = burnIntent.maxBlockHeight ? BigInt(burnIntent.maxBlockHeight) : MAX_BLOCK_HEIGHT
-    if (maxFee <= 0n || maxBlockHeight <= 0n) return null
-    if (useForwarder) {
-      const percentBuffer = (maxFee * FORWARDING_FEE_BUFFER_BPS) / FORWARDING_FEE_BUFFER_DENOMINATOR
-      const buffer =
-        percentBuffer > FORWARDING_FEE_MIN_BUFFER_UNITS ? percentBuffer : FORWARDING_FEE_MIN_BUFFER_UNITS
-      maxFee += buffer
-    }
+    if (rawMaxFee <= 0n || maxBlockHeight <= 0n) return null
+    const maxFee = useForwarder ? applyGatewayFeeBuffer(rawMaxFee) : rawMaxFee
 
     return {
+      rawMaxFee,
       maxFee,
       maxBlockHeight,
     }
-  } catch (err) {
-    gatewayLog.warn('[estimateGatewayMaxFee] /estimate request failed; no fee quote available:', err)
+  } catch (err: any) {
+    if (err?.name !== 'AbortError') {
+      gatewayLog.warn('[estimateGatewayMaxFee] /estimate request failed; no fee quote available:', err)
+    }
     return null
+  }
+}
+
+/**
+ * High-level live Gateway fee quote helper for UI surfaces (`BridgeModal`, `SendModal`,
+ * `PoolsTab`, `gatewayRouteScout`). Uses Circle `/v1/estimate` directly with no hardcoded
+ * per-chain fee table; returns `null` when the route cannot be quoted or the API is down.
+ */
+export async function quoteGatewayBridgeFee(params: {
+  sourceChain: string
+  destinationChain: string
+  amount?: string | number
+  account?: string
+  recipient?: string
+  useForwarder: boolean
+  mode?: NetworkMode
+  signal?: AbortSignal
+}): Promise<GatewayFeeQuote | null> {
+  const sourceNet = getNetwork(params.sourceChain)
+  const effectiveMode: NetworkMode =
+    params.mode ?? (sourceNet?.testnet === false ? 'mainnet' : 'testnet')
+  const gatewayDomains = getGatewayDomainsForMode(effectiveMode)
+  const usdcAddresses = getUsdcAddressesForMode(effectiveMode)
+  const gatewayContracts = getGatewayContractsForMode(effectiveMode)
+
+  const sourceDomain = gatewayDomains[params.sourceChain]
+  const destinationDomain = gatewayDomains[params.destinationChain]
+  const sourceUsdc = usdcAddresses[params.sourceChain]
+  const destUsdc = usdcAddresses[params.destinationChain]
+  if (
+    sourceDomain === undefined ||
+    destinationDomain === undefined ||
+    !sourceUsdc ||
+    !destUsdc
+  ) {
+    return null
+  }
+
+  let valueUnits = GATEWAY_QUOTE_PROBE_UNITS
+  const rawAmt = typeof params.amount === 'number'
+    ? (Number.isFinite(params.amount) && params.amount > 0 ? params.amount.toFixed(6) : '')
+    : String(params.amount ?? '').trim()
+  if (/^\d+(?:\.\d{1,6})?$/.test(rawAmt)) {
+    const parsed = parseUnits(rawAmt, 6)
+    if (parsed > 0n) valueUnits = parsed
+  }
+
+  const acct = (params.account && /^0x[0-9a-fA-F]{40}$/.test(params.account)
+    ? params.account
+    : GATEWAY_QUOTE_PROBE_ADDRESS) as `0x${string}`
+  const rcpt = (params.recipient && /^0x[0-9a-fA-F]{40}$/.test(params.recipient)
+    ? params.recipient
+    : acct) as `0x${string}`
+
+  const spec: GatewayTransferSpecPayload = {
+    version: 1,
+    sourceDomain,
+    destinationDomain,
+    sourceContract: toBytes32(gatewayContracts.gatewayWallet),
+    destinationContract: toBytes32(gatewayContracts.gatewayMinter),
+    sourceToken: toBytes32(sourceUsdc),
+    destinationToken: toBytes32(destUsdc),
+    sourceDepositor: toBytes32(acct),
+    destinationRecipient: toBytes32(rcpt),
+    sourceSigner: toBytes32(acct),
+    destinationCaller: toBytes32(zeroAddress),
+    value: valueUnits,
+    salt: randomHex32(),
+    hookData: '0x',
+  }
+
+  const estimate = await estimateGatewayMaxFee(
+    spec,
+    params.useForwarder,
+    effectiveMode,
+    params.signal
+  )
+  if (!estimate) return null
+
+  const maxFeeUnits = params.useForwarder
+    ? estimate.maxFee
+    : applyGatewayFeeBuffer(estimate.rawMaxFee)
+  const minRequiredFeeUnits = params.useForwarder ? maxFeeUnits : estimate.rawMaxFee
+
+  return {
+    rawMaxFeeUnits: estimate.rawMaxFee,
+    maxFeeUnits,
+    minRequiredFeeUnits,
+    maxFeeUsdc: Number(formatUnits(maxFeeUnits, 6)),
+    minRequiredFeeUsdc: Number(formatUnits(minRequiredFeeUnits, 6)),
+    maxBlockHeight: estimate.maxBlockHeight,
   }
 }
 
@@ -782,18 +935,7 @@ export async function transferFromGateway(
     transport: custom(provider),
   })
 
-  // Dynamic maxFee calculation (Circle Gateway requirement: user balance must cover amount + maxFee):
-  // For same-chain withdrawal: 0 transfer fee + 0.05 USDC gas buffer (50_000 units)
-  // For cross-chain: 0.005% transfer fee + 0.05 USDC gas buffer
-  // Note: Circle Gateway API enforces a minimum maxFee threshold of 1.0 USDC (1_000_000 subunits)
-  const isSameChain = sourceDomain === destinationDomain
-  const transferFee = isSameChain ? 0n : (parseUnits(amount, 6) * 5n) / 100_000n
-  const gasBuffer = 50_000n // 0.05 USDC buffer for burn execution
-  const calculatedFee = transferFee + gasBuffer
-  const minGatewayMaxFee = parseUnits('1.0', 6) // Minimum 1.0 USDC enforced by Circle Gateway
-  const localMaxFee = calculatedFee < minGatewayMaxFee ? minGatewayMaxFee : calculatedFee
-
-  let burnValue = parseUnits(amount, 6)
+  const burnValue = parseUnits(amount, 6)
 
   // The burn-intent spec is built once so the fee estimate and the signed intent
   // share the exact same payload (including the salt), mirroring the UCW path.
@@ -817,44 +959,47 @@ export async function transferFromGateway(
     hookData: '0x' as const,
   }
 
-  // Circle's `/estimate` is the canonical maxFee, but the proven local formula
-  // stays as a floor: an /estimate outage can never lower a ceiling that has
-  // been working, while a higher canonical quote always wins so the intent is
-  // not rejected when Circle's real fee grows beyond the approximation.
-  let maxFee = localMaxFee
-  if (!isSameChain) {
-    const quote = await estimateGatewayMaxFee(spec, false, effectiveMode)
-    if (quote) {
-      if (quote.maxFee > maxFee) {
-        gatewayLog.debug(`[transferFromGateway] Adopting canonical /estimate maxFee ${quote.maxFee} (local floor was ${localMaxFee})`)
-        maxFee = quote.maxFee
-      }
-    } else {
-      gatewayLog.warn(`[transferFromGateway] Gateway /estimate unavailable; signing with the local maxFee floor (${localMaxFee}).`)
-    }
+  // Circle's `/estimate` is the single source of truth for both cross-chain and
+  // same-domain transfers (same-domain still incurs source-chain burn gas).
+  // Fail closed when the quote is unavailable instead of signing with a static floor.
+  const quote = await estimateGatewayMaxFee(spec, false, effectiveMode)
+  if (!quote) {
+    throw new Error(
+      'Circle Gateway fee estimate is unavailable. Transfer was not signed; retry when the fee quote is available.'
+    )
   }
 
-  // Pre-flight check: Ensure user balance on source domain covers burnValue + maxFee
+  const bufferedMaxFee = applyGatewayFeeBuffer(quote.rawMaxFee)
+  let maxFee = bufferedMaxFee
+  const maxBlockHeight = quote.maxBlockHeight
+
+  // Pre-flight check: Ensure user balance on source domain covers burnValue + rawMaxFee,
+  // and clamp the dynamic traffic buffer to available headroom on tight balances.
   try {
     const balancesResp = await getGatewayBalances(account, effectiveMode)
     const sourceItem = balancesResp.balances?.find((b) => b.domain === sourceDomain)
     if (!sourceItem) {
       throw new Error(`No confirmed Gateway balance was found for ${sourceChain}; transfer was not signed.`)
     }
-    {
-      const sourceBalanceUnits = parseUnits(sourceItem.balance || '0', 6)
-      if (sourceBalanceUnits < maxFee) {
-        throw new Error(
-          `Insufficient Gateway balance on ${sourceChain}. ` +
-          `Available: ${sourceItem.balance} USDC, which is less than the required Gateway routing fee buffer (${(Number(maxFee) / 1e6).toFixed(2)} USDC).`
-        )
-      }
-      if (burnValue + maxFee > sourceBalanceUnits) {
-        throw new Error(
-          `Insufficient Gateway balance on ${sourceChain}. Requested ${amount} USDC plus up to ${(Number(maxFee) / 1e6).toFixed(6)} USDC fee exceeds available ${sourceItem.balance} USDC. Reduce the transfer amount explicitly before retrying.`
-        )
-      }
+    const sourceBalanceUnits = parseUnits(sourceItem.balance || '0', 6)
+    if (sourceBalanceUnits < quote.rawMaxFee) {
+      throw new Error(
+        `Insufficient Gateway balance on ${sourceChain}. ` +
+        `Available: ${sourceItem.balance} USDC, which is less than the required Gateway routing fee (${formatUnits(quote.rawMaxFee, 6)} USDC).`
+      )
     }
+    const boundedMaxFee = resolveBoundedGatewayMaxFee(
+      quote.rawMaxFee,
+      bufferedMaxFee,
+      burnValue,
+      sourceBalanceUnits
+    )
+    if (boundedMaxFee === null) {
+      throw new Error(
+        `Insufficient Gateway balance on ${sourceChain}. Requested ${amount} USDC plus ${formatUnits(quote.rawMaxFee, 6)} USDC fee exceeds available ${sourceItem.balance} USDC. Reduce the transfer amount explicitly before retrying.`
+      )
+    }
+    maxFee = boundedMaxFee
   } catch (checkErr: any) {
     if (checkErr.message?.includes('Insufficient Gateway balance')) {
       throw checkErr
@@ -863,7 +1008,7 @@ export async function transferFromGateway(
   }
 
   const burnIntent = {
-    maxBlockHeight: MAX_BLOCK_HEIGHT,
+    maxBlockHeight,
     maxFee,
     spec,
   }
@@ -904,10 +1049,13 @@ export async function transferFromGateway(
     throw new Error(`Gateway API request failed (${apiResponse.status}): ${errorDetail}`)
   }
 
-  const { attestation, signature: mintSignature } = (await apiResponse.json()) as {
+  const transferPayload = (await apiResponse.json()) as {
     attestation: `0x${string}`
     signature: `0x${string}`
+    fees?: { total?: string | number }
   }
+  const { attestation, signature: mintSignature } = transferPayload
+  const gatewayFee = formatGatewayTransferFee(transferPayload?.fees?.total, maxFee)
 
   // Step 3: Switch to destination chain and mint
   await ensureChain(provider, destinationChainDef)
@@ -950,7 +1098,8 @@ export async function transferFromGateway(
   if (mintRes.status !== 'success' || !mintRes.receipt || mintRes.receipt.transactionHash.toLowerCase() !== mintTxHash.toLowerCase()) {
     throw new Error(mintRes.status === 'reverted' ? 'Gateway mint transaction reverted on-chain.' : 'Gateway mint receipt is not confirmed; destination delivery remains pending.')
   }
-  if (!await verifyDestinationUsdcMint(destinationChain, mintTxHash, destRecipient, formatUnits(burnValue, 6), transferFee, effectiveMode)) {
+  const deliveryFeeTolerance = sourceDomain === destinationDomain ? 0n : gatewayTransferFeeCeiling(amount)
+  if (!await verifyDestinationUsdcMint(destinationChain, mintTxHash, destRecipient, formatUnits(burnValue, 6), deliveryFeeTolerance, effectiveMode)) {
     throw new Error('Gateway mint receipt did not prove the exact USDC delivery to the requested recipient.')
   }
 
@@ -965,6 +1114,7 @@ export async function transferFromGateway(
     sourceChain,
     destinationChain,
     recipient: destRecipient,
+    gatewayFee,
   }
 }
 

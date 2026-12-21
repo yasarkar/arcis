@@ -18,7 +18,7 @@ import {
   verifyDestinationUsdcMint,
   gatewayTransferFeeCeiling,
   estimateGatewayMaxFee,
-  MAX_BLOCK_HEIGHT,
+  formatGatewayTransferFee,
   type GatewayTransferSpecPayload,
 } from './gatewayService.js'
 import { getExplorerTxUrl } from '../config/sendConfig.js'
@@ -87,6 +87,8 @@ export interface UcwGatewayTransferResult {
   forwarded: boolean
   /** Final Gateway transfer status reported by `GET /transfer/{id}`. */
   status?: string
+  /** Exact fee returned by Circle `/v1/transfer` (`fees.total`), or signed `≤ maxFee` ceiling. */
+  gatewayFee?: string
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -255,7 +257,6 @@ export async function executeUcwGatewayTransfer(
     throw new Error('Gateway transfer amount must be greater than zero and have at most 6 decimal places.')
   }
   const burnValue = parseUnits(amount, 6)
-  const isSameChain = sourceDomain === destinationDomain
   const salt = randomHex32()
 
   // Step 1: Build the TransferSpec (shared by the fee estimate and the EIP-712 payload)
@@ -277,21 +278,16 @@ export async function executeUcwGatewayTransfer(
   }
 
   // Step 2: Resolve `maxFee` / `maxBlockHeight`.
-  // Circle requires `maxFee >= gas fee + (transfer amount * 0.00005)`; the Gateway
-  // /estimate endpoint is the source of truth; the transfer must fail closed if unavailable.
-  // With the Forwarding Service the maxFee also covers the forwarding fee.
+  // Circle `/estimate` is the source of truth for both cross-chain and same-domain
+  // transfers (same-domain still incurs source-chain burn gas and forwarding fees);
+  // the transfer must fail closed when unavailable.
   onStepProgress?.('checking_balance')
-  let maxFee = 0n
-  let maxBlockHeight = MAX_BLOCK_HEIGHT
-
-  if (!isSameChain) {
-    const estimate = await estimateGatewayMaxFee(spec, useForwarder, effectiveMode)
-    if (!estimate) {
-      throw new Error('Circle Gateway fee estimate is unavailable. Transfer was not signed; retry when the fee quote is available.')
-    }
-    maxFee = estimate.maxFee
-    maxBlockHeight = estimate.maxBlockHeight
+  const estimate = await estimateGatewayMaxFee(spec, useForwarder, effectiveMode)
+  if (!estimate) {
+    throw new Error('Circle Gateway fee estimate is unavailable. Transfer was not signed; retry when the fee quote is available.')
   }
+  const maxFee = estimate.maxFee
+  const maxBlockHeight = estimate.maxBlockHeight
 
   gatewayLog.debug(
     `[executeUcwGatewayTransfer] Burn intent fee: maxFee=${(Number(maxFee) / 1e6).toFixed(6)} USDC, ` +
@@ -400,7 +396,9 @@ export async function executeUcwGatewayTransfer(
     attestation?: `0x${string}`
     signature?: `0x${string}`
     transferId?: string
+    fees?: { total?: string | number }
   }
+  const gatewayFee = formatGatewayTransferFee(apiPayload?.fees?.total, maxFee)
 
   // ── Step 5a: Forwarding Service path ──────────────────────────────────────
   // Circle mints on the destination chain itself, so the UCW user needs neither a
@@ -449,6 +447,7 @@ export async function executeUcwGatewayTransfer(
       forwarded: true,
       transferId,
       status: forwarded.status,
+      gatewayFee,
     }
   }
 
@@ -506,5 +505,6 @@ export async function executeUcwGatewayTransfer(
     attestation,
     challengeId,
     forwarded: false,
+    gatewayFee,
   }
 }

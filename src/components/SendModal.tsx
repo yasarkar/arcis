@@ -52,12 +52,16 @@ import { formatFiatEstimate, useLiveTokenPrices } from '../hooks/useLiveTokenPri
 import { useWalletSettings } from '../hooks/useWalletSettings'
 import { useWalletTestnetBalances } from '../hooks/useWalletTestnetBalances'
 import { ensureNetwork } from '../services/chainSwitchService'
-import { transferFromGateway } from '../services/gatewayService'
+import { transferFromGateway, quoteGatewayBridgeFee, type GatewayFeeQuote } from '../services/gatewayService'
 import { sendUsdcWithMemo } from '../services/memoService'
 import { getResilientPublicClient, resilientGetBalance, resilientReadContract } from '../services/rpc'
 import { estimateGas, resolveNativeActualFee, sendToken } from '../services/sendService'
 import { estimateMainnetSwapPriorityTiers } from '../services/swap/mainnetSwapPriority'
-import { gatewayMaxFeeUsdc } from '../utils/bridgeAmountUtils'
+import {
+  isGatewayBalanceInsufficient,
+  maxUsdcAfterFee,
+  parseUsdcUnits,
+} from '../utils/bridgeAmountUtils'
 import { normalizeCircleBlockchain } from '../utils/circleBlockchain'
 import { normalizeAppError } from '../utils/errorNormalizer'
 import { addTransaction } from '../utils/history'
@@ -685,26 +689,181 @@ export default function SendModal({
     !isCustom &&
     (isNative || (isArcKey(selectedChain) && token === 'USDC'))
 
-  // Circle Gateway draws amount + maxFee (min 1.0 USDC) from the source domain —
-  // reserve it the same way as gas-in-sent-asset so MAX / the balance check stay honest.
-  const gatewayFeeReserve =
-    sendMode === 'gateway' ? gatewayMaxFeeUsdc(parseFloat(activeBalance) || 0) : 0
+  // Live per-domain Circle Gateway `/v1/estimate` quotes (zero hardcoded per-chain fee tables).
+  const isGatewayUcwSession = sendMode === 'gateway' && authSource === 'ucw'
+  const isEvmOrUcwGateway = Boolean(sendMode === 'gateway' && (provider || authSource === 'ucw'))
+
+  const eligibleEvmGatewayDomains = useMemo(() => {
+    if (!isEvmOrUcwGateway) return []
+    return gatewayBalances.filter(
+      (b) =>
+        !isSolanaChain(b.chainKey) &&
+        gatewayDomains[b.chainKey] !== undefined &&
+        parseUsdcUnits(b.balance) > 0n
+    )
+  }, [isEvmOrUcwGateway, gatewayBalances, gatewayDomains])
+
+  const fundedGatewayDomainsKey = eligibleEvmGatewayDomains
+    .map((b) => `${b.chainKey}:${b.balance}`)
+    .join('|')
+
+  const [gatewayDomainQuoteState, setGatewayDomainQuoteState] = useState<{
+    status: 'idle' | 'loading' | 'ready' | 'unavailable'
+    quotes: Record<string, GatewayFeeQuote>
+  }>({ status: 'idle', quotes: {} })
+  const [gatewayQuoteRetryNonce, setGatewayQuoteRetryNonce] = useState(0)
+
+  useEffect(() => {
+    if (
+      (!isOpen && !isInline) ||
+      !isEvmOrUcwGateway ||
+      gatewayDomains[selectedChain] === undefined ||
+      eligibleEvmGatewayDomains.length === 0
+    ) {
+      setGatewayDomainQuoteState({ status: 'idle', quotes: {} })
+      return
+    }
+    let cancelled = false
+    const controller = new AbortController()
+    setGatewayDomainQuoteState({ status: 'loading', quotes: {} })
+
+    const amtUnits = parseUsdcUnits(amount)
+    const delayMs = amtUnits > 0n ? 250 : 0
+
+    const timer = setTimeout(async () => {
+      const results = await Promise.all(
+        eligibleEvmGatewayDomains.map(async (b) => {
+          const probeAmount = amtUnits > 0n ? amount : b.balance
+          const q = await quoteGatewayBridgeFee({
+            sourceChain: b.chainKey,
+            destinationChain: selectedChain,
+            amount: probeAmount,
+            account: connectedAddress,
+            recipient: recipientIsValid ? recipient : connectedAddress,
+            useForwarder: isGatewayUcwSession,
+            mode: networkMode,
+            signal: controller.signal,
+          })
+          return [b.chainKey, q] as const
+        })
+      )
+      if (cancelled) return
+      const nextQuotes: Record<string, GatewayFeeQuote> = {}
+      for (const [chainKey, q] of results) {
+        if (q) nextQuotes[chainKey] = q
+      }
+      if (Object.keys(nextQuotes).length > 0) {
+        setGatewayDomainQuoteState({ status: 'ready', quotes: nextQuotes })
+      } else {
+        setGatewayDomainQuoteState({ status: 'unavailable', quotes: {} })
+      }
+    }, delayMs)
+
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+      controller.abort()
+    }
+  }, [
+    isOpen,
+    isInline,
+    isEvmOrUcwGateway,
+    selectedChain,
+    fundedGatewayDomainsKey,
+    amount,
+    connectedAddress,
+    recipient,
+    recipientIsValid,
+    isGatewayUcwSession,
+    networkMode,
+    gatewayDomains,
+    gatewayQuoteRetryNonce,
+  ])
+
+  const isGatewayQuoteLoading =
+    isEvmOrUcwGateway &&
+    gatewayDomains[selectedChain] !== undefined &&
+    eligibleEvmGatewayDomains.length > 0 &&
+    (gatewayDomainQuoteState.status === 'idle' || gatewayDomainQuoteState.status === 'loading')
+  const isGatewayQuoteUnavailable =
+    isEvmOrUcwGateway &&
+    gatewayDomains[selectedChain] !== undefined &&
+    eligibleEvmGatewayDomains.length > 0 &&
+    gatewayDomainQuoteState.status === 'unavailable'
+
+  // Pick the highest-spendable single Gateway domain (or destination domain when it covers the amount).
+  const gatewayDomainSummary = useMemo(() => {
+    if (!isEvmOrUcwGateway || gatewayDomainQuoteState.status !== 'ready') {
+      return {
+        bestSpendableUsdc: 0,
+        bestSpendableStr: '0',
+        activeQuote: null as GatewayFeeQuote | null,
+        activeSourceChain: null as string | null,
+        anyCoversAmount: false,
+      }
+    }
+    const amtUnits = parseUsdcUnits(amount)
+    let bestSendableUnits = 0n
+    let bestQuote: GatewayFeeQuote | null = null
+    let bestSourceChain: string | null = null
+    let coveringQuote: GatewayFeeQuote | null = null
+    let coveringSourceChain: string | null = null
+
+    for (const b of eligibleEvmGatewayDomains) {
+      const q = gatewayDomainQuoteState.quotes[b.chainKey]
+      if (!q) continue
+      const balUnits = parseUsdcUnits(b.balance)
+      const sendableUnits = balUnits > q.maxFeeUnits ? balUnits - q.maxFeeUnits : 0n
+      if (!bestQuote || sendableUnits > bestSendableUnits) {
+        bestSendableUnits = sendableUnits
+        bestQuote = q
+        bestSourceChain = b.chainKey
+      }
+      if (amtUnits > 0n && !isGatewayBalanceInsufficient(amount, b.balance, q.minRequiredFeeUnits)) {
+        if (b.chainKey === selectedChain || !coveringQuote) {
+          coveringQuote = q
+          coveringSourceChain = b.chainKey
+        }
+      }
+    }
+
+    const bestSpendableStr =
+      bestSendableUnits > 0n ? maxUsdcAfterFee(Number(bestSendableUnits) / 1e6, 0n) : '0'
+    return {
+      bestSpendableUsdc: Number(bestSendableUnits) / 1e6,
+      bestSpendableStr,
+      activeQuote: coveringQuote ?? bestQuote,
+      activeSourceChain: coveringSourceChain ?? bestSourceChain,
+      anyCoversAmount: coveringQuote !== null,
+    }
+  }, [isEvmOrUcwGateway, gatewayDomainQuoteState, eligibleEvmGatewayDomains, amount, selectedChain])
 
   const feeReserve = feeInSentAsset
     ? parseFloat(
       (estimatedFee || '').replace('<', '') ||
       (isTestnet && isArcKey(selectedChain) ? arcTransferFeeFallbackUsdc(token, false, speedTier) : '0')
     ) || 0
-    : gatewayFeeReserve
+    : 0
 
-  // Balance sufficiency check (Direct transfer has 0 platform fee; gas is reserved
-  // above when it is paid from the transferred asset itself).
-  const isInsufficient = amount
-    ? parseFloat(amount) + feeReserve > parseFloat(activeBalance)
-    : false
+  // Balance sufficiency check (Gateway checks exact single-domain amount + live minRequiredFee;
+  // Direct transfer reserves gas when paid in the sent asset).
+  const isInsufficient = isEvmOrUcwGateway
+    ? parseUsdcUnits(amount) > 0n
+      ? eligibleEvmGatewayDomains.length === 0
+        ? true
+        : gatewayDomainQuoteState.status === 'ready'
+          ? !gatewayDomainSummary.anyCoversAmount
+          : false
+      : false
+    : amount
+      ? parseFloat(amount) + feeReserve > parseFloat(activeBalance)
+      : false
 
-  // Spendable balance after reserving that gas fee — used by MAX / quick percentages.
-  const spendableBalance = Math.max((parseFloat(activeBalance) || 0) - feeReserve, 0)
+  // Spendable balance after reserving fees — used by MAX / quick percentages.
+  // In Gateway mode, MAX is capped to the largest single-domain sendable balance.
+  const spendableBalance = isEvmOrUcwGateway
+    ? gatewayDomainSummary.bestSpendableUsdc
+    : Math.max((parseFloat(activeBalance) || 0) - feeReserve, 0)
 
   // Fetch Circle UCW Solana balances (SOL, USDC, EURC) when UCW Direct Solana is active
   useEffect(() => {
@@ -1313,23 +1472,79 @@ export default function SendModal({
           }
 
           // Circle Gateway draws the transfer from a single source domain whose
-          // balance must cover amount + maxFee (min 1.0 USDC; cross-domain adds
-          // 0.005% + 0.05 USDC gas buffer). Prefer the destination chain, then the
-          // first domain that fully covers the transfer.
-          const requiredGatewayBalance = (chainKey: string) =>
-            sendAmt +
-            (gatewayDomains[chainKey] === gatewayDomains[selectedChain]
-              ? 1 // same-domain: transfer fee is 0, so maxFee is exactly the 1.0 floor
-              : gatewayMaxFeeUsdc(sendAmt))
+          // balance must cover amount + live Circle `/v1/estimate` maxFee.
+          // Prefer the destination chain, then the first domain that fully covers the transfer.
           const eligibleBalances =
             provider || canSpendViaUcwGateway
               ? gatewayBalances.filter((b) => (canSpendViaUcwGateway ? !isSolanaChain(b.chainKey) : true))
               : gatewayBalances.filter((b) => isSolanaChain(b.chainKey))
-          const coveringSources = eligibleBalances.filter(
-            (b) =>
-              gatewayDomains[b.chainKey] !== undefined &&
-              parseFloat(b.balance) >= requiredGatewayBalance(b.chainKey)
+
+          const liveDomainQuotes: Record<string, GatewayFeeQuote> = { ...gatewayDomainQuoteState.quotes }
+          if (provider || canSpendViaUcwGateway) {
+            const missingDomains = eligibleBalances.filter(
+              (b) =>
+                !isSolanaChain(b.chainKey) &&
+                gatewayDomains[b.chainKey] !== undefined &&
+                parseUsdcUnits(b.balance) > 0n &&
+                !liveDomainQuotes[b.chainKey]
+            )
+            if (missingDomains.length > 0) {
+              const fetched = await Promise.all(
+                missingDomains.map(async (b) => {
+                  const q = await quoteGatewayBridgeFee({
+                    sourceChain: b.chainKey,
+                    destinationChain: selectedChain,
+                    amount,
+                    account: connectedAddress,
+                    recipient,
+                    useForwarder: canSpendViaUcwGateway,
+                    mode: networkMode,
+                  })
+                  return [b.chainKey, q] as const
+                })
+              )
+              for (const [chainKey, q] of fetched) {
+                if (q) liveDomainQuotes[chainKey] = q
+              }
+            }
+          }
+
+          const fundedEvmBalances = eligibleBalances.filter(
+            (b) => !isSolanaChain(b.chainKey) && gatewayDomains[b.chainKey] !== undefined && parseUsdcUnits(b.balance) > 0n
           )
+          if (
+            (provider || canSpendViaUcwGateway) &&
+            fundedEvmBalances.length > 0 &&
+            fundedEvmBalances.every((b) => !liveDomainQuotes[b.chainKey])
+          ) {
+            const errorText =
+              'Circle Gateway fee estimate is unavailable. Transfer was not signed; retry when the fee quote is available.'
+            setError(errorText)
+            setIsSending(false)
+            updateBroadcast(broadcastId, {
+              type: 'send',
+              title: 'Gateway Send Failed',
+              status: 'failed',
+              badgeText: 'Failed',
+              message: errorText,
+              details: {
+                amount,
+                tokenSymbol: 'USDC',
+                tokenIcon: UsdcIcon,
+                recipient,
+                network: selectedChain,
+                networkMode,
+              },
+            })
+            return
+          }
+
+          const coveringSources = eligibleBalances.filter((b) => {
+            if (gatewayDomains[b.chainKey] === undefined) return false
+            if (isSolanaChain(b.chainKey)) return parseUsdcUnits(b.balance) >= parseUsdcUnits(amount)
+            const q = liveDomainQuotes[b.chainKey]
+            return q ? !isGatewayBalanceInsufficient(amount, b.balance, q.minRequiredFeeUnits) : false
+          })
           const sourceBalItem =
             coveringSources.find((b) => b.chainKey === selectedChain) || coveringSources[0]
           if (!sourceBalItem && eligibleBalances.length > 0) {
@@ -1337,9 +1552,15 @@ export default function SendModal({
               (max, b) => Math.max(max, parseFloat(b.balance) || 0),
               0
             )
+            const refFeeUsdc =
+              gatewayDomainSummary.activeQuote?.minRequiredFeeUsdc ??
+              Object.values(liveDomainQuotes)[0]?.minRequiredFeeUsdc
+            const feeText =
+              refFeeUsdc !== undefined
+                ? `~${formatDynamicAmount(refFeeUsdc, { maxDecimals: 6 })} USDC`
+                : 'the estimated'
             const errorText =
-              `No single Gateway network covers ${amount} USDC plus up to ` +
-              `${gatewayMaxFeeUsdc(sendAmt).toFixed(2)} USDC Gateway max fee. ` +
+              `No single Gateway network covers ${amount} USDC plus ${feeText} Gateway fee. ` +
               (largestDomainBalance > 0
                 ? `Largest balance on one network: ${largestDomainBalance.toFixed(2)} USDC — reduce the amount or consolidate balances first.`
                 : 'No confirmed Gateway balance is available yet.')
@@ -1807,7 +2028,7 @@ export default function SendModal({
               : 'Dynamic pre-flight gas estimate based on real-time network base fees, priority tips, and simulation. Final gas fee is determined upon on-chain execution.',
         value:
           sendMode === 'gateway' ? (
-            '0.00 USDC'
+            `0.00 ${CHAIN_NATIVE_MAP[gatewayDomainSummary.activeSourceChain || selectedChain]?.symbol || 'USDC'}`
           ) : estimatedFee ? (
             `${estimatedFee} ${CHAIN_NATIVE_MAP[selectedChain]?.symbol || 'USDC'}`
           ) : isMainnet ? (
@@ -1820,6 +2041,23 @@ export default function SendModal({
       },
       ...(sendMode === 'gateway'
         ? [
+            ...(isEvmOrUcwGateway
+              ? [
+                  {
+                    label: 'Gateway Fee',
+                    tooltip: isGatewayUcwSession
+                      ? 'Live Circle Gateway maxFee ceiling covering source burn gas, transfer fee, and Circle Forwarding Service destination mint. Recipient receives the full amount.'
+                      : 'Live Circle Gateway maxFee ceiling covering source burn gas and transfer fee. Circle only debits the actual fee at burn time; recipient receives the full amount.',
+                    value: isGatewayQuoteLoading
+                      ? 'Estimating…'
+                      : isGatewayQuoteUnavailable
+                        ? 'Unavailable'
+                        : gatewayDomainSummary.activeQuote
+                          ? `≤ ${formatDynamicAmount(gatewayDomainSummary.activeQuote.maxFeeUsdc, { maxDecimals: 6 })} USDC`
+                          : '—',
+                  },
+                ]
+              : []),
             {
               label: 'Estimated Arrival',
               tooltip: 'The estimated time required for the transfer to achieve onchain finality.',
@@ -1890,7 +2128,23 @@ export default function SendModal({
     ]
 
     return items
-  }, [sendMode, estimatedFee, speedTier, selectedChain, amount, token, tokenSymbol, isMainnet, isUcwSession, isPasskeySession])
+  }, [
+    sendMode,
+    estimatedFee,
+    speedTier,
+    selectedChain,
+    amount,
+    token,
+    tokenSymbol,
+    isMainnet,
+    isUcwSession,
+    isPasskeySession,
+    isEvmOrUcwGateway,
+    isGatewayUcwSession,
+    isGatewayQuoteLoading,
+    isGatewayQuoteUnavailable,
+    gatewayDomainSummary,
+  ])
 
   // Dynamic Button State
   const canSendFromActiveWallet = Boolean(
@@ -1940,6 +2194,12 @@ export default function SendModal({
     if (isCustom && !customTokenResult) {
       return { disabled: true, text: 'VERIFY TOKEN CONTRACT', loading: false }
     }
+    if (isGatewayQuoteLoading) {
+      return { disabled: true, text: 'ESTIMATING GATEWAY FEE...', loading: true }
+    }
+    if (isGatewayQuoteUnavailable) {
+      return { disabled: true, text: 'FEE QUOTE UNAVAILABLE', loading: false }
+    }
     if (isInsufficient) {
       return { disabled: true, text: `INSUFFICIENT ${tokenSymbol} BALANCE`, loading: false }
     }
@@ -1976,6 +2236,8 @@ export default function SendModal({
     isWrongSendChain,
     sendTargetChain,
     gatewayDomains,
+    isGatewayQuoteLoading,
+    isGatewayQuoteUnavailable,
   ])
 
   if (!isOpen && !isInline) return null
@@ -2127,13 +2389,43 @@ export default function SendModal({
             onSelectToken={sendMode === 'direct' ? () => setShowTokenModal(true) : undefined}
             tokenListAvailable={sendMode === 'direct'}
             balance={activeBalance}
-            onMaxClick={() => setAmount(truncateToDecimal(spendableBalance, amountDecimals))}
+            onMaxClick={() => {
+              if (isEvmOrUcwGateway && (isGatewayQuoteLoading || isGatewayQuoteUnavailable)) return
+              setAmount(truncateToDecimal(spendableBalance, amountDecimals))
+            }}
             quickPercentages={[25, 50, 75, 100]}
             onSelectPercentage={handleQuickPercentage}
             fiatEstimate={formatFiatEstimate(amount, tokenSymbol, tokenPrices)}
             disabled={isSending}
             error={isInsufficient}
           />
+
+          {isGatewayQuoteUnavailable && (
+            <div className="text-[11px] text-amber-400/90 flex items-center justify-between gap-2 px-3 py-2 bg-amber-500/10 border border-amber-500/20 rounded-xl animate-fade-in">
+              <div className="flex items-center gap-1.5">
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-amber-400" />
+                <span>Circle Gateway fee quote is currently unavailable.</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setGatewayQuoteRetryNonce((n) => n + 1)}
+                className="text-[11px] font-semibold text-amber-200 hover:text-white underline cursor-pointer shrink-0"
+              >
+                Retry
+              </button>
+            </div>
+          )}
+
+          {isEvmOrUcwGateway && parseUsdcUnits(amount) > 0n && isInsufficient && gatewayDomainSummary.activeQuote && (
+            <div className="text-[11px] text-amber-400/90 flex items-center gap-1.5 px-3 py-2 bg-amber-500/10 border border-amber-500/20 rounded-xl animate-fade-in">
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-amber-400" />
+              <span>
+                {gatewayDomainSummary.bestSpendableUsdc <= 0
+                  ? `No single Gateway domain balance exceeds the estimated Gateway fee (~${formatDynamicAmount(gatewayDomainSummary.activeQuote.minRequiredFeeUsdc, { maxDecimals: 6 })} USDC).`
+                  : `Total with Gateway fee (~${formatDynamicAmount(gatewayDomainSummary.activeQuote.minRequiredFeeUsdc, { maxDecimals: 6 })} USDC) exceeds any single domain balance. Max sendable: ${gatewayDomainSummary.bestSpendableStr} USDC.`}
+              </span>
+            </div>
+          )}
 
           {/* Recipient Address Field */}
           <RecipientAddressField

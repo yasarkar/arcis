@@ -126,53 +126,68 @@ describe('bridge receipt fee rows', () => {
   })
 })
 
-// Gateway Fast is a route Circle and Arc provide end to end: Arcis charges no
-// platform fee on it, so the receipt must not present a Platform Fee row — and it
-// has no Gateway Fee row either, because that route's own cost is Circle's and is
-// billed from the user's unified Gateway balance, not from the bridged amount.
+// Gateway Fast never submits a user source-chain transaction (source gas is
+// always 0.00), so it omits Source Network Fee and Platform Fee and instead
+// discloses the real Gateway Fee paid from the user's unified Gateway balance
+// (followed by Destination Network Fee on EVM where the user submits gatewayMint).
 describe('gateway fast transfer receipt rows', () => {
-  it('never renders a Platform Fee or Gateway Fee row for a Gateway Fast bridge', () => {
+  it('suppresses Platform Fee and always-zero Source Network Fee, showing Gateway Fee instead', () => {
     const markup = renderFees({
       mode: 'gateway',
-      // Handed a platform fee anyway: the Gateway route must still suppress it.
+      // Handed a platform fee or gasless source flag anyway: Gateway suppresses both.
       platformFee: '0.50 USDC',
       sourceFeeGasless: true,
-      destinationFee: '0.0000011 ETH',
+      gatewayFee: '≤ 0.012 USDC',
+      destinationFee: '0.00379878 USDC',
     })
 
     expect(markup).not.toContain('Platform Fee:')
-    expect(markup).not.toContain('Gateway Fee:')
+    expect(markup).not.toContain('Source Network Fee:')
     expect(markup).not.toContain('0.50 USDC')
-    // Nor the old "free" wording that used to stand in for those rows.
     expect(markup).not.toContain('(Free)')
-    expect(markup).not.toContain('Gateway route')
-  })
-
-  it('keeps the gasless source row and the verified destination fee', () => {
-    const markup = renderFees({
-      mode: 'gateway',
-      sourceFeeGasless: true,
-      destinationFee: '0.0000011 ETH',
-    })
-
-    expect(markup).toContain('Source Network Fee:')
-    expect(markup).toContain('0.00 USDC')
+    expect(markup).toContain('Gateway Fee:')
+    expect(markup).toContain('≤ 0.012 USDC')
     expect(markup).toContain('Destination Network Fee:')
-    expect(markup).toContain('0.000001 ETH')
+    expect(markup).toContain('0.003799 USDC')
   })
 
-  it('orders the gateway rows Source Network Fee → Destination Network Fee', () => {
+  it('orders EVM gateway rows Gateway Fee → Destination Network Fee and splits Source Burn / Destination Mint Tx', () => {
     const markup = renderFees({
       mode: 'gateway',
-      sourceFeeGasless: true,
-      destinationFee: '0.0000011 ETH',
+      sourceChain: 'Arbitrum',
+      sourceChainName: 'Arbitrum One',
+      destChain: 'Arc',
+      destChainName: 'Arc',
+      gatewayFee: '0.010004 USDC',
+      destinationFee: '0.00379878 USDC',
+      txHash: `0x${'ab'.repeat(32)}`,
     })
 
-    const sourcePos = markup.indexOf('Source Network Fee:')
+    const gatewayPos = markup.indexOf('Gateway Fee:')
     const destPos = markup.indexOf('Destination Network Fee:')
 
-    expect(sourcePos).toBeGreaterThan(-1)
-    expect(destPos).toBeGreaterThan(sourcePos)
+    expect(gatewayPos).toBeGreaterThan(-1)
+    expect(destPos).toBeGreaterThan(gatewayPos)
+    expect(markup).not.toContain('Source Network Fee:')
+    expect(markup).toContain('0.010004 USDC')
+    expect(markup).toContain('Source Burn:')
+    expect(markup).toContain('Off-chain (Circle Gateway)')
+    expect(markup).toContain('Destination Mint Tx:')
+  })
+
+  it('shows only Gateway Fee on forwarded UCW gateway transfers (no user destination gas)', () => {
+    const markup = renderFees({
+      mode: 'gateway',
+      sourceChain: 'Arc_Testnet',
+      destChain: 'Base_Sepolia',
+      gatewayFee: '≤ 0.059468 USDC',
+      txHash: `0x${'ab'.repeat(32)}`,
+    })
+
+    expect(markup).toContain('Gateway Fee:')
+    expect(markup).toContain('≤ 0.059468 USDC')
+    expect(markup).not.toContain('Source Network Fee:')
+    expect(markup).not.toContain('Destination Network Fee:')
   })
 
   it('never labels a Direct bridge as gasless', () => {

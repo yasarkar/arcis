@@ -24,6 +24,7 @@ export interface BridgeSuccessReceiptProps {
   destExplorerUrl?: string
   platformFee?: string
   networkFee?: string
+  gatewayFee?: string
   sourceFeeGasless?: boolean
   destinationFee?: string
   netReceived?: string
@@ -57,6 +58,7 @@ export const BridgeSuccessReceipt: React.FC<BridgeSuccessReceiptProps> = ({
   destExplorerUrl,
   platformFee,
   networkFee,
+  gatewayFee,
   sourceFeeGasless,
   destinationFee,
   netReceived,
@@ -95,6 +97,7 @@ export const BridgeSuccessReceipt: React.FC<BridgeSuccessReceiptProps> = ({
       destExplorerUrl={destExplorerUrl}
       platformFee={platformFee}
       networkFee={networkFee}
+      gatewayFee={gatewayFee}
       sourceFeeGasless={sourceFeeGasless}
       destinationFee={destinationFee}
       netReceived={netReceived}

@@ -6,15 +6,45 @@ import { formatUnits } from 'viem'
 import type { SpeedTier } from '../config/feeTiers.js'
 
 /**
- * Circle Gateway draws a transfer from a single source domain whose balance must
- * cover amount + maxFee. maxFee is floored at 1.0 USDC by Circle; cross-domain
- * transfers add a 0.005% transfer fee plus a 0.05 USDC gas buffer.
- *
- * Mirrors the requirement enforced by `transferFromGateway`'s pre-flight check.
+ * Parses a decimal USDC string/number into exact 6-decimal base units (truncating
+ * past 6 decimal places, never rounding up). Returns `0n` for invalid/non-positive values.
  */
-export function gatewayMaxFeeUsdc(amount: number): number {
-  const transferFee = Number.isFinite(amount) && amount > 0 ? amount * 0.00005 : 0
-  return Math.max(1, transferFee + 0.05)
+export function parseUsdcUnits(value: string | number): bigint {
+  const raw = typeof value === 'number'
+    ? (Number.isFinite(value) && value > 0 ? value.toFixed(10) : '')
+    : String(value ?? '').trim()
+  if (!raw || raw.startsWith('-')) return 0n
+  const match = raw.match(/^(\d+)(?:\.(\d*))?$/)
+  if (!match) return 0n
+  const whole = BigInt(match[1])
+  const frac = (match[2] || '').slice(0, 6).padEnd(6, '0')
+  return whole * 1_000_000n + BigInt(frac)
+}
+
+/**
+ * Exact 6-decimal check for Circle Gateway balance sufficiency: `amount + fee > balance`.
+ * Avoids IEEE-754 boundary errors when combining 2-decimal displayed balances with 6-decimal quotes.
+ */
+export function isGatewayBalanceInsufficient(
+  amount: string | number,
+  balance: string | number,
+  requiredFeeUnits: bigint
+): boolean {
+  const amountUnits = parseUsdcUnits(amount)
+  if (amountUnits <= 0n) return false
+  const balanceUnits = parseUsdcUnits(balance)
+  const fee = requiredFeeUnits > 0n ? requiredFeeUnits : 0n
+  return amountUnits + fee > balanceUnits
+}
+
+/**
+ * Largest exact USDC amount sendable from `balance` after reserving `feeUnits` (6 decimals).
+ */
+export function maxUsdcAfterFee(balance: string | number, feeUnits: bigint): string {
+  const balanceUnits = parseUsdcUnits(balance)
+  const fee = feeUnits > 0n ? feeUnits : 0n
+  if (balanceUnits <= fee) return '0'
+  return formatUnits(balanceUnits - fee, 6).replace(/\.?0+$/, '') || '0'
 }
 
 export interface BridgeAmountReserves {

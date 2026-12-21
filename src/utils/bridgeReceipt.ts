@@ -34,6 +34,7 @@ export interface BridgeReceipt {
   destChain: string
   networkFee?: string
   destFee?: string
+  gatewayFee?: string
   netReceived?: string
   mode: BridgeReceiptMode
 }
@@ -55,6 +56,7 @@ export interface BridgeReceiptInputs {
   destExplorerUrl?: string
   networkFee?: string
   destFee?: string
+  gatewayFee?: string
   /** Already resolved by `resolveBridgeNetReceived`; `undefined` means unknown. */
   netReceived?: string
 }
@@ -137,6 +139,7 @@ export function buildBridgeReceipt(inputs: BridgeReceiptInputs): BridgeReceipt {
     destChain: inputs.destChain,
     networkFee: inputs.networkFee,
     destFee: inputs.destFee,
+    gatewayFee: inputs.gatewayFee,
     netReceived: inputs.netReceived,
     mode,
   }

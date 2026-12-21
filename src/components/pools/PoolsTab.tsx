@@ -25,7 +25,8 @@ import { useNetworkMode } from '../../context/NetworkModeContext'
 import MainnetPoolsHub from './mainnet/MainnetPoolsHub'
 import { type PoolCategory, type PoolConfig, type PoolRiskLevel, POOLS_CHAIN_DEFS } from '../../config/poolsConfig'
 import { arcTestnet } from '../../config/arcChain'
-import { transferFromGateway } from '../../services/gatewayService'
+import { transferFromGateway, quoteGatewayBridgeFee } from '../../services/gatewayService'
+import { isGatewayBalanceInsufficient, parseUsdcUnits } from '../../utils/bridgeAmountUtils'
 import { useBroadcast, type BroadcastType } from '../BroadcastNotification'
 import { TOKEN_ICON_MAP, WethIcon } from '../../config/tokenIcons'
 import { isUserCanceled, formatWalletError } from '../../utils/errorUtils'
@@ -973,14 +974,33 @@ function TestnetPoolsTab({
     const poolName = targetPool?.name || 'Vault'
     const isPool = Boolean(targetPool?.isLpPool)
 
-    // Dynamically resolve source chain if Unified_Gateway
+    // Dynamically resolve source chain if Unified_Gateway using live Circle `/v1/estimate` quotes
     let effectiveSourceChain = sourceChainKey
     if (sourceChainKey === 'Unified_Gateway') {
-      const reqAmt = parseFloat(amountUsdc) || 0
-      const validChains = (gatewayBalances || []).filter((b) => b.chainKey !== 'Arc_Testnet')
-      const candidate = validChains.find((b) => parseFloat(b.balance) >= reqAmt && parseFloat(b.balance) > 0)
-        || validChains.reduce((prev, curr) => (parseFloat(curr.balance) > parseFloat(prev.balance) ? curr : prev), validChains[0])
-      effectiveSourceChain = candidate?.chainKey || 'Base_Sepolia'
+      const validChains = (gatewayBalances || []).filter(
+        (b) => b.chainKey !== 'Arc_Testnet' && parseUsdcUnits(b.balance) > 0n
+      )
+      const quoted = await Promise.all(
+        validChains.map(async (b) => ({
+          item: b,
+          quote: await quoteGatewayBridgeFee({
+            sourceChain: b.chainKey,
+            destinationChain: 'Arc_Testnet',
+            amount: amountUsdc,
+            account: walletAddress || undefined,
+            useForwarder: false,
+          }).catch(() => null),
+        }))
+      )
+      const covering = quoted.find(
+        ({ item, quote }) =>
+          quote !== null && !isGatewayBalanceInsufficient(amountUsdc, item.balance, quote.minRequiredFeeUnits)
+      )?.item
+      const fallbackLargest = validChains.reduce(
+        (prev, curr) => (parseUsdcUnits(curr.balance) > parseUsdcUnits(prev.balance) ? curr : prev),
+        validChains[0]
+      )
+      effectiveSourceChain = (covering || fallbackLargest)?.chainKey || 'Base_Sepolia'
     }
 
     const sourceChainDisplayName = sourceChainKey === 'Unified_Gateway'

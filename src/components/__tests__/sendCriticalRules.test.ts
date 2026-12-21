@@ -4,7 +4,11 @@ import {
   isCircleUcwChain,
   normalizeCircleBlockchain,
 } from '../../utils/circleBlockchain'
-import { gatewayMaxFeeUsdc } from '../../utils/bridgeAmountUtils'
+import {
+  isGatewayBalanceInsufficient,
+  maxUsdcAfterFee,
+  parseUsdcUnits,
+} from '../../utils/bridgeAmountUtils'
 import { GATEWAY_DOMAINS_TESTNET } from '../../config/gatewayConfig'
 
 describe('normalizeCircleBlockchain fail-closed mapping (critical fix #2)', () => {
@@ -53,20 +57,22 @@ describe('normalizeCircleBlockchain fail-closed mapping (critical fix #2)', () =
   })
 })
 
-describe('gatewayMaxFeeUsdc — Circle amount + maxFee rule (critical fix #3)', () => {
-  it('applies the 1.0 USDC minimum maxFee floor', () => {
-    expect(gatewayMaxFeeUsdc(0)).toBe(1)
-    expect(gatewayMaxFeeUsdc(50)).toBe(1)
-    expect(gatewayMaxFeeUsdc(10000)).toBe(1) // 0.50 + 0.05 is still below the floor
+describe('Gateway live-quote balance math — exact 6-decimal amount + maxFee rule (critical fix #3)', () => {
+  it('allows sub-dollar L2 transfers when live /estimate fee is small (no 1.0 USDC static floor)', () => {
+    expect(parseUsdcUnits('0.09')).toBe(90_000n)
+    expect(isGatewayBalanceInsufficient('0.078', '0.09', 11_001n)).toBe(false)
+    expect(isGatewayBalanceInsufficient('0.079', '0.09', 11_001n)).toBe(true)
+    expect(maxUsdcAfterFee('0.09', 13_001n)).toBe('0.076999')
   })
 
-  it('scales past the floor with the 0.005% fee + 0.05 gas buffer', () => {
-    expect(gatewayMaxFeeUsdc(20000)).toBeCloseTo(1.05, 6)
-    expect(gatewayMaxFeeUsdc(100000)).toBeCloseTo(5.05, 6)
+  it('returns 0 max sendable when balance is below the live Gateway fee', () => {
+    expect(maxUsdcAfterFee('0.01', 11_001n)).toBe('0')
+    expect(isGatewayBalanceInsufficient('0.001', '0.01', 11_001n)).toBe(true)
   })
 
-  it('matches the source-domain requirement amount + maxFee', () => {
-    expect(100 + gatewayMaxFeeUsdc(100)).toBe(101)
+  it('matches exact BigInt single-domain requirement amount + live maxFee', () => {
+    expect(isGatewayBalanceInsufficient('98.9', '100', 1_100_000n)).toBe(false)
+    expect(isGatewayBalanceInsufficient('98.900001', '100', 1_100_000n)).toBe(true)
   })
 })
 

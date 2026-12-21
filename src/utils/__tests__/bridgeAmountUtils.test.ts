@@ -2,10 +2,12 @@ import { describe, expect, it } from 'vitest'
 import {
   bridgeAmountForPercentage,
   formatEtaRangeSeconds,
-  gatewayMaxFeeUsdc,
   getBridgeEtaBaseline,
   getDirectCctpTimeEstimate,
+  isGatewayBalanceInsufficient,
   maxBridgeAmount,
+  maxUsdcAfterFee,
+  parseUsdcUnits,
   sumBridgeDeductedFees,
   sumBridgeNativeRelayerFees,
   sumBridgeSourceGasFee,
@@ -19,12 +21,13 @@ describe('maxBridgeAmount — MAX must never exceed what execution can debit', (
     expect(99.5 + 0.5).toBeLessThanOrEqual(100)
   })
 
-  it('reserves the Gateway maxFee headroom (1.0 USDC floor)', () => {
-    const reserve = gatewayMaxFeeUsdc(100)
-    expect(reserve).toBe(1)
-    expect(maxBridgeAmount('100', { platformFeeUsdc: 0, gatewayMaxFeeUsdc: reserve })).toBe('99')
-    // amount + maxFee(amount) ≤ balance for any amount within the budget.
-    expect(99 + gatewayMaxFeeUsdc(99)).toBeLessThanOrEqual(100)
+  it('reserves live Gateway maxFee headroom without any hardcoded 1.0 USDC floor', () => {
+    // Sub-dollar Arbitrum balance (0.09 USDC) with live ~0.013001 USDC buffered quote
+    expect(maxUsdcAfterFee('0.09', 13_001n)).toBe('0.076999')
+    expect(isGatewayBalanceInsufficient('0.078', '0.09', 11_001n)).toBe(false)
+    expect(isGatewayBalanceInsufficient('0.08', '0.09', 11_001n)).toBe(true)
+    expect(parseUsdcUnits('0.09')).toBe(90_000n)
+    expect(maxBridgeAmount('100', { platformFeeUsdc: 0, gatewayMaxFeeUsdc: 0.015 })).toBe('99.985')
   })
 
   it('reserves both when both apply', () => {
@@ -139,12 +142,13 @@ describe('P1-7 Arc native gas reserve & Gateway balance floor', () => {
     expect(maxBridgeAmount('0.005', arcReserves)).toBe('0')
   })
 
-  it('includes gatewayMaxFeeUsdc in requiredDebit and floors Gateway balances down', async () => {
+  it('uses live quoteGatewayBridgeFee + exact BigInt balance check and floors Gateway balances down', async () => {
     const { readFileSync } = await import('node:fs')
     const modalSrc = readFileSync(new URL('../../components/BridgeModal.tsx', import.meta.url), 'utf8')
     const hookSrc = readFileSync(new URL('../../hooks/useGatewayBalance.ts', import.meta.url), 'utf8')
 
-    expect(modalSrc).toContain("bridgeMode === 'gateway' ? gatewayMaxFeeUsdc(parsedAmount) : 0")
+    expect(modalSrc).toContain('quoteGatewayBridgeFee(')
+    expect(modalSrc).toContain('isGatewayBalanceInsufficient(amount, activeBalance, liveGatewayQuote.minRequiredFeeUnits)')
     expect(hookSrc).toContain("floorToPlaces(parseFloat(item.balance || '0'), 2).toFixed(2)")
     expect(hookSrc).toContain('floorToPlaces(effectiveTotal, 2).toFixed(2)')
   })

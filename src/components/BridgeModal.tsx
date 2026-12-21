@@ -21,6 +21,8 @@ import {
   gatewayTransferFeeCeiling,
   resolveDestinationUsdcMintAmount,
   gatewayDeliveredUsdc,
+  quoteGatewayBridgeFee,
+  type GatewayFeeQuote,
 } from '../services/gatewayService'
 import { executeBridge, estimateBridgeCost, resolveBridgeNetworkFee } from '../services/bridgeService'
 import { canAutoWrapEth, wrapEth, unwrapWeth, LEGACY_SEPOLIA_WETH } from '../services/wethService'
@@ -43,7 +45,9 @@ import { buildBridgeReceipt, resolveBridgeNetReceived } from '../utils/bridgeRec
 import {
   maxBridgeAmount,
   bridgeAmountForPercentage,
-  gatewayMaxFeeUsdc,
+  isGatewayBalanceInsufficient,
+  maxUsdcAfterFee,
+  parseUsdcUnits,
   sumBridgeDeductedFees,
   sumBridgeNativeRelayerFees,
   sumBridgeSourceGasFee,
@@ -465,6 +469,80 @@ export default function BridgeModal({
     sourceChain,
   ])
 
+  const [gatewayFeeQuoteState, setGatewayFeeQuoteState] = useState<{
+    status: 'idle' | 'loading' | 'ready' | 'unavailable'
+    quote: GatewayFeeQuote | null
+  }>({ status: 'idle', quote: null })
+  const [gatewayQuoteRetryNonce, setGatewayQuoteRetryNonce] = useState(0)
+
+  // Live Circle Gateway `/v1/estimate` quote (single source of truth; no hardcoded per-chain fee table).
+  useEffect(() => {
+    if ((!isOpen && !isInline) || bridgeMode !== 'gateway' || sourceChain === destChain) {
+      setGatewayFeeQuoteState({ status: 'idle', quote: null })
+      return
+    }
+    let cancelled = false
+    const controller = new AbortController()
+    setGatewayFeeQuoteState({ status: 'loading', quote: null })
+
+    const parsed = amount ? parseFloat(amount) : 0
+    const probeAmount =
+      Number.isFinite(parsed) && parsed > 0
+        ? amount
+        : parseFloat(activeBalance) > 0
+          ? activeBalance
+          : '0.01'
+    const delayMs = Number.isFinite(parsed) && parsed > 0 ? 250 : 0
+
+    const timer = setTimeout(async () => {
+      const quote = await quoteGatewayBridgeFee({
+        sourceChain,
+        destinationChain: destChain,
+        amount: probeAmount,
+        account: connectedAddress,
+        recipient: recipient || connectedAddress,
+        useForwarder: authSource === 'ucw',
+        mode: networkMode,
+        signal: controller.signal,
+      })
+      if (cancelled) return
+      if (quote) {
+        setGatewayFeeQuoteState({ status: 'ready', quote })
+      } else {
+        setGatewayFeeQuoteState({ status: 'unavailable', quote: null })
+      }
+    }, delayMs)
+
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+      controller.abort()
+    }
+  }, [
+    isOpen,
+    isInline,
+    bridgeMode,
+    sourceChain,
+    destChain,
+    amount,
+    activeBalance,
+    connectedAddress,
+    recipient,
+    authSource,
+    networkMode,
+    gatewayQuoteRetryNonce,
+  ])
+
+  const liveGatewayQuote = bridgeMode === 'gateway' ? gatewayFeeQuoteState.quote : null
+  const isGatewayQuoteLoading =
+    bridgeMode === 'gateway' &&
+    sourceChain !== destChain &&
+    (gatewayFeeQuoteState.status === 'idle' || gatewayFeeQuoteState.status === 'loading')
+  const isGatewayQuoteUnavailable =
+    bridgeMode === 'gateway' &&
+    sourceChain !== destChain &&
+    gatewayFeeQuoteState.status === 'unavailable'
+
   const bridgeFeeConfig = getBridgeCustomFeeConfig(networkMode)
   const platformFeeAmount = isUsdc ? getBridgePlatformFeeValue(amount, networkMode) : 0
   const platformFeeCharged = isUsdc && isBridgePlatformFeeCharged({ bridgeMode, authSource, networkMode })
@@ -473,9 +551,22 @@ export default function BridgeModal({
     parsedAmount > 0
       ? parsedAmount +
         (platformFeeCharged ? platformFeeAmount : 0) +
-        (bridgeMode === 'gateway' ? gatewayMaxFeeUsdc(parsedAmount) : 0)
+        (liveGatewayQuote ? liveGatewayQuote.minRequiredFeeUsdc : 0)
       : 0
-  const isInsufficient = parsedAmount > 0 ? requiredDebit > parseFloat(activeBalance) : false
+  const isInsufficient =
+    bridgeMode === 'gateway'
+      ? liveGatewayQuote
+        ? isGatewayBalanceInsufficient(amount, activeBalance, liveGatewayQuote.minRequiredFeeUnits)
+        : false
+      : parsedAmount > 0
+        ? requiredDebit > parseFloat(activeBalance)
+        : false
+  const isGatewayBalanceBelowFee =
+    bridgeMode === 'gateway' &&
+    liveGatewayQuote !== null &&
+    parseUsdcUnits(activeBalance) < liveGatewayQuote.minRequiredFeeUnits
+  const gatewayMaxSendable =
+    liveGatewayQuote !== null ? maxUsdcAfterFee(activeBalance, liveGatewayQuote.maxFeeUnits) : '0'
 
   // EVM Direct Bridge leaves source gas to the wallet at signing; only UCW adjusts source gas priority.
   const sourceGasTier: SpeedTier = authSource === 'ucw' ? speedTier : 'standard'
@@ -492,8 +583,7 @@ export default function BridgeModal({
 
   const amountReserves = {
     platformFeeUsdc: platformFeeCharged ? getBridgePlatformFeeValue(activeBalance, networkMode) : 0,
-    gatewayMaxFeeUsdc:
-      bridgeMode === 'gateway' ? gatewayMaxFeeUsdc(parseFloat(activeBalance) || 0) : 0,
+    gatewayMaxFeeUsdc: liveGatewayQuote ? liveGatewayQuote.maxFeeUsdc : 0,
     nativeGasReserveUsdc: arcNativeGasReserveUsdc,
   }
 
@@ -1080,15 +1170,20 @@ export default function BridgeModal({
       return
     }
 
+    if (bridgeMode === 'gateway' && !liveGatewayQuote) {
+      setError('Circle Gateway fee estimate is unavailable. Wait for a live fee quote or retry before transferring.')
+      return
+    }
+
     if (isInsufficient) {
       setError(
         bridgeMode === 'direct'
           ? `Insufficient wallet balance! You have ${activeBalance} ${deliveredTokenSymbol} in your wallet on ${getChainDisplayName(
               sourceChain
             )}.`
-          : `Insufficient Gateway balance! You have ${sourceGatewayBalance} USDC in Gateway on ${getChainDisplayName(
-              sourceChain
-            )}.`
+          : isGatewayBalanceBelowFee && liveGatewayQuote
+            ? `Balance (${sourceGatewayBalance} USDC) is below the estimated Gateway fee (~${formatFeeDecimals(liveGatewayQuote.minRequiredFeeUsdc)} USDC) on ${getChainDisplayName(sourceChain)}.`
+            : `Insufficient Gateway balance on ${getChainDisplayName(sourceChain)}. Available: ${sourceGatewayBalance} USDC (required: ${amount} USDC + ~${formatFeeDecimals(liveGatewayQuote?.minRequiredFeeUsdc ?? 0)} USDC Gateway fee).`
       )
       return
     }
@@ -1130,6 +1225,8 @@ export default function BridgeModal({
     let sourceExplorerUrl: string | undefined = undefined
     let ucwChallengeId: string | undefined = undefined
     let gatewayTransferId: string | undefined = undefined
+    let gatewayFeeText: string | undefined = undefined
+    let gatewayForwarded = false
     let confirmedCctpReceivedAmount: string | undefined = undefined
     let ucwMaxFeeUnits: bigint | undefined = undefined
 
@@ -1172,6 +1269,8 @@ export default function BridgeModal({
 
           mintTxHash = gatewayUcwResult.mintTxHash || ''
           gatewayTransferId = gatewayUcwResult.transferId
+          gatewayFeeText = gatewayUcwResult.gatewayFee
+          gatewayForwarded = Boolean(gatewayUcwResult.forwarded)
           burnTxHash = ''
           sourceExplorerUrl = undefined
           destExplorerUrl = gatewayUcwResult.destExplorerUrl
@@ -1442,6 +1541,7 @@ export default function BridgeModal({
         }
 
         mintTxHash = result.mintTxHash || ''
+        gatewayFeeText = result.gatewayFee
         destExplorerUrl = mintTxHash ? getExplorerTxUrl(destChain, mintTxHash, networkMode) : undefined
       }
 
@@ -1501,8 +1601,10 @@ export default function BridgeModal({
           ? await resolveBridgeNetworkFee(sourceChain, burnTxHash)
           : undefined
 
+      // In forwarded UCW Gateway transfers, Circle Forwarding Service submits the
+      // destination mint (covered by Gateway Fee), so the user pays no destination gas.
       const destFeeText =
-        hasRealDestTx && confirmedMintTxHash
+        hasRealDestTx && confirmedMintTxHash && !(isGateway && gatewayForwarded)
           ? await resolveBridgeNetworkFee(destChain, confirmedMintTxHash)
           : undefined
       const receipt = buildBridgeReceipt({
@@ -1519,6 +1621,7 @@ export default function BridgeModal({
         destExplorerUrl: confirmedMintTxHash ? getExplorerTxUrl(destChain, confirmedMintTxHash, networkMode) : undefined,
         networkFee: networkFeeText,
         destFee: destFeeText,
+        gatewayFee: isGateway ? gatewayFeeText : undefined,
         netReceived: netAmount,
       })
       const confirmedDestExplorerUrl = hasRealDestTx ? receipt.destExplorerUrl : undefined
@@ -1830,6 +1933,20 @@ export default function BridgeModal({
         loading: false,
       }
     }
+    if (isGatewayQuoteLoading) {
+      return {
+        disabled: true,
+        text: 'ESTIMATING GATEWAY FEE...',
+        loading: true,
+      }
+    }
+    if (isGatewayQuoteUnavailable) {
+      return {
+        disabled: true,
+        text: 'FEE QUOTE UNAVAILABLE',
+        loading: false,
+      }
+    }
     if (isAmountBelowEstimatedFee) {
       return {
         disabled: true,
@@ -1840,7 +1957,7 @@ export default function BridgeModal({
     if (isInsufficient) {
       return {
         disabled: true,
-        text: 'INSUFFICIENT BALANCE',
+        text: isGatewayBalanceBelowFee ? 'INSUFFICIENT FOR FEE' : 'INSUFFICIENT BALANCE',
         loading: false,
       }
     }
@@ -1878,6 +1995,9 @@ export default function BridgeModal({
     connectedAddress,
     amount,
     isDirectCctpMinApplies,
+    isGatewayQuoteLoading,
+    isGatewayQuoteUnavailable,
+    isGatewayBalanceBelowFee,
     isAmountBelowEstimatedFee,
     deliveredTokenSymbol,
     isInsufficient,
@@ -1930,7 +2050,16 @@ export default function BridgeModal({
             ? 'Expected end-to-end time for Circle Gateway burn attestation and destination mint confirmation.'
             : `Expected time until bridged funds unlock on ${destName}, based on Circle CCTP finality rules for ${sourceName}.`
 
-    const gatewayFeeEst = bridgeMode === 'gateway' ? gatewayMaxFeeUsdc(parseFloat(amount) || 0) : 0
+    const gatewayFeeValue = isGatewayQuoteLoading
+      ? 'Estimating…'
+      : isGatewayQuoteUnavailable || !liveGatewayQuote
+        ? 'Unavailable'
+        : `≤ ${formatFeeDecimals(liveGatewayQuote.maxFeeUsdc)} USDC`
+
+    const gatewayFeeTooltip =
+      authSource === 'ucw'
+        ? `Live Circle Gateway maxFee ceiling (${liveGatewayQuote ? formatFeeDecimals(liveGatewayQuote.maxFeeUsdc) : '—'} USDC) covering source burn gas, transfer fee, and Circle Forwarding Service destination mint. Recipient receives the full bridged amount.`
+        : `Live Circle Gateway maxFee ceiling (${liveGatewayQuote ? formatFeeDecimals(liveGatewayQuote.maxFeeUsdc) : '—'} USDC) covering source burn gas and transfer fee. Circle only debits the actual fee at burn time; recipient receives the full bridged amount.`
 
     const items: BreakdownItem[] = [
       {
@@ -1999,7 +2128,7 @@ export default function BridgeModal({
               : 'Transaction gas fee required to initiate the bridge deposit on the source chain.',
         value:
           bridgeMode === 'gateway'
-            ? '0.00 USDC'
+            ? `0.00 ${CHAIN_NATIVE_MAP[sourceChain]?.symbol || 'USDC'}`
             : isCctpxRoute
               ? `${estimatedSourceGas ?? (isArcChain(sourceChain)
                   ? `~${formatDynamicAmount((ESTIMATED_CCTP_BURN_GAS * SPEED_TIERS[sourceGasTier].arcGas.maxFeePerGasGwei) / 1_000_000_000, { maxDecimals: 4 })} USDC`
@@ -2028,8 +2157,8 @@ export default function BridgeModal({
         ? [
             {
               label: 'Gateway Fee',
-              tooltip: `Circle Gateway debits a 0.005% transfer fee plus destination gas from your unified Gateway balance (maxFee ceiling ${formatFeeDecimals(gatewayFeeEst)} USDC). Your recipient still receives the full bridged amount.`,
-              value: `≤ ${formatFeeDecimals(gatewayFeeEst)} USDC`,
+              tooltip: gatewayFeeTooltip,
+              value: gatewayFeeValue,
             },
           ]
         : []),
@@ -2040,9 +2169,12 @@ export default function BridgeModal({
       },
     ]
 
-    return bridgeMode === 'gateway' || !isUsdc
-      ? items.filter((item) => item.label !== 'Platform Fee')
-      : items
+    if (bridgeMode === 'gateway') {
+      return items.filter(
+        (item) => item.label !== 'Platform Fee' && item.label !== 'Source Network Fee'
+      )
+    }
+    return !isUsdc ? items.filter((item) => item.label !== 'Platform Fee') : items
   }, [
     amount,
     estimatedFee,
@@ -2061,6 +2193,10 @@ export default function BridgeModal({
     feeQuoteStatus,
     bridgeFeeConfig,
     liveEta,
+    liveGatewayQuote,
+    isGatewayQuoteLoading,
+    isGatewayQuoteUnavailable,
+    authSource,
   ])
 
   if (!isOpen && !isInline) return null
@@ -2173,7 +2309,7 @@ export default function BridgeModal({
                 : '0.00 USDC (Free)'
           }
           networkFee={successReceipt.networkFee}
-          sourceFeeGasless={successReceipt.mode === 'gateway'}
+          gatewayFee={successReceipt.gatewayFee}
           destinationFee={successReceipt.destFee}
           netReceived={successReceipt.netReceived}
           isInline={isInline}
@@ -2252,7 +2388,10 @@ export default function BridgeModal({
             maxDecimals={tokenDecimals}
             balance={activeBalance}
             onMaxClick={() => {
-              if (selectedToken === 'ETH') {
+              if (bridgeMode === 'gateway') {
+                if (!liveGatewayQuote) return
+                setAmount(maxUsdcAfterFee(activeBalance, liveGatewayQuote.maxFeeUnits))
+              } else if (selectedToken === 'ETH') {
                 const rawBal = parseFloat(activeBalance) || 0
                 const truncated = Math.floor(Math.max(0, rawBal - 0.002) * 1e4) / 1e4
                 setAmount(formatDynamicAmount(truncated, { maxDecimals: 4, useGrouping: false }))
@@ -2262,7 +2401,16 @@ export default function BridgeModal({
             }}
             quickPercentages={[25, 50, 75, 100]}
             onSelectPercentage={(pct) => {
-              if (selectedToken === 'ETH') {
+              if (bridgeMode === 'gateway') {
+                if (!liveGatewayQuote) return
+                const next =
+                  pct >= 100
+                    ? maxUsdcAfterFee(activeBalance, liveGatewayQuote.maxFeeUnits)
+                    : bridgeAmountForPercentage(activeBalance, pct, amountReserves, tokenDecimals)
+                if (parseFloat(next) > 0) {
+                  setAmount(next)
+                }
+              } else if (selectedToken === 'ETH') {
                 const rawBal = parseFloat(activeBalance) || 0
                 const safeMax = Math.max(0, rawBal - 0.002)
                 const truncated = Math.floor(((safeMax * pct) / 100) * 1e4) / 1e4
@@ -2280,6 +2428,33 @@ export default function BridgeModal({
             error={isInsufficient}
             disabled={isTransferring}
           />
+
+          {isGatewayQuoteUnavailable && (
+            <div className="text-[11px] text-amber-400/90 flex items-center justify-between gap-2 px-3 py-2 bg-amber-500/10 border border-amber-500/20 rounded-xl animate-fade-in">
+              <div className="flex items-center gap-1.5">
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-amber-400" />
+                <span>Circle Gateway fee quote is currently unavailable.</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setGatewayQuoteRetryNonce((n) => n + 1)}
+                className="text-[11px] font-semibold text-amber-200 hover:text-white underline cursor-pointer shrink-0"
+              >
+                Retry
+              </button>
+            </div>
+          )}
+
+          {bridgeMode === 'gateway' && parsedAmount > 0 && isInsufficient && liveGatewayQuote && (
+            <div className="text-[11px] text-amber-400/90 flex items-center gap-1.5 px-3 py-2 bg-amber-500/10 border border-amber-500/20 rounded-xl animate-fade-in">
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-amber-400" />
+              <span>
+                {isGatewayBalanceBelowFee
+                  ? `Balance (${activeBalance} USDC) is below the estimated Gateway fee (~${formatFeeDecimals(liveGatewayQuote.minRequiredFeeUsdc)} USDC).`
+                  : `Total with Gateway fee (~${formatFeeDecimals(liveGatewayQuote.minRequiredFeeUsdc)} USDC) exceeds your balance. Max sendable: ${gatewayMaxSendable} USDC.`}
+              </span>
+            </div>
+          )}
 
           {isDirectCctpMinApplies && amount && parseFloat(amount) > 0 && parseFloat(amount) < MIN_DIRECT_BRIDGE_AMOUNT && (
             <div className="text-[11px] text-amber-400/90 flex items-center gap-1.5 px-3 py-2 bg-amber-500/10 border border-amber-500/20 rounded-xl animate-fade-in">

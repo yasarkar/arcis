@@ -4,6 +4,7 @@ import { Settings, X, Save, Gauge, Zap } from 'lucide-react'
 import type { SpeedTier } from '../../config/feeTiers'
 import { getBridgeEtaBaseline } from '../../utils/bridgeAmountUtils'
 import { getChainDisplayName } from '../../config/bridgeConfig'
+import { ChainIcon } from '../common/ChainIcon'
 
 const FAST_HARD_FINALITY_CHAINS = new Set([
   'Arc',
@@ -143,9 +144,16 @@ export const BridgeSettingsModal: React.FC<BridgeSettingsModalProps> = ({
 
         {/* Direct CCTP Transfer Speed Selector */}
         <div className="space-y-3 pt-1">
-          <div className="flex items-center justify-between text-[11px] font-mono uppercase tracking-wider text-slate-400">
-            <span>CCTP Transfer Speed</span>
-            <span className="text-slate-300">{sourceName}</span>
+          <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-3">
+            <div className="flex items-center gap-1.5 text-[12px] font-semibold tracking-wide text-slate-300">
+              <span style={{ fontFamily: 'var(--font-app)' }}>CCTP TRANSFER SPEED</span>
+            </div>
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--color-brand-border)] px-2 py-0.5 text-[11px] font-mono text-[var(--secondary-colors--sky-sync)]">
+              <span aria-hidden="true" className="inline-flex shrink-0">
+                <ChainIcon chainKeyOrIconId={sourceChain} name={sourceName} size={14} />
+              </span>
+              {sourceName}
+            </span>
           </div>
 
           <div className="grid grid-cols-2 gap-2.5">

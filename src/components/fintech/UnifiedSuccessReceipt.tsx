@@ -14,7 +14,7 @@ import {
 import React, { useMemo, useState } from 'react'
 import { formatUnits, parseUnits } from 'viem'
 import { getChainDisplayName, getChainIconId } from '../../config/chainMeta'
-import { getActiveArcKey, type NetworkMode } from '../../config/networks/networkRegistry'
+import { getActiveArcKey, getNetwork, type NetworkMode } from '../../config/networks/networkRegistry'
 import { getExplorerName, getExplorerTxUrl } from '../../config/sendConfig'
 import { TOKEN_ICON_MAP } from '../../config/tokenIcons'
 import { useNetworkMode } from '../../context/NetworkModeContext'
@@ -143,6 +143,7 @@ export interface UnifiedSuccessReceiptProps {
   serviceSummary?: string
   actualGasUsdc?: string
   networkFee?: string
+  gatewayFee?: string
   destinationFee?: string
   sourceFeeGasless?: boolean
   approvalFee?: string
@@ -211,6 +212,7 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
   // Verified on-chain fee + split
   actualGasUsdc,
   networkFee,
+  gatewayFee,
   swapProvider,
   destinationFee,
   sourceFeeGasless = false,
@@ -395,9 +397,10 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
             ? Coins
             : Sparkles
 
-  // Source fee row: a real receipt-read gas value whenever one exists. A Gateway route 
-  // has no source-side transaction at all, so the row states gasless with the reason instead of disappearing.
-  const showSourceFeeRow = Boolean(networkFee) || (sourceFeeGasless && type === 'bridge')
+  // Source fee row: a real receipt-read gas value whenever one exists.
+  // Gateway bridges never submit a user source-chain transaction (source gas is always 0.00),
+  // so they omit Source Network Fee and show the real Gateway Fee paid from Unified Balance instead.
+  const showSourceFeeRow = !isGatewayBridge && (Boolean(networkFee) || (sourceFeeGasless && type === 'bridge'))
   const sourceFeeLabel = type === 'bridge' ? 'Source Network Fee:' : 'Network Fee:'
 
   // Represent tiny sub-precision amounts as <0.000001 instead of rounding to 0.
@@ -438,12 +441,14 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
     [networkFee, preserveExactMainnetSwapFee]
   )
   const formattedDestinationFee = useMemo(() => formatCompactFee(destinationFee), [destinationFee])
+  const formattedGatewayFee = useMemo(() => formatCompactFee(gatewayFee), [gatewayFee])
   const formattedApprovalFee = useMemo(
     () => (preserveExactMainnetSwapFee ? formatExactSwapFee(approvalFee) : formatCompactFee(approvalFee)),
     [approvalFee, preserveExactMainnetSwapFee]
   )
 
-  const sourceFeeValue = formattedNetworkFee ?? '0.00 USDC'
+  const sourceNativeSymbol = getNetwork(effectiveSourceChain)?.nativeCurrency?.symbol || 'USDC'
+  const sourceFeeValue = formattedNetworkFee ?? `0.00 ${sourceNativeSymbol}`
   const formattedActualGasUsdc = useMemo(() => {
     if (actualGasUsdc == null) return null
     return String(actualGasUsdc).replace(/(\d+)\.(\d{7,})/g, (_m, intPart, decPart) => {
@@ -1035,6 +1040,21 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
             </div>
           ) : null}
 
+          {/* Gateway Fee: Circle's burn/routing fee paid from the user's unified Gateway balance
+              (never deducted from Net Received). Replaces the always-zero Source Network Fee on Gateway bridges. */}
+          {isGatewayBridge && formattedGatewayFee && (
+            <div
+              className={`flex items-center justify-between text-slate-400 ${isInline ? 'text-[11px] font-medium pt-1 border-t border-slate-800/60' : 'text-xs sm:text-[13px] pt-1.5 border-t border-white/[0.04]'}`}
+            >
+              <span>Gateway Fee:</span>
+              <span
+                className={`text-slate-200 font-mono ${isInline ? 'text-[11px] font-semibold' : 'text-xs sm:text-[13px]'}`}
+              >
+                {formattedGatewayFee}
+              </span>
+            </div>
+          )}
+
           {/* Destination-chain fee, the real gas charged for the destination
               mint, in the destination chain's native token, resolved from the
               mined mint receipt exactly like the source Network Fee. Shown only
@@ -1078,41 +1098,49 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
             </div>
           )}
 
-          {/* Gateway Bridge: Single Destination Mint Transaction */}
+          {/* Gateway Bridge: Off-chain Source Burn + Destination Mint Transaction */}
           {isGatewayBridge ? (
-            <div className={`flex items-center justify-between text-slate-400 ${isInline ? 'text-[11px] font-medium pt-1 border-t border-slate-800/60' : 'text-xs sm:text-[13px] pt-1.5 border-t border-white/[0.04]'}`}>
-              <span>Transaction:</span>
-              {primaryTxHash && primaryTxHash.startsWith('0x') ? (
-                <div className="flex items-center gap-1.5">
-                  <a
-                    href={
-                      effectiveDestExplorerUrl !== '#'
-                        ? effectiveDestExplorerUrl
-                        : getExplorerTxUrl(
-                            effectiveDestChain || (effectiveNetworkMode === 'mainnet' ? 'Base' : 'Base_Sepolia'),
-                            primaryTxHash,
-                            effectiveNetworkMode
-                          )
-                    }
-                    target="_blank"
-                    rel="noreferrer"
-                    className="group flex items-center gap-1 text-slate-200 hover:text-white transition-colors cursor-pointer ml-0.5"
-                  >
-                    <span className={`font-medium ${isInline ? 'text-[11px]' : 'text-xs sm:text-[13px]'} text-slate-200 group-hover:text-indigo-400 transition-colors font-mono`}>
-                      {destExplorerName}
+            <>
+              <div className={`flex items-center justify-between text-slate-400 ${isInline ? 'text-[11px] font-medium pt-1 border-t border-slate-800/60' : 'text-xs sm:text-[13px] pt-1.5 border-t border-white/[0.04]'}`}>
+                <span>Source Burn:</span>
+                <span className={`font-mono text-slate-300 ${isInline ? 'text-[11px]' : 'text-xs sm:text-[13px]'}`}>
+                  Off-chain (Circle Gateway)
+                </span>
+              </div>
+              <div className={`flex items-center justify-between text-slate-400 ${isInline ? 'text-[11px] font-medium pt-1 border-t border-slate-800/60' : 'text-xs sm:text-[13px] pt-1.5 border-t border-white/[0.04]'}`}>
+                <span>Destination Mint Tx:</span>
+                {primaryTxHash && primaryTxHash.startsWith('0x') ? (
+                  <div className="flex items-center gap-1.5">
+                    <a
+                      href={
+                        effectiveDestExplorerUrl !== '#'
+                          ? effectiveDestExplorerUrl
+                          : getExplorerTxUrl(
+                              effectiveDestChain || (effectiveNetworkMode === 'mainnet' ? 'Base' : 'Base_Sepolia'),
+                              primaryTxHash,
+                              effectiveNetworkMode
+                            )
+                      }
+                      target="_blank"
+                      rel="noreferrer"
+                      className="group flex items-center gap-1 text-slate-200 hover:text-white transition-colors cursor-pointer ml-0.5"
+                    >
+                      <span className={`font-medium ${isInline ? 'text-[11px]' : 'text-xs sm:text-[13px]'} text-slate-200 group-hover:text-indigo-400 transition-colors font-mono`}>
+                        {destExplorerName}
+                      </span>
+                      <ArrowUpRightFromSquare className={`${isInline ? 'w-3 h-3' : 'w-3.5 h-3.5'} text-slate-400 group-hover:text-indigo-400 transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5`} />
+                    </a>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-2">
+                    <span className={`inline-flex items-center gap-1.5 ${isInline ? 'text-[10px]' : 'text-xs'} text-indigo-400 bg-indigo-950/40 px-2 py-0.5 rounded border border-indigo-500/20 font-mono`}>
+                      <Loader2 className={`${isInline ? 'w-3 h-3' : 'w-3.5 h-3.5'} animate-spin text-indigo-400`} />
+                      Pending...
                     </span>
-                    <ArrowUpRightFromSquare className={`${isInline ? 'w-3 h-3' : 'w-3.5 h-3.5'} text-slate-400 group-hover:text-indigo-400 transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5`} />
-                  </a>
-                </div>
-              ) : (
-                <div className="flex items-center gap-2">
-                  <span className={`inline-flex items-center gap-1.5 ${isInline ? 'text-[10px]' : 'text-xs'} text-indigo-400 bg-indigo-950/40 px-2 py-0.5 rounded border border-indigo-500/20 font-mono`}>
-                    <Loader2 className={`${isInline ? 'w-3 h-3' : 'w-3.5 h-3.5'} animate-spin text-indigo-400`} />
-                    Pending...
-                  </span>
-                </div>
-              )}
-            </div>
+                  </div>
+                )}
+              </div>
+            </>
           ) : (
             <>
               {/* Primary Transaction Hash Link (Source / Single Chain) */}

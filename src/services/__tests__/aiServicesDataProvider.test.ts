@@ -117,6 +117,14 @@ vi.mock('../gatewayService', () => ({
     if (!state.gatewayBalances) throw new Error('gateway api unavailable')
     return state.gatewayBalances
   }),
+  quoteGatewayBridgeFee: vi.fn(async () => ({
+    rawMaxFeeUnits: 3_850n,
+    maxFeeUnits: 5_850n,
+    minRequiredFeeUnits: 3_850n,
+    maxFeeUsdc: 0.00585,
+    minRequiredFeeUsdc: 0.00385,
+    maxBlockHeight: 70_000_000n,
+  })),
 }))
 
 vi.mock('../tokenPriceService', () => ({

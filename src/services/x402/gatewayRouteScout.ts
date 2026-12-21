@@ -23,6 +23,7 @@ import {
   type RouteScoutDestination,
 } from '../../config/x402/routeScoutChains.js'
 import { fetchCctpForwardQuote } from '../bridgeUcwService.js'
+import { quoteGatewayBridgeFee } from '../gatewayService.js'
 import { quoteCctpxRelayerFee } from './cctpxQuoteClient.js'
 import { estimateArcGasCostUsdc } from '../arcGasService.js'
 
@@ -47,11 +48,6 @@ const BPS_DENOMINATOR = 10_000
 const CCTP_BURN_GAS_LIMIT = 120_000n
 const CCTPX_TRANSFER_GAS_LIMIT = 180_000n
 
-/** Circle enforces a 1.0 USDC minimum `maxFee` on Gateway burn intents. */
-const GATEWAY_MIN_MAX_FEE_USDC = 1.0
-/** Gas buffer the Gateway maxFee ceiling carries on top of the transfer fee. */
-const GATEWAY_MAX_FEE_GAS_BUFFER_USDC = 0.05
-
 /** Valid non-zero preview address passed to Circle's read-only CCTP-X quote endpoint. */
 const CCTPX_PREVIEW_RECIPIENT = '0x000000000000000000000000000000000000dEaD'
 
@@ -61,8 +57,8 @@ export interface GatewayRailQuote {
   feeUsdc: number | null
   feeBps: number | null
   /**
-   * Ceiling encoded in the burn intent: transfer fee + gas buffer, floored at
-   * Circle's 1.0 USDC minimum. Not the amount charged; the paid fee is `feeUsdc`.
+   * Live ceiling from Circle `/v1/estimate` (burn gas + transfer fee + dynamic safety buffer).
+   * Null when `/v1/estimate` could not be reached; never fabricated from a static floor.
    */
   maxFeeCeilingUsdc: number | null
   /** The payer signs an intent; Circle executes the burn, so no Arc gas is paid. */
@@ -147,17 +143,19 @@ function emptyCctp(feeSource: string, sourceGasUsdc: number | null = null): Cctp
   }
 }
 
-function gatewayQuote(amountUsdc: number): GatewayRailQuote {
+function gatewayQuote(amountUsdc: number, liveMaxFeeUsdc: number | null): GatewayRailQuote {
   const feeUsdc = round6((amountUsdc * GATEWAY_TRANSFER_FEE_PCT) / 100)
-  const ceiling = Math.max(feeUsdc + GATEWAY_MAX_FEE_GAS_BUFFER_USDC, GATEWAY_MIN_MAX_FEE_USDC)
   return {
     available: true,
     feeUsdc,
     feeBps: GATEWAY_TRANSFER_FEE_BPS,
-    maxFeeCeilingUsdc: round6(ceiling),
+    maxFeeCeilingUsdc: liveMaxFeeUsdc !== null ? round6(liveMaxFeeUsdc) : null,
     sourceGasUsdc: 0,
     totalCostUsdc: feeUsdc,
-    feeSource: "Circle Gateway's 0.005% transfer fee, the same rate gatewayService encodes in maxFee",
+    feeSource:
+      liveMaxFeeUsdc !== null
+        ? "Circle Gateway's 0.005% transfer fee with live /v1/estimate maxFee ceiling"
+        : "Circle Gateway's 0.005% transfer fee (live /v1/estimate ceiling unavailable)",
   }
 }
 
@@ -410,12 +408,18 @@ export async function scoutGatewayRoutes(input: {
   }
 
   // ── PATH C: USDC (Circle Gateway vs CCTP v2 comparison) ──────────────────────
-  const [cctpForward, arcGasUsdc] = await Promise.all([
+  const [cctpForward, arcGasUsdc, liveGatewayFee] = await Promise.all([
     fetchCctpForwardQuote(sourceChain, destinationChain, finalityThreshold),
     estimateArcGasCostUsdc(CCTP_BURN_GAS_LIMIT),
+    quoteGatewayBridgeFee({
+      sourceChain,
+      destinationChain,
+      amount: String(amountUsdc),
+      useForwarder: false,
+    }).catch(() => null),
   ])
 
-  const gateway = gatewayQuote(amountUsdc)
+  const gateway = gatewayQuote(amountUsdc, liveGatewayFee?.maxFeeUsdc ?? null)
 
   let cctp: CctpRailQuote
   if (cctpForward === null) {
