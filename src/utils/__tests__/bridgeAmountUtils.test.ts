@@ -142,13 +142,15 @@ describe('P1-7 Arc native gas reserve & Gateway balance floor', () => {
     expect(maxBridgeAmount('0.005', arcReserves)).toBe('0')
   })
 
-  it('uses live quoteGatewayBridgeFee + exact BigInt balance check and floors Gateway balances down', async () => {
+  it('uses live quoteGatewayBridgeFee, live Direct CCTP native gas reserve (no 0.01/0.002 floors), and floors Gateway balances down', async () => {
     const { readFileSync } = await import('node:fs')
     const modalSrc = readFileSync(new URL('../../components/BridgeModal.tsx', import.meta.url), 'utf8')
     const hookSrc = readFileSync(new URL('../../hooks/useGatewayBalance.ts', import.meta.url), 'utf8')
 
     expect(modalSrc).toContain('quoteGatewayBridgeFee(')
     expect(modalSrc).toContain('isGatewayBalanceInsufficient(amount, activeBalance, liveGatewayQuote.minRequiredFeeUnits)')
+    expect(modalSrc).toContain('needsDirectNativeGasReserve')
+    expect(modalSrc).not.toContain('rawBal - 0.002')
     expect(hookSrc).toContain("floorToPlaces(parseFloat(item.balance || '0'), 2).toFixed(2)")
     expect(hookSrc).toContain('floorToPlaces(effectiveTotal, 2).toFixed(2)')
   })

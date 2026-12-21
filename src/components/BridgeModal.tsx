@@ -571,22 +571,6 @@ export default function BridgeModal({
   // EVM Direct Bridge leaves source gas to the wallet at signing; only UCW adjusts source gas priority.
   const sourceGasTier: SpeedTier = authSource === 'ucw' ? speedTier : 'standard'
 
-  const arcNativeGasReserveUsdc =
-    isArcChain(sourceChain) && bridgeMode === 'direct' && isUsdc
-      ? Math.max(
-          0.01,
-          ((ESTIMATED_CCTP_BURN_GAS * (SPEED_TIERS[sourceGasTier] || SPEED_TIERS.standard).arcGas.maxFeePerGasGwei) /
-            1_000_000_000) *
-            2
-        )
-      : 0
-
-  const amountReserves = {
-    platformFeeUsdc: platformFeeCharged ? getBridgePlatformFeeValue(activeBalance, networkMode) : 0,
-    gatewayMaxFeeUsdc: liveGatewayQuote ? liveGatewayQuote.maxFeeUsdc : 0,
-    nativeGasReserveUsdc: arcNativeGasReserveUsdc,
-  }
-
   const [bridgePhase, setBridgePhase] = useState<'wrapping' | 'executing' | null>(null)
   const isTransferring = bridgePhase === 'executing'
   const isWrapping = bridgePhase === 'wrapping'
@@ -630,6 +614,64 @@ export default function BridgeModal({
   const [estimatedSourceGas, setEstimatedSourceGas] = useState<string | null>(null)
   const [cctpxRelayerFee, setCctpxRelayerFee] = useState<string | null>(null)
   const [liveEta, setLiveEta] = useState<BridgeEtaPayload | null>(null)
+
+  // Live dynamic native-gas reserve for Direct CCTP when the bridged asset itself pays
+  // source gas (Arc USDC or native ETH auto-wrap). Replaces static 0.01 USDC / 0.002 ETH floors.
+  const needsDirectNativeGasReserve =
+    bridgeMode === 'direct' && ((isArcChain(sourceChain) && isUsdc) || selectedToken === 'ETH')
+  const [directNativeGasReserveState, setDirectNativeGasReserveState] = useState<{
+    status: 'idle' | 'loading' | 'ready' | 'unavailable'
+    reserve: number | null
+  }>({ status: 'idle', reserve: null })
+
+  useEffect(() => {
+    if ((!isOpen && !isInline) || !needsDirectNativeGasReserve) {
+      setDirectNativeGasReserveState({ status: 'idle', reserve: null })
+      return
+    }
+    let cancelled = false
+    setDirectNativeGasReserveState({ status: 'loading', reserve: null })
+
+    estimateLiveSourceGasFee({
+      sourceChain,
+      speedTier: sourceGasTier,
+      extraGasUnits: selectedToken === 'ETH' ? ESTIMATED_ETH_WRAP_GAS : 0,
+    })
+      .then((liveGas) => {
+        if (cancelled) return
+        if (liveGas !== null && liveGas > 0) {
+          const relayerEth =
+            selectedToken === 'ETH' && cctpxRelayerFee ? parseFloat(cctpxRelayerFee) : 0
+          const extraRelayer = Number.isFinite(relayerEth) && relayerEth > 0 ? relayerEth : 0
+          setDirectNativeGasReserveState({
+            status: 'ready',
+            reserve: liveGas * 1.5 + extraRelayer,
+          })
+        } else {
+          setDirectNativeGasReserveState({ status: 'unavailable', reserve: null })
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setDirectNativeGasReserveState({ status: 'unavailable', reserve: null })
+        }
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [isOpen, isInline, needsDirectNativeGasReserve, sourceChain, sourceGasTier, selectedToken, cctpxRelayerFee])
+
+  const directNativeGasReserve =
+    needsDirectNativeGasReserve && directNativeGasReserveState.status === 'ready'
+      ? directNativeGasReserveState.reserve ?? 0
+      : 0
+
+  const amountReserves = {
+    platformFeeUsdc: platformFeeCharged ? getBridgePlatformFeeValue(activeBalance, networkMode) : 0,
+    gatewayMaxFeeUsdc: liveGatewayQuote ? liveGatewayQuote.maxFeeUsdc : 0,
+    nativeGasReserveUsdc: directNativeGasReserve,
+  }
 
   useEffect(() => {
     if ((!isOpen && !isInline) || !sourceChain || !destChain || sourceChain === destChain) {
@@ -2391,12 +2433,15 @@ export default function BridgeModal({
               if (bridgeMode === 'gateway') {
                 if (!liveGatewayQuote) return
                 setAmount(maxUsdcAfterFee(activeBalance, liveGatewayQuote.maxFeeUnits))
-              } else if (selectedToken === 'ETH') {
-                const rawBal = parseFloat(activeBalance) || 0
-                const truncated = Math.floor(Math.max(0, rawBal - 0.002) * 1e4) / 1e4
-                setAmount(formatDynamicAmount(truncated, { maxDecimals: 4, useGrouping: false }))
               } else {
-                setAmount(maxBridgeAmount(activeBalance, amountReserves, tokenDecimals))
+                if (needsDirectNativeGasReserve && directNativeGasReserveState.status !== 'ready') return
+                setAmount(
+                  maxBridgeAmount(
+                    activeBalance,
+                    amountReserves,
+                    selectedToken === 'ETH' ? 6 : tokenDecimals
+                  )
+                )
               }
             }}
             quickPercentages={[25, 50, 75, 100]}
@@ -2410,16 +2455,14 @@ export default function BridgeModal({
                 if (parseFloat(next) > 0) {
                   setAmount(next)
                 }
-              } else if (selectedToken === 'ETH') {
-                const rawBal = parseFloat(activeBalance) || 0
-                const safeMax = Math.max(0, rawBal - 0.002)
-                const truncated = Math.floor(((safeMax * pct) / 100) * 1e4) / 1e4
-                const next = formatDynamicAmount(truncated, { maxDecimals: 4, useGrouping: false })
-                if (parseFloat(next) > 0) {
-                  setAmount(next)
-                }
               } else {
-                const next = bridgeAmountForPercentage(activeBalance, pct, amountReserves, tokenDecimals)
+                if (needsDirectNativeGasReserve && directNativeGasReserveState.status !== 'ready') return
+                const next = bridgeAmountForPercentage(
+                  activeBalance,
+                  pct,
+                  amountReserves,
+                  selectedToken === 'ETH' ? 6 : tokenDecimals
+                )
                 if (parseFloat(next) > 0) {
                   setAmount(next)
                 }
