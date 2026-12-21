@@ -1,6 +1,5 @@
 import { describe, it, expect } from 'vitest'
 import { detectPoolCustomError, formatBroadcastErrorMessage, normalizeAppError } from '../errorNormalizer'
-import { MIN_DIRECT_BRIDGE_AMOUNT } from '../../config/constants'
 
 describe('errorNormalizer', () => {
   it('correctly maps Viem rate-limited revert error to RPC_LIMIT_EXCEEDED instead of CONTRACT_REVERT', () => {
@@ -112,8 +111,8 @@ describe('errorNormalizer', () => {
     expect(normalized.code).toBe('CCTP_MIN_FEE_VIOLATION')
     expect(normalized.category).toBe('VALIDATION')
     expect(normalized.title).toBe('Bridge Amount Below CCTP Fee')
-    expect(normalized.message).toContain('must be greater than the CCTP forwarder fee')
-    expect(normalized.actionHint).toContain(`at least ${MIN_DIRECT_BRIDGE_AMOUNT.toFixed(2)} USDC`)
+    expect(normalized.message).toContain('must be greater than the quoted CCTP & forwarder fee')
+    expect(normalized.actionHint).toContain('quoted CCTP & forwarder fee')
   })
 })
 

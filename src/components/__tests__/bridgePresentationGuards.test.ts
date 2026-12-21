@@ -106,8 +106,10 @@ describe('bridge surface cleanup guards', () => {
     expect(resetBlock).toContain('estimateAdapterRef.current = null')
   })
 
-  it('omits stray $ before deliveredTokenSymbol and blocks amounts at or below live estimated fee (P2-2)', () => {
-    expect(bridgeModalSource).not.toContain('<span>Minimum transfer amount is {MIN_DIRECT_BRIDGE_AMOUNT.toFixed(2)} ${deliveredTokenSymbol}')
+  it('gates direct CCTP transfers on live fee quotes instead of a hardcoded 0.50 floor', () => {
+    expect(bridgeModalSource).not.toContain('MIN_DIRECT_BRIDGE_AMOUNT')
+    expect(bridgeModalSource).toContain('if (isDirectCctpQuoteLoading)')
+    expect(bridgeModalSource).toContain("text: 'ESTIMATING CCTP FEE...'")
     expect(bridgeModalSource).toContain('if (isAmountBelowEstimatedFee)')
     expect(bridgeModalSource).toContain("text: 'AMOUNT MUST EXCEED FEE'")
   })

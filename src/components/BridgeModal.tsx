@@ -82,7 +82,7 @@ import {
   getBridgePlatformFeeValue,
   getBridgeCustomFeeConfig,
 } from '../config/treasuryConfig'
-import { MIN_DIRECT_BRIDGE_AMOUNT, ESTIMATED_CCTP_BURN_GAS } from '../config/constants'
+import { ESTIMATED_CCTP_BURN_GAS } from '../config/constants'
 import { formatFeeDecimals, CHAIN_NATIVE_MAP } from '../utils/tokenUtils'
 import { getActiveArcKey, getTokenAddress } from '../config/networks/networkRegistry'
 import { useChainMismatchGuard } from '../hooks/useChainMismatchGuard'
@@ -391,8 +391,6 @@ export default function BridgeModal({
 
   const isUsdc = selectedToken === 'USDC'
   const deliveredTokenSymbol = selectedToken === 'ETH' ? 'WETH' : selectedToken
-  const isDirectCctpMinApplies =
-    bridgeMode === 'direct' && (isUsdc || getUcwBridgeMechanism(selectedToken) === 'cctp-v2')
   const deliveredTokenIcon = TOKEN_ICON_MAP[deliveredTokenSymbol] || UsdcIcon
   const tokenDecimals = selectedToken === 'WETH' || selectedToken === 'ETH' ? 18 : selectedToken === 'cirBTC' ? 8 : 6
 
@@ -693,6 +691,12 @@ export default function BridgeModal({
     return () => controller.abort()
   }, [isOpen, isInline, bridgeMode, speedTier, sourceChain, destChain])
 
+  const isDirectCctpQuoteLoading =
+    bridgeMode === 'direct' &&
+    !isCctpxRoute &&
+    sourceChain !== destChain &&
+    parsedAmount > 0 &&
+    (feeQuoteStatus === 'idle' || feeQuoteStatus === 'loading')
   const liveDeductedFee =
     bridgeMode === 'direct' && !isCctpxRoute && estimatedFee !== null
       ? parseFloat(estimatedFee)
@@ -1179,10 +1183,8 @@ export default function BridgeModal({
       return
     }
 
-    if (isDirectCctpMinApplies && amt < MIN_DIRECT_BRIDGE_AMOUNT) {
-      setError(
-        `Minimum transfer amount for a direct CCTP bridge is ${MIN_DIRECT_BRIDGE_AMOUNT.toFixed(2)} ${deliveredTokenSymbol} to cover CCTP network forwarder fees.`
-      )
+    if (isDirectCctpQuoteLoading) {
+      setError('Estimating live CCTP & forwarder fee. Please wait a moment before transferring.')
       return
     }
 
@@ -1968,11 +1970,11 @@ export default function BridgeModal({
         loading: false,
       }
     }
-    if (isDirectCctpMinApplies && parseFloat(amount) < MIN_DIRECT_BRIDGE_AMOUNT) {
+    if (isDirectCctpQuoteLoading) {
       return {
         disabled: true,
-        text: `MINIMUM IS ${MIN_DIRECT_BRIDGE_AMOUNT.toFixed(2)} ${deliveredTokenSymbol}`,
-        loading: false,
+        text: 'ESTIMATING CCTP FEE...',
+        loading: true,
       }
     }
     if (isGatewayQuoteLoading) {
@@ -2036,7 +2038,7 @@ export default function BridgeModal({
     bridgeTargetChain,
     connectedAddress,
     amount,
-    isDirectCctpMinApplies,
+    isDirectCctpQuoteLoading,
     isGatewayQuoteLoading,
     isGatewayQuoteUnavailable,
     isGatewayBalanceBelowFee,
@@ -2499,14 +2501,7 @@ export default function BridgeModal({
             </div>
           )}
 
-          {isDirectCctpMinApplies && amount && parseFloat(amount) > 0 && parseFloat(amount) < MIN_DIRECT_BRIDGE_AMOUNT && (
-            <div className="text-[11px] text-amber-400/90 flex items-center gap-1.5 px-3 py-2 bg-amber-500/10 border border-amber-500/20 rounded-xl animate-fade-in">
-              <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-amber-400" />
-              <span>Minimum transfer amount is {MIN_DIRECT_BRIDGE_AMOUNT.toFixed(2)} {deliveredTokenSymbol} to cover CCTP network forwarder fees.</span>
-            </div>
-          )}
-
-          {isAmountBelowEstimatedFee && !(isDirectCctpMinApplies && parsedAmount < MIN_DIRECT_BRIDGE_AMOUNT) && (
+          {isAmountBelowEstimatedFee && (
             <div className="text-[11px] text-amber-400/90 flex items-center gap-1.5 px-3 py-2 bg-amber-500/10 border border-amber-500/20 rounded-xl animate-fade-in">
               <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-amber-400" />
               <span>Transfer amount must exceed the estimated CCTP &amp; forwarder fee ({formatFeeDecimals(liveDeductedFee)} {deliveredTokenSymbol}).</span>

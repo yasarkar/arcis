@@ -58,12 +58,6 @@ export const SLIPPAGE_CONSTRAINTS = {
 // ─────────────────────────────────────────────────────────────
 
 export const BRIDGE_CONSTRAINTS = {
-  /** Minimum transfer amount for a direct CCTP bridge (0.50 USDC) to clear the relayer forwarding fee */
-  MIN_DIRECT_BRIDGE_AMOUNT_USDC: 0.5,
-
-  /** Approximate CCTP forwarder acceleration fee on testnet (0.055 USDC) */
-  CCTP_RELAYER_FORWARDING_FEE_USDC: 0.055,
-
   /**
    * Nominal gas a source-chain CCTP burn consumes. Used ONLY for the
    * pre-execution "Source Network Fee" line, which is presented as an estimate
@@ -71,12 +65,6 @@ export const BRIDGE_CONSTRAINTS = {
    * gasUsed × effectiveGasPrice of the mined transaction.
    */
   ESTIMATED_CCTP_BURN_GAS: 150_000,
-
-  /** Minimum token transfer granularity on Arc L1 (1 micro-USDC = 0.000001) */
-  MIN_TRANSFER_AMOUNT_USDC: 0.000001,
-
-  /** Maximum allowed recipient address string length */
-  MAX_RECIPIENT_ADDRESS_LENGTH: 64,
 } as const
 
 // ─────────────────────────────────────────────────────────────
@@ -161,7 +149,6 @@ export const UI_CONSTRAINTS = {
 // 8. TOP-LEVEL CONVENIENCE EXPORTS (For backward-compatible direct imports)
 // ─────────────────────────────────────────────────────────────
 
-export const MIN_DIRECT_BRIDGE_AMOUNT = BRIDGE_CONSTRAINTS.MIN_DIRECT_BRIDGE_AMOUNT_USDC
 /**
  * Estimated gas units a CCTP `depositForBurn` consumes. Used only to price the
  * burn in the Source Network Fee row when the receipt's real gas is not yet

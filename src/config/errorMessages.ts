@@ -2,7 +2,6 @@
 // Standardized Web3 Error Messages Dictionary for Arcis Protocol (100% English)
 
 import type { ErrorCategory } from '../types/errors.js'
-import { MIN_DIRECT_BRIDGE_AMOUNT } from './constants.js'
 
 export interface ErrorDefinition {
   category: ErrorCategory
@@ -96,7 +95,7 @@ export const ERROR_DEFINITIONS: Record<string, ErrorDefinition> = {
   CCTP_MIN_FEE_VIOLATION: {
     category: 'VALIDATION',
     title: 'Bridge Amount Below CCTP Fee',
-    message: `The bridge amount must be greater than the CCTP forwarder fee. Please increase the transfer amount (minimum: ${MIN_DIRECT_BRIDGE_AMOUNT.toFixed(2)} USDC).`,
+    message: 'The bridge amount must be greater than the quoted CCTP & forwarder fee. Please increase the transfer amount.',
     isCanceled: false,
     isRetryable: true,
   },
