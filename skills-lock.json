@@ -67,6 +67,24 @@
       "skillPath": "plugins/circle/skills/fund-agent-wallet/SKILL.md",
       "computedHash": "b21b4e887a8610c01683d893c53ce43d49543414039ee9a5c3a131edd5f5f81c"
     },
+    "migrate-graphql-to-rest": {
+      "source": "morpho-org/morpho-skills",
+      "sourceType": "github",
+      "skillPath": "plugins/morpho-builder/skills/migrate-graphql-to-rest/SKILL.md",
+      "computedHash": "353d25a4f2fe53b4cd4ba4103ef9b11b958f20974817f56ff52b626e5d35506d"
+    },
+    "morpho-integration": {
+      "source": "morpho-org/morpho-skills",
+      "sourceType": "github",
+      "skillPath": "plugins/morpho-builder/skills/morpho-integration/SKILL.md",
+      "computedHash": "adf56428138ae9b37a0b8e17caeb39c7d9cb3c08a0900b6fe61795efcae96e8c"
+    },
+    "morpho-integration-review": {
+      "source": "morpho-org/morpho-skills",
+      "sourceType": "github",
+      "skillPath": "plugins/morpho-builder/skills/morpho-integration-review/SKILL.md",
+      "computedHash": "c4f7355260e50412fca1c0e1a9e047c7f150a5427cffa7d9bc2f0a5192c1d73b"
+    },
     "opensea": {
       "source": "alchemyplatform/skills",
       "sourceType": "github",
@@ -84,6 +102,12 @@
       "sourceType": "github",
       "skillPath": "plugins/circle/skills/recover-eco-funds/SKILL.md",
       "computedHash": "90ce1dc08e11b638ae37d72354a7fac0a1145fdf8444d542274768173a4a9b65"
+    },
+    "safe-transactions": {
+      "source": "morpho-org/morpho-skills",
+      "sourceType": "github",
+      "skillPath": "plugins/morpho-mcp/skills/safe-transactions/SKILL.md",
+      "computedHash": "26610fbcff38b879d775daa0970b32fdaad5b4571866683fc6343da9fb3fbd5e"
     },
     "setup": {
       "source": "circlefin/skills",
