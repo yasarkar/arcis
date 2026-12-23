@@ -11,6 +11,7 @@ import {
 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { formatUnits } from 'viem'
 import EurcIcon from '../../../assets/Token-Icon/EURC Token.svg'
 import UsdcIcon from '../../../assets/Token-Icon/USDC Token.svg'
 import CirBtcIcon from '../../../assets/Token-Icon/cirBTC Token.svg'
@@ -35,6 +36,15 @@ import {
   type BorrowMaxQuote,
   type BorrowWriteResult,
 } from '../../../services/borrowService'
+import {
+  GAS_RESERVE_POLICIES,
+  applyReserveMargin,
+  computeGasReserveBarrier,
+  estimateNativeGasReserveWei,
+  formatBarrierUnits,
+  formatGasReserveNotice,
+  parseFlooredUnits,
+} from '../../../services/gasReserve'
 import type { TokenPriceMap } from '../../../services/tokenPriceService'
 import { formatBroadcastErrorMessage, normalizeAppError } from '../../../utils/errorNormalizer'
 import { addTransaction } from '../../../utils/history'
@@ -61,6 +71,9 @@ export interface BorrowActionModalProps {
 }
 
 type InfoTab = 'overview' | 'rates' | 'risk'
+
+const ARC_BORROW_FALLBACK_GAS_RESERVE_USDC = '0.05'
+const ARC_BORROW_ACTION_GAS_LIMIT = 260_000n
 
 const HEALTH_PRESETS = [
   { label: 'Safe 2.0x', hf: 2.0 },
@@ -238,6 +251,13 @@ export default function BorrowActionModal({
   const [copiedId, setCopiedId] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [receipt, setReceipt] = useState<{ label: string; symbol: string; result: BorrowWriteResult } | null>(null)
+  const [gasReserveState, setGasReserveState] = useState<{
+    status: 'idle' | 'ready' | 'fallback'
+    reserveUnits: bigint
+    nativeDecimals: number
+  }>({ status: 'idle', reserveUnits: 0n, nativeDecimals: 18 })
+  const [isResolvingMax, setIsResolvingMax] = useState(false)
+  const [maxReserveNotice, setMaxReserveNotice] = useState<string | null>(null)
 
   const targetKey = target ? (target.kind === 'market' ? target.market.marketId : target.loan.loanId) : ''
   const targetIsAave = Boolean(target?.market && target.market.protocol.trim().toUpperCase() === 'AAVE')
@@ -246,6 +266,19 @@ export default function BorrowActionModal({
   const collateralDecimalsForBalance = target?.market?.collateralAsset.decimals ?? 18
   const aaveLoanAddressForBalance = targetIsAave ? (target?.market?.loanAsset.address ?? '') : ''
   const aaveLoanDecimalsForBalance = target?.market?.loanAsset.decimals ?? 6
+  const targetCollateralSymbolUpper = (
+    target ? (target.kind === 'market' ? target.market.collateralAsset.symbol : target.loan.collateralSymbol) : ''
+  ).toUpperCase()
+  const targetLoanSymbolUpper = (
+    target ? (target.kind === 'market' ? target.market.loanAsset.symbol : target.loan.borrowedSymbol) : ''
+  ).toUpperCase()
+  const needsBorrowGasReserve = Boolean(
+    isOpen &&
+      target &&
+      (targetIsAave
+        ? aaveAction === 'repay' && targetLoanSymbolUpper === 'USDC'
+        : (target.kind === 'market' || loanAction === 'collateral') && targetCollateralSymbolUpper === 'USDC')
+  )
 
   useEffect(() => {
     setInfoTab('overview')
@@ -261,7 +294,41 @@ export default function BorrowActionModal({
     setCopiedId(false)
     setError(null)
     setReceipt(null)
+    setMaxReserveNotice(null)
+    setIsResolvingMax(false)
   }, [targetKey, targetInitialAaveAction])
+
+  // Prefetch live Arc Mainnet gas reserve when the user spends native USDC (centralized gasReserve barrier).
+  useEffect(() => {
+    if (!needsBorrowGasReserve) {
+      setMaxReserveNotice(null)
+      return
+    }
+    let cancelled = false
+    void estimateNativeGasReserveWei({
+      chainKey: 'Arc',
+      speedTier: 'standard',
+      gasLimit: ARC_BORROW_ACTION_GAS_LIMIT,
+    }).then((est) => {
+      if (cancelled) return
+      if (est) {
+        setGasReserveState({
+          status: 'ready',
+          reserveUnits: applyReserveMargin(est.reserveWei, GAS_RESERVE_POLICIES.borrowAction.marginBps),
+          nativeDecimals: est.nativeDecimals,
+        })
+      } else {
+        setGasReserveState({
+          status: 'fallback',
+          reserveUnits: parseFlooredUnits(ARC_BORROW_FALLBACK_GAS_RESERVE_USDC, 18),
+          nativeDecimals: 18,
+        })
+      }
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [needsBorrowGasReserve, targetKey])
 
   // Read live Arc Mainnet wallet balance for Morpho collateral token or Aave loan token.
   useEffect(() => {
@@ -399,7 +466,46 @@ export default function BorrowActionModal({
   const aaveCollaterals = isAave ? (activeMarket?.collateralAssets ?? []) : []
   const aaveDebt = isAave ? (aaveBorrowPosition?.debt ?? 0) : 0
   const aaveWalletBal = aaveLoanBalance ?? 0
-  const aaveMaxRepay = Math.min(aaveWalletBal, aaveDebt)
+  const effectiveReserveNativeUnits = needsBorrowGasReserve
+    ? gasReserveState.status === 'ready'
+      ? gasReserveState.reserveUnits
+      : parseFlooredUnits(ARC_BORROW_FALLBACK_GAS_RESERVE_USDC, gasReserveState.nativeDecimals)
+    : 0n
+  const resolveWalletSpendable = (
+    walletBal: number,
+    assetDecimals: number,
+    reserveUnits: bigint = effectiveReserveNativeUnits,
+    nativeDec: number = gasReserveState.nativeDecimals
+  ) => {
+    if (!needsBorrowGasReserve) return { spendable: walletBal, effectiveReserveUnits: 0n, maxSpendableUnits: 0n, dec: Math.min(Math.max(assetDecimals, 6), 18) }
+    const dec = Math.min(Math.max(assetDecimals, 6), 18)
+    const balStr = walletBal > 0 ? walletBal.toFixed(dec) : '0'
+    const barrier = computeGasReserveBarrier({
+      balanceUnits: parseFlooredUnits(balStr, dec),
+      decimals: dec,
+      paysGasFromAsset: true,
+      nativeBalanceUnits: parseFlooredUnits(balStr, nativeDec),
+      nativeDecimals: nativeDec,
+      gasReserveUnits: reserveUnits,
+      marginBps: 0, // margin already applied on gasReserveState.reserveUnits (or fallback)
+    })
+    return {
+      spendable: Number(formatUnits(barrier.maxSpendableUnits, dec)),
+      effectiveReserveUnits: barrier.effectiveReserveUnits,
+      maxSpendableUnits: barrier.maxSpendableUnits,
+      dec,
+    }
+  }
+  const aaveSpendableInfo =
+    isAave && aaveAction === 'repay'
+      ? resolveWalletSpendable(aaveWalletBal, activeMarket?.loanAsset.decimals ?? 6)
+      : { spendable: aaveWalletBal, effectiveReserveUnits: 0n, maxSpendableUnits: 0n, dec: Math.min(Math.max(activeMarket?.loanAsset.decimals ?? 6, 6), 18) }
+  const aaveMaxRepay = Math.min(aaveSpendableInfo.spendable, aaveDebt)
+  const collateralSpendableInfo =
+    !isAave && collateralBalance !== null
+      ? resolveWalletSpendable(collateralBalance, activeMarket?.collateralAsset.decimals ?? 6)
+      : null
+  const maxCollateralSpendable = collateralSpendableInfo?.spendable ?? collateralBalance
   const displayCopyId =
     isAave && activeMarket?.spokeAddress && /^0x[a-fA-F0-9]{40}$/.test(activeMarket.spokeAddress)
       ? activeMarket.spokeAddress
@@ -431,12 +537,12 @@ export default function BorrowActionModal({
   const exceedsCollateralBalance =
     needsCollateralBalanceCheck &&
     walletConnected &&
-    collateralBalance !== null &&
-    numericAmount > collateralBalance + 1e-8
+    maxCollateralSpendable !== null &&
+    numericAmount > maxCollateralSpendable + 1e-8
   const aaveExceedsLimit = isAave
     ? aaveAction === 'borrow'
       ? numericAmount > (activeMarket?.liquidityAmount ?? 0)
-      : !aaveUseMax && numericAmount > aaveWalletBal
+      : !aaveUseMax && numericAmount > aaveSpendableInfo.spendable + 1e-8
     : false
   const computedBorrowNum = !isAave && isMarketMode ? (borrowEstimate?.borrowNum ?? 0) : 0
   const computedBorrowStr = !isAave && isMarketMode ? (borrowEstimate?.borrowStr ?? '') : ''
@@ -503,20 +609,68 @@ export default function BorrowActionModal({
     const cleaned = raw.replace(',', '.')
     if (cleaned === '' || /^\d*(\.\d{0,8})?$/.test(cleaned)) {
       setAaveUseMax(false)
+      setMaxReserveNotice(null)
       setAmount(cleaned)
       setError(null)
     }
   }
 
-  const handleSetMax = () => {
+  const ensureLiveReserve = async () => {
+    let reserveUnits = effectiveReserveNativeUnits
+    let nativeDec = gasReserveState.nativeDecimals
+    if (needsBorrowGasReserve && gasReserveState.status === 'idle') {
+      setIsResolvingMax(true)
+      try {
+        const est = await estimateNativeGasReserveWei({
+          chainKey: 'Arc',
+          speedTier: 'standard',
+          gasLimit: ARC_BORROW_ACTION_GAS_LIMIT,
+        })
+        if (est) {
+          reserveUnits = applyReserveMargin(est.reserveWei, GAS_RESERVE_POLICIES.borrowAction.marginBps)
+          nativeDec = est.nativeDecimals
+          setGasReserveState({ status: 'ready', reserveUnits, nativeDecimals: nativeDec })
+        } else {
+          reserveUnits = parseFlooredUnits(ARC_BORROW_FALLBACK_GAS_RESERVE_USDC, 18)
+          nativeDec = 18
+          setGasReserveState({ status: 'fallback', reserveUnits, nativeDecimals: nativeDec })
+        }
+      } finally {
+        setIsResolvingMax(false)
+      }
+    }
+    return { reserveUnits, nativeDec }
+  }
+
+  const handleSetMax = async () => {
     if (isAave) {
       if (aaveAction === 'repay') {
-        const fullDebtAffordable = aaveDebt > 0 && aaveWalletBal >= aaveDebt
+        const { reserveUnits, nativeDec } = await ensureLiveReserve()
+        const freshWallet = resolveWalletSpendable(
+          aaveWalletBal,
+          activeMarket?.loanAsset.decimals ?? 6,
+          reserveUnits,
+          nativeDec
+        )
+        const freshMaxRepay = Math.min(freshWallet.spendable, aaveDebt)
+        const walletConstrained = aaveDebt > freshWallet.spendable
+        const fullDebtAffordable = aaveDebt > 0 && freshWallet.spendable >= aaveDebt
         setAaveUseMax(fullDebtAffordable)
+        setMaxReserveNotice(
+          needsBorrowGasReserve && walletConstrained && freshWallet.effectiveReserveUnits > 0n && aaveWalletBal > 0
+            ? formatGasReserveNotice({
+                reserveUnits: freshWallet.effectiveReserveUnits,
+                nativeDecimals: nativeDec,
+                nativeSymbol: 'USDC',
+                chainLabel: 'Arc Mainnet',
+              })
+            : null
+        )
         const places = Math.min(activeMarket?.loanAsset.decimals ?? 6, 6)
-        setAmount(aaveMaxRepay > 0 ? aaveMaxRepay.toFixed(places).replace(/\.?0+$/, '') : '')
+        setAmount(freshMaxRepay > 0 ? freshMaxRepay.toFixed(places).replace(/\.?0+$/, '') : '')
       } else {
         setAaveUseMax(false)
+        setMaxReserveNotice(null)
         const cap = activeMarket?.liquidityAmount ?? 0
         const places = Math.min(activeMarket?.loanAsset.decimals ?? 6, 4)
         setAmount(cap > 0 ? cap.toFixed(places).replace(/\.?0+$/, '') : '')
@@ -526,11 +680,38 @@ export default function BorrowActionModal({
     }
     if (isMarketMode || loanAction === 'collateral') {
       if (collateralBalance === null || collateralBalance <= 0) return
+      const { reserveUnits, nativeDec } = await ensureLiveReserve()
       const places = Math.min(8, activeMarket?.collateralAsset.decimals ?? 6)
-      const factor = 10 ** places
-      const floored = Math.floor(collateralBalance * factor) / factor
-      setAmount(floored > 0 ? String(floored) : '')
+      if (needsBorrowGasReserve) {
+        const freshCol = resolveWalletSpendable(
+          collateralBalance,
+          activeMarket?.collateralAsset.decimals ?? 6,
+          reserveUnits,
+          nativeDec
+        )
+        setMaxReserveNotice(
+          freshCol.effectiveReserveUnits > 0n
+            ? formatGasReserveNotice({
+                reserveUnits: freshCol.effectiveReserveUnits,
+                nativeDecimals: nativeDec,
+                nativeSymbol: 'USDC',
+                chainLabel: 'Arc Mainnet',
+              })
+            : null
+        )
+        setAmount(
+          freshCol.maxSpendableUnits > 0n
+            ? formatBarrierUnits(freshCol.maxSpendableUnits, freshCol.dec, places)
+            : ''
+        )
+      } else {
+        setMaxReserveNotice(null)
+        const factor = 10 ** places
+        const floored = Math.floor(collateralBalance * factor) / factor
+        setAmount(floored > 0 ? String(floored) : '')
+      }
     } else if (loanAction === 'repay' && activeLoan) {
+      setMaxReserveNotice(null)
       setAmount(activeLoan.borrowedAmount)
     }
     setError(null)
@@ -538,7 +719,7 @@ export default function BorrowActionModal({
 
   const handleQuickPercentage = (pct: number) => {
     if (pct === 100) {
-      handleSetMax()
+      void handleSetMax()
       return
     }
     let cap = 0
@@ -547,8 +728,8 @@ export default function BorrowActionModal({
       cap = aaveAction === 'repay' ? aaveMaxRepay : (activeMarket?.liquidityAmount ?? 0)
       maxDec = Math.min(activeMarket?.loanAsset.decimals ?? 6, aaveAction === 'repay' ? 6 : 4)
     } else if (isMarketMode || loanAction === 'collateral') {
-      if (collateralBalance === null || collateralBalance <= 0) return
-      cap = collateralBalance
+      if (maxCollateralSpendable === null || maxCollateralSpendable <= 0) return
+      cap = maxCollateralSpendable
       maxDec = Math.min(8, activeMarket?.collateralAsset.decimals ?? 6)
     } else if (loanAction === 'repay' && activeLoan) {
       cap = activeLoan.borrowedNumber
@@ -558,6 +739,7 @@ export default function BorrowActionModal({
     const factor = 10 ** maxDec
     const floored = Math.floor(cap * (pct / 100) * factor) / factor
     setAaveUseMax(false)
+    setMaxReserveNotice(null)
     setAmount(floored > 0 ? floored.toFixed(maxDec).replace(/\.?0+$/, '') : '')
     setError(null)
   }
@@ -1321,6 +1503,7 @@ export default function BorrowActionModal({
                           setAaveAction(tab)
                           setAmount('')
                           setAaveUseMax(false)
+                          setMaxReserveNotice(null)
                           setError(null)
                         }}
                         className="py-1.5 rounded-full text-xs font-semibold capitalize transition-all cursor-pointer"
@@ -1373,6 +1556,7 @@ export default function BorrowActionModal({
                           onClick={() => {
                             setLoanAction(tab.id)
                             setAmount('')
+                            setMaxReserveNotice(null)
                             setError(null)
                           }}
                           className="py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer"
@@ -1426,8 +1610,8 @@ export default function BorrowActionModal({
                         ? walletConnected
                           ? isLoadingBalance
                             ? '…'
-                            : collateralBalance !== null
-                              ? formatCompactAmount(collateralBalance)
+                            : maxCollateralSpendable !== null
+                              ? formatCompactAmount(maxCollateralSpendable)
                               : undefined
                           : undefined
                         : loanAction === 'repay' && activeLoan
@@ -1439,21 +1623,22 @@ export default function BorrowActionModal({
                       ? (aaveAction === 'borrow'
                           ? Boolean(activeMarket && activeMarket.liquidityAmount > 0)
                           : Boolean(walletConnected && aaveMaxRepay > 0))
-                        ? handleSetMax
+                        ? () => { void handleSetMax() }
                         : undefined
                       : isMarketMode || loanAction === 'collateral'
                         ? walletConnected && collateralBalance !== null && collateralBalance > 0
-                          ? handleSetMax
+                          ? () => { void handleSetMax() }
                           : undefined
                         : loanAction === 'repay' && activeLoan
-                          ? handleSetMax
+                          ? () => { void handleSetMax() }
                           : undefined
                   }
                   quickPercentages={[25, 50, 75, 100]}
                   onSelectPercentage={handleQuickPercentage}
                   fiatEstimate={inputUsd !== null ? `≈ ${formatCompactUsd(inputUsd)} USD` : ''}
-                  disabled={isSubmitting}
+                  disabled={isSubmitting || isResolvingMax}
                   error={exceedsCollateralBalance || aaveExceedsLimit}
+                  gasReserveNotice={amount ? maxReserveNotice : null}
                 />
               ) : (
                 <div

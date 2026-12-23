@@ -4,7 +4,7 @@ import { CHAIN_NATIVE_MAP, formatFeeDecimals } from '../../utils/tokenUtils'
 import { formatDynamicAmount } from '../../utils/formatNumber'
 import { fetchCctpFastFeeBps, fetchCctpForwardQuote } from '../bridgeUcwService'
 import { getResilientPublicClient } from '../rpc'
-import { getDynamicArcGasOptions } from '../arcGasService'
+import { estimateNativeGasReserveWei } from '../gasReserve'
 import { getNetwork } from '../../config/networks/networkRegistry'
 import { ESTIMATED_CCTP_BURN_GAS } from '../../config/constants'
 import type { SpeedTier } from '../../config/feeTiers'
@@ -136,27 +136,16 @@ export async function estimateLiveSourceGasFee(params: {
     return cached.value
   }
 
-  try {
-    const client = getResilientPublicClient(net.viemChain)
-    const isArc = sourceChain === 'Arc' || sourceChain === 'Arc_Testnet'
-    const nativeDecimals = CHAIN_NATIVE_MAP[sourceChain]?.decimals ?? 18
-
-    let weiCost: bigint
-    if (isArc) {
-      const arcGas = await getDynamicArcGasOptions(client, speedTier, totalGasUnits)
-      weiCost = arcGas.maxFeePerGas * totalGasUnits
-    } else {
-      const gasPrice = await client.getGasPrice()
-      weiCost = gasPrice * totalGasUnits
-    }
-
-    const value = Number(formatUnits(weiCost, nativeDecimals))
-    if (!Number.isFinite(value) || value <= 0) return null
-    sourceGasCache.set(cacheKey, { value, expiresAt: Date.now() + SOURCE_GAS_CACHE_TTL_MS })
-    return value
-  } catch {
-    return null
-  }
+  const estimated = await estimateNativeGasReserveWei({
+    chainKey: sourceChain,
+    speedTier,
+    gasLimit: totalGasUnits,
+  })
+  if (!estimated) return null
+  const value = Number(formatUnits(estimated.reserveWei, estimated.nativeDecimals))
+  if (!Number.isFinite(value) || value <= 0) return null
+  sourceGasCache.set(cacheKey, { value, expiresAt: Date.now() + SOURCE_GAS_CACHE_TTL_MS })
+  return value
 }
 
 export interface BridgeEtaPayload {

@@ -56,6 +56,16 @@ import { transferFromGateway, quoteGatewayBridgeFee, type GatewayFeeQuote } from
 import { sendUsdcWithMemo } from '../services/memoService'
 import { getResilientPublicClient, resilientGetBalance, resilientReadContract } from '../services/rpc'
 import { estimateGas, resolveNativeActualFee, sendToken } from '../services/sendService'
+import {
+  GAS_RESERVE_POLICIES,
+  computeGasReserveBarrier,
+  estimateNativeGasReserveWei,
+  evaluateBalanceAgainstBarrier,
+  formatBarrierUnits,
+  formatGasReserveNotice,
+  parseFlooredUnits,
+  rescaleUnitsCeil,
+} from '../services/gasReserve'
 import { estimateMainnetSwapPriorityTiers } from '../services/swap/mainnetSwapPriority'
 import {
   isGatewayBalanceInsufficient,
@@ -465,6 +475,9 @@ export default function SendModal({
   const [isCanceledError, setIsCanceledError] = useState(false)
 
   const [estimatedFee, setEstimatedFee] = useState<string | null>(null)
+  const [isResolvingMax, setIsResolvingMax] = useState(false)
+  const [maxReserveNotice, setMaxReserveNotice] = useState<string | null>(null)
+  const maxResolveSeqRef = useRef(0)
   const [nativeBalance, setNativeBalance] = useState('0.00')
   const [ucwSolanaBalances, setUcwSolanaBalances] = useState<{ usdc: string; eurc: string; sol: string } | null>(null)
   const [ucwSolanaRefreshNonce, setUcwSolanaRefreshNonce] = useState(0)
@@ -838,15 +851,33 @@ export default function SendModal({
     }
   }, [isEvmOrUcwGateway, gatewayDomainQuoteState, eligibleEvmGatewayDomains, amount, selectedChain])
 
-  const feeReserve = feeInSentAsset
-    ? parseFloat(
-      (estimatedFee || '').replace('<', '') ||
-      (isTestnet && isArcKey(selectedChain) ? arcTransferFeeFallbackUsdc(token, false, speedTier) : '0')
-    ) || 0
-    : 0
+  // Centralized bigint gas-reserve barrier for Direct transfers (margin from GAS_RESERVE_POLICIES.send).
+  const rawDirectFeeStr = feeInSentAsset
+    ? ((estimatedFee || '').replace('<', '').trim() ||
+      (isTestnet && isArcKey(selectedChain) ? arcTransferFeeFallbackUsdc(token, false, speedTier) : '0'))
+    : '0'
+  const directBalanceUnits = parseFlooredUnits(activeBalance, amountDecimals)
+  const directFeeDecimals = feeInSentAsset
+    ? Math.max(amountDecimals, (rawDirectFeeStr.split('.')[1] || '').length)
+    : amountDecimals
+  const directGasReserveUnits = feeInSentAsset
+    ? rescaleUnitsCeil(parseFlooredUnits(rawDirectFeeStr, directFeeDecimals), directFeeDecimals, amountDecimals)
+    : 0n
+  const directBarrier = evaluateBalanceAgainstBarrier({
+    connected: Boolean(connectedAddress),
+    amount,
+    balanceUnits: directBalanceUnits,
+    decimals: amountDecimals,
+    paysGasFromAsset: feeInSentAsset,
+    nativeBalanceUnits: directBalanceUnits,
+    nativeDecimals: amountDecimals,
+    gasReserveUnits: directGasReserveUnits,
+    marginBps: GAS_RESERVE_POLICIES.send.marginBps,
+  })
+  const feeReserve = Number(formatUnits(directBarrier.effectiveReserveUnits, amountDecimals))
 
   // Balance sufficiency check (Gateway checks exact single-domain amount + live minRequiredFee;
-  // Direct transfer reserves gas when paid in the sent asset).
+  // Direct transfer reserves gas via centralized gasReserve barrier when paid in the sent asset).
   const isInsufficient = isEvmOrUcwGateway
     ? parseUsdcUnits(amount) > 0n
       ? eligibleEvmGatewayDomains.length === 0
@@ -855,15 +886,13 @@ export default function SendModal({
           ? !gatewayDomainSummary.anyCoversAmount
           : false
       : false
-    : amount
-      ? parseFloat(amount) + feeReserve > parseFloat(activeBalance)
-      : false
+    : directBarrier.isInsufficient
 
   // Spendable balance after reserving fees — used by MAX / quick percentages.
   // In Gateway mode, MAX is capped to the largest single-domain sendable balance.
   const spendableBalance = isEvmOrUcwGateway
     ? gatewayDomainSummary.bestSpendableUsdc
-    : Math.max((parseFloat(activeBalance) || 0) - feeReserve, 0)
+    : Number(formatUnits(directBarrier.maxSpendableUnits, amountDecimals))
 
   // Fetch Circle UCW Solana balances (SOL, USDC, EURC) when UCW Direct Solana is active
   useEffect(() => {
@@ -1007,6 +1036,14 @@ export default function SendModal({
       isMounted = false
     }
   }, [customTokenAddress, isCustom, selectedChain, connectedAddress, isOpen, sendMode])
+
+  // Clear stale fee estimates when gas-affecting inputs change and cancel pending MAX fills.
+  useEffect(() => {
+    maxResolveSeqRef.current += 1
+    setIsResolvingMax(false)
+    setMaxReserveNotice(null)
+    if (sendMode === 'direct') setEstimatedFee(null)
+  }, [selectedChain, token, customTokenAddress, speedTier, sendMode])
 
   // Fee estimation
   useEffect(() => {
@@ -1882,11 +1919,119 @@ export default function SendModal({
     }
   }
 
-  // Quick percentage handler (truncated, gas-reserve aware)
-  const handleQuickPercentage = (pct: number) => {
-    if (!Number.isFinite(spendableBalance) || spendableBalance <= 0) return
-    const calculated = (spendableBalance * pct) / 100
-    setAmount(truncateToDecimal(calculated, amountDecimals))
+  // Resolve live fee reserve BEFORE filling amount on MAX/percentage so full balance never flashes first.
+  const handleQuickPercentage = async (pct: number) => {
+    if (isEvmOrUcwGateway) {
+      setMaxReserveNotice(null)
+      if (isGatewayQuoteLoading || isGatewayQuoteUnavailable) return
+      if (!Number.isFinite(spendableBalance) || spendableBalance <= 0) return
+      setAmount(truncateToDecimal((spendableBalance * pct) / 100, amountDecimals))
+      return
+    }
+    if (directBalanceUnits <= 0n) {
+      setMaxReserveNotice(null)
+      return
+    }
+
+    let reserveUnits = directGasReserveUnits
+    const needsLiveReserve = feeInSentAsset && !estimatedFee
+    if (needsLiveReserve) {
+      const seq = ++maxResolveSeqRef.current
+      setIsResolvingMax(true)
+      try {
+        let freshFeeStr: string | null = null
+        let freshReserveUnits = 0n
+
+        if (isArcKey(selectedChain)) {
+          const isMemo = memoText.trim().length > 0
+          const gasLimit = isMemo
+            ? ARC_GAS_LIMITS.memoTransfer
+            : token === 'USDC'
+              ? ARC_GAS_LIMITS.nativeTransfer
+              : ARC_GAS_LIMITS.erc20Transfer
+
+          const est = await estimateNativeGasReserveWei({
+            chainKey: selectedChain,
+            speedTier,
+            gasLimit,
+          })
+          if (est) {
+            freshReserveUnits = rescaleUnitsCeil(est.reserveWei, est.nativeDecimals, amountDecimals)
+            const feeNum = Number(formatUnits(est.reserveWei, est.nativeDecimals))
+            freshFeeStr = feeNum > 0 ? formatDynamicAmount(feeNum, { maxDecimals: 5, useGrouping: false }) : null
+          } else if (isTestnet) {
+            const fallbackStr = arcTransferFeeFallbackUsdc(token, isMemo, speedTier)
+            const fbDec = Math.max(amountDecimals, (fallbackStr.split('.')[1] || '').length)
+            freshReserveUnits = rescaleUnitsCeil(parseFlooredUnits(fallbackStr, fbDec), fbDec, amountDecimals)
+            freshFeeStr = fallbackStr
+          }
+        } else if (provider) {
+          const gasRes = await estimateGas(
+            provider,
+            selectedChain,
+            isCustom ? customTokenAddress : token,
+            recipientIsValid ? recipient : undefined,
+            activeBalance
+          ).catch(() => null)
+          if (gasRes?.fee) {
+            const nativeDec = CHAIN_NATIVE_MAP[selectedChain]?.decimals ?? 18
+            const rawWei = BigInt(gasRes.fee)
+            freshReserveUnits = rescaleUnitsCeil(rawWei, nativeDec, amountDecimals)
+            const feeNum = Number(formatUnits(rawWei, nativeDec))
+            freshFeeStr = feeNum > 0 ? formatDynamicAmount(feeNum, { maxDecimals: 5, useGrouping: false }) : null
+          } else {
+            const est = await estimateNativeGasReserveWei({
+              chainKey: selectedChain,
+              speedTier,
+              gasLimit: ARC_GAS_LIMITS.nativeTransfer,
+            })
+            if (est) {
+              freshReserveUnits = rescaleUnitsCeil(est.reserveWei, est.nativeDecimals, amountDecimals)
+              const feeNum = Number(formatUnits(est.reserveWei, est.nativeDecimals))
+              freshFeeStr = feeNum > 0 ? formatDynamicAmount(feeNum, { maxDecimals: 5, useGrouping: false }) : null
+            }
+          }
+        }
+
+        if (maxResolveSeqRef.current !== seq) return
+        if (freshReserveUnits > 0n) {
+          reserveUnits = freshReserveUnits
+          if (freshFeeStr) setEstimatedFee(freshFeeStr)
+        }
+      } finally {
+        if (maxResolveSeqRef.current === seq) setIsResolvingMax(false)
+      }
+    }
+
+    const barrier = computeGasReserveBarrier({
+      balanceUnits: directBalanceUnits,
+      decimals: amountDecimals,
+      paysGasFromAsset: feeInSentAsset,
+      nativeBalanceUnits: directBalanceUnits,
+      nativeDecimals: amountDecimals,
+      gasReserveUnits: reserveUnits,
+      marginBps: GAS_RESERVE_POLICIES.send.marginBps,
+    })
+    if (barrier.maxSpendableUnits <= 0n) {
+      setMaxReserveNotice(null)
+      setAmount('0')
+      return
+    }
+    const nextUnits =
+      pct >= 100
+        ? barrier.maxSpendableUnits
+        : (barrier.maxSpendableUnits * BigInt(Math.round(pct))) / 100n
+    setMaxReserveNotice(
+      pct >= 100 && feeInSentAsset && barrier.effectiveReserveUnits > 0n
+        ? formatGasReserveNotice({
+            reserveUnits: barrier.effectiveReserveUnits,
+            nativeDecimals: amountDecimals,
+            nativeSymbol: tokenSymbol,
+            chainLabel: activeSourceNetwork?.name,
+          })
+        : null
+    )
+    setAmount(formatBarrierUnits(nextUnits, amountDecimals))
   }
 
   const sendChainItems = useMemo(() => {
@@ -2382,7 +2527,10 @@ export default function SendModal({
           <AssetInputPanel
             label={sendMode === 'gateway' ? 'GATEWAY SEND AMOUNT' : 'AMOUNT TO SEND'}
             amount={amount}
-            onAmountChange={(val) => setAmount(val)}
+            onAmountChange={(val) => {
+              setMaxReserveNotice(null)
+              setAmount(val)
+            }}
             tokenSymbol={tokenSymbol}
             tokenIcon={isCustom ? undefined : getTokenIcon(tokenSymbol)}
             web3TokenSymbol={isNative && !getTokenIcon(tokenSymbol) ? nativeSymbol?.toLowerCase() : undefined}
@@ -2390,14 +2538,16 @@ export default function SendModal({
             tokenListAvailable={sendMode === 'direct'}
             balance={activeBalance}
             onMaxClick={() => {
-              if (isEvmOrUcwGateway && (isGatewayQuoteLoading || isGatewayQuoteUnavailable)) return
-              setAmount(truncateToDecimal(spendableBalance, amountDecimals))
+              void handleQuickPercentage(100)
             }}
             quickPercentages={[25, 50, 75, 100]}
-            onSelectPercentage={handleQuickPercentage}
+            onSelectPercentage={(pct) => {
+              void handleQuickPercentage(pct)
+            }}
             fiatEstimate={formatFiatEstimate(amount, tokenSymbol, tokenPrices)}
-            disabled={isSending}
+            disabled={isSending || isResolvingMax}
             error={isInsufficient}
+            gasReserveNotice={!isEvmOrUcwGateway && amount ? maxReserveNotice : null}
           />
 
           {isGatewayQuoteUnavailable && (

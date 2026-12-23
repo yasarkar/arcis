@@ -39,6 +39,13 @@ import {
   mapChainKeyToCircleBlockchain,
 } from '../services/gatewayUcwService'
 import { createViemAdapter } from '../services/sendService'
+import {
+  GAS_RESERVE_POLICIES,
+  applyReserveMargin,
+  formatGasReserveNotice,
+  parseFlooredUnits,
+} from '../services/gasReserve'
+import { formatUnits } from 'viem'
 import { formatDynamicAmount } from '../utils/formatNumber'
 import { normalizeAppError } from '../utils/errorNormalizer'
 import { buildBridgeReceipt, resolveBridgeNetReceived } from '../utils/bridgeReceipt'
@@ -617,18 +624,48 @@ export default function BridgeModal({
   // source gas (Arc USDC or native ETH auto-wrap). Replaces static 0.01 USDC / 0.002 ETH floors.
   const needsDirectNativeGasReserve =
     bridgeMode === 'direct' && ((isArcChain(sourceChain) && isUsdc) || selectedToken === 'ETH')
+  const directReserveKey = `${sourceChain}:${sourceGasTier}:${selectedToken}:${cctpxRelayerFee ?? ''}`
   const [directNativeGasReserveState, setDirectNativeGasReserveState] = useState<{
+    key: string
     status: 'idle' | 'loading' | 'ready' | 'unavailable'
     reserve: number | null
-  }>({ status: 'idle', reserve: null })
+    reserveUnits: bigint
+    nativeDecimals: number
+  }>({ key: '', status: 'idle', reserve: null, reserveUnits: 0n, nativeDecimals: 18 })
+  const [isResolvingBridgeMax, setIsResolvingBridgeMax] = useState(false)
+  const [maxReserveNotice, setMaxReserveNotice] = useState<string | null>(null)
+
+  const computeBridgeReserveFromLiveGas = useCallback(
+    (liveGas: number) => {
+      const nativeDecimals = CHAIN_NATIVE_MAP[sourceChain]?.decimals ?? 18
+      const gasScale = Math.min(nativeDecimals, 18)
+      const gasUnits = parseFlooredUnits(liveGas.toFixed(gasScale), nativeDecimals)
+      const relayerEth =
+        selectedToken === 'ETH' && cctpxRelayerFee ? parseFloat(cctpxRelayerFee) : 0
+      const extraRelayerUnits =
+        Number.isFinite(relayerEth) && relayerEth > 0
+          ? parseFlooredUnits(relayerEth.toFixed(gasScale), nativeDecimals)
+          : 0n
+      const reserveUnits =
+        applyReserveMargin(gasUnits, GAS_RESERVE_POLICIES.bridgeDirect.marginBps) +
+        extraRelayerUnits
+      return {
+        reserve: Number(formatUnits(reserveUnits, nativeDecimals)),
+        reserveUnits,
+        nativeDecimals,
+      }
+    },
+    [sourceChain, selectedToken, cctpxRelayerFee]
+  )
 
   useEffect(() => {
+    setMaxReserveNotice(null)
     if ((!isOpen && !isInline) || !needsDirectNativeGasReserve) {
-      setDirectNativeGasReserveState({ status: 'idle', reserve: null })
+      setDirectNativeGasReserveState({ key: directReserveKey, status: 'idle', reserve: null, reserveUnits: 0n, nativeDecimals: 18 })
       return
     }
     let cancelled = false
-    setDirectNativeGasReserveState({ status: 'loading', reserve: null })
+    setDirectNativeGasReserveState({ key: directReserveKey, status: 'loading', reserve: null, reserveUnits: 0n, nativeDecimals: 18 })
 
     estimateLiveSourceGasFee({
       sourceChain,
@@ -638,30 +675,32 @@ export default function BridgeModal({
       .then((liveGas) => {
         if (cancelled) return
         if (liveGas !== null && liveGas > 0) {
-          const relayerEth =
-            selectedToken === 'ETH' && cctpxRelayerFee ? parseFloat(cctpxRelayerFee) : 0
-          const extraRelayer = Number.isFinite(relayerEth) && relayerEth > 0 ? relayerEth : 0
           setDirectNativeGasReserveState({
+            key: directReserveKey,
             status: 'ready',
-            reserve: liveGas * 1.5 + extraRelayer,
+            ...computeBridgeReserveFromLiveGas(liveGas),
           })
         } else {
-          setDirectNativeGasReserveState({ status: 'unavailable', reserve: null })
+          setDirectNativeGasReserveState({ key: directReserveKey, status: 'unavailable', reserve: null, reserveUnits: 0n, nativeDecimals: 18 })
         }
       })
       .catch(() => {
         if (!cancelled) {
-          setDirectNativeGasReserveState({ status: 'unavailable', reserve: null })
+          setDirectNativeGasReserveState({ key: directReserveKey, status: 'unavailable', reserve: null, reserveUnits: 0n, nativeDecimals: 18 })
         }
       })
 
     return () => {
       cancelled = true
     }
-  }, [isOpen, isInline, needsDirectNativeGasReserve, sourceChain, sourceGasTier, selectedToken, cctpxRelayerFee])
+  }, [isOpen, isInline, needsDirectNativeGasReserve, directReserveKey, sourceChain, sourceGasTier, selectedToken, computeBridgeReserveFromLiveGas])
+
+  const isDirectReserveCurrent =
+    directNativeGasReserveState.key === directReserveKey &&
+    directNativeGasReserveState.status === 'ready'
 
   const directNativeGasReserve =
-    needsDirectNativeGasReserve && directNativeGasReserveState.status === 'ready'
+    needsDirectNativeGasReserve && isDirectReserveCurrent
       ? directNativeGasReserveState.reserve ?? 0
       : 0
 
@@ -2421,6 +2460,7 @@ export default function BridgeModal({
             label={bridgeMode === 'gateway' ? 'GATEWAY BRIDGE AMOUNT' : 'AMOUNT TO BRIDGE'}
             amount={amount}
             onAmountChange={(val) => {
+              setMaxReserveNotice(null)
               setAmount(val)
               if (error) setError(null)
               if (isCanceledError) setIsCanceledError(false)
@@ -2432,46 +2472,119 @@ export default function BridgeModal({
             maxDecimals={tokenDecimals}
             balance={activeBalance}
             onMaxClick={() => {
-              if (bridgeMode === 'gateway') {
-                if (!liveGatewayQuote) return
-                setAmount(maxUsdcAfterFee(activeBalance, liveGatewayQuote.maxFeeUnits))
-              } else {
-                if (needsDirectNativeGasReserve && directNativeGasReserveState.status !== 'ready') return
+              void (async () => {
+                if (bridgeMode === 'gateway') {
+                  setMaxReserveNotice(null)
+                  if (!liveGatewayQuote) return
+                  setAmount(maxUsdcAfterFee(activeBalance, liveGatewayQuote.maxFeeUnits))
+                  return
+                }
+                let reservesToUse = amountReserves
+                let noticeReserveUnits = directNativeGasReserveState.reserveUnits
+                let noticeNativeDecimals = directNativeGasReserveState.nativeDecimals
+                if (needsDirectNativeGasReserve && !isDirectReserveCurrent) {
+                  setIsResolvingBridgeMax(true)
+                  try {
+                    const liveGas = await estimateLiveSourceGasFee({
+                      sourceChain,
+                      speedTier: sourceGasTier,
+                      extraGasUnits: selectedToken === 'ETH' ? ESTIMATED_ETH_WRAP_GAS : 0,
+                    })
+                    if (!liveGas || liveGas <= 0) return
+                    const fresh = computeBridgeReserveFromLiveGas(liveGas)
+                    setDirectNativeGasReserveState({
+                      key: directReserveKey,
+                      status: 'ready',
+                      ...fresh,
+                    })
+                    reservesToUse = { ...amountReserves, nativeGasReserveUsdc: fresh.reserve }
+                    noticeReserveUnits = fresh.reserveUnits
+                    noticeNativeDecimals = fresh.nativeDecimals
+                  } finally {
+                    setIsResolvingBridgeMax(false)
+                  }
+                }
+                setMaxReserveNotice(
+                  needsDirectNativeGasReserve && noticeReserveUnits > 0n
+                    ? formatGasReserveNotice({
+                        reserveUnits: noticeReserveUnits,
+                        nativeDecimals: noticeNativeDecimals,
+                        nativeSymbol: CHAIN_NATIVE_MAP[sourceChain]?.symbol || selectedToken,
+                        chainLabel: getChainDisplayName(sourceChain),
+                      })
+                    : null
+                )
                 setAmount(
                   maxBridgeAmount(
                     activeBalance,
-                    amountReserves,
+                    reservesToUse,
                     selectedToken === 'ETH' ? 6 : tokenDecimals
                   )
                 )
-              }
+              })()
             }}
             quickPercentages={[25, 50, 75, 100]}
             onSelectPercentage={(pct) => {
-              if (bridgeMode === 'gateway') {
-                if (!liveGatewayQuote) return
-                const next =
-                  pct >= 100
-                    ? maxUsdcAfterFee(activeBalance, liveGatewayQuote.maxFeeUnits)
-                    : bridgeAmountForPercentage(activeBalance, pct, amountReserves, tokenDecimals)
-                if (parseFloat(next) > 0) {
-                  setAmount(next)
+              void (async () => {
+                if (bridgeMode === 'gateway') {
+                  setMaxReserveNotice(null)
+                  if (!liveGatewayQuote) return
+                  const next =
+                    pct >= 100
+                      ? maxUsdcAfterFee(activeBalance, liveGatewayQuote.maxFeeUnits)
+                      : bridgeAmountForPercentage(activeBalance, pct, amountReserves, tokenDecimals)
+                  if (parseFloat(next) > 0) setAmount(next)
+                  return
                 }
-              } else {
-                if (needsDirectNativeGasReserve && directNativeGasReserveState.status !== 'ready') return
+                let reservesToUse = amountReserves
+                let noticeReserveUnits = directNativeGasReserveState.reserveUnits
+                let noticeNativeDecimals = directNativeGasReserveState.nativeDecimals
+                if (needsDirectNativeGasReserve && !isDirectReserveCurrent) {
+                  setIsResolvingBridgeMax(true)
+                  try {
+                    const liveGas = await estimateLiveSourceGasFee({
+                      sourceChain,
+                      speedTier: sourceGasTier,
+                      extraGasUnits: selectedToken === 'ETH' ? ESTIMATED_ETH_WRAP_GAS : 0,
+                    })
+                    if (!liveGas || liveGas <= 0) return
+                    const fresh = computeBridgeReserveFromLiveGas(liveGas)
+                    setDirectNativeGasReserveState({
+                      key: directReserveKey,
+                      status: 'ready',
+                      ...fresh,
+                    })
+                    reservesToUse = { ...amountReserves, nativeGasReserveUsdc: fresh.reserve }
+                    noticeReserveUnits = fresh.reserveUnits
+                    noticeNativeDecimals = fresh.nativeDecimals
+                  } finally {
+                    setIsResolvingBridgeMax(false)
+                  }
+                }
                 const next = bridgeAmountForPercentage(
                   activeBalance,
                   pct,
-                  amountReserves,
+                  reservesToUse,
                   selectedToken === 'ETH' ? 6 : tokenDecimals
                 )
                 if (parseFloat(next) > 0) {
+                  setMaxReserveNotice(
+                    pct >= 100 && needsDirectNativeGasReserve && noticeReserveUnits > 0n
+                      ? formatGasReserveNotice({
+                          reserveUnits: noticeReserveUnits,
+                          nativeDecimals: noticeNativeDecimals,
+                          nativeSymbol: CHAIN_NATIVE_MAP[sourceChain]?.symbol || selectedToken,
+                          chainLabel: getChainDisplayName(sourceChain),
+                        })
+                      : null
+                  )
                   setAmount(next)
                 }
-              }
+              })()
             }}
             error={isInsufficient}
-            disabled={isTransferring}
+            disabled={isTransferring || isResolvingBridgeMax}
+            gasReserveNotice={amount ? maxReserveNotice : null}
           />
 
           {isGatewayQuoteUnavailable && (

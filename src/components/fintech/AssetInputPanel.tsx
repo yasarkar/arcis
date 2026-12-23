@@ -1,5 +1,5 @@
 import React from 'react'
-import { ChevronDown, ChevronRight } from 'lucide-react'
+import { ChevronDown, ChevronRight, Info } from 'lucide-react'
 import { PinnedTokenIcon } from '../common/PinnedIcons'
 import { ChainIcon } from '../common/ChainIcon'
 import { clampDecimalInput } from '../../utils/swapAmountUtils'
@@ -39,6 +39,8 @@ interface AssetInputPanelProps {
   isLoading?: boolean
   disabled?: boolean
   error?: boolean
+  /** Optional info notice shown right below the panel (e.g. automatic native gas reserve). */
+  gasReserveNotice?: string | null
 }
 
 export const AssetInputPanel: React.FC<AssetInputPanelProps> = ({
@@ -68,6 +70,7 @@ export const AssetInputPanel: React.FC<AssetInputPanelProps> = ({
   isLoading = false,
   disabled = false,
   error = false,
+  gasReserveNotice,
 }) => {
   const [amountFocused, setAmountFocused] = React.useState(false)
   const compactAmount = amountFocused && !disabled ? undefined : amountDisplay?.text
@@ -145,6 +148,7 @@ export const AssetInputPanel: React.FC<AssetInputPanelProps> = ({
   }
 
   return (
+    <>
     <div
       className={`rounded-2xl p-5 sm:p-5.5 transition-all duration-200 ${
         error
@@ -296,5 +300,20 @@ export const AssetInputPanel: React.FC<AssetInputPanelProps> = ({
         )}
       </div>
     </div>
+    {gasReserveNotice && (
+      <div
+        role="status"
+        className="flex items-center gap-2 px-3 py-2 rounded-xl text-[11px]"
+        style={{
+          background: 'rgba(152, 150, 255, 0.08)',
+          border: '1px solid rgba(152, 150, 255, 0.22)',
+          color: 'var(--fp-2)',
+        }}
+      >
+        <Info size={13} className="shrink-0" style={{ color: 'var(--purple-1)' }} />
+        <span>{gasReserveNotice}</span>
+      </div>
+    )}
+    </>
   )
 }

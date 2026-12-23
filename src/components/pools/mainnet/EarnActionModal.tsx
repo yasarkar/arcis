@@ -4,7 +4,6 @@ import {
   AlertTriangle,
   ExternalLink,
   Gift,
-  Info,
   Lock,
   X,
 } from 'lucide-react'
@@ -23,6 +22,15 @@ import { useLiveTokenPrices } from '../../../hooks/useLiveTokenPrices'
 import { useWalletTestnetBalances } from '../../../hooks/useWalletTestnetBalances'
 import { executeAaveAction, type AaveUserSupply } from '../../../services/aaveV4Service'
 import { fetchArcTokenBalance } from '../../../services/borrowService'
+import {
+  GAS_RESERVE_POLICIES,
+  applyReserveMargin,
+  computeGasReserveBarrier,
+  estimateNativeGasReserveWei,
+  formatBarrierUnits,
+  formatGasReserveNotice,
+  parseFlooredUnits,
+} from '../../../services/gasReserve'
 import {
   executeEarnClaimRewards,
   executeEarnDeposit,
@@ -43,7 +51,10 @@ import { FintechActionButton } from '../../fintech/FintechActionButton'
 import { UnifiedSuccessReceipt } from '../../fintech/UnifiedSuccessReceipt'
 import { ProtocolIcon } from './ProtocolIcon'
 
-const ARC_GAS_RESERVE_USDC = 0.05
+import { formatUnits } from 'viem'
+
+const ARC_EARN_FALLBACK_GAS_RESERVE_USDC = '0.05'
+const ARC_EARN_DEPOSIT_GAS_LIMIT = 240_000n
 const MORPHO_BADGE_SCRIPT_SRC = 'https://brand.morpho.org/snippet.js'
 
 export interface EarnActionModalProps {
@@ -322,6 +333,13 @@ export default function EarnActionModal({
   const [detailedPos, setDetailedPos] = useState<EarnVaultPosition | null>(null)
   const [customAssetBalance, setCustomAssetBalance] = useState<number | null>(null)
   const [balanceRefreshTick, setBalanceRefreshTick] = useState(0)
+  const [gasReserveState, setGasReserveState] = useState<{
+    status: 'idle' | 'ready' | 'fallback'
+    reserveUnits: bigint
+    nativeDecimals: number
+  }>({ status: 'idle', reserveUnits: 0n, nativeDecimals: 18 })
+  const [isResolvingMax, setIsResolvingMax] = useState(false)
+  const [maxReserveNotice, setMaxReserveNotice] = useState<string | null>(null)
 
   const { walletBalances, refetch: refetchWalletBalances } = useWalletTestnetBalances(walletAddress, {
     tokens: ['USDC', 'EURC'],
@@ -340,7 +358,44 @@ export default function EarnActionModal({
     setReceipt(null)
     setDetailedPos(null)
     setCustomAssetBalance(null)
+    setMaxReserveNotice(null)
+    setIsResolvingMax(false)
   }, [vault?.id, vault?.vaultAddress])
+
+  // Prefetch live Arc Mainnet gas reserve for USDC deposits (centralized gasReserve barrier).
+  const needsEarnGasReserve = Boolean(
+    isOpen && vault && action === 'deposit' && vault.asset.toUpperCase() === 'USDC'
+  )
+  useEffect(() => {
+    if (!needsEarnGasReserve) {
+      setMaxReserveNotice(null)
+      return
+    }
+    let cancelled = false
+    void estimateNativeGasReserveWei({
+      chainKey: 'Arc',
+      speedTier: 'standard',
+      gasLimit: ARC_EARN_DEPOSIT_GAS_LIMIT,
+    }).then((est) => {
+      if (cancelled) return
+      if (est) {
+        setGasReserveState({
+          status: 'ready',
+          reserveUnits: applyReserveMargin(est.reserveWei, GAS_RESERVE_POLICIES.earnDeposit.marginBps),
+          nativeDecimals: est.nativeDecimals,
+        })
+      } else {
+        setGasReserveState({
+          status: 'fallback',
+          reserveUnits: parseFlooredUnits(ARC_EARN_FALLBACK_GAS_RESERVE_USDC, 18),
+          nativeDecimals: 18,
+        })
+      }
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [needsEarnGasReserve, vault?.vaultAddress])
 
   useEffect(() => {
     if (!vault || !provider || !walletConnected || vault.protocol.toUpperCase() === 'AAVE') return
@@ -434,22 +489,36 @@ export default function EarnActionModal({
   const isSentinelGuarded = Boolean(vault.circleGuarded || vault.circleSentinel)
 
   const isUsdcAsset = vault.asset.toUpperCase() === 'USDC'
+  const assetDec = Math.min(Math.max(vault.assetDecimals, 6), 18)
+  const effectiveReserveNativeUnits =
+    action === 'deposit' && isUsdcAsset
+      ? gasReserveState.status === 'ready'
+        ? gasReserveState.reserveUnits
+        : parseFlooredUnits(ARC_EARN_FALLBACK_GAS_RESERVE_USDC, gasReserveState.nativeDecimals)
+      : 0n
+  const earnBalanceStr = walletAssetBalance > 0 ? walletAssetBalance.toFixed(assetDec) : '0'
+  const earnBalanceUnits = parseFlooredUnits(earnBalanceStr, assetDec)
+  const earnBarrier =
+    action === 'deposit' && isUsdcAsset
+      ? computeGasReserveBarrier({
+          balanceUnits: earnBalanceUnits,
+          decimals: assetDec,
+          paysGasFromAsset: true,
+          nativeBalanceUnits: parseFlooredUnits(earnBalanceStr, gasReserveState.nativeDecimals),
+          nativeDecimals: gasReserveState.nativeDecimals,
+          gasReserveUnits: effectiveReserveNativeUnits,
+          marginBps: 0, // margin already applied on gasReserveState.reserveUnits (or fallback)
+        })
+      : null
   const maxAvailable =
     action === 'deposit'
-      ? isUsdcAsset
-        ? Math.max(0, walletAssetBalance - ARC_GAS_RESERVE_USDC)
+      ? earnBarrier
+        ? Number(formatUnits(earnBarrier.maxSpendableUnits, assetDec))
         : walletAssetBalance
       : withdrawableBalance
 
   const numericAmount = Number.parseFloat(amount) || 0
   const isUsingAaveMaxWithdraw = isAave && action === 'withdraw' && useMax && withdrawableBalance > 0
-  const showGasReserveInfo =
-    action === 'deposit' &&
-    isUsdcAsset &&
-    walletConnected &&
-    walletAssetBalance > 0 &&
-    numericAmount > 0 &&
-    numericAmount >= maxAvailable - 1e-6
   const isExceeding = isUsingAaveMaxWithdraw ? false : numericAmount > maxAvailable + 1e-6
   const canSubmitAmount = isUsingAaveMaxWithdraw ? true : numericAmount > 0 && !isExceeding
 
@@ -497,23 +566,73 @@ export default function EarnActionModal({
     const pattern = new RegExp(`^\\d*(\\.\\d{0,${decLimit}})?$`)
     if (cleaned === '' || pattern.test(cleaned)) {
       setUseMax(false)
+      setMaxReserveNotice(null)
       setAmount(cleaned)
       setError(null)
     }
   }
 
-  const handleSetMax = () => {
+  const handleSetMax = async () => {
     const displayDecimals = Math.min(vault.assetDecimals, 6)
+    if (action === 'deposit' && isUsdcAsset) {
+      let reserveUnits = effectiveReserveNativeUnits
+      let nativeDec = gasReserveState.nativeDecimals
+      if (gasReserveState.status === 'idle') {
+        setIsResolvingMax(true)
+        try {
+          const est = await estimateNativeGasReserveWei({
+            chainKey: 'Arc',
+            speedTier: 'standard',
+            gasLimit: ARC_EARN_DEPOSIT_GAS_LIMIT,
+          })
+          if (est) {
+            reserveUnits = applyReserveMargin(est.reserveWei, GAS_RESERVE_POLICIES.earnDeposit.marginBps)
+            nativeDec = est.nativeDecimals
+            setGasReserveState({ status: 'ready', reserveUnits, nativeDecimals: nativeDec })
+          } else {
+            reserveUnits = parseFlooredUnits(ARC_EARN_FALLBACK_GAS_RESERVE_USDC, 18)
+            nativeDec = 18
+            setGasReserveState({ status: 'fallback', reserveUnits, nativeDecimals: nativeDec })
+          }
+        } finally {
+          setIsResolvingMax(false)
+        }
+      }
+      const barrier = computeGasReserveBarrier({
+        balanceUnits: earnBalanceUnits,
+        decimals: assetDec,
+        paysGasFromAsset: true,
+        nativeBalanceUnits: parseFlooredUnits(earnBalanceStr, nativeDec),
+        nativeDecimals: nativeDec,
+        gasReserveUnits: reserveUnits,
+        marginBps: 0,
+      })
+      setUseMax(false)
+      setMaxReserveNotice(
+        barrier.effectiveReserveUnits > 0n && earnBalanceUnits > 0n
+          ? formatGasReserveNotice({
+              reserveUnits: barrier.effectiveReserveUnits,
+              nativeDecimals: nativeDec,
+              nativeSymbol: 'USDC',
+              chainLabel: 'Arc Mainnet',
+            })
+          : null
+      )
+      setAmount(barrier.maxSpendableUnits > 0n ? formatBarrierUnits(barrier.maxSpendableUnits, assetDec, displayDecimals) : '')
+      setError(null)
+      return
+    }
     const factor = 10 ** displayDecimals
     const floored = Math.floor(maxAvailable * factor) / factor
     setUseMax(isAave && action === 'withdraw' && withdrawableBalance > 0)
+    setMaxReserveNotice(null)
     setAmount(floored > 0 ? floored.toFixed(displayDecimals).replace(/\.?0+$/, '') : '')
     setError(null)
   }
 
   const handleQuickPercentage = (pct: number) => {
     if (pct === 100) {
-      handleSetMax()
+      void handleSetMax()
       return
     }
     if (!walletConnected || maxAvailable <= 0) return
@@ -521,6 +640,7 @@ export default function EarnActionModal({
     const factor = 10 ** displayDecimals
     const floored = Math.floor(maxAvailable * (pct / 100) * factor) / factor
     setUseMax(false)
+    setMaxReserveNotice(null)
     setAmount(floored > 0 ? floored.toFixed(displayDecimals).replace(/\.?0+$/, '') : '')
     setError(null)
   }
@@ -1144,6 +1264,7 @@ export default function EarnActionModal({
                         setAction(tab)
                         setAmount('')
                         setUseMax(false)
+                        setMaxReserveNotice(null)
                         setError(null)
                       }}
                       className="py-1.5 rounded-full text-xs font-semibold capitalize transition-all cursor-pointer"
@@ -1160,39 +1281,24 @@ export default function EarnActionModal({
               </div>
 
               {/* Primary Editable Input Box */}
-              <div className="space-y-1.5">
-                <AssetInputPanel
-                  label={action === 'deposit' ? `Deposit ${vault.asset}` : `Withdraw ${vault.asset}`}
-                  amount={amount}
-                  onAmountChange={handleAmountChange}
-                  maxDecimals={isAave ? Math.min(Math.max(vault.assetDecimals, 6), 18) : 6}
-                  placeholder="0.00"
-                  tokenSymbol={vault.asset}
-                  tokenIcon={resolveAssetIcon(vault.asset, vault.assetLogoUri)}
-                  tokenListAvailable={false}
-                  balance={walletConnected ? formatCompactAmount(maxAvailable) : undefined}
-                  onMaxClick={walletConnected && maxAvailable > 0 ? handleSetMax : undefined}
-                  quickPercentages={[25, 50, 75, 100]}
-                  onSelectPercentage={handleQuickPercentage}
-                  fiatEstimate={inputUsd !== null ? `≈ ${formatCompactUsd(inputUsd)} USD` : ''}
-                  disabled={isSubmitting}
-                  error={isExceeding && numericAmount > 0}
-                />
-                {showGasReserveInfo && (
-                  <div
-                    role="status"
-                    className="flex items-center gap-2 px-3 py-2 rounded-xl text-[11px]"
-                    style={{
-                      background: 'rgba(152, 150, 255, 0.08)',
-                      border: '1px solid rgba(152, 150, 255, 0.22)',
-                      color: 'var(--fp-2)',
-                    }}
-                  >
-                    <Info size={13} className="shrink-0" style={{ color: 'var(--purple-1)' }} />
-                    <span>0.05 USDC reserved automatically for gas on Arc Mainnet.</span>
-                  </div>
-                )}
-              </div>
+              <AssetInputPanel
+                label={action === 'deposit' ? `Deposit ${vault.asset}` : `Withdraw ${vault.asset}`}
+                amount={amount}
+                onAmountChange={handleAmountChange}
+                maxDecimals={isAave ? Math.min(Math.max(vault.assetDecimals, 6), 18) : 6}
+                placeholder="0.00"
+                tokenSymbol={vault.asset}
+                tokenIcon={resolveAssetIcon(vault.asset, vault.assetLogoUri)}
+                tokenListAvailable={false}
+                balance={walletConnected ? formatCompactAmount(maxAvailable) : undefined}
+                onMaxClick={walletConnected && maxAvailable > 0 ? () => { void handleSetMax() } : undefined}
+                quickPercentages={[25, 50, 75, 100]}
+                onSelectPercentage={handleQuickPercentage}
+                fiatEstimate={inputUsd !== null ? `≈ ${formatCompactUsd(inputUsd)} USD` : ''}
+                disabled={isSubmitting || isResolvingMax}
+                error={isExceeding && numericAmount > 0}
+                gasReserveNotice={amount ? maxReserveNotice : null}
+              />
 
               {/* Morpho-Style Summary Rows */}
               <div

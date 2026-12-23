@@ -82,7 +82,8 @@ import type { SlippagePreset } from '../types/walletSettings'
 import { SwapSettingsModal, SwapAlerts, MainnetSwapView, type PendingSwapState } from './swap'
 import { buildSwapBreakdown, fetchSwapActuals } from '../services/swap'
 import { useNetworkMode } from '../context/NetworkModeContext'
-import { assertSwapFunding, resolveSwapMaxAmount, SWAP_GAS_UNAVAILABLE, swapSpendableUnits, type SwapFunding } from '../services/swap/swapFunding'
+import { assertSwapFunding, evaluateSwapBalance, resolveSwapMaxAmount, SWAP_GAS_UNAVAILABLE, swapSpendableUnits, type SwapFunding } from '../services/swap/swapFunding'
+import { formatGasReserveNotice } from '../services/gasReserve'
 
 /** Scoped logger: skipped best-effort work must be traceable without raw console noise. */
 const log = logger.createScope('SwapModal')
@@ -505,12 +506,14 @@ function TestnetSwapModal({
     authSource, platformFeeEnabled, platformFeeBps].join(':')
   const [maxPreview, setMaxPreview] = useState<{ key: string; amount: string; balance: string; funding: SwapFunding }>()
   const [isEstimatingMax, setIsEstimatingMax] = useState(false)
+  const [maxReserveNotice, setMaxReserveNotice] = useState<string | null>(null)
   const maxRequest = useRef<AbortController | null>(null)
   useEffect(() => () => {
     maxRequest.current?.abort()
     maxRequest.current = null
   }, [fundingKey, amountIn, isOpen])
   useEffect(() => { setIsEstimatingMax(false) }, [fundingKey, amountIn, isOpen])
+  useEffect(() => { setMaxReserveNotice(null) }, [fundingKey])
   const currentMax = maxPreview?.key === fundingKey && maxPreview.amount === amountIn ? maxPreview : undefined
   const { data: quoteFunding } = useQuery({
     queryKey: ['testnet-swap-funding', fundingKey, amountIn, stopLimit],
@@ -530,8 +533,16 @@ function TestnetSwapModal({
 
   const amountInNum = parseFloat(amountIn)
   const isInsufficient = amountIn ? amountInNum > maxSpendable + 1e-9 : false
-  const isShortOnlyByGasBuffer =
-    Boolean(funding) && isInsufficient && amountInNum <= Number(fundingBalance) + 1e-9
+  const swapBarrier = evaluateSwapBalance({
+    connected: Boolean(connectedAddress),
+    amountIn,
+    tokenBalance: fundingBalance,
+    decimals: tokenInDecimals,
+    paysGas: reservesGasBuffer,
+    funding,
+    overrideBalance: currentMax?.balance,
+  })
+  const isShortOnlyByGasBuffer = swapBarrier.isShortOnlyByGasBuffer
 
   // Dynamically derive swappable tokens from Master Network Registry + active Arc pools
   const supportedSwapTokenDescriptors = useMemo(() => {
@@ -1272,6 +1283,16 @@ function TestnetSwapModal({
       })
       if (!controller.signal.aborted) {
         setMaxPreview({ ...result, balance, key: fundingKey })
+        setMaxReserveNotice(
+          pct >= 100 && reservesGasBuffer && result.funding.reserve > 0n
+            ? formatGasReserveNotice({
+                reserveUnits: result.funding.reserve,
+                nativeDecimals: result.funding.nativeDecimals,
+                nativeSymbol: result.funding.nativeSymbol,
+                chainLabel: 'Arc Testnet',
+              })
+            : null
+        )
         setAmountIn(result.amount)
       }
     } catch (error) {
@@ -1575,7 +1596,10 @@ function TestnetSwapModal({
               label="YOU PAY"
               amount={amountIn}
               amountDisplay={inputAmountDisplay}
-              onAmountChange={(val) => setAmountIn(val)}
+              onAmountChange={(val) => {
+                setMaxReserveNotice(null)
+                setAmountIn(val)
+              }}
               tokenSymbol={tokenIn}
               tokenIcon={TOKEN_ICONS[tokenIn]}
               onSelectToken={() => setShowTokenInModal(true)}
@@ -1588,6 +1612,7 @@ function TestnetSwapModal({
               fiatEstimate={formatFiatEstimate(amountIn, tokenIn, tokenPrices)}
               disabled={isSwapping || !!pendingSwap}
               error={isInsufficient}
+              gasReserveNotice={amountIn ? maxReserveNotice : null}
             />
 
             <DirectionSwitchButton

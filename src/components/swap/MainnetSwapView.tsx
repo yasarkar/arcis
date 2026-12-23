@@ -45,6 +45,7 @@ import { circleMainnetSwapEnabled, circleTokenIdentifier, circleUcwSwapEnabled, 
 import { estimateMainnetSwapPriorityTiers } from '../../services/swap/mainnetSwapPriority'
 import { estimateMainnetSwapFunding } from '../../services/swap/mainnetSwapFunding'
 import { assertSwapFunding, evaluateSwapBalance, resolveSwapMaxAmount, SWAP_GAS_UNAVAILABLE, type SwapFunding } from '../../services/swap/swapFunding'
+import { applyReserveMargin, formatGasReserveNotice } from '../../services/gasReserve'
 import {
   checkUnminedPendingSwap,
   isPendingMainnetSwapPollExpired,
@@ -806,12 +807,14 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
     key: string; amount: string; balance: string; funding: SwapFunding; source: ArcSwapSource; restoreSelection: boolean
   }>()
   const [isEstimatingMax, setIsEstimatingMax] = useState(false)
+  const [maxReserveNotice, setMaxReserveNotice] = useState<string | null>(null)
   const maxRequest = useRef<AbortController | null>(null)
   useEffect(() => () => {
     maxRequest.current?.abort()
     maxRequest.current = null
   }, [fundingKey, amountIn, isOpen])
   useEffect(() => { setIsEstimatingMax(false) }, [fundingKey, amountIn, isOpen])
+  useEffect(() => { setMaxReserveNotice(null) }, [fundingKey])
   const currentMax = maxPreview?.key === fundingKey && maxPreview.amount === amountIn ? maxPreview : undefined
   const estimateFunding = useCallback((offer: SwapTabQuote) => {
     if (!sender || !swapAddress(sender)) throw new Error(SWAP_GAS_UNAVAILABLE)
@@ -825,7 +828,11 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
     retry: false,
   })
   const funding = quoteFunding ?? (currentMax && (!quote || comparisonSource(quote) === currentMax.source) ? currentMax.funding : undefined)
-  const { maxSpendableUnits, isInsufficient, isShortOnlyByGasBuffer } = fromToken
+  const {
+    maxSpendableUnits,
+    isInsufficient,
+    isShortOnlyByGasBuffer,
+  } = fromToken
     ? evaluateSwapBalance({
         connected: Boolean(connectedAddress),
         amountIn,
@@ -835,7 +842,11 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
         funding,
         overrideBalance: currentMax?.balance,
       })
-    : { maxSpendableUnits: 0n, isInsufficient: false, isShortOnlyByGasBuffer: false }
+    : {
+        maxSpendableUnits: 0n,
+        isInsufficient: false,
+        isShortOnlyByGasBuffer: false,
+      }
   const isNonEvmWallet = Boolean(connectedAddress) && (ucwActive
     ? !sourceWallet || !targetWallet || !executeUcwContract
     : authSource === 'passkey' || authSource === 'ucw' || !provider)
@@ -982,6 +993,19 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
       })
       if (!controller.signal.aborted && source) {
         setMaxPreview({ ...result, balance, key: fundingKey, source, restoreSelection })
+        setMaxReserveNotice(
+          pct >= 100 && paysGasFromInput && result.funding.reserve > 0n
+            ? formatGasReserveNotice({
+                reserveUnits: applyReserveMargin(
+                  result.funding.reserve,
+                  Number(MAINNET_MAX_GAS_MARGIN_PERCENT) * 100
+                ),
+                nativeDecimals: result.funding.nativeDecimals,
+                nativeSymbol: result.funding.nativeSymbol,
+                chainLabel: MAINNET_NETWORKS[selectedChain]?.name,
+              })
+            : null
+        )
         setAmountIn(result.amount)
       }
     } catch (error) {
@@ -1682,6 +1706,7 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
                   decimals: fromToken.decimals, unitPriceUsd: inputUnitPrice,
                 })}
                 onAmountChange={(val) => {
+                  setMaxReserveNotice(null)
                   setAmountIn(val)
                   setTxError(null)
                 }}
@@ -1706,6 +1731,7 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
                 fiatEstimate={inputUnitPrice && amountInNum > 0 ? `~$${(amountInNum * inputUnitPrice).toFixed(2)}` : undefined}
                 disabled={isSwapping}
                 error={isInsufficient}
+                gasReserveNotice={amountIn ? maxReserveNotice : null}
               />
             )}
 
