@@ -231,9 +231,42 @@ describe('BorrowActionModal minimal 2-column Morpho layout', () => {
     expect(html).toContain('Max CF')
     expect(html).toContain('83%')
     expect(html).toContain('Spoke Contract')
-    expect(html).toContain('500 USDC')
+    expect(html).toContain('Supply Collateral')
+    expect(html).toContain('Collateral Asset')
+    expect(html).toContain('Safe 2.0x')
+    expect(html).toContain('Pool Liquidity')
+    expect(html).toContain('Enter cirBTC Collateral')
     expect(html).toContain('aria-label="Powered by Aave V4"')
     expect(html).not.toContain('<powered-by-morpho')
-    expect(html).not.toContain('Safe 2.0x')
+
+    const repayHtml = renderToStaticMarkup(
+      React.createElement(BorrowActionModal, {
+        target: { kind: 'market', market: aaveMarket, initialAction: 'repay' },
+        aaveBorrowPosition: {
+          id: 'b-1',
+          reserveId: 'reserve-usdc-main',
+          marketId: aaveMarket.marketId,
+          spokeName: 'Main',
+          spokeAddress: '0xB843bdC3a87A05E77E07Df9FE48928b3A34b134d',
+          symbol: 'USDC',
+          assetAddress: aaveMarket.loanAsset.address,
+          decimals: 6,
+          debt: 500,
+          debtFormatted: '500',
+          debtUsd: 500,
+          principal: 495,
+          interest: 5,
+          borrowApy: 0.02,
+        },
+        walletAddress: '0xAbCd000000000000000000000000000000001234',
+        walletConnected: true,
+        authSource: 'evm',
+        provider: {},
+        onClose: vi.fn(),
+        onSuccess: vi.fn(),
+      })
+    )
+    expect(repayHtml).toContain('Your Debt')
+    expect(repayHtml).toContain('500 USDC')
   })
 })

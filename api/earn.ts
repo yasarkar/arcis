@@ -723,6 +723,7 @@ export async function POST(req: Request): Promise<Response> {
       sender: String(body.sender || ''),
       amount: body.amount !== undefined ? String(body.amount) : undefined,
       max: body.max === true,
+      ...(typeof body.useAsCollateral === 'boolean' ? { useAsCollateral: body.useAsCollateral } : {}),
     })
     return apiSuccess({ chain, action, plan })
   } catch (err: any) {

@@ -10,6 +10,7 @@ import {
 } from '../_utils/aaveV4'
 import { normalizeEarnVaults } from '../../src/services/earnService'
 import { normalizeBorrowMarkets } from '../../src/services/borrowService'
+import { computeAaveBorrowQuote } from '../../src/components/pools/mainnet/BorrowActionModal'
 
 describe('aaveV4 adapter', () => {
   it('computes 6h and 7d rolling averages from bi-hourly APY samples', () => {
@@ -143,6 +144,85 @@ describe('aaveV4 adapter', () => {
       trustedBy: [],
     })
     expect(market.collateralAssets?.map((c) => c.symbol)).toEqual(['cirBTC'])
+    expect(market.collateralAssets?.[0]).toMatchObject({ reserveId: 'res-btc', canSupply: true, collateralFactor: 0.78 })
+  })
+
+  it('computes conservative Aave V4 borrow quotes from collateral + existing borrowable', () => {
+    // 1 cirBTC ($50k, CF 0.78) => $39,000 max borrow => Safe 2.0x = $19,500 USDC
+    expect(
+      computeAaveBorrowQuote({
+        collateralAmount: 1,
+        collateralPriceUsd: 50_000,
+        collateralFactor: 0.78,
+        loanPriceUsd: 1,
+        loanDecimals: 6,
+        existingBorrowableTokens: 0,
+        marketLiquidityTokens: 338_000,
+        targetHf: 2.0,
+      })
+    ).toMatchObject({
+      borrowNum: 19_500,
+      borrowStr: '19500',
+      cappedByLiquidity: false,
+      usesExistingOnly: false,
+      missingPrice: false,
+    })
+
+    // Zero new collateral + zero existing borrowable NEVER falls back to pool liquidity
+    expect(
+      computeAaveBorrowQuote({
+        collateralAmount: 0,
+        collateralPriceUsd: 1,
+        collateralFactor: 0.92,
+        loanPriceUsd: 1,
+        loanDecimals: 6,
+        existingBorrowableTokens: 0,
+        marketLiquidityTokens: 338_000,
+        targetHf: 1.5,
+      })
+    ).toMatchObject({ borrowNum: 0, borrowStr: '', usesExistingOnly: false })
+
+    // Existing borrowable only scales by targetHf and respects liquidity cap
+    expect(
+      computeAaveBorrowQuote({
+        collateralAmount: 0,
+        collateralPriceUsd: 1,
+        collateralFactor: 0.92,
+        loanPriceUsd: 1,
+        loanDecimals: 6,
+        existingBorrowableTokens: 1_500,
+        marketLiquidityTokens: 338_000,
+        targetHf: 1.5,
+      })
+    ).toMatchObject({ borrowNum: 1_000, borrowStr: '1000', usesExistingOnly: true, cappedByLiquidity: false })
+
+    // Caps at market liquidity
+    expect(
+      computeAaveBorrowQuote({
+        collateralAmount: 100,
+        collateralPriceUsd: 50_000,
+        collateralFactor: 0.78,
+        loanPriceUsd: 1,
+        loanDecimals: 6,
+        existingBorrowableTokens: 0,
+        marketLiquidityTokens: 100_000,
+        targetHf: 1.25,
+      })
+    ).toMatchObject({ borrowNum: 100_000, borrowStr: '100000', cappedByLiquidity: true })
+
+    // Missing price refuses quote rather than computing bogus zero/NaN
+    expect(
+      computeAaveBorrowQuote({
+        collateralAmount: 1,
+        collateralPriceUsd: null,
+        collateralFactor: 0.78,
+        loanPriceUsd: 1,
+        loanDecimals: 6,
+        existingBorrowableTokens: 0,
+        marketLiquidityTokens: 338_000,
+        targetHf: 1.5,
+      })
+    ).toMatchObject({ borrowNum: 0, missingPrice: true })
   })
 
   it('normalizes Aave V4 ExecutionPlan unions and rejects wrong chainId', () => {

@@ -3,6 +3,11 @@
 // Kept React-free so the validation, MAX calculation and sorting logic can be unit tested.
 
 import type { NetworkMode } from '../config/networks/networkRegistry'
+import {
+  computeGasReserveBarrier,
+  formatBarrierUnits,
+  parseFlooredUnits,
+} from '../services/gasReserve'
 import type { HistoryItem } from './history'
 
 export const MAX_DEPOSIT_DECIMALS = 6
@@ -110,8 +115,9 @@ export function validateDepositAmount(raw: string, availableBalance: string): De
 }
 
 /**
- * Computes the MAX deposit value. USDC gas must be reserved on Arc; on all other
- * chains the gas token is the native currency (not USDC), so the full balance is spendable.
+ * Computes the MAX deposit value using the centralized bigint gas-reserve barrier.
+ * USDC gas must be reserved on Arc; on all other chains the gas token is the native
+ * currency (not USDC), so the full balance is spendable.
  * Truncates (never rounds up) to at most 6 USDC decimals so MAX never exceeds balance - reserve.
  */
 export function computeMaxDeposit(
@@ -119,14 +125,21 @@ export function computeMaxDeposit(
   reserveNativeGas: boolean,
   gasReserve = ARC_GAS_RESERVE_USDC
 ): string {
-  const parsed = Number.parseFloat(balance)
-  if (!Number.isFinite(parsed) || parsed <= 0) return '0'
-  const reserve = reserveNativeGas && Number.isFinite(gasReserve) && gasReserve > 0 ? gasReserve : 0
-  const max = parsed - reserve
-  if (max <= 0) return '0'
-  const truncated = Math.trunc(max * 1e6 + 1e-9) / 1e6
-  if (truncated <= 0) return '0'
-  return truncated.toFixed(6).replace(/\.?0+$/, '') || '0'
+  const balanceUnits = parseFlooredUnits(balance, MAX_DEPOSIT_DECIMALS)
+  if (balanceUnits <= 0n) return '0'
+  const reserveNum = reserveNativeGas && Number.isFinite(gasReserve) && gasReserve > 0 ? gasReserve : 0
+  const reserveStr = reserveNum > 0 ? reserveNum.toFixed(MAX_DEPOSIT_DECIMALS) : '0'
+  const reserveUnits = reserveNum > 0 ? parseFlooredUnits(reserveStr, MAX_DEPOSIT_DECIMALS) : 0n
+  const barrier = computeGasReserveBarrier({
+    balanceUnits,
+    decimals: MAX_DEPOSIT_DECIMALS,
+    paysGasFromAsset: reserveNativeGas,
+    nativeBalanceUnits: balanceUnits,
+    nativeDecimals: MAX_DEPOSIT_DECIMALS,
+    gasReserveUnits: reserveUnits,
+    marginBps: 0,
+  })
+  return formatBarrierUnits(barrier.maxSpendableUnits, MAX_DEPOSIT_DECIMALS)
 }
 
 /** Sorts Gateway balances by descending balance, keeping zero-balance chains in API order. */

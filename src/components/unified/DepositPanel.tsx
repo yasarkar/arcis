@@ -34,12 +34,21 @@ import type { ExecuteContractCallParams } from '../../hooks/useUserControlledWal
 import type { WalletBalancesRecord } from '../../hooks/useWalletTestnetBalances'
 import type { SolanaWalletProvider } from '../../types/multiChainWallet'
 import { ensureHealthyWalletRpc, ensureNetwork } from '../../services/chainSwitchService'
-import { estimateDynamicArcGasReserveUnits } from '../../services/arcGasService'
+import {
+  GAS_RESERVE_POLICIES,
+  applyReserveMargin,
+  computeGasReserveBarrier,
+  estimateNativeGasReserveWei,
+  formatBarrierUnits,
+  formatGasReserveNotice,
+  parseFlooredUnits,
+} from '../../services/gasReserve'
 import { depositToGateway, resolvePaidNetworkFee } from '../../services/gatewayService'
 import { mapChainKeyToCircleBlockchain } from '../../services/gatewayUcwService'
 import type { UserOpCall } from '../../services/modularWalletService'
 import { getResilientPublicClient, resilientWaitForReceipt } from '../../services/rpc'
 import {
+  ARC_GAS_RESERVE_USDC,
   computeMaxDeposit,
   isArcChainKey,
   sanitizeDepositAmountInput,
@@ -377,56 +386,121 @@ export default function DepositPanel({
   const handleAmountChange = (raw: string) => {
     const sanitized = sanitizeDepositAmountInput(raw)
     if (sanitized === null) return
+    setMaxReserveNotice(null)
     setDepositAmount(sanitized)
     resetDepositError()
   }
 
-  const [liveArcGasReserveUsdc, setLiveArcGasReserveUsdc] = useState<number | null>(null)
+  const [arcGasReserveState, setArcGasReserveState] = useState<{
+    chainKey: string
+    status: 'idle' | 'ready' | 'fallback'
+    reserveUnits: bigint
+    nativeDecimals: number
+  }>({ chainKey: '', status: 'idle', reserveUnits: 0n, nativeDecimals: 18 })
   const [isArcGasReserveLoading, setIsArcGasReserveLoading] = useState(false)
+  const [maxReserveNotice, setMaxReserveNotice] = useState<string | null>(null)
 
-  // Live dynamic Arc L1 native-gas reserve (approve + deposit) so MAX never uses a static 0.05 USDC barrier.
+  const depositGasLimit = GATEWAY_GAS_LIMITS.approve + GATEWAY_GAS_LIMITS.deposit
+
+  // Live dynamic Arc L1 native-gas reserve (centralized gasReserve barrier).
   useEffect(() => {
+    setMaxReserveNotice(null)
     if (!isArcChainKey(depositChain)) {
-      setLiveArcGasReserveUsdc(null)
+      setArcGasReserveState({ chainKey: depositChain, status: 'idle', reserveUnits: 0n, nativeDecimals: 18 })
       setIsArcGasReserveLoading(false)
       return
     }
     let cancelled = false
     setIsArcGasReserveLoading(true)
-    const client = getResilientPublicClient(depositChain)
-    estimateDynamicArcGasReserveUnits({
-      client,
-      gasLimit: GATEWAY_GAS_LIMITS.approve + GATEWAY_GAS_LIMITS.deposit,
+    void estimateNativeGasReserveWei({
+      chainKey: depositChain,
+      speedTier: 'standard',
+      gasLimit: depositGasLimit,
     })
-      .then(({ reserveUsdc }) => {
-        if (!cancelled) {
-          setLiveArcGasReserveUsdc(reserveUsdc)
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setLiveArcGasReserveUsdc(null)
+      .then((est) => {
+        if (cancelled) return
+        if (est) {
+          setArcGasReserveState({
+            chainKey: depositChain,
+            status: 'ready',
+            reserveUnits: applyReserveMargin(est.reserveWei, GAS_RESERVE_POLICIES.gatewayDeposit.marginBps),
+            nativeDecimals: est.nativeDecimals,
+          })
+        } else {
+          setArcGasReserveState({
+            chainKey: depositChain,
+            status: 'fallback',
+            reserveUnits: parseFlooredUnits(String(ARC_GAS_RESERVE_USDC), 18),
+            nativeDecimals: 18,
+          })
         }
       })
       .finally(() => {
-        if (!cancelled) {
-          setIsArcGasReserveLoading(false)
-        }
+        if (!cancelled) setIsArcGasReserveLoading(false)
       })
     return () => {
       cancelled = true
     }
-  }, [depositChain])
+  }, [depositChain, depositGasLimit])
 
-  const handleMax = () => {
+  const isArcReserveCurrent =
+    arcGasReserveState.chainKey === depositChain &&
+    (arcGasReserveState.status === 'ready' || arcGasReserveState.status === 'fallback')
+
+  const handleMax = async () => {
     const isArcGas = Boolean(selectedWalletItem?.nativeToken?.isArcGas) || isArcChainKey(depositChain)
-    if (isArcGas && (isArcGasReserveLoading || liveArcGasReserveUsdc === null)) return
-    const next = computeMaxDeposit(
-      selectedWalletTokenBalance,
-      isArcGas,
-      liveArcGasReserveUsdc ?? 0
+    if (!isArcGas) {
+      setMaxReserveNotice(null)
+      setDepositAmount(computeMaxDeposit(selectedWalletTokenBalance, false, 0))
+      resetDepositError()
+      return
+    }
+
+    let reserveUnits = arcGasReserveState.reserveUnits
+    let nativeDec = arcGasReserveState.nativeDecimals
+    if (!isArcReserveCurrent) {
+      setIsArcGasReserveLoading(true)
+      try {
+        const est = await estimateNativeGasReserveWei({
+          chainKey: depositChain,
+          speedTier: 'standard',
+          gasLimit: depositGasLimit,
+        })
+        if (est) {
+          reserveUnits = applyReserveMargin(est.reserveWei, GAS_RESERVE_POLICIES.gatewayDeposit.marginBps)
+          nativeDec = est.nativeDecimals
+          setArcGasReserveState({ chainKey: depositChain, status: 'ready', reserveUnits, nativeDecimals: nativeDec })
+        } else {
+          reserveUnits = parseFlooredUnits(String(ARC_GAS_RESERVE_USDC), 18)
+          nativeDec = 18
+          setArcGasReserveState({ chainKey: depositChain, status: 'fallback', reserveUnits, nativeDecimals: nativeDec })
+        }
+      } finally {
+        setIsArcGasReserveLoading(false)
+      }
+    }
+
+    const balanceUnits = parseFlooredUnits(selectedWalletTokenBalance, 6)
+    const barrier = computeGasReserveBarrier({
+      balanceUnits,
+      decimals: 6,
+      paysGasFromAsset: true,
+      nativeBalanceUnits: parseFlooredUnits(selectedWalletTokenBalance, nativeDec),
+      nativeDecimals: nativeDec,
+      gasReserveUnits: reserveUnits,
+      marginBps: 0, // margin already applied on reserveUnits (or fallback)
+    })
+    setMaxReserveNotice(
+      barrier.effectiveReserveUnits > 0n && balanceUnits > 0n
+        ? formatGasReserveNotice({
+            reserveUnits: barrier.effectiveReserveUnits,
+            nativeDecimals: nativeDec,
+            nativeSymbol: 'USDC',
+            chainLabel: getChainDisplayName(depositChain),
+          })
+        : null
     )
-    setDepositAmount(next)
+    setDepositAmount(formatBarrierUnits(barrier.maxSpendableUnits, 6))
     resetDepositError()
   }
 
@@ -984,18 +1058,14 @@ export default function DepositPanel({
               </span>
               <button
                 type="button"
-                onClick={handleMax}
+                onClick={() => { void handleMax() }}
                 disabled={
                   depositing ||
                   isBalanceLoading ||
                   Number.parseFloat(selectedWalletTokenBalance) <= 0 ||
-                  (isArcChainKey(depositChain) && (isArcGasReserveLoading || liveArcGasReserveUsdc === null))
+                  (isArcChainKey(depositChain) && isArcGasReserveLoading)
                 }
-                aria-label={
-                  isArcChainKey(depositChain) && liveArcGasReserveUsdc !== null
-                    ? `Set maximum deposit amount (${liveArcGasReserveUsdc} USDC dynamically reserved for gas on Arc)`
-                    : 'Set maximum deposit amount'
-                }
+                aria-label="Set maximum deposit amount"
                 style={{
                   background: 'rgba(152, 150, 255, 0.12)',
                   border: '1px solid rgba(152, 150, 255, 0.3)',
@@ -1045,6 +1115,20 @@ export default function DepositPanel({
               <img src={UsdcIcon} alt="USDC" style={{ width: 22, height: 22, objectFit: 'contain' }} />
             </div>
           </div>
+          {depositAmount && maxReserveNotice && (
+            <div
+              role="status"
+              className="mt-2 flex items-center gap-2 px-3 py-2 rounded-xl text-[11px]"
+              style={{
+                background: 'rgba(152, 150, 255, 0.08)',
+                border: '1px solid rgba(152, 150, 255, 0.22)',
+                color: 'var(--fp-2)',
+              }}
+            >
+              <Info size={13} className="shrink-0" style={{ color: 'var(--purple-1)' }} />
+              <span>{maxReserveNotice}</span>
+            </div>
+          )}
         </div>
 
         {isInsufficientWalletBalance && (

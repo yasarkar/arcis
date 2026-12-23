@@ -20,6 +20,8 @@ export const GAS_RESERVE_POLICIES = {
   bridgeDirect: { marginBps: 5000 },
   earnDeposit: { marginBps: 5000 },
   borrowAction: { marginBps: 5000 },
+  poolAction: { marginBps: 5000 },
+  gatewayDeposit: { marginBps: 5000 },
 } as const satisfies Record<string, { marginBps: number }>
 
 export type GasReserveFlow = keyof typeof GAS_RESERVE_POLICIES

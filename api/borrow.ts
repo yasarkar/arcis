@@ -678,8 +678,8 @@ export async function GET(req: Request): Promise<Response> {
       if (!/^0x[a-fA-F0-9]{40}$/.test(wallet)) {
         return apiError('Valid EVM wallet address is required.', 'INVALID_WALLET', 400)
       }
-      const { borrows, supplies } = await fetchAaveUserPositions(wallet, chain)
-      return apiSuccess({ chain, wallet, borrows, supplies })
+      const { borrows, supplies, userReserveStates, spokePositions } = await fetchAaveUserPositions(wallet, chain)
+      return apiSuccess({ chain, wallet, borrows, supplies, userReserveStates, spokePositions })
     }
 
     if (action === 'loans') {

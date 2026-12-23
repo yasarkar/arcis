@@ -393,6 +393,16 @@ export default function MainnetBorrowView({
         aaveBorrowPosition={
           modalTarget?.kind === 'market' ? aaveBorrowByMarketId.get(modalTarget.market.marketId) : undefined
         }
+        aaveUserReserveState={
+          modalTarget?.kind === 'market'
+            ? aavePosQuery.data?.userReserveStates?.[modalTarget.market.marketId]
+            : undefined
+        }
+        aaveSpokePosition={
+          modalTarget?.kind === 'market' && modalTarget.market.spokeAddress
+            ? aavePosQuery.data?.spokePositions?.[modalTarget.market.spokeAddress.toLowerCase()]
+            : undefined
+        }
         walletAddress={walletAddress}
         walletConnected={walletConnected}
         provider={provider}

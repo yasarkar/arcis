@@ -303,7 +303,7 @@ export const AssetInputPanel: React.FC<AssetInputPanelProps> = ({
     {gasReserveNotice && (
       <div
         role="status"
-        className="flex items-center gap-2 px-3 py-2 rounded-xl text-[11px]"
+        className="mt-2 flex items-center gap-2 px-3 py-2 rounded-xl text-[11px]"
         style={{
           background: 'rgba(152, 150, 255, 0.08)',
           border: '1px solid rgba(152, 150, 255, 0.22)',

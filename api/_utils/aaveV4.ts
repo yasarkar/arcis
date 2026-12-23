@@ -65,6 +65,22 @@ export interface AaveUserBorrow {
   borrowApy: number | null
 }
 
+export interface AaveUserReserveState {
+  borrowable: number
+  suppliable: number
+  balance: number
+}
+
+export interface AaveSpokePosition {
+  spokeAddress: string
+  spokeName: string
+  healthFactor: number | null
+  totalCollateralUsd: number
+  totalDebtUsd: number
+  maxBorrowingPowerUsd: number
+  remainingBorrowingPowerUsd: number
+}
+
 export interface AaveApySample {
   date?: string | null
   avgRate?: { value?: string | number | null } | null
@@ -335,6 +351,8 @@ export function mapAaveReservesToBorrowMarkets(
   const collateralsBySpoke = new Map<
     string,
     Array<{
+      reserveId: string
+      canSupply: boolean
       symbol: string
       address: string
       decimals: number
@@ -351,6 +369,8 @@ export function mapAaveReservesToBorrowMarkets(
     if (!spokeId || !sym) continue
     const list = collateralsBySpoke.get(spokeId) ?? []
     list.push({
+      reserveId: r.id,
+      canSupply: Boolean(r.canSupply),
       symbol: sym,
       address: String(r.asset.underlying.address || ''),
       decimals: Number.isInteger(r.asset.underlying.info.decimals) ? r.asset.underlying.info.decimals : 18,
@@ -598,6 +618,7 @@ export async function fetchAaveExecutionPlan(params: {
   sender: string
   amount?: string
   max?: boolean
+  useAsCollateral?: boolean
 }): Promise<AaveExecutionPlanResult> {
   const chainId = AAVE_CHAIN_ID[params.chain]
   if (!chainId) throw new Error(`Unsupported Aave V4 chain: ${params.chain}`)
@@ -622,7 +643,8 @@ export async function fetchAaveExecutionPlan(params: {
 
   let queryField: string
   if (params.action === 'supply') {
-    queryField = `plan: supply(request: { reserve: "${reserveId}", amount: { erc20: { value: "${amount}" } }, sender: "${sender}" }) ${PLAN_FRAGMENT}`
+    const colArg = typeof params.useAsCollateral === 'boolean' ? `, useAsCollateral: ${params.useAsCollateral}` : ''
+    queryField = `plan: supply(request: { reserve: "${reserveId}", amount: { erc20: { value: "${amount}" } }, sender: "${sender}"${colArg} }) ${PLAN_FRAGMENT}`
   } else if (params.action === 'withdraw') {
     const amtInput = useMax ? `{ max: true }` : `{ exact: "${amount}" }`
     queryField = `plan: withdraw(request: { reserve: "${reserveId}", amount: { erc20: ${amtInput} }, sender: "${sender}" }) ${PLAN_FRAGMENT}`
@@ -642,15 +664,20 @@ export async function fetchAaveExecutionPlan(params: {
   return normalizeAaveExecutionPlan(data.plan, chainId)
 }
 
-/** Fetches user's active Aave V4 supplies and borrows on Arc Mainnet. */
+/** Fetches user's active Aave V4 supplies, borrows, per-reserve limits, and spoke positions on Arc Mainnet. */
 export async function fetchAaveUserPositions(
   walletAddress: string,
   chain = 'Arc'
-): Promise<{ supplies: AaveUserSupply[]; borrows: AaveUserBorrow[] }> {
+): Promise<{
+  supplies: AaveUserSupply[]
+  borrows: AaveUserBorrow[]
+  userReserveStates: Record<string, AaveUserReserveState>
+  spokePositions: Record<string, AaveSpokePosition>
+}> {
   const chainId = AAVE_CHAIN_ID[chain]
   const wallet = String(walletAddress || '').trim()
   if (!chainId || !EVM_ADDR_RE.test(wallet)) {
-    return { supplies: [], borrows: [] }
+    return { supplies: [], borrows: [], userReserveStates: {}, spokePositions: {} }
   }
 
   const data = await queryAaveGraphQL<{
@@ -677,6 +704,22 @@ export async function fetchAaveUserPositions(
       principal?: { amount?: { value?: string | null } }
       interest?: { amount?: { value?: string | null } }
     }>
+    reserveStates?: Array<{
+      id: string
+      userState?: {
+        borrowable?: { amount?: { value?: string | null } | null } | null
+        suppliable?: { amount?: { value?: string | null } | null } | null
+        balance?: { amount?: { value?: string | null } | null } | null
+      } | null
+    }>
+    positions?: Array<{
+      spoke?: { address?: string | null; name?: string | null; displayName?: string | null } | null
+      healthFactor?: { current?: string | number | null } | null
+      totalCollateral?: { current?: { value?: string | null } | null } | null
+      totalDebt?: { current?: { value?: string | null } | null } | null
+      maxBorrowingPower?: { value?: string | null } | null
+      remainingBorrowingPower?: { value?: string | null } | null
+    }>
   }>(`{
     supplies: userSupplies(request: { query: { userChains: { user: "${wallet}", chainIds: [${chainId}] } }, orderBy: { amount: DESC }, includeZeroBalances: false }) {
       id
@@ -700,6 +743,22 @@ export async function fetchAaveUserPositions(
       debt { amount { value } exchange { value } }
       principal { amount { value } }
       interest { amount { value } }
+    }
+    reserveStates: reserves(request: { query: { chainIds: [${chainId}] }, user: "${wallet}" }) {
+      id
+      userState {
+        borrowable { amount { value } }
+        suppliable { amount { value } }
+        balance { amount { value } }
+      }
+    }
+    positions: userPositions(request: { user: "${wallet}", filter: { chainIds: [${chainId}] } }) {
+      spoke { address name displayName }
+      healthFactor { current }
+      totalCollateral { current { value } }
+      totalDebt { current { value } }
+      maxBorrowingPower { value }
+      remainingBorrowingPower { value }
     }
   }`, 8_000)
 
@@ -747,7 +806,32 @@ export async function fetchAaveUserPositions(
     }
   })
 
-  return { supplies, borrows }
+  const userReserveStates: Record<string, AaveUserReserveState> = {}
+  for (const rs of data?.reserveStates ?? []) {
+    if (!rs?.id || !rs.userState) continue
+    userReserveStates[`aave:${chainId}:${rs.id}`] = {
+      borrowable: Math.max(0, toNum(rs.userState.borrowable?.amount?.value, 0)),
+      suppliable: Math.max(0, toNum(rs.userState.suppliable?.amount?.value, 0)),
+      balance: Math.max(0, toNum(rs.userState.balance?.amount?.value, 0)),
+    }
+  }
+
+  const spokePositions: Record<string, AaveSpokePosition> = {}
+  for (const p of data?.positions ?? []) {
+    const spokeAddr = String(p?.spoke?.address || '').trim()
+    if (!EVM_ADDR_RE.test(spokeAddr)) continue
+    spokePositions[spokeAddr.toLowerCase()] = {
+      spokeAddress: spokeAddr,
+      spokeName: String(p?.spoke?.displayName || p?.spoke?.name || 'Main'),
+      healthFactor: toNullableNum(p?.healthFactor?.current),
+      totalCollateralUsd: Math.max(0, toNum(p?.totalCollateral?.current?.value, 0)),
+      totalDebtUsd: Math.max(0, toNum(p?.totalDebt?.current?.value, 0)),
+      maxBorrowingPowerUsd: Math.max(0, toNum(p?.maxBorrowingPower?.value, 0)),
+      remainingBorrowingPowerUsd: Math.max(0, toNum(p?.remainingBorrowingPower?.value, 0)),
+    }
+  }
+
+  return { supplies, borrows, userReserveStates, spokePositions }
 }
 
 async function fetchAaveCreationTimestamps(

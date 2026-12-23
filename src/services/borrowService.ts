@@ -26,6 +26,8 @@ export interface BorrowTrustedCurator {
 }
 
 export interface BorrowCollateralOption extends BorrowTokenInfo {
+  reserveId?: string | null
+  canSupply?: boolean
   collateralFactor?: number | null
 }
 
@@ -183,6 +185,8 @@ export function normalizeBorrowMarkets(rawList: unknown[]): BorrowMarket[] {
         ? m.collateralAssets
             .filter((c: any) => c && typeof c === 'object' && typeof c.symbol === 'string' && c.symbol.trim())
             .map((c: any) => ({
+              reserveId: typeof c.reserveId === 'string' && c.reserveId.trim() ? c.reserveId.trim() : null,
+              canSupply: typeof c.canSupply === 'boolean' ? c.canSupply : true,
               symbol: String(c.symbol).trim(),
               address: String(c.address || ''),
               decimals: toFinite(c.decimals, 18),

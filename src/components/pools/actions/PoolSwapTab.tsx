@@ -8,8 +8,6 @@ import EurcIcon from '../../../assets/Token-Icon/EURC Token.svg'
 import CirBtcIcon from '../../../assets/Token-Icon/cirBTC Token.svg'
 import { WethIcon } from '../../../config/tokenIcons'
 
-const ARC_GAS_RESERVE_USDC = 0.50
-
 interface PoolSwapTabProps {
   isPoolEmpty: boolean
   swapTokenIn: string
@@ -27,6 +25,9 @@ interface PoolSwapTabProps {
   livePoolRate: number
   isProcessing: boolean
   onSwapAmountChange: (val: string) => void
+  onSelectPercentage: (pct: number) => void
+  isResolvingMax?: boolean
+  gasReserveNotice?: string | null
   onFlipDirection: () => void
 }
 
@@ -47,6 +48,9 @@ export const PoolSwapTab: React.FC<PoolSwapTabProps> = ({
   livePoolRate,
   isProcessing,
   onSwapAmountChange,
+  onSelectPercentage,
+  isResolvingMax = false,
+  gasReserveNotice = null,
   onFlipDirection,
 }) => {
   const swapAmountInNum = parseFloat(swapAmountIn) || 0
@@ -80,31 +84,17 @@ export const PoolSwapTab: React.FC<PoolSwapTabProps> = ({
         tokenIcon={getTokenIcon(swapTokenIn)}
         tokenListAvailable={false}
         balance={swapWalletBalTokenInStr}
-        onMaxClick={() => {
-          if (swapTokenIn === 'USDC') {
-            const maxUsdcWithGas = Math.max(0, swapWalletBalTokenIn - ARC_GAS_RESERVE_USDC)
-            onSwapAmountChange(maxUsdcWithGas.toFixed(2))
-          } else if (swapTokenIn === 'WETH') {
-            onSwapAmountChange(swapWalletBalTokenIn.toFixed(4))
-          } else {
-            onSwapAmountChange(swapWalletBalTokenIn.toString())
-          }
-        }}
+        onMaxClick={() => onSelectPercentage(100)}
         quickPercentages={[25, 50, 75, 100]}
-        onSelectPercentage={(pct) => {
-          const max = swapTokenIn === 'USDC'
-            ? Math.max(0, swapWalletBalTokenIn - ARC_GAS_RESERVE_USDC)
-            : swapWalletBalTokenIn
-          const decimals = swapTokenIn === 'cirBTC' ? 6 : swapTokenIn === 'WETH' ? 4 : 2
-          onSwapAmountChange(((max * pct) / 100).toFixed(decimals))
-        }}
+        onSelectPercentage={onSelectPercentage}
         fiatEstimate={formatFiatEstimate(
           swapAmountIn,
           swapTokenIn,
           tokenPrices,
           livePoolRate > 0 ? livePoolRate : pool?.exchangeRate
         )}
-        disabled={isProcessing}
+        disabled={isProcessing || isResolvingMax}
+        gasReserveNotice={gasReserveNotice}
       />
 
       {/* Flip Button */}

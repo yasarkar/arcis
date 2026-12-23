@@ -18,8 +18,6 @@ import EurcIcon from '../../../assets/Token-Icon/EURC Token.svg'
 import CirBtcIcon from '../../../assets/Token-Icon/cirBTC Token.svg'
 import { WethIcon } from '../../../config/tokenIcons'
 
-const ARC_GAS_RESERVE_USDC = 0.50
-
 interface PoolDepositTabProps {
   isLp: boolean
   isVault: boolean
@@ -34,12 +32,14 @@ interface PoolDepositTabProps {
   lpDepositMethod: 'zap' | 'dual'
   setLpDepositMethod: (method: 'zap' | 'dual') => void
   amount: string
-  percentage: number
   depositLabel: string
   depositTokenSymbol: string
   numericBalanceStr: string
   handleAmountInputChange: (val: string) => void
   handlePercentageChange: (pct: number) => void
+  handleDualTokenAPercentage: (pct: number) => void
+  isResolvingMax?: boolean
+  gasReserveNotice?: string | null
   // Dual deposit props
   amountA: string
   amountB: string
@@ -90,12 +90,14 @@ export const PoolDepositTab: React.FC<PoolDepositTabProps> = ({
   lpDepositMethod,
   setLpDepositMethod,
   amount,
-  percentage,
   depositLabel,
   depositTokenSymbol,
   numericBalanceStr,
   handleAmountInputChange,
   handlePercentageChange,
+  handleDualTokenAPercentage,
+  isResolvingMax = false,
+  gasReserveNotice = null,
   amountA,
   amountB,
   handleAmountAChange,
@@ -367,19 +369,12 @@ export const PoolDepositTab: React.FC<PoolDepositTabProps> = ({
             tokenIcon={tokenAIcon}
             tokenListAvailable={false}
             balance={availableWalletTokenA}
-            onMaxClick={() => {
-              const maxAWithGas = tokenASymbol === 'USDC' ? Math.max(0, walletBalTokenA - ARC_GAS_RESERVE_USDC) : walletBalTokenA
-              const decimals = tokenASymbol === 'cirBTC' || tokenASymbol.toLowerCase().includes('btc') ? 6 : (tokenASymbol === 'WETH' ? 4 : 2)
-              handleAmountAChange(maxAWithGas.toFixed(decimals))
-            }}
+            onMaxClick={() => handleDualTokenAPercentage(100)}
             quickPercentages={[25, 50, 75, 100]}
-            onSelectPercentage={(pct) => {
-              const maxAWithGas = tokenASymbol === 'USDC' ? Math.max(0, walletBalTokenA - ARC_GAS_RESERVE_USDC) : walletBalTokenA
-              const decimals = tokenASymbol === 'cirBTC' || tokenASymbol.toLowerCase().includes('btc') ? 6 : (tokenASymbol === 'WETH' ? 4 : 2)
-              handleAmountAChange(((maxAWithGas * pct) / 100).toFixed(decimals))
-            }}
+            onSelectPercentage={handleDualTokenAPercentage}
             fiatEstimate={formatFiatEstimate(amountA, tokenASymbol, tokenPrices)}
-            disabled={isProcessing}
+            disabled={isProcessing || isResolvingMax}
+            gasReserveNotice={amountA ? gasReserveNotice : null}
           />
           <AssetInputPanel
             label="AMOUNT TO DEPOSIT"
@@ -428,49 +423,10 @@ export const PoolDepositTab: React.FC<PoolDepositTabProps> = ({
               tokenPrices,
               livePoolRate > 0 ? livePoolRate : pool?.exchangeRate
             )}
-            disabled={isProcessing}
+            disabled={isProcessing || isResolvingMax}
             error={Boolean(errorMsg && (errorMsg.toLowerCase().includes('exceeds') || errorMsg.toLowerCase().includes('insufficient')))}
+            gasReserveNotice={amount ? gasReserveNotice : null}
           />
-        </div>
-      )}
-
-      {/* Arc Gas Shield Banner (Native Deposit Only) */}
-      {depositSource === 'native' && (
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            padding: '8px 12px',
-            background: 'rgba(56, 189, 248, 0.08)',
-            border: '1px solid rgba(56, 189, 248, 0.2)',
-            borderRadius: 10,
-            marginBottom: 16,
-            fontSize: 11,
-            fontFamily: 'var(--font-app)',
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <span style={{ fontSize: 12 }}>⛽</span>
-            <span style={{ color: '#bae6fd' }}>
-              <strong>Arcis Gas Protect:</strong> 0.50 USDC is automatically kept for transaction fees on MAX.
-            </span>
-          </div>
-          {percentage === 100 && (
-            <span
-              style={{
-                color: '#38bdf8',
-                fontWeight: 700,
-                fontSize: 10,
-                background: 'rgba(56, 189, 248, 0.18)',
-                padding: '2px 6px',
-                borderRadius: 4,
-                whiteSpace: 'nowrap',
-              }}
-            >
-              -0.50 USDC Gas Reserved
-            </span>
-          )}
         </div>
       )}
 

@@ -21,7 +21,9 @@ import { useBodyScrollLock } from '../../../hooks/useBodyScrollLock'
 import { useLiveTokenPrices } from '../../../hooks/useLiveTokenPrices'
 import {
   executeAaveAction,
+  type AaveSpokePosition,
   type AaveUserBorrow,
+  type AaveUserReserveState,
 } from '../../../services/aaveV4Service'
 import {
   classifyHealthFactor,
@@ -62,12 +64,75 @@ export type BorrowModalTarget =
 export interface BorrowActionModalProps {
   target: BorrowModalTarget | null
   aaveBorrowPosition?: AaveUserBorrow
+  aaveUserReserveState?: AaveUserReserveState
+  aaveSpokePosition?: AaveSpokePosition
   walletAddress: string
   walletConnected: boolean
   provider?: unknown
   authSource?: 'passkey' | 'ucw' | 'evm' | null
   onClose: () => void
   onSuccess: () => void
+}
+
+export interface AaveBorrowQuote {
+  borrowNum: number
+  borrowStr: string
+  newBorrowPowerUsd: number
+  totalMaxBorrowTokens: number
+  cappedByLiquidity: boolean
+  usesExistingOnly: boolean
+  missingPrice: boolean
+}
+
+/** Computes a conservative Aave V4 borrow quote from new collateral + existing userState.borrowable. */
+export function computeAaveBorrowQuote(params: {
+  collateralAmount: number
+  collateralPriceUsd: number | null
+  collateralFactor: number | null
+  loanPriceUsd: number | null
+  loanDecimals: number
+  existingBorrowableTokens: number
+  marketLiquidityTokens: number
+  targetHf: number
+}): AaveBorrowQuote {
+  const colAmt = Number.isFinite(params.collateralAmount) && params.collateralAmount > 0 ? params.collateralAmount : 0
+  const existing = Number.isFinite(params.existingBorrowableTokens) && params.existingBorrowableTokens > 0
+    ? params.existingBorrowableTokens
+    : 0
+  const liquidity = Number.isFinite(params.marketLiquidityTokens) && params.marketLiquidityTokens > 0
+    ? params.marketLiquidityTokens
+    : 0
+  const hf = Number.isFinite(params.targetHf) && params.targetHf > 1 ? params.targetHf : 1
+  const cf = params.collateralFactor !== null && Number.isFinite(params.collateralFactor) && params.collateralFactor > 0
+    ? params.collateralFactor
+    : 0
+  const colPrice = params.collateralPriceUsd !== null && Number.isFinite(params.collateralPriceUsd) && params.collateralPriceUsd > 0
+    ? params.collateralPriceUsd
+    : 0
+  const loanPrice = params.loanPriceUsd !== null && Number.isFinite(params.loanPriceUsd) && params.loanPriceUsd > 0
+    ? params.loanPriceUsd
+    : 0
+
+  const missingPrice = colAmt > 0 && (colPrice <= 0 || loanPrice <= 0 || cf <= 0)
+  const newBorrowPowerUsd = colAmt > 0 && !missingPrice ? colAmt * colPrice * cf : 0
+  const newMaxBorrowTokens = newBorrowPowerUsd > 0 && loanPrice > 0 ? newBorrowPowerUsd / loanPrice : 0
+  const totalMaxBorrowTokens = existing + newMaxBorrowTokens
+  const scaledBorrow = totalMaxBorrowTokens / hf
+  const cappedByLiquidity = liquidity > 0 ? scaledBorrow > liquidity : scaledBorrow > 0
+  const rawBorrow = liquidity > 0 ? Math.min(scaledBorrow, liquidity) : 0
+  const decimals = Math.min(6, Math.max(2, params.loanDecimals))
+  const factor = 10 ** decimals
+  const borrowNum = Math.floor(rawBorrow * factor) / factor
+
+  return {
+    borrowNum,
+    borrowStr: borrowNum > 0 ? borrowNum.toFixed(decimals).replace(/\.?0+$/, '') : '',
+    newBorrowPowerUsd,
+    totalMaxBorrowTokens,
+    cappedByLiquidity,
+    usesExistingOnly: colAmt <= 0 && existing > 0,
+    missingPrice,
+  }
 }
 
 type InfoTab = 'overview' | 'rates' | 'risk'
@@ -223,6 +288,8 @@ export function buildBorrowBroadcastDetails(params: {
 export default function BorrowActionModal({
   target,
   aaveBorrowPosition,
+  aaveUserReserveState,
+  aaveSpokePosition,
   walletAddress,
   walletConnected,
   provider,
@@ -237,8 +304,17 @@ export default function BorrowActionModal({
   const { data: tokenPrices } = useLiveTokenPrices()
   const [infoTab, setInfoTab] = useState<InfoTab>('overview')
   const [loanAction, setLoanAction] = useState<'repay' | 'collateral' | 'close'>('repay')
-  const [aaveAction, setAaveAction] = useState<'borrow' | 'repay'>('borrow')
+  const [aaveAction, setAaveAction] = useState<'borrow' | 'repay'>(() =>
+    target?.kind === 'market' ? (target.initialAction ?? 'borrow') : 'borrow'
+  )
   const [aaveUseMax, setAaveUseMax] = useState(false)
+  const [aaveCollateralIdx, setAaveCollateralIdx] = useState(0)
+  const [aaveSuppliedStep, setAaveSuppliedStep] = useState<{
+    reserveId: string
+    symbol: string
+    amount: string
+    txHash: string
+  } | null>(null)
   const [amount, setAmount] = useState('')
   const [targetHf, setTargetHf] = useState<number>(1.5)
   const [maxBorrowQuote, setMaxBorrowQuote] = useState<BorrowMaxQuote | null>(null)
@@ -262,12 +338,29 @@ export default function BorrowActionModal({
   const targetKey = target ? (target.kind === 'market' ? target.market.marketId : target.loan.loanId) : ''
   const targetIsAave = Boolean(target?.market && target.market.protocol.trim().toUpperCase() === 'AAVE')
   const targetInitialAaveAction = target?.kind === 'market' ? (target.initialAction ?? 'borrow') : 'borrow'
-  const collateralAddressForBalance = !targetIsAave ? (target?.market?.collateralAsset.address ?? '') : ''
-  const collateralDecimalsForBalance = target?.market?.collateralAsset.decimals ?? 18
-  const aaveLoanAddressForBalance = targetIsAave ? (target?.market?.loanAsset.address ?? '') : ''
+  const aaveCollateralList = targetIsAave ? (target?.market?.collateralAssets ?? []) : []
+  const defaultAaveCollateralIdx = Math.max(
+    0,
+    aaveCollateralList.findIndex((c) => Boolean(c.reserveId) && c.canSupply !== false)
+  )
+  const activeAaveCollateral =
+    targetIsAave && aaveCollateralList.length > 0
+      ? (aaveCollateralList[aaveCollateralIdx] ?? aaveCollateralList[defaultAaveCollateralIdx] ?? aaveCollateralList[0])
+      : null
+  const collateralAddressForBalance = targetIsAave
+    ? (aaveAction === 'borrow' ? (activeAaveCollateral?.address ?? '') : '')
+    : (target?.market?.collateralAsset.address ?? '')
+  const collateralDecimalsForBalance = targetIsAave
+    ? (activeAaveCollateral?.decimals ?? 18)
+    : (target?.market?.collateralAsset.decimals ?? 18)
+  const aaveLoanAddressForBalance = targetIsAave && aaveAction === 'repay' ? (target?.market?.loanAsset.address ?? '') : ''
   const aaveLoanDecimalsForBalance = target?.market?.loanAsset.decimals ?? 6
   const targetCollateralSymbolUpper = (
-    target ? (target.kind === 'market' ? target.market.collateralAsset.symbol : target.loan.collateralSymbol) : ''
+    targetIsAave
+      ? (activeAaveCollateral?.symbol ?? '')
+      : target
+        ? (target.kind === 'market' ? target.market.collateralAsset.symbol : target.loan.collateralSymbol)
+        : ''
   ).toUpperCase()
   const targetLoanSymbolUpper = (
     target ? (target.kind === 'market' ? target.market.loanAsset.symbol : target.loan.borrowedSymbol) : ''
@@ -276,7 +369,8 @@ export default function BorrowActionModal({
     isOpen &&
       target &&
       (targetIsAave
-        ? aaveAction === 'repay' && targetLoanSymbolUpper === 'USDC'
+        ? (aaveAction === 'repay' && targetLoanSymbolUpper === 'USDC') ||
+          (aaveAction === 'borrow' && targetCollateralSymbolUpper === 'USDC')
         : (target.kind === 'market' || loanAction === 'collateral') && targetCollateralSymbolUpper === 'USDC')
   )
 
@@ -285,6 +379,8 @@ export default function BorrowActionModal({
     setLoanAction('repay')
     setAaveAction(targetInitialAaveAction)
     setAaveUseMax(false)
+    setAaveCollateralIdx(defaultAaveCollateralIdx)
+    setAaveSuppliedStep(null)
     setAmount('')
     setTargetHf(1.5)
     setMaxBorrowQuote(null)
@@ -296,7 +392,7 @@ export default function BorrowActionModal({
     setReceipt(null)
     setMaxReserveNotice(null)
     setIsResolvingMax(false)
-  }, [targetKey, targetInitialAaveAction])
+  }, [targetKey, targetInitialAaveAction, defaultAaveCollateralIdx])
 
   // Prefetch live Arc Mainnet gas reserve when the user spends native USDC (centralized gasReserve barrier).
   useEffect(() => {
@@ -330,10 +426,11 @@ export default function BorrowActionModal({
     }
   }, [needsBorrowGasReserve, targetKey])
 
-  // Read live Arc Mainnet wallet balance for Morpho collateral token or Aave loan token.
+  // Read live Arc Mainnet wallet balance for collateral token (Morpho / Aave borrow) or Aave repay loan token.
   useEffect(() => {
-    const tokenAddr = targetIsAave ? aaveLoanAddressForBalance : collateralAddressForBalance
-    const tokenDec = targetIsAave ? aaveLoanDecimalsForBalance : collateralDecimalsForBalance
+    const isRepayAave = targetIsAave && aaveAction === 'repay'
+    const tokenAddr = isRepayAave ? aaveLoanAddressForBalance : collateralAddressForBalance
+    const tokenDec = isRepayAave ? aaveLoanDecimalsForBalance : collateralDecimalsForBalance
     if (!isOpen || !walletConnected || !walletAddress || !tokenAddr) {
       setCollateralBalance(null)
       setAaveLoanBalance(null)
@@ -344,7 +441,7 @@ export default function BorrowActionModal({
     void fetchArcTokenBalance(walletAddress, tokenAddr, tokenDec)
       .then((bal) => {
         if (cancelled) return
-        if (targetIsAave) {
+        if (isRepayAave) {
           setAaveLoanBalance(bal)
         } else {
           setCollateralBalance(bal)
@@ -361,6 +458,7 @@ export default function BorrowActionModal({
     walletConnected,
     walletAddress,
     targetIsAave,
+    aaveAction,
     collateralAddressForBalance,
     collateralDecimalsForBalance,
     aaveLoanAddressForBalance,
@@ -437,10 +535,62 @@ export default function BorrowActionModal({
     }
   }, [target, maxBorrowQuote, targetHf])
 
+  const aaveCollateralSymbol = activeAaveCollateral?.symbol ?? ''
+  const aaveCollateralDecimals = activeAaveCollateral?.decimals ?? 18
+  const aaveCollateralLogo = activeAaveCollateral?.logoUri ?? null
+  const aaveCollateralFactor = activeAaveCollateral?.collateralFactor ?? null
+  const aaveExistingBorrowable = aaveUserReserveState?.borrowable ?? 0
+
+  const aaveBorrowQuote = useMemo(() => {
+    if (!target || !targetIsAave || !target.market) return null
+    const colPrice = resolveUsdAmount(1, aaveCollateralSymbol, activeAaveCollateral?.priceUsd, tokenPrices)
+    const loanPrice = resolveUsdAmount(1, target.market.loanAsset.symbol, target.market.loanAsset.priceUsd, tokenPrices)
+    const enteredCol = aaveSuppliedStep ? Number.parseFloat(aaveSuppliedStep.amount) || 0 : Number.parseFloat(amount) || 0
+    // If Step 1 supply already landed, userState.borrowable may still lag until refetch; compute from supplied amount.
+    return computeAaveBorrowQuote({
+      collateralAmount: aaveSuppliedStep ? 0 : enteredCol,
+      collateralPriceUsd: colPrice,
+      collateralFactor: aaveCollateralFactor,
+      loanPriceUsd: loanPrice,
+      loanDecimals: target.market.loanAsset.decimals,
+      existingBorrowableTokens:
+        aaveSuppliedStep
+          ? Math.max(
+              aaveExistingBorrowable,
+              colPrice && loanPrice && aaveCollateralFactor
+                ? (enteredCol * colPrice * aaveCollateralFactor) / loanPrice
+                : 0
+            )
+          : aaveExistingBorrowable,
+      marketLiquidityTokens: target.market.liquidityAmount,
+      targetHf,
+    })
+  }, [
+    target,
+    targetIsAave,
+    aaveCollateralSymbol,
+    activeAaveCollateral?.priceUsd,
+    aaveCollateralFactor,
+    aaveExistingBorrowable,
+    aaveSuppliedStep,
+    amount,
+    targetHf,
+    tokenPrices,
+  ])
+
   const estimatedLtvPct = useMemo(() => {
     if (!target) return null
     if (target.kind === 'loan') {
       return target.loan.ltv !== null && Number.isFinite(target.loan.ltv) ? target.loan.ltv * 100 : null
+    }
+    if (targetIsAave) {
+      const colNum = Number.parseFloat(aaveSuppliedStep?.amount || amount)
+      const borrowNum = aaveBorrowQuote?.borrowNum ?? 0
+      if (!Number.isFinite(colNum) || colNum <= 0 || borrowNum <= 0) return null
+      const loanUsd = resolveUsdAmount(borrowNum, target.market.loanAsset.symbol, target.market.loanAsset.priceUsd, tokenPrices)
+      const colUsd = resolveUsdAmount(colNum, aaveCollateralSymbol, activeAaveCollateral?.priceUsd, tokenPrices)
+      if (!loanUsd || !colUsd || colUsd <= 0) return null
+      return (loanUsd / colUsd) * 100
     }
     const colNum = Number.parseFloat(amount)
     const borrowNum = borrowEstimate?.borrowNum ?? 0
@@ -451,7 +601,7 @@ export default function BorrowActionModal({
     const colUsd = resolveUsdAmount(colNum, target.market.collateralAsset.symbol, target.market.collateralAsset.priceUsd, tokenPrices)
     if (!loanUsd || !colUsd || colUsd <= 0) return null
     return (loanUsd / colUsd) * 100
-  }, [target, amount, borrowEstimate, tokenPrices])
+  }, [target, targetIsAave, amount, aaveSuppliedStep, aaveBorrowQuote, aaveCollateralSymbol, activeAaveCollateral?.priceUsd, borrowEstimate, tokenPrices])
 
   if (!target) return null
 
@@ -501,9 +651,10 @@ export default function BorrowActionModal({
       ? resolveWalletSpendable(aaveWalletBal, activeMarket?.loanAsset.decimals ?? 6)
       : { spendable: aaveWalletBal, effectiveReserveUnits: 0n, maxSpendableUnits: 0n, dec: Math.min(Math.max(activeMarket?.loanAsset.decimals ?? 6, 6), 18) }
   const aaveMaxRepay = Math.min(aaveSpendableInfo.spendable, aaveDebt)
+  const collateralAssetDecimals = isAave ? aaveCollateralDecimals : (activeMarket?.collateralAsset.decimals ?? 6)
   const collateralSpendableInfo =
-    !isAave && collateralBalance !== null
-      ? resolveWalletSpendable(collateralBalance, activeMarket?.collateralAsset.decimals ?? 6)
+    (!isAave || aaveAction === 'borrow') && collateralBalance !== null
+      ? resolveWalletSpendable(collateralBalance, collateralAssetDecimals)
       : null
   const maxCollateralSpendable = collateralSpendableInfo?.spendable ?? collateralBalance
   const displayCopyId =
@@ -512,19 +663,27 @@ export default function BorrowActionModal({
       : marketIdForCopy
 
   const networkName = activeMarket?.chain || activeLoan?.chain || 'Arc'
-  const collateralSymbol = isMarketMode ? target.market.collateralAsset.symbol : activeLoan!.collateralSymbol
+  const collateralSymbol = isAave
+    ? (aaveCollateralSymbol || (isMarketMode ? target.market.collateralAsset.symbol : '—'))
+    : isMarketMode
+      ? target.market.collateralAsset.symbol
+      : activeLoan!.collateralSymbol
   const loanSymbol = isMarketMode ? target.market.loanAsset.symbol : activeLoan!.borrowedSymbol
-  const collateralLogo = activeMarket?.collateralAsset.logoUri ?? null
+  const collateralLogo = isAave ? aaveCollateralLogo : (activeMarket?.collateralAsset.logoUri ?? null)
   const loanLogo = activeMarket?.loanAsset.logoUri ?? null
   const activeTokenSymbol = isAave
-    ? loanSymbol
+    ? aaveAction === 'borrow'
+      ? collateralSymbol
+      : loanSymbol
     : isMarketMode
       ? collateralSymbol
       : loanAction === 'collateral'
         ? collateralSymbol
         : loanSymbol
   const activeTokenLogo = isAave
-    ? loanLogo
+    ? aaveAction === 'borrow'
+      ? collateralLogo
+      : loanLogo
     : isMarketMode
       ? collateralLogo
       : loanAction === 'collateral'
@@ -532,8 +691,14 @@ export default function BorrowActionModal({
         : loanLogo
 
   const numericAmount = Number.parseFloat(amount) || 0
-  const needsAmount = isAave ? true : isMarketMode || loanAction !== 'close'
-  const needsCollateralBalanceCheck = !isAave && (isMarketMode || loanAction === 'collateral')
+  const isAaveBorrowMode = isAave && aaveAction === 'borrow'
+  const aaveComputedBorrowNum = isAaveBorrowMode ? (aaveBorrowQuote?.borrowNum ?? 0) : 0
+  const aaveComputedBorrowStr = isAaveBorrowMode ? (aaveBorrowQuote?.borrowStr ?? '') : ''
+  const aaveCanBorrowExistingOnly =
+    isAaveBorrowMode && numericAmount <= 0 && !aaveSuppliedStep && aaveExistingBorrowable > 0 && aaveComputedBorrowNum > 0
+  const needsAmount = isAave ? !aaveCanBorrowExistingOnly && !aaveSuppliedStep : isMarketMode || loanAction !== 'close'
+  const needsCollateralBalanceCheck =
+    (isAaveBorrowMode && !aaveSuppliedStep) || (!isAave && (isMarketMode || loanAction === 'collateral'))
   const exceedsCollateralBalance =
     needsCollateralBalanceCheck &&
     walletConnected &&
@@ -541,11 +706,11 @@ export default function BorrowActionModal({
     numericAmount > maxCollateralSpendable + 1e-8
   const aaveExceedsLimit = isAave
     ? aaveAction === 'borrow'
-      ? numericAmount > (activeMarket?.liquidityAmount ?? 0)
+      ? exceedsCollateralBalance
       : !aaveUseMax && numericAmount > aaveSpendableInfo.spendable + 1e-8
     : false
-  const computedBorrowNum = !isAave && isMarketMode ? (borrowEstimate?.borrowNum ?? 0) : 0
-  const computedBorrowStr = !isAave && isMarketMode ? (borrowEstimate?.borrowStr ?? '') : ''
+  const computedBorrowNum = isAaveBorrowMode ? aaveComputedBorrowNum : !isAave && isMarketMode ? (borrowEstimate?.borrowNum ?? 0) : 0
+  const computedBorrowStr = isAaveBorrowMode ? aaveComputedBorrowStr : !isAave && isMarketMode ? (borrowEstimate?.borrowStr ?? '') : ''
 
   const hfValue = isMarketMode ? (borrowEstimate?.resultingHf ?? targetHf) : activeLoan?.healthFactor ?? null
   const hfTier = classifyHealthFactor(hfValue)
@@ -584,7 +749,11 @@ export default function BorrowActionModal({
   const inputUsd = resolveUsdAmount(
     numericAmount,
     activeTokenSymbol,
-    activeTokenSymbol === collateralSymbol ? activeMarket?.collateralAsset.priceUsd : activeMarket?.loanAsset.priceUsd,
+    isAaveBorrowMode
+      ? activeAaveCollateral?.priceUsd
+      : activeTokenSymbol === collateralSymbol
+        ? activeMarket?.collateralAsset.priceUsd
+        : activeMarket?.loanAsset.priceUsd,
     tokenPrices
   )
   const borrowPreviewUsd = resolveUsdAmount(
@@ -643,49 +812,41 @@ export default function BorrowActionModal({
   }
 
   const handleSetMax = async () => {
-    if (isAave) {
-      if (aaveAction === 'repay') {
-        const { reserveUnits, nativeDec } = await ensureLiveReserve()
-        const freshWallet = resolveWalletSpendable(
-          aaveWalletBal,
-          activeMarket?.loanAsset.decimals ?? 6,
-          reserveUnits,
-          nativeDec
-        )
-        const freshMaxRepay = Math.min(freshWallet.spendable, aaveDebt)
-        const walletConstrained = aaveDebt > freshWallet.spendable
-        const fullDebtAffordable = aaveDebt > 0 && freshWallet.spendable >= aaveDebt
-        setAaveUseMax(fullDebtAffordable)
-        setMaxReserveNotice(
-          needsBorrowGasReserve && walletConstrained && freshWallet.effectiveReserveUnits > 0n && aaveWalletBal > 0
-            ? formatGasReserveNotice({
-                reserveUnits: freshWallet.effectiveReserveUnits,
-                nativeDecimals: nativeDec,
-                nativeSymbol: 'USDC',
-                chainLabel: 'Arc Mainnet',
-              })
-            : null
-        )
-        const places = Math.min(activeMarket?.loanAsset.decimals ?? 6, 6)
-        setAmount(freshMaxRepay > 0 ? freshMaxRepay.toFixed(places).replace(/\.?0+$/, '') : '')
-      } else {
-        setAaveUseMax(false)
-        setMaxReserveNotice(null)
-        const cap = activeMarket?.liquidityAmount ?? 0
-        const places = Math.min(activeMarket?.loanAsset.decimals ?? 6, 4)
-        setAmount(cap > 0 ? cap.toFixed(places).replace(/\.?0+$/, '') : '')
-      }
+    if (isAave && aaveAction === 'repay') {
+      const { reserveUnits, nativeDec } = await ensureLiveReserve()
+      const freshWallet = resolveWalletSpendable(
+        aaveWalletBal,
+        activeMarket?.loanAsset.decimals ?? 6,
+        reserveUnits,
+        nativeDec
+      )
+      const freshMaxRepay = Math.min(freshWallet.spendable, aaveDebt)
+      const walletConstrained = aaveDebt > freshWallet.spendable
+      const fullDebtAffordable = aaveDebt > 0 && freshWallet.spendable >= aaveDebt
+      setAaveUseMax(fullDebtAffordable)
+      setMaxReserveNotice(
+        needsBorrowGasReserve && walletConstrained && freshWallet.effectiveReserveUnits > 0n && aaveWalletBal > 0
+          ? formatGasReserveNotice({
+              reserveUnits: freshWallet.effectiveReserveUnits,
+              nativeDecimals: nativeDec,
+              nativeSymbol: 'USDC',
+              chainLabel: 'Arc Mainnet',
+            })
+          : null
+      )
+      const places = Math.min(activeMarket?.loanAsset.decimals ?? 6, 6)
+      setAmount(freshMaxRepay > 0 ? freshMaxRepay.toFixed(places).replace(/\.?0+$/, '') : '')
       setError(null)
       return
     }
-    if (isMarketMode || loanAction === 'collateral') {
+    if (isAaveBorrowMode || isMarketMode || loanAction === 'collateral') {
       if (collateralBalance === null || collateralBalance <= 0) return
       const { reserveUnits, nativeDec } = await ensureLiveReserve()
-      const places = Math.min(8, activeMarket?.collateralAsset.decimals ?? 6)
+      const places = Math.min(8, collateralAssetDecimals)
       if (needsBorrowGasReserve) {
         const freshCol = resolveWalletSpendable(
           collateralBalance,
-          activeMarket?.collateralAsset.decimals ?? 6,
+          collateralAssetDecimals,
           reserveUnits,
           nativeDec
         )
@@ -724,13 +885,13 @@ export default function BorrowActionModal({
     }
     let cap = 0
     let maxDec = 6
-    if (isAave) {
-      cap = aaveAction === 'repay' ? aaveMaxRepay : (activeMarket?.liquidityAmount ?? 0)
-      maxDec = Math.min(activeMarket?.loanAsset.decimals ?? 6, aaveAction === 'repay' ? 6 : 4)
-    } else if (isMarketMode || loanAction === 'collateral') {
+    if (isAave && aaveAction === 'repay') {
+      cap = aaveMaxRepay
+      maxDec = Math.min(activeMarket?.loanAsset.decimals ?? 6, 6)
+    } else if (isAaveBorrowMode || isMarketMode || loanAction === 'collateral') {
       if (maxCollateralSpendable === null || maxCollateralSpendable <= 0) return
       cap = maxCollateralSpendable
-      maxDec = Math.min(8, activeMarket?.collateralAsset.decimals ?? 6)
+      maxDec = Math.min(8, collateralAssetDecimals)
     } else if (loanAction === 'repay' && activeLoan) {
       cap = activeLoan.borrowedNumber
       maxDec = 6
@@ -758,24 +919,155 @@ export default function BorrowActionModal({
         setError('This Aave V4 market is missing its Spoke reserve identifier.')
         return
       }
-      const isAaveMaxRepay = aaveAction === 'repay' && aaveUseMax && aaveDebt > 0
+      if (aaveAction === 'borrow') {
+        const needsSupplyStep = numericAmount > 0 && !aaveSuppliedStep
+        if (needsSupplyStep) {
+          if (!activeAaveCollateral?.reserveId || activeAaveCollateral.canSupply === false) {
+            setError(`Selected collateral (${collateralSymbol}) is not currently suppliable on this Spoke.`)
+            return
+          }
+          if (exceedsCollateralBalance) {
+            setError(`Entered amount exceeds your ${collateralSymbol} wallet balance.`)
+            return
+          }
+        }
+        if (aaveBorrowQuote?.missingPrice) {
+          setError(`Live price data unavailable for ${collateralSymbol}/${loanSymbol}. Please try again shortly.`)
+          return
+        }
+        if (!aaveComputedBorrowStr || aaveComputedBorrowNum <= 0) {
+          setError(
+            numericAmount > 0
+              ? 'Collateral amount is too small to calculate a borrow quote.'
+              : `Enter ${collateralSymbol} collateral to borrow ${loanSymbol}.`
+          )
+          return
+        }
+
+        const actionTitle = `Borrowing ${aaveComputedBorrowStr} ${loanSymbol}`
+        const broadcastId = addBroadcast({
+          type: 'pool',
+          title: `${actionTitle}...`,
+          status: 'pending',
+          badgeText: 'Pending',
+          details: buildBorrowBroadcastDetails({
+            collateralSymbol,
+            loanSymbol,
+            tokenSymbol: loanSymbol,
+            amount: aaveComputedBorrowStr,
+            protocol: 'AAVE',
+          }),
+        })
+        setIsSubmitting(true)
+        setStepText(needsSupplyStep ? `Step 1/2: Supplying ${collateralSymbol} collateral…` : 'Preparing borrow transaction…')
+        try {
+          if (needsSupplyStep) {
+            const supplyRes = await executeAaveAction({
+              provider,
+              sender: walletAddress,
+              action: 'supply',
+              reserveId: activeAaveCollateral!.reserveId!,
+              amount: amount.trim(),
+              useAsCollateral: true,
+              onStep: (label) => setStepText(`Collateral · ${label}`),
+            })
+            setAaveSuppliedStep({
+              reserveId: activeAaveCollateral!.reserveId!,
+              symbol: collateralSymbol,
+              amount: amount.trim(),
+              txHash: supplyRes.txHash,
+            })
+            addTransaction({
+              type: 'deposit',
+              txHash: supplyRes.txHash,
+              amount: supplyRes.amount,
+              tokenSymbol: collateralSymbol,
+              sourceChain: 'Arc',
+              poolName: `${collateralSymbol} Collateral · ${activeMarket?.spokeName || 'Main'} (AAVE V4)`,
+              userAddress: walletAddress,
+              status: 'success',
+            })
+          }
+
+          setStepText(needsSupplyStep ? `Step 2/2: Borrowing ${aaveComputedBorrowStr} ${loanSymbol}…` : 'Preparing borrow transaction…')
+          const res = await executeAaveAction({
+            provider,
+            sender: walletAddress,
+            action: 'borrow',
+            reserveId: aaveReserveId,
+            amount: aaveComputedBorrowStr,
+            onStep: (label) => setStepText(needsSupplyStep ? `Borrow · ${label}` : label),
+          })
+          const result: BorrowWriteResult = {
+            txHash: res.txHash,
+            explorerUrl: res.explorerUrl,
+            amount: res.amount,
+            status: 'success',
+          }
+          updateBroadcast(broadcastId, {
+            type: 'pool',
+            title: `${actionTitle} confirmed`,
+            status: 'success',
+            badgeText: 'Confirmed',
+            details: buildBorrowBroadcastDetails({
+              collateralSymbol,
+              loanSymbol,
+              tokenSymbol: loanSymbol,
+              amount: result.amount,
+              protocol: 'AAVE',
+              txHash: result.txHash,
+              explorerUrl: result.explorerUrl,
+            }),
+          })
+          addTransaction({
+            type: 'deposit',
+            txHash: result.txHash,
+            amount: result.amount,
+            tokenSymbol: loanSymbol,
+            sourceChain: 'Arc',
+            poolName: `${loanSymbol} · ${activeMarket?.spokeName || 'Main'} (AAVE V4)`,
+            userAddress: walletAddress,
+            status: 'success',
+          })
+          setReceipt({ label: actionTitle, symbol: loanSymbol, result })
+          setAmount('')
+          setAaveSuppliedStep(null)
+          onSuccess()
+        } catch (err: any) {
+          const normalized = normalizeAppError(err)
+          setError(normalized.message)
+          updateBroadcast(broadcastId, {
+            type: 'pool',
+            title: normalized.isCanceled ? 'Transaction Canceled' : 'Borrow Failed',
+            status: normalized.isCanceled ? 'canceled' : 'failed',
+            badgeText: normalized.isCanceled ? 'Canceled' : 'Failed',
+            message: formatBroadcastErrorMessage(normalized),
+            details: buildBorrowBroadcastDetails({
+              collateralSymbol,
+              loanSymbol,
+              tokenSymbol: loanSymbol,
+              amount: aaveComputedBorrowStr,
+              protocol: 'AAVE',
+            }),
+          })
+        } finally {
+          setIsSubmitting(false)
+          setStepText(null)
+        }
+        return
+      }
+
+      const isAaveMaxRepay = aaveUseMax && aaveDebt > 0
       if (!isAaveMaxRepay && numericAmount <= 0) {
         setError('Enter an amount greater than 0.')
         return
       }
       if (aaveExceedsLimit) {
-        setError(
-          aaveAction === 'borrow'
-            ? `Amount exceeds available market liquidity (${formatCompactAmount(activeMarket?.liquidityAmount)} ${loanSymbol}).`
-            : `Entered amount exceeds your ${loanSymbol} wallet balance.`
-        )
+        setError(`Entered amount exceeds your ${loanSymbol} wallet balance.`)
         return
       }
       const displayAmt = isAaveMaxRepay ? 'MAX' : amount.trim()
-      const actionTitle =
-        aaveAction === 'borrow'
-          ? `Borrowing ${displayAmt} ${loanSymbol}`
-          : `Repaying ${displayAmt} ${loanSymbol}`
+      const actionTitle = `Repaying ${displayAmt} ${loanSymbol}`
       const broadcastId = addBroadcast({
         type: 'pool',
         title: `${actionTitle}...`,
@@ -795,7 +1087,7 @@ export default function BorrowActionModal({
         const res = await executeAaveAction({
           provider,
           sender: walletAddress,
-          action: aaveAction,
+          action: 'repay',
           reserveId: aaveReserveId,
           amount: amount.trim(),
           max: isAaveMaxRepay,
@@ -823,7 +1115,7 @@ export default function BorrowActionModal({
           }),
         })
         addTransaction({
-          type: aaveAction === 'borrow' ? 'deposit' : 'remove_liquidity',
+          type: 'remove_liquidity',
           txHash: result.txHash,
           amount: result.amount,
           tokenSymbol: loanSymbol,
@@ -841,7 +1133,7 @@ export default function BorrowActionModal({
         setError(normalized.message)
         updateBroadcast(broadcastId, {
           type: 'pool',
-          title: normalized.isCanceled ? 'Transaction Canceled' : aaveAction === 'borrow' ? 'Borrow Failed' : 'Repay Failed',
+          title: normalized.isCanceled ? 'Transaction Canceled' : 'Repay Failed',
           status: normalized.isCanceled ? 'canceled' : 'failed',
           badgeText: normalized.isCanceled ? 'Canceled' : 'Failed',
           message: formatBroadcastErrorMessage(normalized),
@@ -1503,6 +1795,7 @@ export default function BorrowActionModal({
                           setAaveAction(tab)
                           setAmount('')
                           setAaveUseMax(false)
+                          setAaveSuppliedStep(null)
                           setMaxReserveNotice(null)
                           setError(null)
                         }}
@@ -1574,13 +1867,66 @@ export default function BorrowActionModal({
                 </div>
               )}
 
+              {/* Aave V4 Spoke Collateral Selector (when multiple collaterals exist) */}
+              {isAaveBorrowMode && aaveCollaterals.length > 1 && (
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px]" style={{ color: 'var(--fp-3)' }}>
+                    Collateral Asset
+                  </span>
+                  <div className="flex items-center gap-1.5 flex-wrap justify-end">
+                    {aaveCollaterals.map((c, idx) => {
+                      const active = c.symbol === collateralSymbol
+                      return (
+                        <button
+                          key={c.symbol}
+                          type="button"
+                          disabled={isSubmitting || Boolean(aaveSuppliedStep)}
+                          onClick={() => {
+                            setAaveCollateralIdx(idx)
+                            setAmount('')
+                            setMaxReserveNotice(null)
+                            setError(null)
+                          }}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium transition-all cursor-pointer disabled:opacity-50"
+                          style={{
+                            color: active ? '#ffffff' : 'var(--fp-3)',
+                            background: active ? 'rgba(152, 150, 255, 0.22)' : 'rgba(255, 255, 255, 0.04)',
+                            border: active ? '1px solid rgba(152, 150, 255, 0.45)' : '1px solid rgba(255, 255, 255, 0.08)',
+                          }}
+                        >
+                          <TokenCircle symbol={c.symbol} logoUri={c.logoUri} size={20} />
+                          <span>{c.symbol}</span>
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Step-1 Collateral Supplied Recovery Banner (Aave V4) */}
+              {isAaveBorrowMode && aaveSuppliedStep && (
+                <div
+                  className="flex items-start gap-2.5 p-3 rounded-xl text-xs"
+                  style={{
+                    background: 'rgba(134, 239, 172, 0.08)',
+                    border: '1px solid rgba(134, 239, 172, 0.3)',
+                    color: 'var(--earned-green)',
+                  }}
+                >
+                  <Check size={14} className="shrink-0 mt-0.5" />
+                  <span className="leading-relaxed">
+                    {aaveSuppliedStep.amount} {aaveSuppliedStep.symbol} supplied as collateral ({shortAddress(aaveSuppliedStep.txHash)}). Confirm below to finish borrowing.
+                  </span>
+                </div>
+              )}
+
               {/* Primary Editable Input Box */}
-              {needsAmount ? (
+              {needsAmount || isAaveBorrowMode ? (
                 <AssetInputPanel
                   label={
                     isAave
                       ? aaveAction === 'borrow'
-                        ? `Borrow ${loanSymbol}`
+                        ? 'Supply Collateral'
                         : `Repay ${loanSymbol}`
                       : isMarketMode
                         ? 'Supply Collateral'
@@ -1588,7 +1934,7 @@ export default function BorrowActionModal({
                           ? 'Repay Debt'
                           : 'Supply Collateral'
                   }
-                  amount={amount}
+                  amount={aaveSuppliedStep ? aaveSuppliedStep.amount : amount}
                   onAmountChange={handleAmountChange}
                   maxDecimals={8}
                   placeholder="0.00"
@@ -1596,17 +1942,13 @@ export default function BorrowActionModal({
                   tokenIcon={resolveAssetIcon(activeTokenSymbol, activeTokenLogo)}
                   tokenListAvailable={false}
                   balance={
-                    isAave
-                      ? aaveAction === 'borrow'
-                        ? activeMarket
-                          ? formatCompactAmount(activeMarket.liquidityAmount)
-                          : undefined
-                        : walletConnected
-                          ? isLoadingBalance
-                            ? '…'
-                            : formatCompactAmount(aaveMaxRepay)
-                          : undefined
-                      : isMarketMode || loanAction === 'collateral'
+                    isAave && aaveAction === 'repay'
+                      ? walletConnected
+                        ? isLoadingBalance
+                          ? '…'
+                          : formatCompactAmount(aaveMaxRepay)
+                        : undefined
+                      : isAaveBorrowMode || isMarketMode || loanAction === 'collateral'
                         ? walletConnected
                           ? isLoadingBalance
                             ? '…'
@@ -1619,24 +1961,25 @@ export default function BorrowActionModal({
                           : undefined
                   }
                   onMaxClick={
-                    isAave
-                      ? (aaveAction === 'borrow'
-                          ? Boolean(activeMarket && activeMarket.liquidityAmount > 0)
-                          : Boolean(walletConnected && aaveMaxRepay > 0))
-                        ? () => { void handleSetMax() }
-                        : undefined
-                      : isMarketMode || loanAction === 'collateral'
-                        ? walletConnected && collateralBalance !== null && collateralBalance > 0
+                    aaveSuppliedStep
+                      ? undefined
+                      : isAave && aaveAction === 'repay'
+                        ? walletConnected && aaveMaxRepay > 0
                           ? () => { void handleSetMax() }
                           : undefined
-                        : loanAction === 'repay' && activeLoan
-                          ? () => { void handleSetMax() }
-                          : undefined
+                        : isAaveBorrowMode || isMarketMode || loanAction === 'collateral'
+                          ? walletConnected && collateralBalance !== null && collateralBalance > 0
+                            ? () => { void handleSetMax() }
+                            : undefined
+                          : loanAction === 'repay' && activeLoan
+                            ? () => { void handleSetMax() }
+                            : undefined
                   }
-                  quickPercentages={[25, 50, 75, 100]}
-                  onSelectPercentage={handleQuickPercentage}
+                  quickPercentages={aaveSuppliedStep ? undefined : [25, 50, 75, 100]}
+                  onSelectPercentage={aaveSuppliedStep ? undefined : handleQuickPercentage}
                   fiatEstimate={inputUsd !== null ? `≈ ${formatCompactUsd(inputUsd)} USD` : ''}
-                  disabled={isSubmitting || isResolvingMax}
+                  disabled={isSubmitting || isResolvingMax || Boolean(aaveSuppliedStep)}
+                  readOnly={Boolean(aaveSuppliedStep)}
                   error={exceedsCollateralBalance || aaveExceedsLimit}
                   gasReserveNotice={amount ? maxReserveNotice : null}
                 />
@@ -1663,8 +2006,8 @@ export default function BorrowActionModal({
                 </div>
               )}
 
-              {/* Paired Read-Only Borrow Quote Box (Morpho Market Mode) */}
-              {!isAave && isMarketMode && (
+              {/* Paired Read-Only Borrow Quote Box (Morpho & Aave V4 Borrow Mode) */}
+              {(isAaveBorrowMode || (!isAave && isMarketMode)) && (
                 <div className="space-y-2">
                   <AssetInputPanel
                     label="Borrow"
@@ -1674,13 +2017,17 @@ export default function BorrowActionModal({
                         : '0.00'
                     }
                     readOnly={true}
-                    isLoading={isLoadingPreview}
+                    isLoading={!isAave && isLoadingPreview}
                     placeholder="0.00"
                     tokenSymbol={loanSymbol}
                     tokenIcon={resolveAssetIcon(loanSymbol, loanLogo)}
                     tokenListAvailable={false}
-                    balance={formatCompactAmount(target.market.liquidityAmount)}
-                    fiatEstimate={`${borrowPreviewUsd !== null ? `≈ ${formatCompactUsd(borrowPreviewUsd)} USD · ` : ''}Target HF: ${formatHealthFactor(borrowEstimate?.resultingHf ?? targetHf)}x${borrowEstimate?.cappedByLiquidity ? ' · Capped by liquidity' : ''}`}
+                    balance={
+                      isAaveBorrowMode
+                        ? formatCompactAmount(aaveExistingBorrowable)
+                        : formatCompactAmount(activeMarket?.liquidityAmount)
+                    }
+                    fiatEstimate={`${borrowPreviewUsd !== null ? `≈ ${formatCompactUsd(borrowPreviewUsd)} USD · ` : ''}Target HF: ${formatHealthFactor(isAaveBorrowMode ? targetHf : (borrowEstimate?.resultingHf ?? targetHf))}x${(isAaveBorrowMode ? aaveBorrowQuote?.cappedByLiquidity : borrowEstimate?.cappedByLiquidity) ? ' · Capped by liquidity' : ''}`}
                     disabled={isSubmitting}
                   />
 
@@ -1713,37 +2060,89 @@ export default function BorrowActionModal({
                 style={{ background: 'rgba(255, 255, 255, 0.02)', border: '1px solid rgba(255, 255, 255, 0.06)' }}
               >
                 {isAave ? (
-                  <>
-                    <div className="flex items-center justify-between gap-2">
-                      <span style={{ color: 'var(--fp-3)' }}>Your Debt</span>
-                      <span className="tabular-nums font-medium text-white" style={{ fontFamily: 'var(--fonts--space-grotesk)' }}>
-                        {numericAmount > 0
-                          ? `${formatCompactAmount(aaveDebt)} → ${formatCompactAmount(aaveAction === 'borrow' ? aaveDebt + numericAmount : Math.max(0, aaveDebt - numericAmount))} ${loanSymbol}`
-                          : `${formatCompactAmount(aaveDebt)} ${loanSymbol}`}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between gap-2">
-                      <span style={{ color: 'var(--fp-3)' }}>{aaveAction === 'borrow' ? 'Borrow Rate (6h)' : 'Wallet Balance'}</span>
-                      <span className="tabular-nums font-medium text-white" style={{ fontFamily: 'var(--fonts--space-grotesk)' }}>
-                        {aaveAction === 'borrow'
-                          ? formatPct(activeMarket?.borrowRate6h ?? activeMarket?.borrowApy)
-                          : walletConnected
-                            ? `${formatCompactAmount(aaveWalletBal)} ${loanSymbol}`
-                            : '—'}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between gap-2">
-                      <span style={{ color: 'var(--fp-3)' }}>Max Collateral Factor</span>
-                      <span className="tabular-nums font-medium" style={{ fontFamily: 'var(--fonts--space-grotesk)', color: 'var(--secondary-colors--sky-sync)' }}>
-                        {aaveCollaterals.length > 0 ? formatPct(activeMarket?.lltv, 2) : '—'}
-                      </span>
-                    </div>
-                    <p className="text-[11px] pt-2 border-t border-white/[0.06] leading-relaxed" style={{ color: 'var(--fp-4)' }}>
-                      {aaveAction === 'borrow'
-                        ? `Requires eligible collateral supplied on the ${activeMarket?.spokeName || 'Main'} Spoke (deposit from the Earn tab).`
-                        : 'If ERC-20 allowance is insufficient, your wallet will prompt for an approval transaction before repayment.'}
-                    </p>
-                  </>
+                  aaveAction === 'borrow' ? (
+                    <>
+                      <div className="flex items-center justify-between gap-2">
+                        <span style={{ color: 'var(--fp-3)' }}>Collateral ({collateralSymbol})</span>
+                        <span className="tabular-nums font-medium text-white" style={{ fontFamily: 'var(--fonts--space-grotesk)' }}>
+                          {aaveSuppliedStep
+                            ? `${formatCompactAmount(Number.parseFloat(aaveSuppliedStep.amount))} ${collateralSymbol}`
+                            : numericAmount > 0
+                              ? formatCompactAmount(numericAmount)
+                              : '0.00'}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span style={{ color: 'var(--fp-3)' }}>Loan ({loanSymbol})</span>
+                        <span className="tabular-nums font-medium text-white" style={{ fontFamily: 'var(--fonts--space-grotesk)' }}>
+                          {computedBorrowNum > 0
+                            ? computedBorrowNum.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+                            : '0.00'}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span style={{ color: 'var(--fp-3)' }}>Est. LTV / Max CF</span>
+                        <span className="tabular-nums font-medium" style={{ fontFamily: 'var(--fonts--space-grotesk)', color: 'var(--secondary-colors--sky-sync)' }}>
+                          {estimatedLtvPct !== null ? `${estimatedLtvPct.toFixed(2)}%` : '—'} / {aaveCollateralFactor != null ? formatPct(aaveCollateralFactor, 2) : '—'}
+                        </span>
+                      </div>
+                      {aaveExistingBorrowable > 0 && (
+                        <div className="flex items-center justify-between gap-2">
+                          <span style={{ color: 'var(--fp-3)' }}>Borrowable (Existing)</span>
+                          <span className="tabular-nums font-medium" style={{ fontFamily: 'var(--fonts--space-grotesk)', color: 'var(--earned-green)' }}>
+                            {formatCompactAmount(aaveExistingBorrowable)} {loanSymbol}
+                          </span>
+                        </div>
+                      )}
+                      {aaveSpokePosition?.healthFactor != null && (
+                        <div className="flex items-center justify-between gap-2">
+                          <span style={{ color: 'var(--fp-3)' }}>Current Spoke HF</span>
+                          <span className="tabular-nums font-medium text-white" style={{ fontFamily: 'var(--fonts--space-grotesk)' }}>
+                            {formatHealthFactor(aaveSpokePosition.healthFactor)}x
+                          </span>
+                        </div>
+                      )}
+                      <div className="flex items-center justify-between gap-2">
+                        <span style={{ color: 'var(--fp-3)' }}>Pool Liquidity</span>
+                        <span className="tabular-nums font-medium text-white" style={{ fontFamily: 'var(--fonts--space-grotesk)' }}>
+                          {activeMarket ? `${formatCompactAmount(activeMarket.liquidityAmount)} ${loanSymbol}` : '—'}
+                        </span>
+                      </div>
+                      <p className="text-[11px] pt-2 border-t border-white/[0.06] leading-relaxed" style={{ color: 'var(--fp-4)' }}>
+                        {aaveSuppliedStep
+                          ? `Collateral is confirmed on the ${activeMarket?.spokeName || 'Main'} Spoke. Confirm borrow to complete.`
+                          : aaveCanBorrowExistingOnly
+                            ? `Uses your existing collateral on the ${activeMarket?.spokeName || 'Main'} Spoke (single borrow transaction).`
+                            : `Requires 2 steps on the ${activeMarket?.spokeName || 'Main'} Spoke: supply ${collateralSymbol} as collateral, then borrow ${loanSymbol}.`}
+                      </p>
+                    </>
+                  ) : (
+                    <>
+                      <div className="flex items-center justify-between gap-2">
+                        <span style={{ color: 'var(--fp-3)' }}>Your Debt</span>
+                        <span className="tabular-nums font-medium text-white" style={{ fontFamily: 'var(--fonts--space-grotesk)' }}>
+                          {numericAmount > 0
+                            ? `${formatCompactAmount(aaveDebt)} → ${formatCompactAmount(Math.max(0, aaveDebt - numericAmount))} ${loanSymbol}`
+                            : `${formatCompactAmount(aaveDebt)} ${loanSymbol}`}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span style={{ color: 'var(--fp-3)' }}>Wallet Balance</span>
+                        <span className="tabular-nums font-medium text-white" style={{ fontFamily: 'var(--fonts--space-grotesk)' }}>
+                          {walletConnected ? `${formatCompactAmount(aaveWalletBal)} ${loanSymbol}` : '—'}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span style={{ color: 'var(--fp-3)' }}>Max Collateral Factor</span>
+                        <span className="tabular-nums font-medium" style={{ fontFamily: 'var(--fonts--space-grotesk)', color: 'var(--secondary-colors--sky-sync)' }}>
+                          {aaveCollaterals.length > 0 ? formatPct(activeMarket?.lltv, 2) : '—'}
+                        </span>
+                      </div>
+                      <p className="text-[11px] pt-2 border-t border-white/[0.06] leading-relaxed" style={{ color: 'var(--fp-4)' }}>
+                        If ERC-20 allowance is insufficient, your wallet will prompt for an approval transaction before repayment.
+                      </p>
+                    </>
+                  )
                 ) : (
                   <>
                     <div className="flex items-center justify-between gap-2">
@@ -1828,7 +2227,9 @@ export default function BorrowActionModal({
                   (isAave
                     ? !aaveReserveId ||
                       (aaveAction === 'borrow'
-                        ? numericAmount <= 0 || aaveExceedsLimit
+                        ? (!aaveSuppliedStep && !aaveCanBorrowExistingOnly && (!activeAaveCollateral?.reserveId || activeAaveCollateral.canSupply === false || numericAmount <= 0 || exceedsCollateralBalance)) ||
+                          Boolean(aaveBorrowQuote?.missingPrice) ||
+                          computedBorrowNum <= 0
                         : !(aaveUseMax && aaveDebt > 0) && (numericAmount <= 0 || aaveExceedsLimit))
                     : (needsAmount && numericAmount <= 0) ||
                       exceedsCollateralBalance ||
@@ -1844,12 +2245,20 @@ export default function BorrowActionModal({
                     : isAave
                       ? !aaveReserveId
                         ? 'Market Unavailable'
-                        : aaveExceedsLimit
-                          ? aaveAction === 'borrow'
-                            ? 'Exceeds Market Liquidity'
-                            : `Insufficient ${loanSymbol} Balance`
-                          : aaveAction === 'borrow'
-                            ? `Borrow ${numericAmount > 0 ? `${amount} ` : ''}${loanSymbol}`
+                        : aaveAction === 'borrow'
+                          ? exceedsCollateralBalance
+                            ? `Insufficient ${collateralSymbol} Balance`
+                            : aaveBorrowQuote?.missingPrice
+                              ? 'Price Unavailable'
+                              : aaveSuppliedStep && computedBorrowNum > 0
+                                ? `Retry Borrow ${computedBorrowNum.toLocaleString('en-US', { maximumFractionDigits: 2 })} ${loanSymbol}`
+                                : computedBorrowNum > 0
+                                  ? aaveCanBorrowExistingOnly
+                                    ? `Borrow ${computedBorrowNum.toLocaleString('en-US', { maximumFractionDigits: 2 })} ${loanSymbol}`
+                                    : `Supply & Borrow ${computedBorrowNum.toLocaleString('en-US', { maximumFractionDigits: 2 })} ${loanSymbol}`
+                                  : `Enter ${collateralSymbol} Collateral`
+                          : aaveExceedsLimit
+                            ? `Insufficient ${loanSymbol} Balance`
                             : aaveUseMax && aaveDebt > 0
                               ? `Repay MAX ${loanSymbol}`
                               : `Repay ${numericAmount > 0 ? `${amount} ` : ''}${loanSymbol}`

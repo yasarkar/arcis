@@ -20,6 +20,8 @@ describe('gasReserve centralized barrier', () => {
     expect(GAS_RESERVE_POLICIES.bridgeDirect.marginBps).toBe(5000)
     expect(GAS_RESERVE_POLICIES.earnDeposit.marginBps).toBe(5000)
     expect(GAS_RESERVE_POLICIES.borrowAction.marginBps).toBe(5000)
+    expect(GAS_RESERVE_POLICIES.poolAction.marginBps).toBe(5000)
+    expect(GAS_RESERVE_POLICIES.gatewayDeposit.marginBps).toBe(5000)
   })
 
   it('rounds reserves up and balances down across precision boundaries', () => {

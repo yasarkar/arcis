@@ -57,6 +57,22 @@ export interface AaveUserBorrow {
   borrowApy: number | null
 }
 
+export interface AaveUserReserveState {
+  borrowable: number
+  suppliable: number
+  balance: number
+}
+
+export interface AaveSpokePosition {
+  spokeAddress: string
+  spokeName: string
+  healthFactor: number | null
+  totalCollateralUsd: number
+  totalDebtUsd: number
+  maxBorrowingPowerUsd: number
+  remainingBorrowingPowerUsd: number
+}
+
 export interface AaveExecutionResult {
   txHash: string
   approvalTxHash?: string
@@ -82,20 +98,33 @@ export async function fetchAaveUserSupplies(walletAddress: string): Promise<Aave
 
 export async function fetchAaveUserPositions(
   walletAddress: string
-): Promise<{ supplies: AaveUserSupply[]; borrows: AaveUserBorrow[] }> {
+): Promise<{
+  supplies: AaveUserSupply[]
+  borrows: AaveUserBorrow[]
+  userReserveStates: Record<string, AaveUserReserveState>
+  spokePositions: Record<string, AaveSpokePosition>
+}> {
   if (!walletAddress || !/^0x[a-fA-F0-9]{40}$/.test(walletAddress)) {
-    return { supplies: [], borrows: [] }
+    return { supplies: [], borrows: [], userReserveStates: {}, spokePositions: {} }
   }
   const params = new URLSearchParams({ action: 'aave-loans', chain: 'Arc', wallet: walletAddress })
   const res = await fetch(`/api/borrow?${params.toString()}`, {
     signal: AbortSignal.timeout(10_000),
     cache: 'no-store',
   })
-  if (!res.ok) return { supplies: [], borrows: [] }
+  if (!res.ok) return { supplies: [], borrows: [], userReserveStates: {}, spokePositions: {} }
   const json = await res.json()
   return {
     supplies: json?.success && Array.isArray(json.supplies) ? (json.supplies as AaveUserSupply[]) : [],
     borrows: json?.success && Array.isArray(json.borrows) ? (json.borrows as AaveUserBorrow[]) : [],
+    userReserveStates:
+      json?.success && json.userReserveStates && typeof json.userReserveStates === 'object'
+        ? (json.userReserveStates as Record<string, AaveUserReserveState>)
+        : {},
+    spokePositions:
+      json?.success && json.spokePositions && typeof json.spokePositions === 'object'
+        ? (json.spokePositions as Record<string, AaveSpokePosition>)
+        : {},
   }
 }
 
@@ -105,6 +134,7 @@ export async function requestAaveExecutionPlan(params: {
   sender: string
   amount?: string
   max?: boolean
+  useAsCollateral?: boolean
 }): Promise<AaveExecutionPlan> {
   const endpoint = params.action === 'supply' || params.action === 'withdraw' ? '/api/earn' : '/api/borrow'
   const res = await fetch(endpoint, {
@@ -116,6 +146,7 @@ export async function requestAaveExecutionPlan(params: {
       reserveId: params.reserveId,
       sender: params.sender,
       ...(params.max ? { max: true } : { amount: params.amount }),
+      ...(typeof params.useAsCollateral === 'boolean' ? { useAsCollateral: params.useAsCollateral } : {}),
     }),
     signal: AbortSignal.timeout(15_000),
   })
@@ -148,6 +179,7 @@ export async function executeAaveAction(params: {
   reserveId: string
   amount: string
   max?: boolean
+  useAsCollateral?: boolean
   onStep?: (label: string) => void
 }): Promise<AaveExecutionResult> {
   if (!params.provider) {
@@ -164,6 +196,7 @@ export async function executeAaveAction(params: {
     sender: params.sender,
     amount: params.amount,
     max: params.max,
+    useAsCollateral: params.useAsCollateral,
   })
 
   if (plan.kind === 'insufficient_balance') {

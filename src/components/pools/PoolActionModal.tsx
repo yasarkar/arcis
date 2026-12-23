@@ -40,6 +40,15 @@ import { useGatewayBalance } from '../../hooks/useGatewayBalance'
 import { useLiveTokenPrices } from '../../hooks/useLiveTokenPrices'
 import type { UserPoolPosition } from '../../hooks/usePoolsData'
 import { useWalletSettings } from '../../hooks/useWalletSettings'
+import {
+  GAS_RESERVE_POLICIES,
+  applyReserveMargin,
+  computeGasReserveBarrier,
+  estimateNativeGasReserveWei,
+  formatBarrierUnits,
+  formatGasReserveNotice,
+  parseFlooredUnits,
+} from '../../services/gasReserve'
 import type { SlippagePreset } from '../../types/walletSettings'
 import { formatWalletError, isUserCanceled } from '../../utils/errorUtils'
 import {
@@ -79,8 +88,9 @@ export interface PoolActionModalProps {
   onExecuteCrossChainZap?: (poolId: string, sourceChainKey: string, amount: string, slippage: number) => Promise<void>
 }
 
-// Arc gas reserve constant: keeps 0.50 USDC for future sub-second network fees
-const ARC_GAS_RESERVE_USDC = 0.50
+// RPC fallback / contract gas limit for Arc Testnet pool actions (approve + deposit/addLiquidity/swap)
+const ARC_POOL_FALLBACK_GAS_RESERVE_USDC = '0.05'
+const ARC_POOL_ACTION_GAS_LIMIT = 260_000n
 
 export default function PoolActionModal({
   isOpen,
@@ -317,6 +327,57 @@ export default function PoolActionModal({
       setSwapTokenOut(pool.tokens[1].symbol)
     }
   }, [initialMode, pool, isOpen, getPreferredSourceChain, walletSettings.poolSlippageType, walletSettings.poolCustomSlippage])
+
+  // Centralized dynamic Arc Testnet gas reserve state for native USDC-spending actions
+  const [gasReserveState, setGasReserveState] = useState<{
+    status: 'idle' | 'ready' | 'fallback'
+    reserveUnits: bigint
+    nativeDecimals: number
+  }>({ status: 'idle', reserveUnits: 0n, nativeDecimals: 18 })
+  const [isResolvingMax, setIsResolvingMax] = useState(false)
+  const [maxReserveNotice, setMaxReserveNotice] = useState<string | null>(null)
+
+  const preReturnTokenASymbol = pool?.tokens?.[0]?.symbol || 'USDC'
+  const needsPoolGasReserve = Boolean(
+    isOpen &&
+      pool &&
+      ((activeMode === 'deposit' &&
+        depositSource === 'native' &&
+        ((pool.isLpPool && lpDepositMethod === 'zap') || preReturnTokenASymbol === 'USDC')) ||
+        (activeMode === 'swap' && swapTokenIn === 'USDC'))
+  )
+
+  useEffect(() => {
+    setMaxReserveNotice(null)
+  }, [activeMode, depositSource, lpDepositMethod, swapTokenIn, pool?.id, isOpen])
+
+  useEffect(() => {
+    if (!needsPoolGasReserve) return
+    let cancelled = false
+    void estimateNativeGasReserveWei({
+      chainKey: 'Arc_Testnet',
+      speedTier: 'standard',
+      gasLimit: ARC_POOL_ACTION_GAS_LIMIT,
+    }).then((est) => {
+      if (cancelled) return
+      if (est) {
+        setGasReserveState({
+          status: 'ready',
+          reserveUnits: applyReserveMargin(est.reserveWei, GAS_RESERVE_POLICIES.poolAction.marginBps),
+          nativeDecimals: est.nativeDecimals,
+        })
+      } else {
+        setGasReserveState({
+          status: 'fallback',
+          reserveUnits: parseFlooredUnits(ARC_POOL_FALLBACK_GAS_RESERVE_USDC, 18),
+          nativeDecimals: 18,
+        })
+      }
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [needsPoolGasReserve, pool?.id])
 
   // Cross-Chain balance on selected source chain
   const crossChainBalNum = useMemo(() => {
@@ -586,15 +647,71 @@ export default function PoolActionModal({
     )
     : 0
 
+  const ensureLiveReserve = async () => {
+    let reserveUnits =
+      gasReserveState.status === 'ready'
+        ? gasReserveState.reserveUnits
+        : parseFlooredUnits(ARC_POOL_FALLBACK_GAS_RESERVE_USDC, gasReserveState.nativeDecimals)
+    let nativeDec = gasReserveState.nativeDecimals
+    if (gasReserveState.status === 'idle') {
+      setIsResolvingMax(true)
+      try {
+        const est = await estimateNativeGasReserveWei({
+          chainKey: 'Arc_Testnet',
+          speedTier: 'standard',
+          gasLimit: ARC_POOL_ACTION_GAS_LIMIT,
+        })
+        if (est) {
+          reserveUnits = applyReserveMargin(est.reserveWei, GAS_RESERVE_POLICIES.poolAction.marginBps)
+          nativeDec = est.nativeDecimals
+          setGasReserveState({ status: 'ready', reserveUnits, nativeDecimals: nativeDec })
+        } else {
+          reserveUnits = parseFlooredUnits(ARC_POOL_FALLBACK_GAS_RESERVE_USDC, 18)
+          nativeDec = 18
+          setGasReserveState({ status: 'fallback', reserveUnits, nativeDecimals: nativeDec })
+        }
+      } finally {
+        setIsResolvingMax(false)
+      }
+    }
+    return { reserveUnits, nativeDec }
+  }
+
+  const resolveUsdcBarrier = (walletBal: number, reserveUnits: bigint, nativeDec: number) => {
+    const dec = 6
+    const balStr = walletBal > 0 ? walletBal.toFixed(dec) : '0'
+    return computeGasReserveBarrier({
+      balanceUnits: parseFlooredUnits(balStr, dec),
+      decimals: dec,
+      paysGasFromAsset: true,
+      nativeBalanceUnits: parseFlooredUnits(balStr, nativeDec),
+      nativeDecimals: nativeDec,
+      gasReserveUnits: reserveUnits,
+      marginBps: 0, // margin already applied on reserveUnits (or fallback)
+    })
+  }
+
+  const formatArcReserveNotice = (reserveUnits: bigint, nativeDec: number) =>
+    reserveUnits > 0n
+      ? formatGasReserveNotice({
+          reserveUnits,
+          nativeDecimals: nativeDec,
+          nativeSymbol: 'USDC',
+          chainLabel: 'Arc Testnet',
+        })
+      : null
+
   const handleFlipSwapDirection = () => {
     const tempIn = swapTokenIn
     setSwapTokenIn(swapTokenOut)
     setSwapTokenOut(tempIn)
     setSwapAmountIn('')
+    setMaxReserveNotice(null)
     setErrorMsg(null)
   }
 
   const handleAmountAChange = (val: string) => {
+    setMaxReserveNotice(null)
     setAmountA(val)
     setErrorMsg(null)
     const num = parseFloat(val)
@@ -608,6 +725,7 @@ export default function PoolActionModal({
   }
 
   const handleAmountBChange = (val: string) => {
+    setMaxReserveNotice(null)
     setAmountB(val)
     setErrorMsg(null)
     const num = parseFloat(val)
@@ -619,23 +737,82 @@ export default function PoolActionModal({
     }
   }
 
-  const handlePercentageChange = (pct: number) => {
+  const handleDualTokenAPercentage = async (pct: number) => {
+    const isUsdcA = tokenASymbol === 'USDC'
+    const decimals = tokenASymbol === 'cirBTC' || tokenASymbol.toLowerCase().includes('btc') ? 6 : (tokenASymbol === 'WETH' ? 4 : 2)
+    if (isUsdcA) {
+      const { reserveUnits, nativeDec } = await ensureLiveReserve()
+      const barrier = resolveUsdcBarrier(walletBalTokenA, reserveUnits, nativeDec)
+      const nextUnits =
+        pct >= 100
+          ? barrier.maxSpendableUnits
+          : (barrier.maxSpendableUnits * BigInt(Math.round(pct))) / 100n
+      const nextStr = nextUnits > 0n ? formatBarrierUnits(nextUnits, 6, decimals) : '0.00'
+      handleAmountAChange(nextStr)
+      setMaxReserveNotice(
+        pct >= 100 && walletBalTokenA > 0 ? formatArcReserveNotice(barrier.effectiveReserveUnits, nativeDec) : null
+      )
+      return
+    }
+    const factor = 10 ** decimals
+    const nextVal = Math.floor(walletBalTokenA * (pct / 100) * factor) / factor
+    handleAmountAChange(nextVal > 0 ? nextVal.toFixed(decimals) : '0')
+  }
+
+  const handlePoolSwapPercentage = async (pct: number) => {
+    const decimals = swapTokenIn === 'cirBTC' ? 6 : swapTokenIn === 'WETH' ? 4 : 2
+    if (swapTokenIn === 'USDC') {
+      const { reserveUnits, nativeDec } = await ensureLiveReserve()
+      const barrier = resolveUsdcBarrier(swapWalletBalTokenIn, reserveUnits, nativeDec)
+      const nextUnits =
+        pct >= 100
+          ? barrier.maxSpendableUnits
+          : (barrier.maxSpendableUnits * BigInt(Math.round(pct))) / 100n
+      const nextStr = nextUnits > 0n ? formatBarrierUnits(nextUnits, 6, decimals) : '0.00'
+      setSwapAmountIn(nextStr)
+      setMaxReserveNotice(
+        pct >= 100 && swapWalletBalTokenIn > 0 ? formatArcReserveNotice(barrier.effectiveReserveUnits, nativeDec) : null
+      )
+      setErrorMsg(null)
+      return
+    }
+    setMaxReserveNotice(null)
+    if (pct >= 100 && swapTokenIn !== 'WETH') {
+      setSwapAmountIn(swapWalletBalTokenIn.toString())
+    } else {
+      setSwapAmountIn(((swapWalletBalTokenIn * pct) / 100).toFixed(decimals))
+    }
+    setErrorMsg(null)
+  }
+
+  const handlePercentageChange = async (pct: number) => {
     setPercentage(pct)
     if (maxAvailable <= 0) {
+      setMaxReserveNotice(null)
       setAmount('0.00')
       return
     }
 
     if (activeMode === 'deposit') {
       if (depositSource === 'native') {
-        if (pct === 100) {
-          const maxDepositWithGas = Math.max(0, maxAvailable - ARC_GAS_RESERVE_USDC)
-          setAmount(maxDepositWithGas.toFixed(2))
+        if (depositTokenSymbol === 'USDC') {
+          const { reserveUnits, nativeDec } = await ensureLiveReserve()
+          const barrier = resolveUsdcBarrier(maxAvailable, reserveUnits, nativeDec)
+          const nextUnits =
+            pct >= 100
+              ? barrier.maxSpendableUnits
+              : (barrier.maxSpendableUnits * BigInt(Math.round(pct))) / 100n
+          const nextStr = nextUnits > 0n ? formatBarrierUnits(nextUnits, 6, 2) : '0.00'
+          setAmount(nextStr)
           if (isLp && lpDepositMethod === 'dual') {
-            const halfUsdc = (maxDepositWithGas / 2).toFixed(2)
+            const halfUsdc = (parseFloat(nextStr) / 2).toFixed(2)
             handleAmountAChange(halfUsdc)
           }
+          setMaxReserveNotice(
+            pct >= 100 && maxAvailable > 0 ? formatArcReserveNotice(barrier.effectiveReserveUnits, nativeDec) : null
+          )
         } else {
+          setMaxReserveNotice(null)
           const calculated = (maxAvailable * (pct / 100)).toFixed(2)
           setAmount(calculated)
           if (isLp && lpDepositMethod === 'dual') {
@@ -644,10 +821,12 @@ export default function PoolActionModal({
           }
         }
       } else {
+        setMaxReserveNotice(null)
         const calculated = (maxAvailable * (pct / 100)).toFixed(2)
         setAmount(calculated)
       }
     } else {
+      setMaxReserveNotice(null)
       if (pct === 100) {
         setAmount(userStaked.toFixed(2))
       } else {
@@ -659,6 +838,7 @@ export default function PoolActionModal({
   }
 
   const handleAmountInputChange = (val: string) => {
+    setMaxReserveNotice(null)
     setAmount(val)
     setErrorMsg(null)
     const num = parseFloat(val)
@@ -1317,9 +1497,13 @@ export default function PoolActionModal({
                 livePoolRate={livePoolRate}
                 isProcessing={isProcessing}
                 onSwapAmountChange={(val) => {
+                  setMaxReserveNotice(null)
                   setSwapAmountIn(val)
                   setErrorMsg(null)
                 }}
+                onSelectPercentage={(pct) => { void handlePoolSwapPercentage(pct) }}
+                isResolvingMax={isResolvingMax}
+                gasReserveNotice={swapAmountIn ? maxReserveNotice : null}
                 onFlipDirection={handleFlipSwapDirection}
               />
             ) : activeMode === 'deposit' ? (
@@ -1337,12 +1521,14 @@ export default function PoolActionModal({
                 lpDepositMethod={lpDepositMethod}
                 setLpDepositMethod={setLpDepositMethod}
                 amount={amount}
-                percentage={percentage}
                 depositLabel={depositLabel}
                 depositTokenSymbol={depositTokenSymbol}
                 numericBalanceStr={numericBalanceStr}
                 handleAmountInputChange={handleAmountInputChange}
-                handlePercentageChange={handlePercentageChange}
+                handlePercentageChange={(pct) => { void handlePercentageChange(pct) }}
+                handleDualTokenAPercentage={(pct) => { void handleDualTokenAPercentage(pct) }}
+                isResolvingMax={isResolvingMax}
+                gasReserveNotice={maxReserveNotice}
                 amountA={amountA}
                 amountB={amountB}
                 handleAmountAChange={handleAmountAChange}
