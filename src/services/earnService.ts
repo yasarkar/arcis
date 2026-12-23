@@ -8,8 +8,9 @@ import { formatUnits, type Address } from 'viem'
 import { createViemAdapter } from './sendService'
 import { getResilientPublicClient, resilientMulticall } from './rpc'
 import { getExplorerTxUrl } from '../config/networks/networkRegistry'
+import { isHiddenEarnVault } from '../config/earnVaultBlacklist'
 
-export type EarnProtocol = 'MORPHO' | 'VEDA' | string
+export type EarnProtocol = 'MORPHO' | 'VEDA' | 'AAVE' | string
 
 export interface EarnVaultCollateral {
   asset: string
@@ -17,9 +18,12 @@ export interface EarnVaultCollateral {
   lltv: number
   supplyUsd: number
   allocationPct: number
+  allocatedAmount?: number | null
+  logoUri?: string | null
 }
 
 export interface EarnVault {
+  id?: string
   vaultAddress: `0x${string}`
   chain: string
   name: string
@@ -27,21 +31,31 @@ export interface EarnVault {
   asset: 'USDC' | 'EURC' | string
   assetAddress: string
   assetDecimals: number
+  assetLogoUri?: string | null
+  assetPriceUsd?: number | null
+  aaveReserveId?: string | null
+  spokeName?: string | null
+  spokeAddress?: string | null
   currentApy: number
   apy7d: number | null
   apy30d: number | null
   totalDeposits: number
   availableLiquidity: number
   liquidityStatus: string
-  performanceFee: number
-  managementFee: number
+  performanceFee: number | null
+  managementFee: number | null
   curatorName: string
+  curatorImage: string | null
+  curatorVerified: boolean
   circleGuarded: boolean
   circleSentinel: boolean
   warnings: string[]
   collateral: EarnVaultCollateral[]
   status: string
   asOf: string | null
+  creationTimestamp: number | null
+  idleAssets: number | null
+  idleAllocationPct: number | null
 }
 
 export interface EarnVaultPosition {
@@ -91,6 +105,12 @@ function toFiniteNumber(val: unknown, fallback = 0): number {
   return Number.isFinite(n) ? n : fallback
 }
 
+function toNullableFiniteNumber(val: unknown): number | null {
+  if (val === null || val === undefined || val === '') return null
+  const n = typeof val === 'number' ? val : Number.parseFloat(String(val))
+  return Number.isFinite(n) ? n : null
+}
+
 /** Normalizes raw App Kit exploreVaults payloads into clean, UI-ready EarnVault records. */
 export function normalizeEarnVaults(rawList: unknown[]): EarnVault[] {
   const out: EarnVault[] = []
@@ -102,13 +122,12 @@ export function normalizeEarnVaults(rawList: unknown[]): EarnVault[] {
 
     const name = String(v.name || 'Unnamed Vault').trim()
     const totalDeposits = toFiniteNumber(v.totalDeposits ?? v.liquidityProfile?.totalDeposits, 0)
-    // Filter out internal zero-TVL test stubs that appear in early mainnet catalogs
-    if (name.toLowerCase().startsWith('test ') && totalDeposits < 1) continue
+    if (isHiddenEarnVault(addr, name, totalDeposits)) continue
 
     const asset = String(v.asset || 'USDC').toUpperCase()
     const currentApy = toFiniteNumber(v.apyProfile?.current ?? v.currentApy, 0)
-    const apy7d = v.apyProfile?.d7 !== undefined ? toFiniteNumber(v.apyProfile.d7, 0) : null
-    const apy30d = v.apyProfile?.d30 !== undefined ? toFiniteNumber(v.apyProfile.d30, 0) : null
+    const apy7d = toNullableFiniteNumber(v.apyProfile?.d7)
+    const apy30d = toNullableFiniteNumber(v.apyProfile?.d30)
     const availableLiquidity = toFiniteNumber(v.liquidityProfile?.available ?? v.liquidity, 0)
     const liquidityStatus = String(v.liquidityProfile?.status || v.status || 'active')
 
@@ -121,6 +140,8 @@ export function normalizeEarnVaults(rawList: unknown[]): EarnVault[] {
             lltv: toFiniteNumber(c.lltv, 0),
             supplyUsd: toFiniteNumber(c.supplyUsd, 0),
             allocationPct: toFiniteNumber(c.allocationPct, 0),
+            allocatedAmount: toNullableFiniteNumber(c.allocatedAmount),
+            logoUri: typeof c.logoUri === 'string' && c.logoUri.startsWith('https://') ? c.logoUri : null,
           }))
       : []
 
@@ -130,28 +151,51 @@ export function normalizeEarnVaults(rawList: unknown[]): EarnVault[] {
     ].map((w) => String(w))
 
     out.push({
+      ...(typeof v.id === 'string' && v.id.trim() ? { id: v.id.trim() } : {}),
       vaultAddress: addr as `0x${string}`,
       chain: String(v.chain || 'Arc'),
       name,
       protocol: String(v.protocol || 'MORPHO').toUpperCase(),
       asset,
       assetAddress: String(v.assetAddress || ''),
-      assetDecimals: 6, // USDC and EURC on Arc both use 6 ERC-20 decimals
+      assetDecimals:
+        typeof v.assetDecimals === 'number' && Number.isInteger(v.assetDecimals) && v.assetDecimals >= 0
+          ? v.assetDecimals
+          : 6, // USDC and EURC on Arc both use 6 ERC-20 decimals
+      assetLogoUri:
+        typeof v.assetLogoUri === 'string' && v.assetLogoUri.startsWith('https://') ? v.assetLogoUri : null,
+      assetPriceUsd: toNullableFiniteNumber(v.assetPriceUsd),
+      aaveReserveId: typeof v.aaveReserveId === 'string' && v.aaveReserveId.trim() ? v.aaveReserveId.trim() : null,
+      spokeName: typeof v.spokeName === 'string' && v.spokeName.trim() ? v.spokeName.trim() : null,
+      spokeAddress: typeof v.spokeAddress === 'string' && v.spokeAddress.trim() ? v.spokeAddress.trim() : null,
       currentApy,
       apy7d,
       apy30d,
       totalDeposits,
       availableLiquidity,
       liquidityStatus,
-      performanceFee: toFiniteNumber(v.fee?.performance ?? v.vaultFee, 0),
-      managementFee: toFiniteNumber(v.fee?.management, 0),
-      curatorName: String(v.manager?.name || (String(v.protocol).toUpperCase() === 'VEDA' ? 'Veda Curator' : 'Morpho Curator')),
+      performanceFee: toNullableFiniteNumber(v.fee?.performance ?? v.vaultFee),
+      managementFee: toNullableFiniteNumber(v.fee?.management),
+      curatorName: String(
+        v.manager?.name ||
+          v.curatorDisplayName ||
+          (String(v.protocol).toUpperCase() === 'VEDA' ? 'Veda Curator' : 'Morpho Curator')
+      ),
+      curatorImage:
+        typeof v.curatorImage === 'string' && v.curatorImage.startsWith('https://') ? v.curatorImage : null,
+      curatorVerified: Boolean(v.curatorVerified),
       circleGuarded: Boolean(v.circleGuarded),
-      circleSentinel: Boolean(v.riskSignals?.circleSentinel),
+      circleSentinel: Boolean(v.riskSignals?.circleSentinel ?? v.circleGuarded),
       warnings,
       collateral,
       status: String(v.status || 'active'),
       asOf: v.asOf ? String(v.asOf) : null,
+      creationTimestamp: (() => {
+        const ts = toNullableFiniteNumber(v.creationTimestamp)
+        return ts !== null && ts > 0 ? Math.floor(ts) : null
+      })(),
+      idleAssets: toNullableFiniteNumber(v.idleAssets),
+      idleAllocationPct: toNullableFiniteNumber(v.idleAllocationPct),
     })
   }
   return out
@@ -164,6 +208,7 @@ export async function fetchEarnVaults(chain: 'Arc' = 'Arc', forceRefresh = false
     if (forceRefresh) params.set('refresh', 'true')
     const res = await fetch(`/api/earn?${params.toString()}`, {
       signal: AbortSignal.timeout(10_000),
+      ...(forceRefresh ? { cache: 'no-store' } : {}),
     })
     if (res.ok) {
       const json = await res.json()
@@ -189,14 +234,15 @@ export async function fetchEarnPositionsOnchain(
   vaults: readonly EarnVault[]
 ): Promise<Record<string, EarnVaultPosition>> {
   const result: Record<string, EarnVaultPosition> = {}
-  if (!walletAddress || !/^0x[a-fA-F0-9]{40}$/.test(walletAddress) || vaults.length === 0) {
+  const erc4626Vaults = vaults.filter((v) => v.protocol.toUpperCase() !== 'AAVE')
+  if (!walletAddress || !/^0x[a-fA-F0-9]{40}$/.test(walletAddress) || erc4626Vaults.length === 0) {
     return result
   }
 
   const client = getResilientPublicClient('Arc')
   const owner = walletAddress as Address
 
-  const shareCalls = vaults.map((vault) => ({
+  const shareCalls = erc4626Vaults.map((vault) => ({
     address: vault.vaultAddress as Address,
     abi: ERC4626_READ_ABI,
     functionName: 'balanceOf' as const,
@@ -218,7 +264,7 @@ export async function fetchEarnPositionsOnchain(
   if (nonZeroIndices.length === 0) return result
 
   const assetCalls = nonZeroIndices.map((vaultIdx, i) => ({
-    address: vaults[vaultIdx].vaultAddress as Address,
+    address: erc4626Vaults[vaultIdx].vaultAddress as Address,
     abi: ERC4626_READ_ABI,
     functionName: 'convertToAssets' as const,
     args: [nonZeroShares[i]] as const,
@@ -227,7 +273,7 @@ export async function fetchEarnPositionsOnchain(
   const assetResults = await resilientMulticall<bigint>(client, assetCalls, { allowFailure: true })
 
   nonZeroIndices.forEach((vaultIdx, i) => {
-    const vault = vaults[vaultIdx]
+    const vault = erc4626Vaults[vaultIdx]
     const sharesRaw = nonZeroShares[i]
     const assetRes = assetResults[i]
     const assetsRaw =

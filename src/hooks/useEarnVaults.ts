@@ -1,8 +1,8 @@
 // src/hooks/useEarnVaults.ts
 // React Query hooks for Circle App Kit Earn vaults and user positions on Arc Mainnet.
 
-import { useCallback, useMemo } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useCallback, useMemo, useRef } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import {
   fetchEarnPositionsOnchain,
   fetchEarnVaults,
@@ -13,6 +13,8 @@ import { normalizeWalletAddress } from '../utils/address'
 
 const EMPTY_VAULTS: EarnVault[] = []
 const EMPTY_POSITIONS: Record<string, EarnVaultPosition> = {}
+const AUTO_REFRESH_INTERVAL_MS = 60_000
+const MANUAL_BYPASS_COOLDOWN_MS = 15_000
 
 export function earnVaultsQueryKey(chain: 'Arc' = 'Arc') {
   return ['earnVaults', 'mainnet', chain] as const
@@ -23,17 +25,24 @@ export function earnPositionsQueryKey(walletAddress: string, chain: 'Arc' = 'Arc
 }
 
 export function useEarnVaults(walletAddress: string, enabled = true) {
-  const queryClient = useQueryClient()
   const normalizedWallet = normalizeWalletAddress(walletAddress)
   const vaultsKey = useMemo(() => earnVaultsQueryKey('Arc'), [])
   const positionsKey = useMemo(() => earnPositionsQueryKey(normalizedWallet, 'Arc'), [normalizedWallet])
+  const forceRefreshRef = useRef(false)
+  const lastForceRefreshAtRef = useRef(0)
 
   const vaultsQuery = useQuery({
     queryKey: vaultsKey,
-    queryFn: () => fetchEarnVaults('Arc'),
+    queryFn: () => {
+      const shouldForce = forceRefreshRef.current
+      forceRefreshRef.current = false
+      return fetchEarnVaults('Arc', shouldForce)
+    },
     enabled,
     staleTime: 30_000,
     gcTime: 1000 * 60 * 5,
+    refetchInterval: AUTO_REFRESH_INTERVAL_MS,
+    refetchIntervalInBackground: false,
   })
 
   const vaults = vaultsQuery.data ?? EMPTY_VAULTS
@@ -44,20 +53,27 @@ export function useEarnVaults(walletAddress: string, enabled = true) {
     enabled: enabled && Boolean(normalizedWallet) && vaults.length > 0,
     staleTime: 15_000,
     gcTime: 1000 * 60 * 5,
+    refetchInterval: AUTO_REFRESH_INTERVAL_MS,
+    refetchIntervalInBackground: false,
   })
 
   const positions = positionsQuery.data ?? EMPTY_POSITIONS
 
   const refresh = useCallback(async () => {
-    await queryClient.invalidateQueries({ queryKey: vaultsKey })
-    if (normalizedWallet) {
-      await queryClient.invalidateQueries({ queryKey: positionsKey })
+    const now = Date.now()
+    if (now - lastForceRefreshAtRef.current >= MANUAL_BYPASS_COOLDOWN_MS) {
+      forceRefreshRef.current = true
+      lastForceRefreshAtRef.current = now
     }
-    await Promise.allSettled([
-      vaultsQuery.refetch(),
-      normalizedWallet ? positionsQuery.refetch() : Promise.resolve(),
-    ])
-  }, [queryClient, vaultsKey, positionsKey, normalizedWallet, vaultsQuery, positionsQuery])
+    try {
+      await Promise.allSettled([
+        vaultsQuery.refetch(),
+        normalizedWallet && vaults.length > 0 ? positionsQuery.refetch() : Promise.resolve(),
+      ])
+    } finally {
+      forceRefreshRef.current = false
+    }
+  }, [normalizedWallet, vaults.length, vaultsQuery, positionsQuery])
 
   return {
     vaults,
@@ -65,6 +81,7 @@ export function useEarnVaults(walletAddress: string, enabled = true) {
     isLoadingVaults: vaultsQuery.isLoading,
     isFetchingVaults: vaultsQuery.isFetching,
     isLoadingPositions: positionsQuery.isLoading,
+    lastUpdatedAt: vaultsQuery.dataUpdatedAt || null,
     error: vaultsQuery.error ? (vaultsQuery.error as Error).message : null,
     refresh,
   }
