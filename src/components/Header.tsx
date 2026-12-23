@@ -206,7 +206,7 @@ function Header({
     { id: 'send' as const, label: 'Send', icon: ArrowUpRight },
     { id: 'swap' as const, label: 'Swap', icon: ArrowRightLeft },
     { id: 'bridge' as const, label: 'Bridge', icon: Globe },
-    { id: 'pools' as const, label: 'Pools', icon: Layers },
+    { id: 'pools' as const, label: isMainnet ? 'Earn & Borrow' : 'Pools', icon: Layers },
     { id: 'ai-services' as const, label: 'AI Services', icon: Bot },
     { id: 'history' as const, label: 'History', icon: Clock },
   ]

@@ -25,7 +25,7 @@ interface FooterProps {
 
 // P08: memoized — both props are stable callbacks, so shell re-renders skip Footer.
 function Footer({ onNavigate, onOpenFaucet }: FooterProps) {
-  const { mode } = useNetworkMode()
+  const { mode, isMainnet } = useNetworkMode()
   const activeExplorerUrl = getArcExplorerUrl(mode)
   const [email, setEmail] = useState('')
   const [isSubscribed, setIsSubscribed] = useState(false)
@@ -146,7 +146,7 @@ function Footer({ onNavigate, onOpenFaucet }: FooterProps) {
                   onClick={() => handleNav('pools')}
                   className="hover:text-white transition-colors cursor-pointer text-left"
                 >
-                  Pools
+                  {isMainnet ? 'Earn & Borrow' : 'Pools'}
                 </button>
               </li>
               <li>
