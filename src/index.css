@@ -1677,3 +1677,8 @@ wcm-modal.open {
   outline: 2px solid rgba(152, 150, 255, 0.75);
   outline-offset: 2px;
 }
+
+/* Counteracts body { zoom: 0.90 } so portaled action modals render at 100% scale */
+.modal-unzoom-100 {
+  zoom: 1.1111;
+}
