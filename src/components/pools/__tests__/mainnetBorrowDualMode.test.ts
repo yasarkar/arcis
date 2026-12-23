@@ -113,12 +113,14 @@ describe('Mainnet DeFi Step 2: Circle App Kit Borrow (Arc Mainnet Morpho)', () =
       )
     )
 
-    expect(html).toContain('ARC MAINNET BORROW')
+    expect(html).toContain('Borrow Markets')
+    expect(html).toContain('data-testid="borrow-markets-table"')
     expect(html).toContain('YOUR ACTIVE LOANS (1)')
     expect(html).toContain('HF: 2.45x')
-    expect(html).toContain('cirBTC → USDC')
+    expect(html).toContain('cirBTC')
+    expect(html).toContain('USDC')
     expect(html).toContain('114.17M')
-    expect(html).toContain('86.0%')
+    expect(html).toContain('86.00%')
   })
 
   it('scopes Borrow React Query keys strictly under mainnet', () => {

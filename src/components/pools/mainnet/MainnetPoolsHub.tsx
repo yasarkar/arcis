@@ -24,24 +24,14 @@ export default function MainnetPoolsHub({
 
   return (
     <div
-      className="w-full max-w-[1160px] mx-auto px-2 sm:px-4 pb-16 space-y-6"
-      style={{ animation: 'arc-reveal 0.35s var(--ease-out-smooth)' }}
+      className="arc-animate-reveal w-full max-w-[1400px] mx-auto pt-1 pb-12 space-y-6"
     >
-      {/* Segmented Sub-Tab Header: Earn | Borrow */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <span className="arc-eyebrow text-xs" style={{ color: 'var(--secondary-colors--sky-sync)' }}>
-            ARC MAINNET YIELD &amp; CREDIT HUB
-          </span>
-          <h2 className="text-2xl font-semibold text-white mt-1" style={{ fontFamily: 'var(--font-display)' }}>
-            {subTab === 'earn' ? 'Institutional Earn Vaults' : 'Collateralized Borrow Markets'}
-          </h2>
-        </div>
-
+      {/* Segmented Sub-Tab Switcher: Earn | Borrow */}
+      <div className="flex justify-start sm:justify-end">
         <div
           role="tablist"
           aria-label="Mainnet DeFi sections"
-          className="inline-flex items-center p-1 rounded-full self-start sm:self-auto"
+          className="inline-flex items-center p-1 rounded-full"
           style={{
             background: 'rgba(16, 18, 30, 0.85)',
             border: '1px solid rgba(255, 255, 255, 0.08)',

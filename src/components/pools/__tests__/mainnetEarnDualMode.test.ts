@@ -12,7 +12,8 @@ import { buildEarnBroadcastDetails } from '../mainnet/EarnActionModal'
 import { BroadcastCard } from '../../BroadcastNotification'
 import { formatBroadcastErrorMessage, normalizeAppError } from '../../../utils/errorNormalizer'
 import { NetworkModeProvider } from '../../../context/NetworkModeContext'
-import { normalizeEarnVaults } from '../../../services/earnService'
+import { fetchEarnVaults, normalizeEarnVaults } from '../../../services/earnService'
+import { fetchBorrowMarkets } from '../../../services/borrowService'
 import { earnPositionsQueryKey, earnVaultsQueryKey } from '../../../hooks/useEarnVaults'
 
 describe('Mainnet DeFi Step 1: Circle App Kit Earn & PoolsTab Dual-Mode', () => {
@@ -110,14 +111,14 @@ describe('Mainnet DeFi Step 1: Circle App Kit Earn & PoolsTab Dual-Mode', () => 
       )
     )
 
-    expect(html).toContain('ARC MAINNET EARN')
-    expect(html).toContain('Institutional Earn Vaults')
-    expect(html).toContain('Earn')
-    expect(html).toContain('Borrow')
+    expect(html).toContain('ARC MAINNET · EARN &amp; BORROW')
+    expect(html).toContain('Earn Vaults')
+    expect(html).toContain('Auto · 60s')
+    expect(html).toContain('Sync Vaults')
     expect(html).toContain('Galaxy USDC')
     expect(html).toContain('Galaxy Curation')
     expect(html).toContain('Arc Earn')
-    expect(html).toContain('Share Lock')
+    expect(html).not.toContain('Share Lock')
   })
 
   it('scopes Earn React Query keys strictly under mainnet', () => {
@@ -187,5 +188,31 @@ describe('Mainnet DeFi Step 1: Circle App Kit Earn & PoolsTab Dual-Mode', () => 
       })
     )
     expect(failedHtml).toContain('Transaction canceled by user. Try again whenever you are ready.')
+  })
+
+  it('sends refresh=true and cache:no-store only on manual force refresh for Earn and Borrow', async () => {
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ success: true, vaults: [], markets: [] }),
+    }))
+    vi.stubGlobal('fetch', fetchMock)
+    try {
+      await fetchEarnVaults('Arc', false)
+      await fetchEarnVaults('Arc', true)
+      await fetchBorrowMarkets('Arc', false)
+      await fetchBorrowMarkets('Arc', true)
+
+      const calls = fetchMock.mock.calls as unknown as Array<[string, RequestInit]>
+      expect(calls[0][0]).not.toContain('refresh=true')
+      expect(calls[0][1].cache).toBeUndefined()
+      expect(calls[1][0]).toContain('refresh=true')
+      expect(calls[1][1].cache).toBe('no-store')
+      expect(calls[2][0]).not.toContain('refresh=true')
+      expect(calls[2][1].cache).toBeUndefined()
+      expect(calls[3][0]).toContain('refresh=true')
+      expect(calls[3][1].cache).toBe('no-store')
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })

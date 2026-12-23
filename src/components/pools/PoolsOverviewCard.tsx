@@ -139,8 +139,11 @@ export const PoolsOverviewCard: React.FC<PoolsOverviewCardProps> = ({
             <div className="w-8 h-8 rounded-xl flex items-center justify-center bg-white/[0.04] border border-white/[0.08] text-[var(--purple-1)] shadow-inner shrink-0">
               <Layers className="w-5 h-5" aria-hidden="true" />
             </div>
-            <h2 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
-              Liquidity Pools
+            <h2
+              className="text-xl sm:text-2xl font-semibold text-white tracking-tight"
+              style={{ fontFamily: 'var(--font-display)' }}
+            >
+              Pools &amp; Vaults
             </h2>
           </div>
           {priceSourceBadge && (
