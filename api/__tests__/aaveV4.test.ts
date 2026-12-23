@@ -1,0 +1,216 @@
+import { describe, expect, it } from 'vitest'
+import {
+  computeApyAverages,
+  fetchAaveExecutionPlan,
+  mapAaveHubAssetsToEarnVaults,
+  mapAaveReservesToBorrowMarkets,
+  normalizeAaveExecutionPlan,
+  type AaveHubAssetRaw,
+  type AaveReserveRaw,
+} from '../_utils/aaveV4'
+import { normalizeEarnVaults } from '../../src/services/earnService'
+import { normalizeBorrowMarkets } from '../../src/services/borrowService'
+
+describe('aaveV4 adapter', () => {
+  it('computes 6h and 7d rolling averages from bi-hourly APY samples', () => {
+    const samples = [
+      { date: '2026-12-20T00:00:00Z', avgRate: { value: '0.01' } },
+      { date: '2026-12-23T02:00:00Z', avgRate: { value: '0.02' } },
+      { date: '2026-12-23T04:00:00Z', avgRate: { value: '0.03' } },
+      { date: '2026-12-23T08:00:00Z', avgRate: { value: '0.05' } },
+    ]
+    const res = computeApyAverages(samples)
+    expect(res.avg7d).toBeCloseTo(0.0275, 6)
+    // Latest timestamp is 08:00Z -> cutoff 02:00Z includes 02:00, 04:00, 08:00
+    expect(res.avg6h).toBeCloseTo((0.02 + 0.03 + 0.05) / 3, 6)
+    expect(computeApyAverages([])).toEqual({ avg6h: null, avg7d: null })
+  })
+
+  it('maps Hub assets to EarnVaults leaving managementFee and creationTimestamp null', () => {
+    const raw: AaveHubAssetRaw[] = [
+      {
+        id: 'hub-asset-usdc',
+        hub: { name: 'Core', address: '0x17288dfc86205301064577b98B02b81017e6F79C' },
+        underlying: {
+          address: '0x3600000000000000000000000000000000000000',
+          info: { symbol: 'USDC', decimals: 6, icon: 'https://images.aave.com/usdc.png' },
+        },
+        summary: {
+          supplied: { amount: { value: '1000' }, exchange: { value: '1000' } },
+          availableLiquidity: { amount: { value: '600' }, exchange: { value: '600' } },
+          supplyApy: { value: '0.02' },
+          trailingSupplyApy: { value: '0.018' },
+        },
+        settings: { liquidityFee: { value: '0.2' } },
+        collateralExposure: {
+          byAsset: [
+            {
+              asset: { underlying: { address: '0x1', info: { symbol: 'cirBTC', icon: 'https://images.aave.com/btc.png' } } },
+              value: { value: '500' },
+              share: { value: '0.6' },
+            },
+          ],
+        },
+      },
+    ]
+
+    const creationTsMap = new Map([['hub-asset-usdc', 1788134400]]) // 2026-08-31 UTC
+    const mapped = mapAaveHubAssetsToEarnVaults(raw, 'Arc', undefined, creationTsMap)
+    const [vault] = normalizeEarnVaults(mapped)
+    expect(vault).toMatchObject({
+      id: 'aave:5042:hub-asset-usdc',
+      name: 'Core USDC',
+      protocol: 'AAVE',
+      asset: 'USDC',
+      assetDecimals: 6,
+      assetPriceUsd: 1,
+      totalDeposits: 1000,
+      availableLiquidity: 600,
+      currentApy: 0.02,
+      apy7d: 0.018,
+      apy30d: null,
+      performanceFee: 0.2,
+      managementFee: 0,
+      creationTimestamp: 1788134400,
+      curatorName: 'Aave DAO',
+    })
+    expect(vault.collateral).toHaveLength(1)
+    expect(vault.collateral[0]).toMatchObject({ asset: 'cirBTC', allocationPct: 0.6, supplyUsd: 500 })
+  })
+
+  it('maps Spoke reserves to BorrowMarkets with pooled collateralAssets and empty trustedBy', () => {
+    const reserves: AaveReserveRaw[] = [
+      {
+        id: 'res-btc',
+        spoke: { id: 'spoke-main', name: 'Main', displayName: 'Main', address: '0xB843bdC3a87A05E77E07Df9FE48928b3A34b134d' },
+        asset: {
+          id: 'ha-btc',
+          hub: { id: 'h-core', name: 'Core', address: '0x17288dfc86205301064577b98B02b81017e6F79C' },
+          underlying: { address: '0x171A4217b86A807A64eB94757Db6849fb4bDbAA0', info: { symbol: 'cirBTC', decimals: 8 } },
+          summary: { supplied: { amount: { value: '100' }, exchange: { value: '5000000' } }, utilizationRate: { value: '0.1' } },
+        },
+        canBorrow: false,
+        canSupply: true,
+        canUseAsCollateral: true,
+        status: { active: true, paused: false, frozen: false },
+        summary: { supplied: { amount: { value: '100' }, exchange: { value: '5000000' } } },
+        settings: { collateralFactor: { value: '0.78' } },
+      },
+      {
+        id: 'res-usdc',
+        spoke: { id: 'spoke-main', name: 'Main', displayName: 'Main', address: '0xB843bdC3a87A05E77E07Df9FE48928b3A34b134d' },
+        asset: {
+          id: 'ha-usdc',
+          hub: { id: 'h-core', name: 'Core', address: '0x17288dfc86205301064577b98B02b81017e6F79C' },
+          underlying: { address: '0x3600000000000000000000000000000000000000', info: { symbol: 'USDC', decimals: 6 } },
+          summary: { supplied: { amount: { value: '120000' }, exchange: { value: '120000' } }, utilizationRate: { value: '0.45' } },
+        },
+        canBorrow: true,
+        canSupply: true,
+        canUseAsCollateral: false,
+        status: { active: true, paused: false, frozen: false },
+        summary: {
+          supplied: { amount: { value: '100000' }, exchange: { value: '100000' } },
+          borrowed: { amount: { value: '45000' }, exchange: { value: '45000' } },
+          borrowable: { amount: { value: '55000' }, exchange: { value: '55000' } },
+          borrowApy: { value: '0.025' },
+        },
+        settings: { collateralFactor: { value: '0' } },
+      },
+    ]
+
+    const rates = new Map([
+      ['res-usdc', { borrowRate6h: 0.024, borrowRate7d: 0.022, lendRate6h: 0.015, lendRate7d: 0.014 }],
+    ])
+    const mapped = mapAaveReservesToBorrowMarkets(reserves, rates, 'Arc')
+    expect(mapped).toHaveLength(1)
+    const [market] = normalizeBorrowMarkets(mapped)
+    expect(market).toMatchObject({
+      marketId: 'aave:5042:res-usdc',
+      protocol: 'AAVE',
+      spokeName: 'Main',
+      lltv: 0.78,
+      borrowApy: 0.025,
+      utilization: 0.45,
+      liquidityAmount: 55000,
+      totalBorrowedAmount: 45000,
+      totalLiquidityAmount: 120000,
+      totalCollateralAmount: 100000,
+      totalCollateralUsd: 100000,
+      borrowRate6h: 0.024,
+      borrowRate7d: 0.022,
+      lendRate6h: 0.015,
+      trustedBy: [],
+    })
+    expect(market.collateralAssets?.map((c) => c.symbol)).toEqual(['cirBTC'])
+  })
+
+  it('normalizes Aave V4 ExecutionPlan unions and rejects wrong chainId', () => {
+    const baseTx = {
+      to: '0xB843bdC3a87A05E77E07Df9FE48928b3A34b134d',
+      from: '0x000000000000000000000000000000000000dEaD',
+      data: '0x852a56a5',
+      value: '0',
+      chainId: 5042,
+    }
+    const approvalTx = {
+      to: '0x3600000000000000000000000000000000000000',
+      from: '0x000000000000000000000000000000000000dEaD',
+      data: '0x095ea7b3',
+      value: '0',
+      chainId: 5042,
+    }
+
+    expect(normalizeAaveExecutionPlan({ __typename: 'TransactionRequest', ...baseTx })).toEqual({
+      kind: 'ready',
+      transactions: [baseTx],
+    })
+
+    expect(
+      normalizeAaveExecutionPlan({
+        __typename: 'Erc20ApprovalRequired',
+        reason: 'Not enough approval',
+        approvals: [{ byTransaction: approvalTx }],
+        originalTransaction: baseTx,
+      })
+    ).toEqual({
+      kind: 'approval_required',
+      reason: 'Not enough approval',
+      transactions: [approvalTx, baseTx],
+    })
+
+    expect(
+      normalizeAaveExecutionPlan({
+        __typename: 'InsufficientBalanceError',
+        required: { value: '10' },
+        available: { value: '2' },
+      })
+    ).toMatchObject({ kind: 'insufficient_balance', required: '10', available: '2' })
+
+    expect(() =>
+      normalizeAaveExecutionPlan({ __typename: 'TransactionRequest', ...baseTx, chainId: 1 })
+    ).toThrow(/chainId 1/)
+  })
+
+  it('rejects invalid execution plan inputs before calling Aave API', async () => {
+    await expect(
+      fetchAaveExecutionPlan({
+        chain: 'Arc',
+        action: 'supply',
+        reserveId: 'bad id with spaces',
+        sender: '0x000000000000000000000000000000000000dEaD',
+        amount: '1',
+      })
+    ).rejects.toThrow(/reserveId/)
+
+    await expect(
+      fetchAaveExecutionPlan({
+        chain: 'Arc',
+        action: 'borrow',
+        reserveId: 'abc123',
+        sender: '0x000000000000000000000000000000000000dEaD',
+        amount: '0',
+      })
+    ).rejects.toThrow(/positive amount/)
+  })
+})

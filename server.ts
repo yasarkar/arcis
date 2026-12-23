@@ -200,9 +200,11 @@ app.post('/api/vault', adapt(vaultHandler.POST))
 
 // Circle App Kit Earn Vault Discovery (Arc Mainnet Morpho & Veda)
 app.get('/api/earn', adapt(earnHandler.GET))
+app.post('/api/earn', adapt(earnHandler.POST))
 
 // Circle App Kit Borrow Markets & Loan Previews (Arc Mainnet Morpho)
 app.get('/api/borrow', adapt(borrowHandler.GET))
+app.post('/api/borrow', adapt(borrowHandler.POST))
 
 // Non-Custodial Mainnet DEX Swap Quote Proxy (Read-Only, Unsigned Calldata)
 app.get('/api/swap-quote', adapt(swapQuoteHandler.GET))
