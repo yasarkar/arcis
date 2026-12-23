@@ -353,7 +353,7 @@ describe('EarnActionModal minimal 2-column Morpho layout', () => {
       )
 
       expect(html).toContain('0.0090 usdc')
-      expect(html).toContain('0.05 USDC reserved automatically for gas')
+      expect(html).not.toContain('0.05 USDC reserved automatically for gas')
     } finally {
       mockArcBalance.usdc = prev.usdc
       mockArcBalance.exactTokenBalances = prev.exactTokenBalances

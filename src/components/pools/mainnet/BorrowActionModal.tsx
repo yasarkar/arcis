@@ -40,6 +40,7 @@ import { formatBroadcastErrorMessage, normalizeAppError } from '../../../utils/e
 import { addTransaction } from '../../../utils/history'
 import { useBroadcast } from '../../BroadcastNotification'
 import { ChainIcon } from '../../common/ChainIcon'
+import { AssetInputPanel } from '../../fintech/AssetInputPanel'
 import { FintechActionButton } from '../../fintech/FintechActionButton'
 import { UnifiedSuccessReceipt } from '../../fintech/UnifiedSuccessReceipt'
 import { PoweredByProtocolBadge } from './EarnActionModal'
@@ -532,6 +533,32 @@ export default function BorrowActionModal({
     } else if (loanAction === 'repay' && activeLoan) {
       setAmount(activeLoan.borrowedAmount)
     }
+    setError(null)
+  }
+
+  const handleQuickPercentage = (pct: number) => {
+    if (pct === 100) {
+      handleSetMax()
+      return
+    }
+    let cap = 0
+    let maxDec = 6
+    if (isAave) {
+      cap = aaveAction === 'repay' ? aaveMaxRepay : (activeMarket?.liquidityAmount ?? 0)
+      maxDec = Math.min(activeMarket?.loanAsset.decimals ?? 6, aaveAction === 'repay' ? 6 : 4)
+    } else if (isMarketMode || loanAction === 'collateral') {
+      if (collateralBalance === null || collateralBalance <= 0) return
+      cap = collateralBalance
+      maxDec = Math.min(8, activeMarket?.collateralAsset.decimals ?? 6)
+    } else if (loanAction === 'repay' && activeLoan) {
+      cap = activeLoan.borrowedNumber
+      maxDec = 6
+    }
+    if (!Number.isFinite(cap) || cap <= 0) return
+    const factor = 10 ** maxDec
+    const floored = Math.floor(cap * (pct / 100) * factor) / factor
+    setAaveUseMax(false)
+    setAmount(floored > 0 ? floored.toFixed(maxDec).replace(/\.?0+$/, '') : '')
     setError(null)
   }
 
@@ -1365,109 +1392,69 @@ export default function BorrowActionModal({
 
               {/* Primary Editable Input Box */}
               {needsAmount ? (
-                <div
-                  className="rounded-2xl p-4 space-y-2.5"
-                  style={{ background: 'rgba(11, 13, 24, 0.85)', border: '1px solid rgba(152, 150, 255, 0.28)' }}
-                >
-                  <div className="flex items-center justify-between gap-2 text-xs">
-                    <span className="font-medium text-white/75">
-                      {isAave
-                        ? aaveAction === 'borrow'
-                          ? `Borrow ${loanSymbol}`
-                          : `Repay ${loanSymbol}`
-                        : isMarketMode
-                          ? 'Supply Collateral'
-                          : loanAction === 'repay'
-                            ? 'Repay Debt'
-                            : 'Supply Collateral'}
-                    </span>
-                    <div className="flex items-center gap-1.5">
-                      {isAave ? (
-                        <>
-                          <span className="text-[11px] tabular-nums" style={{ fontFamily: 'var(--fonts--space-grotesk)', color: 'var(--fp-4)' }}>
-                            {aaveAction === 'borrow'
-                              ? `Liq: ${formatCompactAmount(activeMarket?.liquidityAmount)} ${loanSymbol}`
-                              : walletConnected
-                                ? isLoadingBalance
-                                  ? '…'
-                                  : `Max: ${formatCompactAmount(aaveMaxRepay)} ${loanSymbol}`
-                                : '—'}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={handleSetMax}
-                            disabled={
-                              aaveAction === 'borrow'
-                                ? !activeMarket || activeMarket.liquidityAmount <= 0
-                                : !walletConnected || aaveMaxRepay <= 0
-                            }
-                            className="px-1.5 py-0.5 rounded text-[9px] font-bold cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
-                            style={{ fontFamily: 'var(--fonts--space-mono)', background: 'rgba(152, 150, 255, 0.16)', color: 'var(--purple-1)' }}
-                          >
-                            MAX
-                          </button>
-                        </>
-                      ) : isMarketMode || loanAction === 'collateral' ? (
-                        <>
-                          <span className="text-[11px] tabular-nums" style={{ fontFamily: 'var(--fonts--space-grotesk)', color: 'var(--fp-4)' }}>
-                            {' '}
-                            {!walletConnected
-                              ? '—'
-                              : isLoadingBalance
-                                ? '…'
-                                : collateralBalance !== null
-                                  ? `${formatCompactAmount(collateralBalance)} ${collateralSymbol}`
-                                  : '—'}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={handleSetMax}
-                            disabled={!walletConnected || collateralBalance === null || collateralBalance <= 0}
-                            className="px-1.5 py-0.5 rounded text-[9px] font-bold cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
-                            style={{ fontFamily: 'var(--fonts--space-mono)', background: 'rgba(152, 150, 255, 0.16)', color: 'var(--purple-1)' }}
-                          >
-                            MAX
-                          </button>
-                        </>
-                      ) : loanAction === 'repay' && activeLoan ? (
-                        <>
-                          <span className="text-[11px] tabular-nums" style={{ fontFamily: 'var(--fonts--space-grotesk)', color: 'var(--fp-4)' }}>
-                            Debt: {activeLoan.borrowedNumber.toFixed(4)}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={handleSetMax}
-                            className="px-1.5 py-0.5 rounded text-[9px] font-bold cursor-pointer"
-                            style={{ fontFamily: 'var(--fonts--space-mono)', background: 'rgba(152, 150, 255, 0.16)', color: 'var(--purple-1)' }}
-                          >
-                            MAX
-                          </button>
-                        </>
-                      ) : null}
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-3">
-                    <input
-                      type="text"
-                      inputMode="decimal"
-                      placeholder="0.00"
-                      value={amount}
-                      onChange={(e) => handleAmountChange(e.target.value)}
-                      disabled={isSubmitting}
-                      className="w-full bg-transparent text-[26px] font-medium text-white focus:outline-none tabular-nums"
-                      style={{ fontFamily: 'var(--fonts--space-grotesk)' }}
-                    />
-                    <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-white/[0.06] border border-white/[0.1] shrink-0">
-                      <TokenCircle symbol={activeTokenSymbol} logoUri={activeTokenLogo} size={20} />
-                      <span className="text-xs font-semibold text-white">{activeTokenSymbol}</span>
-                    </div>
-                  </div>
-
-                  <div className="text-[11px] tabular-nums" style={{ fontFamily: 'var(--fonts--space-grotesk)', color: 'var(--fp-4)' }}>
-                    {inputUsd !== null ? `≈ ${formatCompactUsd(inputUsd)} USD` : 'Enter an amount'}
-                  </div>
-                </div>
+                <AssetInputPanel
+                  label={
+                    isAave
+                      ? aaveAction === 'borrow'
+                        ? `Borrow ${loanSymbol}`
+                        : `Repay ${loanSymbol}`
+                      : isMarketMode
+                        ? 'Supply Collateral'
+                        : loanAction === 'repay'
+                          ? 'Repay Debt'
+                          : 'Supply Collateral'
+                  }
+                  amount={amount}
+                  onAmountChange={handleAmountChange}
+                  maxDecimals={8}
+                  placeholder="0.00"
+                  tokenSymbol={activeTokenSymbol}
+                  tokenIcon={resolveAssetIcon(activeTokenSymbol, activeTokenLogo)}
+                  tokenListAvailable={false}
+                  balance={
+                    isAave
+                      ? aaveAction === 'borrow'
+                        ? activeMarket
+                          ? formatCompactAmount(activeMarket.liquidityAmount)
+                          : undefined
+                        : walletConnected
+                          ? isLoadingBalance
+                            ? '…'
+                            : formatCompactAmount(aaveMaxRepay)
+                          : undefined
+                      : isMarketMode || loanAction === 'collateral'
+                        ? walletConnected
+                          ? isLoadingBalance
+                            ? '…'
+                            : collateralBalance !== null
+                              ? formatCompactAmount(collateralBalance)
+                              : undefined
+                          : undefined
+                        : loanAction === 'repay' && activeLoan
+                          ? activeLoan.borrowedNumber.toFixed(4)
+                          : undefined
+                  }
+                  onMaxClick={
+                    isAave
+                      ? (aaveAction === 'borrow'
+                          ? Boolean(activeMarket && activeMarket.liquidityAmount > 0)
+                          : Boolean(walletConnected && aaveMaxRepay > 0))
+                        ? handleSetMax
+                        : undefined
+                      : isMarketMode || loanAction === 'collateral'
+                        ? walletConnected && collateralBalance !== null && collateralBalance > 0
+                          ? handleSetMax
+                          : undefined
+                        : loanAction === 'repay' && activeLoan
+                          ? handleSetMax
+                          : undefined
+                  }
+                  quickPercentages={[25, 50, 75, 100]}
+                  onSelectPercentage={handleQuickPercentage}
+                  fiatEstimate={inputUsd !== null ? `≈ ${formatCompactUsd(inputUsd)} USD` : ''}
+                  disabled={isSubmitting}
+                  error={exceedsCollateralBalance || aaveExceedsLimit}
+                />
               ) : (
                 <div
                   className="rounded-2xl p-4 space-y-2 text-xs"
@@ -1493,38 +1480,26 @@ export default function BorrowActionModal({
 
               {/* Paired Read-Only Borrow Quote Box (Morpho Market Mode) */}
               {!isAave && isMarketMode && (
-                <div
-                  className="rounded-2xl p-4 space-y-2.5"
-                  style={{ background: 'rgba(11, 13, 24, 0.65)', border: '1px solid rgba(255, 255, 255, 0.08)' }}
-                >
-                  <div className="flex items-center justify-between gap-2 text-xs">
-                    <span className="font-medium text-white/75">Borrow</span>
-                    <span className="text-[10px] tabular-nums" style={{ fontFamily: 'var(--fonts--space-grotesk)', color: 'var(--fp-4)' }}>
-                      Liq: {formatCompactAmount(target.market.liquidityAmount)} {loanSymbol}
-                    </span>
-                  </div>
+                <div className="space-y-2">
+                  <AssetInputPanel
+                    label="Borrow"
+                    amount={
+                      computedBorrowNum > 0
+                        ? computedBorrowNum.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+                        : '0.00'
+                    }
+                    readOnly={true}
+                    isLoading={isLoadingPreview}
+                    placeholder="0.00"
+                    tokenSymbol={loanSymbol}
+                    tokenIcon={resolveAssetIcon(loanSymbol, loanLogo)}
+                    tokenListAvailable={false}
+                    balance={formatCompactAmount(target.market.liquidityAmount)}
+                    fiatEstimate={`${borrowPreviewUsd !== null ? `≈ ${formatCompactUsd(borrowPreviewUsd)} USD · ` : ''}Target HF: ${formatHealthFactor(borrowEstimate?.resultingHf ?? targetHf)}x${borrowEstimate?.cappedByLiquidity ? ' · Capped by liquidity' : ''}`}
+                    disabled={isSubmitting}
+                  />
 
-                  <div className="flex items-center justify-between gap-3">
-                    <span className="text-[24px] font-medium text-white/92 tabular-nums truncate" style={{ fontFamily: 'var(--fonts--space-grotesk)' }}>
-                      {isLoadingPreview
-                        ? '…'
-                        : computedBorrowNum > 0
-                          ? computedBorrowNum.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-                          : '0.00'}
-                    </span>
-                    <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-white/[0.06] border border-white/[0.1] shrink-0">
-                      <TokenCircle symbol={loanSymbol} logoUri={loanLogo} size={20} />
-                      <span className="text-xs font-semibold text-white">{loanSymbol}</span>
-                    </div>
-                  </div>
-
-                  <div className="text-[11px] tabular-nums" style={{ fontFamily: 'var(--fonts--space-grotesk)', color: 'var(--fp-4)' }}>
-                    {borrowPreviewUsd !== null ? `≈ ${formatCompactUsd(borrowPreviewUsd)} USD · ` : ''}
-                    Target HF: {formatHealthFactor(borrowEstimate?.resultingHf ?? targetHf)}x
-                    {borrowEstimate?.cappedByLiquidity ? ' · Capped by liquidity' : ''}
-                  </div>
-
-                  <div className="grid grid-cols-3 gap-1.5 pt-0.5">
+                  <div className="grid grid-cols-3 gap-1.5">
                     {HEALTH_PRESETS.map((preset) => {
                       const active = targetHf === preset.hf
                       return (

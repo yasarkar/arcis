@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   ExternalLink,
   Gift,
+  Info,
   Lock,
   X,
 } from 'lucide-react'
@@ -37,6 +38,7 @@ import { addTransaction } from '../../../utils/history'
 import { useBroadcast } from '../../BroadcastNotification'
 import { ChainIcon } from '../../common/ChainIcon'
 import { Tooltip } from '../../common/Tooltip'
+import { AssetInputPanel } from '../../fintech/AssetInputPanel'
 import { FintechActionButton } from '../../fintech/FintechActionButton'
 import { UnifiedSuccessReceipt } from '../../fintech/UnifiedSuccessReceipt'
 import { ProtocolIcon } from './ProtocolIcon'
@@ -441,6 +443,13 @@ export default function EarnActionModal({
 
   const numericAmount = Number.parseFloat(amount) || 0
   const isUsingAaveMaxWithdraw = isAave && action === 'withdraw' && useMax && withdrawableBalance > 0
+  const showGasReserveInfo =
+    action === 'deposit' &&
+    isUsdcAsset &&
+    walletConnected &&
+    walletAssetBalance > 0 &&
+    numericAmount > 0 &&
+    numericAmount >= maxAvailable - 1e-6
   const isExceeding = isUsingAaveMaxWithdraw ? false : numericAmount > maxAvailable + 1e-6
   const canSubmitAmount = isUsingAaveMaxWithdraw ? true : numericAmount > 0 && !isExceeding
 
@@ -498,6 +507,20 @@ export default function EarnActionModal({
     const factor = 10 ** displayDecimals
     const floored = Math.floor(maxAvailable * factor) / factor
     setUseMax(isAave && action === 'withdraw' && withdrawableBalance > 0)
+    setAmount(floored > 0 ? floored.toFixed(displayDecimals).replace(/\.?0+$/, '') : '')
+    setError(null)
+  }
+
+  const handleQuickPercentage = (pct: number) => {
+    if (pct === 100) {
+      handleSetMax()
+      return
+    }
+    if (!walletConnected || maxAvailable <= 0) return
+    const displayDecimals = Math.min(vault.assetDecimals, 6)
+    const factor = 10 ** displayDecimals
+    const floored = Math.floor(maxAvailable * (pct / 100) * factor) / factor
+    setUseMax(false)
     setAmount(floored > 0 ? floored.toFixed(displayDecimals).replace(/\.?0+$/, '') : '')
     setError(null)
   }
@@ -1137,58 +1160,37 @@ export default function EarnActionModal({
               </div>
 
               {/* Primary Editable Input Box */}
-              <div
-                className="rounded-2xl p-4 space-y-2.5"
-                style={{ background: 'rgba(11, 13, 24, 0.85)', border: '1px solid rgba(152, 150, 255, 0.28)' }}
-              >
-                <div className="flex items-center justify-between gap-2 text-xs">
-                  <span className="font-medium text-white/75">
-                    {action === 'deposit' ? `Deposit ${vault.asset}` : `Withdraw ${vault.asset}`}
-                  </span>
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-[11px] tabular-nums" style={{ fontFamily: 'var(--fonts--space-grotesk)', color: 'var(--fp-4)' }}>
-                      {walletConnected ? `${formatCompactAmount(maxAvailable)} ${vault.asset}` : '—'}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={handleSetMax}
-                      disabled={!walletConnected || maxAvailable <= 0}
-                      className="px-1.5 py-0.5 rounded text-[9px] font-bold cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
-                      style={{ fontFamily: 'var(--fonts--space-mono)', background: 'rgba(152, 150, 255, 0.16)', color: 'var(--purple-1)' }}
-                    >
-                      MAX
-                    </button>
+              <div className="space-y-1.5">
+                <AssetInputPanel
+                  label={action === 'deposit' ? `Deposit ${vault.asset}` : `Withdraw ${vault.asset}`}
+                  amount={amount}
+                  onAmountChange={handleAmountChange}
+                  maxDecimals={isAave ? Math.min(Math.max(vault.assetDecimals, 6), 18) : 6}
+                  placeholder="0.00"
+                  tokenSymbol={vault.asset}
+                  tokenIcon={resolveAssetIcon(vault.asset, vault.assetLogoUri)}
+                  tokenListAvailable={false}
+                  balance={walletConnected ? formatCompactAmount(maxAvailable) : undefined}
+                  onMaxClick={walletConnected && maxAvailable > 0 ? handleSetMax : undefined}
+                  quickPercentages={[25, 50, 75, 100]}
+                  onSelectPercentage={handleQuickPercentage}
+                  fiatEstimate={inputUsd !== null ? `≈ ${formatCompactUsd(inputUsd)} USD` : ''}
+                  disabled={isSubmitting}
+                  error={isExceeding && numericAmount > 0}
+                />
+                {showGasReserveInfo && (
+                  <div
+                    role="status"
+                    className="flex items-center gap-2 px-3 py-2 rounded-xl text-[11px]"
+                    style={{
+                      background: 'rgba(152, 150, 255, 0.08)',
+                      border: '1px solid rgba(152, 150, 255, 0.22)',
+                      color: 'var(--fp-2)',
+                    }}
+                  >
+                    <Info size={13} className="shrink-0" style={{ color: 'var(--purple-1)' }} />
+                    <span>0.05 USDC reserved automatically for gas on Arc Mainnet.</span>
                   </div>
-                </div>
-
-                <div className="flex items-center gap-3">
-                  <input
-                    type="text"
-                    inputMode="decimal"
-                    placeholder="0.00"
-                    value={amount}
-                    onChange={(e) => handleAmountChange(e.target.value)}
-                    disabled={isSubmitting}
-                    className="w-full bg-transparent text-[26px] font-medium text-white focus:outline-none tabular-nums"
-                    style={{ fontFamily: 'var(--fonts--space-grotesk)' }}
-                  />
-                  <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-white/[0.06] border border-white/[0.1] shrink-0">
-                    <TokenCircle symbol={vault.asset} logoUri={vault.assetLogoUri} size={20} />
-                    <span className="text-xs font-semibold text-white">{vault.asset}</span>
-                  </div>
-                </div>
-
-                <div className="text-[11px] tabular-nums" style={{ fontFamily: 'var(--fonts--space-grotesk)', color: 'var(--fp-4)' }}>
-                  {inputUsd !== null
-                    ? `≈ ${formatCompactUsd(inputUsd)} USD`
-                    : action === 'deposit' && isUsdcAsset
-                      ? '0.05 USDC reserved automatically for gas'
-                      : 'Enter an amount'}
-                </div>
-                {inputUsd !== null && action === 'deposit' && isUsdcAsset && (
-                  <p className="text-[10px]" style={{ color: 'var(--fp-4)' }}>
-                    0.05 USDC is reserved automatically on Arc Mainnet for native gas.
-                  </p>
                 )}
               </div>
 
