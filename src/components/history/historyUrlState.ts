@@ -9,7 +9,7 @@ import type {
 // query params this module does not own (and the location hash) are preserved.
 
 export interface HistoryUrlState {
-  type: HistoryFilterType
+  type: string
   network: string
   q: string
   from?: number
@@ -22,6 +22,8 @@ export interface HistoryUrlState {
   sortField: HistorySortField
   sortDirection: HistorySortDirection
   page: number
+  pageSize: number
+  timeFormat: 'relative' | 'utc'
   /** Deep link to one transaction's receipt. */
   tx: string | null
 }
@@ -34,6 +36,8 @@ export const DEFAULT_HISTORY_URL_STATE: HistoryUrlState = {
   sortField: 'time',
   sortDirection: 'desc',
   page: 1,
+  pageSize: 10,
+  timeFormat: 'relative',
   tx: null,
 }
 
@@ -48,14 +52,23 @@ const FILTER_TYPES: readonly HistoryFilterType[] = [
   'add_liquidity',
   'remove_liquidity',
   'harvest',
+  'earn_deposit',
+  'earn_withdraw',
+  'claim_rewards',
+  'borrow',
+  'add_collateral',
+  'repay',
+  'close_loan',
   'memo',
 ]
 
 const SORT_FIELDS: readonly HistorySortField[] = ['time', 'amount', 'value']
 const SORT_DIRECTIONS: readonly HistorySortDirection[] = ['asc', 'desc']
+const PAGE_SIZES: readonly number[] = [10, 25, 50, 100]
+const TIME_FORMATS: readonly ('relative' | 'utc')[] = ['relative', 'utc']
 
 /** Every query key this module reads or writes. */
-const URL_KEYS = ['type', 'network', 'q', 'from', 'to', 'min', 'max', 'vmin', 'vmax', 'recipient', 'sort', 'dir', 'page', 'tx'] as const
+const URL_KEYS = ['type', 'network', 'q', 'from', 'to', 'min', 'max', 'vmin', 'vmax', 'recipient', 'sort', 'dir', 'page', 'pageSize', 'tf', 'tx'] as const
 
 const TX_HASH_PATTERN = /^0x[a-fA-F0-9]{64}$/
 
@@ -81,8 +94,48 @@ function parsePage(raw: string | null): number {
   return Number.isInteger(value) && value >= 1 ? value : 1
 }
 
-function parseFilterType(raw: string | null): HistoryFilterType {
-  return raw && (FILTER_TYPES as readonly string[]).includes(raw) ? (raw as HistoryFilterType) : 'all'
+function parsePageSize(raw: string | null): number {
+  if (raw === null || raw.trim() === '') return DEFAULT_HISTORY_URL_STATE.pageSize
+  const value = Number(raw)
+  return PAGE_SIZES.includes(value) ? value : DEFAULT_HISTORY_URL_STATE.pageSize
+}
+
+function parseTimeFormat(raw: string | null): 'relative' | 'utc' {
+  return raw && (TIME_FORMATS as readonly string[]).includes(raw)
+    ? (raw as 'relative' | 'utc')
+    : DEFAULT_HISTORY_URL_STATE.timeFormat
+}
+
+function parseFilterType(raw: string | null): HistoryFilterType | string {
+  if (!raw) return 'all'
+  const valid = Array.from(
+    new Set(
+      raw
+        .split(',')
+        .map((part) => part.trim())
+        .filter((part) => part !== '' && part !== 'all' && (FILTER_TYPES as readonly string[]).includes(part))
+    )
+  )
+  return valid.length > 0 ? valid.join(',') : 'all'
+}
+
+/** Splits a comma-separated URL filter param into unique non-default values. */
+export function parseMultiFilterParam(raw: string): string[] {
+  if (!raw || raw === 'all') return []
+  return Array.from(
+    new Set(
+      raw
+        .split(',')
+        .map((part) => part.trim())
+        .filter((part) => part !== '' && part !== 'all')
+    )
+  )
+}
+
+/** Serializes a multi-select filter array back to its URL representation. */
+export function serializeMultiFilterParam(values: readonly string[]): string {
+  const unique = Array.from(new Set(values.map((v) => v.trim()).filter((v) => v !== '' && v !== 'all')))
+  return unique.length > 0 ? unique.join(',') : 'all'
 }
 
 function parseSortField(raw: string | null): HistorySortField {
@@ -116,6 +169,8 @@ export function readHistoryUrlState(search?: string): HistoryUrlState {
     sortField: parseSortField(params.get('sort')),
     sortDirection: parseSortDirection(params.get('dir')),
     page: parsePage(params.get('page')),
+    pageSize: parsePageSize(params.get('pageSize')),
+    timeFormat: parseTimeFormat(params.get('tf')),
     tx: tx && TX_HASH_PATTERN.test(tx) ? tx : null,
   }
 }
@@ -141,6 +196,10 @@ export function buildHistorySearchParams(state: HistoryUrlState, base?: URLSearc
   if (state.sortField !== DEFAULT_HISTORY_URL_STATE.sortField) params.set('sort', state.sortField)
   if (state.sortDirection !== DEFAULT_HISTORY_URL_STATE.sortDirection) params.set('dir', state.sortDirection)
   if (Number.isInteger(state.page) && state.page > 1) params.set('page', String(state.page))
+  if (PAGE_SIZES.includes(state.pageSize) && state.pageSize !== DEFAULT_HISTORY_URL_STATE.pageSize) {
+    params.set('pageSize', String(state.pageSize))
+  }
+  if (state.timeFormat !== DEFAULT_HISTORY_URL_STATE.timeFormat) params.set('tf', state.timeFormat)
   if (state.tx && TX_HASH_PATTERN.test(state.tx)) params.set('tx', state.tx)
 
   return params

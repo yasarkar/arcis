@@ -74,7 +74,6 @@ export function HistoryCard({
             item={item}
             globalPrivate={globalPrivate}
             maskSymbol={settings.maskSymbol}
-            align="left"
           />
           <HistoryUsdValue
             item={item}

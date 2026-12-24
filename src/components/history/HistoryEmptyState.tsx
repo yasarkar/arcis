@@ -1,4 +1,4 @@
-import { Clock, RotateCcw} from 'lucide-react'
+import { Clock, RotateCcw, Wallet } from 'lucide-react'
 
 export interface HistoryEmptyStateProps {
   activeWalletAddress: string
@@ -33,7 +33,7 @@ export function HistoryEmptyState({
   const filteredEmpty = Boolean(activeWalletAddress) && historyLength > 0 && hasActiveFilters
 
   const heading = needsWallet
-    ? 'Connect wallet to view balances'
+    ? 'Connect wallet to view history'
     : loadFailed
     ? 'History unavailable'
     : noRecords
@@ -55,6 +55,17 @@ export function HistoryEmptyState({
           ? `No completed transactions for ${activeWalletAddress.slice(0, 6)}...${activeWalletAddress.slice(-4)} yet. Settled Send, Swap or Bridge activity will appear here.`
           : 'No transactions match the selected filters.'}
       </p>
+
+      {needsWallet && onConnectWallet && (
+        <button
+          type="button"
+          onClick={onConnectWallet}
+          className="mt-3.5 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold text-white bg-[rgba(152,150,255,0.2)] hover:bg-[rgba(152,150,255,0.3)] border border-[rgba(152,150,255,0.4)] hover:border-[rgba(152,150,255,0.6)] transition-all cursor-pointer shadow-sm"
+        >
+          <Wallet className="w-3.5 h-3.5" />
+          <span>Connect Wallet</span>
+        </button>
+      )}
 
       {loadFailed && activeWalletAddress && (
         <button

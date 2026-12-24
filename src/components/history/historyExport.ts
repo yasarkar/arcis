@@ -31,9 +31,16 @@ export interface HistoryExportRow {
   tokenOut: string
   sourceChain: string
   destChain: string
+  networkMode: string
   recipient: string
   txHash: string
   destTxHash: string
+  usdValueAtTx: string
+  feeAmount: string
+  feeSymbol: string
+  feeUsdAtTx: string
+  swapProvider: string
+  claimedRewards: string
   memo: string
   memoId: string
   pool: string
@@ -54,9 +61,16 @@ export const HISTORY_EXPORT_COLUMNS: ReadonlyArray<keyof HistoryExportRow> = [
   'tokenOut',
   'sourceChain',
   'destChain',
+  'networkMode',
   'recipient',
   'txHash',
   'destTxHash',
+  'usdValueAtTx',
+  'feeAmount',
+  'feeSymbol',
+  'feeUsdAtTx',
+  'swapProvider',
+  'claimedRewards',
   'memo',
   'memoId',
   'pool',
@@ -88,7 +102,12 @@ export function toHistoryExportRows(
   return (items || []).map((item) => {
     const masked = options.masked || Boolean(item.isPrivate)
     const amount = (value?: string) => (masked && value ? maskSymbol : value || '')
+    const numberField = (value?: number) =>
+      value !== undefined && Number.isFinite(value) ? amount(String(value)) : ''
     const text = (value?: string) => (masked && value ? MASKED_TEXT : value || '')
+    const rewards = item.claimedRewards?.length
+      ? item.claimedRewards.map((r) => `${r.amount} ${r.symbol}`).join('; ')
+      : ''
 
     return {
       date: isoDate(item.timestamp),
@@ -102,9 +121,16 @@ export function toHistoryExportRows(
       tokenOut: item.tokenOut || '',
       sourceChain: item.sourceChain || '',
       destChain: item.destChain || '',
+      networkMode: item.networkMode || '',
       recipient: text(item.recipient),
       txHash: item.txHash || '',
       destTxHash: item.destTxHash || '',
+      usdValueAtTx: numberField(item.usdValueAtTx),
+      feeAmount: amount(item.feeAmount),
+      feeSymbol: item.feeSymbol || '',
+      feeUsdAtTx: numberField(item.feeUsdAtTx),
+      swapProvider: text(item.swapProvider),
+      claimedRewards: amount(rewards),
       memo: text(item.memo),
       memoId: text(item.memoId),
       pool: text(item.poolName || item.poolId),
@@ -114,12 +140,15 @@ export function toHistoryExportRows(
   })
 }
 
-/** RFC-4180 field escaping: quote commas, quotes and newlines; double inner quotes. */
+/** RFC-4180 escaping with CSV formula-injection neutralization for spreadsheets. */
 function escapeCsvField(value: string): string {
-  if (/[",\r\n]/.test(value)) {
-    return `"${value.replace(/"/g, '""')}"`
+  const isPlainNumeric = /^[+-]?\d+(\.\d+)?$/.test(value)
+  // Prefix spreadsheet formula triggers unless the cell is a plain numeric literal.
+  const safe = !isPlainNumeric && /^[=+\-@\t\r]/.test(value) ? `'${value}` : value
+  if (/[",\r\n]/.test(safe)) {
+    return `"${safe.replace(/"/g, '""')}"`
   }
-  return value
+  return safe
 }
 
 /**

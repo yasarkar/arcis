@@ -7,6 +7,7 @@ const MONTH_NAMES = [
 ]
 
 const DAY_HEADERS = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa']
+const TIME_PATTERN = /^([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?$/
 
 export interface CalendarPickerProps {
   initialDateStr?: string
@@ -27,6 +28,11 @@ export function CustomCalendarPicker({ initialDateStr, onApply, onClear, onClose
   const [timeStr, setTimeStr] = useState(
     `${pad(validInitial.getHours())}:${pad(validInitial.getMinutes())}:${pad(validInitial.getSeconds())}`
   )
+  const [timeError, setTimeError] = useState<string | null>(null)
+  const currentYear = new Date().getFullYear()
+  const startYear = Math.min(2020, currentYear - 5, viewYear)
+  const endYear = Math.max(currentYear + 5, viewYear)
+  const yearOptions = Array.from({ length: endYear - startYear + 1 }, (_, i) => startYear + i)
 
   const dateInputStr = `${pad(viewMonth + 1)}/${pad(selectedDay)}/${viewYear}`
 
@@ -81,7 +87,14 @@ export function CustomCalendarPicker({ initialDateStr, onApply, onClear, onClose
   }
 
   const handleApplyClick = () => {
-    const formattedIso = `${viewYear}-${pad(viewMonth + 1)}-${pad(selectedDay)}T${timeStr.slice(0, 5)}`
+    const match = timeStr.trim().match(TIME_PATTERN)
+    if (!match) {
+      setTimeError('Use HH:mm:ss (00:00:00–23:59:59)')
+      return
+    }
+    const normalizedTime = `${match[1]}:${match[2]}:${match[3] ?? '00'}`
+    const formattedIso = `${viewYear}-${pad(viewMonth + 1)}-${pad(selectedDay)}T${normalizedTime}`
+    setTimeError(null)
     onApply(formattedIso)
   }
 
@@ -122,14 +135,26 @@ export function CustomCalendarPicker({ initialDateStr, onApply, onClear, onClose
           <input
             type="text"
             value={timeStr}
-            onChange={(e) => setTimeStr(e.target.value)}
+            onChange={(e) => {
+              setTimeStr(e.target.value)
+              if (timeError) setTimeError(null)
+            }}
             placeholder="00:00:00"
+            aria-label="Time (HH:mm:ss)"
+            aria-invalid={Boolean(timeError)}
             className="w-full rounded-xl px-2.5 py-1.5 text-center text-xs font-mono text-white focus:outline-none transition-all"
             style={{
               background: 'rgba(11, 13, 24, 0.75)',
-              border: '1px solid rgba(255, 255, 255, 0.1)',
+              border: timeError
+                ? '1px solid rgba(244, 63, 94, 0.6)'
+                : '1px solid rgba(255, 255, 255, 0.1)',
             }}
           />
+          {timeError && (
+            <p role="alert" className="text-[10px] text-rose-400 mt-1 leading-tight">
+              {timeError}
+            </p>
+          )}
         </div>
       </div>
 
@@ -159,9 +184,10 @@ export function CustomCalendarPicker({ initialDateStr, onApply, onClear, onClose
           <select
             value={viewYear}
             onChange={(e) => setViewYear(Number(e.target.value))}
+            aria-label="Year"
             className="bg-transparent text-white font-semibold text-xs focus:outline-none cursor-pointer"
           >
-            {Array.from({ length: 15 }, (_, i) => 2020 + i).map(y => (
+            {yearOptions.map(y => (
               <option key={y} value={y} className="bg-[#0f1220] text-white">
                 {y}
               </option>

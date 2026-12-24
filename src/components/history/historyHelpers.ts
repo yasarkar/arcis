@@ -1,9 +1,9 @@
 import { getExplorerTxUrl, getExplorerAddressUrl } from '../../config/sendConfig'
 import { getNetwork, type NetworkMode } from '../../config/networks/networkRegistry'
 import { getChainDisplayName } from '../../config/chainMeta'
-import type { HistoryItem } from '../../utils/history'
+import { resolveHistoryItemMode, type HistoryItem } from '../../utils/history'
 import { normalizeTokenSymbol, type TokenPriceMap } from '../../services/tokenPriceService'
-import type { HistorySortDirection, HistorySortField } from './HistoryTableHeader'
+import type { HistoryFilterType, HistorySortDirection, HistorySortField } from './HistoryTableHeader'
 
 /**
  * True when a stored record is one this view can show: the active wallet's own,
@@ -72,10 +72,10 @@ export const formatShortChain = (chainKey?: string) => {
   return full.replace(/ Testnet| Sepolia| Devnet| Amoy| Fuji/gi, '').trim() || 'Arc'
 }
 
-export const formatAddress = (addr?: string) => {
+export const formatAddress = (addr?: string, prefix = 6, suffix = 4) => {
   if (!addr) return '-'
-  if (addr.length < 12) return addr
-  return `${addr.substring(0, 6)}...${addr.substring(addr.length - 4)}`
+  if (addr.length < prefix + suffix + 2) return addr
+  return `${addr.substring(0, prefix)}...${addr.substring(addr.length - suffix)}`
 }
 
 /** Indigo dashed-pill highlight shared between table cells and the Quick Preview popover on hover. */
@@ -199,44 +199,6 @@ export const getItemUsdcValue = (
   }
 
   return legValue(item.amount, item.tokenSymbol)
-}
-
-export type PaginationWindowItem = number | 'gap'
-
-/**
- * Page buttons to render for a paginated list: first and last page, the pages around
- * the current one, and a gap marker where pages are skipped.
- *
- * Rendering one button per page does not scale — 500 rows at 10 per page produced 50
- * buttons — so the window is capped by `maxButtons` (clamped to a minimum of 7, which is
- * what the first/last + gap structure needs). Inputs are clamped: a page outside the range
- * yields the same window as the nearest valid page, and an empty list still renders page 1.
- * The result never starts or ends with a gap and never repeats a page.
- */
-export function getPaginationWindow(
-  currentPage: number,
-  totalPages: number,
-  maxButtons = 7
-): PaginationWindowItem[] {
-  const total = Math.max(1, Math.floor(totalPages) || 1)
-  const current = Math.min(Math.max(1, Math.floor(currentPage) || 1), total)
-  const limit = Math.max(7, Math.floor(maxButtons) || 7)
-
-  if (total <= limit) {
-    return Array.from({ length: total }, (_, index) => index + 1)
-  }
-
-  // Leave room for the first page, the last page and up to two gap markers.
-  const radius = Math.max(1, Math.floor((limit - 4) / 2))
-  const start = Math.max(2, current - radius)
-  const end = Math.min(total - 1, current + radius)
-
-  const window: PaginationWindowItem[] = [1]
-  if (start > 2) window.push('gap')
-  for (let page = start; page <= end; page += 1) window.push(page)
-  if (end < total - 1) window.push('gap')
-  window.push(total)
-  return window
 }
 
 /**
@@ -523,4 +485,73 @@ export function sortHistoryItems(
     return sortDirection === 'asc' ? tsA - tsB : tsB - tsA
   })
   return list
+}
+
+/**
+ * Classifies a history row against an Action filter option across both Testnet
+ * and Mainnet without requiring a backend schema migration.
+ */
+export function matchesHistoryActionFilter(
+  item: Pick<HistoryItem, 'type' | 'memo' | 'poolName'>,
+  selected: HistoryFilterType,
+  isMainnet = false
+): boolean {
+  if (selected === 'all') return true
+  if (selected === 'memo') return Boolean(item.memo)
+  if (selected === 'pool') {
+    return item.type === 'add_liquidity' || item.type === 'remove_liquidity' || item.type === 'harvest'
+  }
+  if (selected === 'harvest' || selected === 'claim_rewards') {
+    return item.type === 'harvest'
+  }
+
+  const pool = (item.poolName || '').toLowerCase()
+  const isCloseLoan = pool.includes('close loan')
+  const isRepay = pool.includes('repay')
+  const isCollateral = pool.includes('collateral')
+  const isBorrow = pool.includes('borrow') && !isCollateral && !isRepay && !isCloseLoan
+  const isEarn = Boolean(pool) && !isBorrow && !isCollateral && !isRepay && !isCloseLoan
+
+  if (selected === 'add_collateral') return item.type === 'deposit' && isCollateral
+  if (selected === 'repay') return isRepay
+  if (selected === 'close_loan') return isCloseLoan
+  if (selected === 'borrow') return isBorrow
+  if (selected === 'earn_deposit') return item.type === 'deposit' && isEarn
+  if (selected === 'earn_withdraw') return item.type === 'remove_liquidity' && isEarn
+  if (selected === 'deposit' && isMainnet) {
+    return item.type === 'deposit' && !pool
+  }
+
+  return item.type === selected
+}
+
+export type HistoryMainnetActionKey =
+  | 'earn_deposit'
+  | 'earn_withdraw'
+  | 'claim_rewards'
+  | 'borrow'
+  | 'add_collateral'
+  | 'repay'
+  | 'close_loan'
+
+/**
+ * Resolves the specific Mainnet Earn/Borrow action key for a history row so the
+ * table badge and Action filter share one single source of truth.
+ */
+export function resolveHistoryMainnetAction(
+  item: Pick<HistoryItem, 'type' | 'memo' | 'poolName' | 'networkMode' | 'sourceChain' | 'destChain'>
+): HistoryMainnetActionKey | null {
+  if (resolveHistoryItemMode(item) !== 'mainnet') return null
+  for (const key of [
+    'add_collateral',
+    'repay',
+    'close_loan',
+    'borrow',
+    'earn_deposit',
+    'earn_withdraw',
+    'claim_rewards',
+  ] as const) {
+    if (matchesHistoryActionFilter(item, key, true)) return key
+  }
+  return null
 }

@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowRight, CheckCircle2, Clock, AlertCircle, X, Zap } from 'lucide-react'
 import type { HistoryItem } from '../../utils/history'
 import { historyDisplayChain, historyDisplayTxHash } from '../../utils/history'
 import { resolveArcActualFeeUsdc } from '../../services/arcGasService'
+import { getResilientPublicClient } from '../../services/rpc'
 import { getUsdPriceOrNull, normalizeTokenSymbol } from '../../services/tokenPriceService'
 import {
   formatAddress,
@@ -16,6 +17,7 @@ import {
   isProviderClaimEntry,
   RECIPIENT_MATCH_HIGHLIGHT_CLASS,
   resolveHistoricalUsdValue,
+  resolveHistoryMainnetAction,
 } from './historyHelpers'
 import { HistoryTypeBadge } from './HistoryItemCells'
 import { RenderTokenIcon } from './HistoryTokenIcon'
@@ -41,7 +43,17 @@ interface ResolvedFeeInfo {
   feeUsd: number | null
 }
 
+const MAX_ARC_FEE_CACHE_ENTRIES = 200
 const arcFeeCache = new Map<string, ResolvedFeeInfo | null>()
+
+function setArcFeeCacheEntry(key: string, value: ResolvedFeeInfo | null) {
+  if (arcFeeCache.has(key)) arcFeeCache.delete(key)
+  arcFeeCache.set(key, value)
+  if (arcFeeCache.size > MAX_ARC_FEE_CACHE_ENTRIES) {
+    const oldestKey = arcFeeCache.keys().next().value
+    if (oldestKey !== undefined) arcFeeCache.delete(oldestKey)
+  }
+}
 
 interface PopoverCoords {
   top: number
@@ -188,13 +200,14 @@ export function HistoryQuickPreviewPopover({
       setLazyFee(null)
       return
     }
-    const sourceChain = item.sourceChain || 'Arc_Testnet'
+    const defaultChain = item.networkMode === 'mainnet' ? 'Arc' : 'Arc_Testnet'
+    const sourceChain = item.sourceChain || defaultChain
     const txHash = historyDisplayTxHash(item)
-    if (sourceChain !== 'Arc_Testnet' || !/^0x[a-fA-F0-9]{64}$/.test(txHash)) {
+    if ((sourceChain !== 'Arc_Testnet' && sourceChain !== 'Arc') || !/^0x[a-fA-F0-9]{64}$/.test(txHash)) {
       setLazyFee(null)
       return
     }
-    const cacheKey = txHash.toLowerCase()
+    const cacheKey = `${sourceChain}:${txHash.toLowerCase()}`
     if (arcFeeCache.has(cacheKey)) {
       setLazyFee({ txHash: cacheKey, info: arcFeeCache.get(cacheKey) ?? null, loading: false })
       return
@@ -202,7 +215,7 @@ export function HistoryQuickPreviewPopover({
 
     let cancelled = false
     setLazyFee({ txHash: cacheKey, info: null, loading: true })
-    resolveArcActualFeeUsdc(txHash)
+    resolveArcActualFeeUsdc(txHash, getResilientPublicClient(sourceChain))
       .then((res) => {
         if (cancelled) return
         const exact = res.feeUsdcExact || (res.feeUsdc !== null ? String(res.feeUsdc) : null)
@@ -213,7 +226,7 @@ export function HistoryQuickPreviewPopover({
               feeUsd: Number.isFinite(parseFloat(exact)) ? parseFloat(exact) : null,
             }
           : null
-        arcFeeCache.set(cacheKey, info)
+        setArcFeeCacheEntry(cacheKey, info)
         setLazyFee({ txHash: cacheKey, info, loading: false })
       })
       .catch(() => {
@@ -228,6 +241,10 @@ export function HistoryQuickPreviewPopover({
 
   if (!item || !anchorEl || typeof document === 'undefined') return null
 
+  const defaultChain = item.networkMode === 'mainnet' ? 'Arc' : 'Arc_Testnet'
+  const feeSourceChain = item.sourceChain || defaultChain
+  const feeCacheKey = `${feeSourceChain}:${historyDisplayTxHash(item).toLowerCase()}`
+  const mainnetAction = resolveHistoryMainnetAction(item)
   const isMasked = Boolean(globalPrivate || item.isPrivate)
   const statusInfo = STATUS_BADGE_MAP[item.status || 'success'] || STATUS_BADGE_MAP.success
   const StatusIcon = statusInfo.icon
@@ -254,7 +271,7 @@ export function HistoryQuickPreviewPopover({
   const renderContractLink = (
     label: string,
     address?: string,
-    targetChain = item.sourceChain || (item.networkMode === 'mainnet' ? 'Arc' : 'Arc_Testnet'),
+    targetChain = item.sourceChain || defaultChain,
     className = 'text-indigo-400 font-medium font-sans',
     hoverKeyOverride?: string,
   ) => {
@@ -318,8 +335,7 @@ export function HistoryQuickPreviewPopover({
         feeUsd,
       }
     }
-    const txHash = historyDisplayTxHash(item).toLowerCase()
-    if (lazyFee && lazyFee.txHash === txHash && !lazyFee.loading) {
+    if (lazyFee && lazyFee.txHash === feeCacheKey && !lazyFee.loading) {
       return lazyFee.info
     }
     return null
@@ -329,7 +345,7 @@ export function HistoryQuickPreviewPopover({
     !isMasked &&
       (item.feeAmount === undefined || item.feeAmount === '') &&
       lazyFee?.loading &&
-      lazyFee.txHash === historyDisplayTxHash(item).toLowerCase()
+      lazyFee.txHash === feeCacheKey
   )
   const feeUsdLabel = resolvedFee ? formatFeeUsdDisplay(resolvedFee.feeUsd) : null
 
@@ -433,7 +449,7 @@ export function HistoryQuickPreviewPopover({
                 {renderContractLink(
                   formatAddress(item.recipient),
                   item.recipient,
-                  item.sourceChain || 'Arc_Testnet',
+                  item.sourceChain || defaultChain,
                   'font-mono text-indigo-400',
                 )}
               </>
@@ -452,7 +468,7 @@ export function HistoryQuickPreviewPopover({
               {renderContractLink(
                 item.serviceName || 'x402 AI Service',
                 item.providerAddress || item.recipient,
-                item.sourceChain || 'Arc_Testnet',
+                item.sourceChain || defaultChain,
                 'text-indigo-400 font-medium font-sans',
                 item.serviceName ? `service:${item.serviceName.toLowerCase()}` : undefined,
               )}
@@ -478,8 +494,43 @@ export function HistoryQuickPreviewPopover({
                 {renderContractLink(
                   formatAddress(item.recipient),
                   item.recipient,
-                  item.destChain || item.sourceChain || 'Arc_Testnet',
+                  item.destChain || item.sourceChain || defaultChain,
                   'font-mono text-indigo-400',
+                )}
+              </>
+            )}
+          </div>
+        ) : mainnetAction ? (
+          <div className="text-xs text-slate-200 leading-relaxed flex flex-wrap items-center gap-1.5 font-[var(--fonts--space-grotesk)] tabular-nums">
+            <span className="text-slate-400 font-sans">
+              {mainnetAction === 'earn_deposit'
+                ? 'Deposit'
+                : mainnetAction === 'earn_withdraw'
+                  ? 'Withdraw'
+                  : mainnetAction === 'claim_rewards'
+                    ? 'Claim'
+                    : mainnetAction === 'borrow'
+                      ? 'Borrow'
+                      : mainnetAction === 'add_collateral'
+                        ? 'Add collateral'
+                        : mainnetAction === 'repay'
+                          ? 'Repay'
+                          : 'Close loan'}
+            </span>
+            <strong className="text-white font-bold" title={formatAmountExact(item.amount)}>
+              {formatSubscriptAmount(item.amount)}
+            </strong>
+            {renderUsdChip()}
+            <RenderTokenIcon symbol={item.tokenSymbol || 'USDC'} />
+            {item.poolName && (
+              <>
+                <span className="text-slate-400 font-sans">on</span>
+                {renderContractLink(
+                  item.poolName,
+                  item.recipient,
+                  item.sourceChain || defaultChain,
+                  'text-indigo-400 font-medium font-sans',
+                  `pool:${item.poolName.toLowerCase()}`,
                 )}
               </>
             )}
@@ -492,6 +543,19 @@ export function HistoryQuickPreviewPopover({
             <RenderTokenIcon symbol={item.tokenSymbol} />
             <span className="text-slate-400 font-sans">to</span>
             {renderContractLink('Circle Gateway', item.recipient)}
+          </div>
+        ) : item.type === 'harvest' && item.claimedRewards?.length ? (
+          <div className="text-xs text-slate-200 leading-relaxed flex flex-wrap items-center gap-1.5 font-[var(--fonts--space-grotesk)] tabular-nums">
+            <span className="text-slate-400 font-sans">Claimed</span>
+            {item.claimedRewards.map((r, idx) => (
+              <Fragment key={`${r.symbol}-${idx}`}>
+                {idx > 0 && <span className="text-slate-400 font-sans">,</span>}
+                <strong className="text-white font-bold" title={formatAmountExact(r.amount)}>
+                  {formatSubscriptAmount(r.amount)}
+                </strong>
+                <RenderTokenIcon symbol={r.symbol} />
+              </Fragment>
+            ))}
           </div>
         ) : item.type === 'add_liquidity' || item.type === 'remove_liquidity' || item.type === 'harvest' ? (
           <div className="text-xs text-slate-200 leading-relaxed flex flex-wrap items-center gap-1.5 font-[var(--fonts--space-grotesk)] tabular-nums">
@@ -512,7 +576,7 @@ export function HistoryQuickPreviewPopover({
             {renderContractLink(
               item.poolName || 'Arcis Pools',
               item.recipient,
-              item.sourceChain || 'Arc_Testnet',
+              item.sourceChain || defaultChain,
               'text-indigo-400 font-medium font-sans',
               item.poolName ? `pool:${item.poolName.toLowerCase()}` : undefined,
             )}
@@ -529,7 +593,7 @@ export function HistoryQuickPreviewPopover({
                 {renderContractLink(
                   formatAddress(item.recipient),
                   item.recipient,
-                  item.destChain || item.sourceChain || 'Arc_Testnet',
+                  item.destChain || item.sourceChain || defaultChain,
                   'font-mono text-indigo-400',
                 )}
               </>

@@ -88,7 +88,6 @@ export function HistoryTableRow({
             item={item}
             globalPrivate={globalPrivate}
             maskSymbol={settings.maskSymbol}
-            align="left"
           />
         </div>
       </td>

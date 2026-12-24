@@ -5,8 +5,6 @@ export interface HistoryPaginationProps {
   totalItems: number
   currentPage: number
   totalPages: number
-  startIndex: number
-  endIndex: number
   onPageChange: (page: number) => void
   pageSize: number
   onPageSizeChange: (size: number) => void
@@ -19,8 +17,6 @@ export function HistoryPagination({
   totalItems,
   currentPage,
   totalPages,
-  startIndex: _startIndex,
-  endIndex: _endIndex,
   onPageChange,
   pageSize,
   onPageSizeChange,
@@ -68,7 +64,7 @@ export function HistoryPagination({
 
   return (
     <div
-      className="flex flex-col sm:flex-row items-center justify-between gap-3 px-4 py-3.5 border-t border-white/[0.08] text-xs"
+      className="flex flex-col sm:flex-row items-center justify-between gap-3 px-4 py-3.5 rounded-b-2xl border-t border-white/[0.08] text-xs"
       style={{
         background: 'rgba(255, 255, 255, 0.02)',
         fontFamily: 'var(--font-app)',
