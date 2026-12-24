@@ -10,73 +10,9 @@ import {
   normalizeTokenSymbol,
   type TokenPriceMap,
 } from '../services/tokenPriceService'
-import { mergeHistoryTransaction, sameHistoryTransaction } from './historyTransactionIdentity'
+import { mergeHistoryTransaction, sameHistoryTransaction, type HistoryItem } from './historyTransactionIdentity'
 
-export interface HistoryItem {
-  id: string
-  type:
-    | 'send'
-    | 'swap'
-    | 'bridge'
-    | 'deposit'
-    | 'ai_service'
-    | 'add_liquidity'
-    | 'remove_liquidity'
-    | 'harvest'
-  txHash: string
-  /**
-   * Destination transaction hash for a bridge or cross-chain swap. The source
-   * hash remains in txHash so a pending row can be updated after delivery.
-   */
-  destTxHash?: string
-  amount: string
-  tokenSymbol: string
-  sourceChain: string
-  destChain?: string
-  /** Network environment this transaction was executed in ('testnet' | 'mainnet'). */
-  networkMode?: NetworkMode
-  recipient?: string
-  userAddress?: string
-  timestamp: number
-  status: 'success' | 'pending' | 'failed'
-
-  // Swap specific
-  amountIn?: string
-  amountOut?: string
-  tokenIn?: string
-  tokenOut?: string
-  swapProvider?: string
-
-  // Privacy specific
-  isPrivate?: boolean
-
-  // USD valuation snapshot captured when the transaction was recorded
-  usdValueAtTx?: number
-
-  // Network fee snapshot captured when the transaction was recorded
-  feeAmount?: string
-  feeSymbol?: string
-  feeUsdAtTx?: number
-
-  // Arc Transaction Memo specific
-  memo?: string
-  memoId?: string
-  memoIndex?: number
-
-  // AI Service specific
-  serviceId?: string
-  serviceName?: string
-  providerAddress?: string
-  latencyMs?: number
-
-  // Pool / AMM specific
-  poolId?: string
-  poolName?: string
-  lpMinted?: string
-  poolShare?: number
-  amountB?: string
-  tokenB?: string
-}
+export type { HistoryItem }
 
 export const ARCIS_HISTORY_UPDATED_EVENT = 'arcis_history_updated'
 export const LEGACY_ARC_HISTORY_UPDATED_EVENT = 'arc_history_updated'
@@ -95,11 +31,24 @@ export const notifyHistoryUpdated = (userAddress?: string) => {
 
 // In-memory runtime cache partitioned by wallet address for instant UI reactivity
 const inMemoryWalletHistory = new Map<string, HistoryItem[]>()
+// Monotonic per-wallet counter so an in-flight fetch never clobbers newer local writes
+const walletMutationVersion = new Map<string, number>()
 // Track in-flight promises to deduplicate simultaneous requests for the same address
 const inFlightHistoryFetches = new Map<string, Promise<HistoryFetchResult>>()
 // Set of wallet addresses that have completed at least one successful fetch from the server
 const loadedWallets = new Set<string>()
 let hasCleanedLegacyStorage = false
+
+function generateClientHistoryId(): string {
+  if (typeof globalThis.crypto?.randomUUID === 'function') {
+    return globalThis.crypto.randomUUID()
+  }
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`
+}
+
+function bumpWalletVersion(address: string) {
+  walletMutationVersion.set(address, (walletMutationVersion.get(address) ?? 0) + 1)
+}
 
 /**
  * Server page size for `/api/history`. The per-user KV list is capped at 300 rows
@@ -121,25 +70,33 @@ export interface HistoryFetchResult {
 }
 
 /**
- * Merges fetched pages into one newest-first list. The same row can arrive twice
- * when a page boundary shifts between requests, so rows are keyed by transaction
- * hash (falling back to id) and the newest copy wins.
+ * Merges fetched pages into one newest-first list using the shared transaction
+ * identity rules (hash + chain + networkMode) so rows arriving on multiple pages
+ * collapse safely without conflating distinct chains or modes.
  */
 function mergeHistoryPages(pages: HistoryItem[][]): HistoryItem[] {
-  const byKey = new Map<string, HistoryItem>()
+  const merged: HistoryItem[] = []
 
   for (const page of pages) {
     for (const item of page) {
-      const key = (item.txHash || item.id || '').toLowerCase()
-      if (!key) continue
-      const existing = byKey.get(key)
-      if (!existing || (item.timestamp || 0) >= (existing.timestamp || 0)) {
-        byKey.set(key, item)
+      const hasIdentity = Boolean(item.txHash || item.id)
+      if (!hasIdentity) continue
+      const existingIdx = item.txHash
+        ? merged.findIndex((existing) => sameHistoryTransaction(existing, item))
+        : merged.findIndex((existing) => !existing.txHash && existing.id === item.id)
+
+      if (existingIdx < 0) {
+        merged.push(item)
+      } else {
+        const existing = merged[existingIdx]
+        merged[existingIdx] = (item.timestamp || 0) >= (existing.timestamp || 0)
+          ? mergeHistoryTransaction(existing, item)
+          : mergeHistoryTransaction(item, existing)
       }
     }
   }
 
-  return Array.from(byKey.values())
+  return merged
     .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))
     .slice(0, HISTORY_MAX_ITEMS)
 }
@@ -222,10 +179,13 @@ export async function fetchHistoryResult(filterAddress?: string): Promise<Histor
     return existingFetch
   }
 
+  const startVersion = walletMutationVersion.get(norm) ?? 0
+
   const fetchPromise = (async (): Promise<HistoryFetchResult> => {
     try {
       const pages: HistoryItem[][] = []
       let cursor: number | undefined
+      let cursorId: string | undefined
 
       for (let page = 0; page < HISTORY_MAX_PAGES; page += 1) {
         const params = new URLSearchParams({
@@ -233,6 +193,7 @@ export async function fetchHistoryResult(filterAddress?: string): Promise<Histor
           limit: String(HISTORY_PAGE_LIMIT),
         })
         if (cursor !== undefined) params.set('cursor', String(cursor))
+        if (cursorId !== undefined && cursorId !== '') params.set('cursorId', cursorId)
 
         const res = await fetch(`/api/history?${params.toString()}`, {
           headers: {
@@ -260,9 +221,13 @@ export async function fetchHistoryResult(filterAddress?: string): Promise<Histor
 
         if (!data.hasMore || typeof data.nextCursor !== 'number') break
         cursor = data.nextCursor
+        cursorId = typeof data.nextCursorId === 'string' ? data.nextCursorId : undefined
       }
 
-      const items = mergeHistoryPages(pages)
+      const items =
+        (walletMutationVersion.get(norm) ?? 0) !== startVersion
+          ? mergeHistoryPages([...pages, inMemoryWalletHistory.get(norm) || []])
+          : mergeHistoryPages(pages)
       inMemoryWalletHistory.set(norm, items)
       loadedWallets.add(norm)
       return { items, ok: true }
@@ -401,13 +366,13 @@ export const addTransaction = (item: Omit<HistoryItem, 'id' | 'timestamp'>) => {
     recipient: normRecipient,
     ...(usdValueAtTx !== undefined ? { usdValueAtTx } : {}),
     ...(feeUsdAtTx !== undefined ? { feeUsdAtTx } : {}),
-    id: Math.random().toString(36).substring(2, 9),
+    id: generateClientHistoryId(),
     timestamp: Date.now(),
   }
 
-  // 1. Immediately insert into in-memory runtime store for instant UI feedback
+  // 1. Immediately insert into in-memory runtime store using immutable copies
   if (normUser) {
-    const userItems = inMemoryWalletHistory.get(normUser) || []
+    const userItems = [...(inMemoryWalletHistory.get(normUser) || [])]
     const existingIndex = newTx.txHash
       ? userItems.findIndex((x) => sameHistoryTransaction(x, newTx))
       : -1
@@ -421,11 +386,13 @@ export const addTransaction = (item: Omit<HistoryItem, 'id' | 'timestamp'>) => {
       }
     }
     inMemoryWalletHistory.set(normUser, userItems)
+    loadedWallets.add(normUser)
+    bumpWalletVersion(normUser)
   }
 
   // If recipient is a different wallet on the same client, update its runtime store too
   if (normRecipient && normRecipient !== normUser) {
-    const recipItems = inMemoryWalletHistory.get(normRecipient) || []
+    const recipItems = [...(inMemoryWalletHistory.get(normRecipient) || [])]
     const existingIndex = newTx.txHash
       ? recipItems.findIndex((x) => sameHistoryTransaction(x, newTx))
       : -1
@@ -440,14 +407,16 @@ export const addTransaction = (item: Omit<HistoryItem, 'id' | 'timestamp'>) => {
     }
     inMemoryWalletHistory.set(normRecipient, recipItems)
     loadedWallets.add(normRecipient)
+    bumpWalletVersion(normRecipient)
   }
 
-  if (normUser) {
-    loadedWallets.add(normUser)
+  // 2. Notify active components for both sender and distinct recipient
+  if (normUser || !normRecipient) {
+    notifyHistoryUpdated(normUser)
   }
-
-  // 2. Notify active components
-  notifyHistoryUpdated(normUser)
+  if (normRecipient && normRecipient !== normUser) {
+    notifyHistoryUpdated(normRecipient)
+  }
 
   // 3. Persist transaction directly to KV database via API
   void persistTransactionToServer(newTx)
@@ -539,9 +508,10 @@ export const completeBridgeTransaction = (item: CompleteBridgeTransactionInput):
       : -1
 
   let completed: HistoryItem | null = null
+  let updatedRecipient = false
 
   if (normUser) {
-    const userItems = inMemoryWalletHistory.get(normUser) || []
+    const userItems = [...(inMemoryWalletHistory.get(normUser) || [])]
     const idx = findPending(userItems)
     if (idx >= 0) {
       completed = {
@@ -556,11 +526,12 @@ export const completeBridgeTransaction = (item: CompleteBridgeTransactionInput):
       }
       userItems[idx] = completed
       inMemoryWalletHistory.set(normUser, userItems)
+      bumpWalletVersion(normUser)
     }
   }
 
   if (normRecipient && normRecipient !== normUser) {
-    const recipItems = inMemoryWalletHistory.get(normRecipient) || []
+    const recipItems = [...(inMemoryWalletHistory.get(normRecipient) || [])]
     const idx = findPending(recipItems)
     if (idx >= 0) {
       recipItems[idx] = completed
@@ -575,6 +546,9 @@ export const completeBridgeTransaction = (item: CompleteBridgeTransactionInput):
             recipient: normRecipient,
           }
       inMemoryWalletHistory.set(normRecipient, recipItems)
+      loadedWallets.add(normRecipient)
+      bumpWalletVersion(normRecipient)
+      updatedRecipient = true
     }
   }
 
@@ -588,6 +562,9 @@ export const completeBridgeTransaction = (item: CompleteBridgeTransactionInput):
   if (normUser) loadedWallets.add(normUser)
 
   notifyHistoryUpdated(normUser)
+  if (updatedRecipient) {
+    notifyHistoryUpdated(normRecipient)
+  }
 
   void persistTransactionToServer(completed)
   return true
