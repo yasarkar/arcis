@@ -59,7 +59,7 @@ import { PoweredByProtocolBadge } from './EarnActionModal'
 
 export type BorrowModalTarget =
   | { kind: 'market'; market: BorrowMarket; initialAction?: 'borrow' | 'repay' }
-  | { kind: 'loan'; loan: BorrowLoan; market?: BorrowMarket }
+  | { kind: 'loan'; loan: BorrowLoan; market?: BorrowMarket; initialAction?: 'repay' | 'collateral' | 'close' }
 
 export interface BorrowActionModalProps {
   target: BorrowModalTarget | null
@@ -337,6 +337,7 @@ export default function BorrowActionModal({
 
   const targetKey = target ? (target.kind === 'market' ? target.market.marketId : target.loan.loanId) : ''
   const targetIsAave = Boolean(target?.market && target.market.protocol.trim().toUpperCase() === 'AAVE')
+  const targetInitialLoanAction = target?.kind === 'loan' ? (target.initialAction ?? 'repay') : 'repay'
   const targetInitialAaveAction = target?.kind === 'market' ? (target.initialAction ?? 'borrow') : 'borrow'
   const aaveCollateralList = targetIsAave ? (target?.market?.collateralAssets ?? []) : []
   const defaultAaveCollateralIdx = Math.max(
@@ -376,7 +377,7 @@ export default function BorrowActionModal({
 
   useEffect(() => {
     setInfoTab('overview')
-    setLoanAction('repay')
+    setLoanAction(targetInitialLoanAction)
     setAaveAction(targetInitialAaveAction)
     setAaveUseMax(false)
     setAaveCollateralIdx(defaultAaveCollateralIdx)
@@ -392,7 +393,7 @@ export default function BorrowActionModal({
     setReceipt(null)
     setMaxReserveNotice(null)
     setIsResolvingMax(false)
-  }, [targetKey, targetInitialAaveAction, defaultAaveCollateralIdx])
+  }, [targetKey, targetInitialLoanAction, targetInitialAaveAction, defaultAaveCollateralIdx])
 
   // Prefetch live Arc Mainnet gas reserve when the user spends native USDC (centralized gasReserve barrier).
   useEffect(() => {

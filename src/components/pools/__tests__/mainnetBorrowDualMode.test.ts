@@ -114,9 +114,10 @@ describe('Mainnet DeFi Step 2: Circle App Kit Borrow (Arc Mainnet Morpho)', () =
     )
 
     expect(html).toContain('Borrow Markets')
+    expect(html).toContain('data-testid="borrow-positions-table"')
     expect(html).toContain('data-testid="borrow-markets-table"')
-    expect(html).toContain('YOUR ACTIVE LOANS (1)')
-    expect(html).toContain('HF: 2.45x')
+    expect(html).toContain('Your Loans')
+    expect(html).toContain('2.450')
     expect(html).toContain('cirBTC')
     expect(html).toContain('USDC')
     expect(html).toContain('114.17M')

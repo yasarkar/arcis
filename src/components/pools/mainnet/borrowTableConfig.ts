@@ -1,4 +1,5 @@
-import type { BorrowMarket } from '../../../services/borrowService'
+import type { AaveUserBorrow } from '../../../services/aaveV4Service'
+import type { BorrowLoan, BorrowMarket } from '../../../services/borrowService'
 import type { TokenPriceMap } from '../../../services/tokenPriceService'
 
 export type BorrowTableColumnId =
@@ -442,4 +443,92 @@ export function saveBorrowColumnOrder(order: readonly BorrowTableColumnId[]): vo
   } catch (err) {
     console.warn('[BorrowTable] Could not persist column order:', err)
   }
+}
+
+export type BorrowPositionSortField =
+  | 'network'
+  | 'loan'
+  | 'collateral'
+  | 'rate'
+  | 'health'
+  | 'utilization'
+  | 'accruedInterest'
+
+export interface BorrowPositionRow {
+  rowKey: string
+  protocol: 'MORPHO' | 'AAVE' | string
+  chain: string
+  marketId: string
+  market?: BorrowMarket
+  loan?: BorrowLoan
+  aaveBorrow?: AaveUserBorrow
+  spokeCollateralItems?: Array<{ symbol: string; amount: number; usd: number | null }>
+  loanSymbol: string
+  loanLogoUri?: string | null
+  loanAmount: number
+  loanFormatted: string
+  loanUsd: number | null
+  collateralSymbol: string | null
+  collateralLogoUri?: string | null
+  collateralAmount: number | null
+  collateralFormatted: string | null
+  collateralUsd: number | null
+  isSpokeCollateral: boolean
+  rateApy: number | null
+  healthFactor: number | null
+  ltv: number | null
+  lltv: number | null
+  liquidationPrice: string | null
+  liquidationPriceSymbol: string | null
+  utilization: number | null
+  accruedInterestAmount: number | null
+  accruedInterestFormatted: string | null
+  accruedInterestUsd: number | null
+}
+
+function getBorrowPositionSortValue(
+  row: BorrowPositionRow,
+  field: BorrowPositionSortField
+): string | number | null {
+  switch (field) {
+    case 'network':
+      return row.chain.toLowerCase()
+    case 'loan':
+      return row.loanUsd ?? row.loanAmount
+    case 'collateral':
+      return row.collateralUsd ?? row.collateralAmount
+    case 'rate':
+      return row.rateApy
+    case 'health':
+      return row.healthFactor
+    case 'utilization':
+      return row.utilization
+    case 'accruedInterest':
+      return row.accruedInterestUsd ?? row.accruedInterestAmount
+  }
+}
+
+export function sortBorrowPositionRows(
+  rows: readonly BorrowPositionRow[],
+  sort: { field: BorrowPositionSortField; direction: BorrowSortDirection }
+): BorrowPositionRow[] {
+  const dir = sort.direction === 'asc' ? 1 : -1
+  return [...rows].sort((a, b) => {
+    const valA = getBorrowPositionSortValue(a, sort.field)
+    const valB = getBorrowPositionSortValue(b, sort.field)
+
+    // Unknown/null metrics always sort last regardless of direction.
+    if (valA === null && valB === null) return a.loanSymbol.localeCompare(b.loanSymbol)
+    if (valA === null) return 1
+    if (valB === null) return -1
+
+    if (typeof valA === 'string' && typeof valB === 'string') {
+      const cmp = valA.localeCompare(valB)
+      return cmp !== 0 ? cmp * dir : a.loanSymbol.localeCompare(b.loanSymbol)
+    }
+
+    const diff = (valA as number) - (valB as number)
+    if (diff !== 0) return diff * dir
+    return a.loanSymbol.localeCompare(b.loanSymbol)
+  })
 }

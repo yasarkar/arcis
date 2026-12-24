@@ -78,7 +78,7 @@ export interface BorrowLoan {
   borrowedSymbol: string
   borrowedAmount: string
   borrowedNumber: number
-  accruedInterestAmount: string
+  accruedInterestAmount: string | null
   borrowApy: number | null
   ltv: number | null
   healthFactor: number | null
@@ -260,7 +260,12 @@ export function normalizeBorrowLoans(rawList: unknown[]): BorrowLoan[] {
       borrowedSymbol: String(l.borrowed?.token || 'USDC'),
       borrowedAmount,
       borrowedNumber: toFinite(borrowedAmount, 0),
-      accruedInterestAmount: String(l.accruedInterest?.amount ?? '0'),
+      accruedInterestAmount:
+        l.accruedInterest?.amount !== undefined &&
+        l.accruedInterest?.amount !== null &&
+        String(l.accruedInterest.amount).trim() !== ''
+          ? String(l.accruedInterest.amount).trim()
+          : null,
       borrowApy: toNullableFinite(l.borrowApy),
       ltv: toNullableFinite(l.ltv),
       healthFactor: toNullableFinite(l.healthFactor),
