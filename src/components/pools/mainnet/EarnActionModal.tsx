@@ -59,6 +59,7 @@ const MORPHO_BADGE_SCRIPT_SRC = 'https://brand.morpho.org/snippet.js'
 
 export interface EarnActionModalProps {
   vault: EarnVault | null
+  initialAction?: 'deposit' | 'withdraw'
   position?: EarnVaultPosition
   aaveSupplyPosition?: AaveUserSupply
   walletAddress: string
@@ -306,6 +307,7 @@ export function buildEarnBroadcastDetails(
 
 export default function EarnActionModal({
   vault,
+  initialAction = 'deposit',
   position,
   aaveSupplyPosition,
   walletAddress,
@@ -349,7 +351,7 @@ export default function EarnActionModal({
 
   useEffect(() => {
     setInfoTab('overview')
-    setAction('deposit')
+    setAction(initialAction)
     setAmount('')
     setUseMax(false)
     setStepText(null)
@@ -360,7 +362,7 @@ export default function EarnActionModal({
     setCustomAssetBalance(null)
     setMaxReserveNotice(null)
     setIsResolvingMax(false)
-  }, [vault?.id, vault?.vaultAddress])
+  }, [vault?.id, vault?.vaultAddress, initialAction])
 
   // Prefetch live Arc Mainnet gas reserve for USDC deposits (centralized gasReserve barrier).
   const needsEarnGasReserve = Boolean(

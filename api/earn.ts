@@ -13,6 +13,7 @@ const CACHE_TTL_MS = 30_000
 const MORPHO_META_CACHE_TTL_MS = 6 * 60 * 60 * 1000 // Immutable contract/curator metadata
 const MORPHO_ALLOC_CACHE_TTL_MS = 10 * 60 * 1000 // Active exposure allocations
 const MORPHO_TOKEN_CACHE_TTL_MS = 24 * 60 * 60 * 1000 // Immutable token symbol & logo
+const MORPHO_PERF_CACHE_TTL_MS = 60 * 1000 // User position performance snapshot
 const MORPHO_REST_ORIGIN = 'https://api.morpho.org'
 const ALLOWED_CHAINS = new Set(['Arc', 'Arc_Testnet'])
 const ALLOWED_SORT_BY = new Set(['apy', 'tvl', 'name'])
@@ -73,11 +74,20 @@ interface CachedTokenEntry {
   fetchedAt: number
 }
 
+interface MorphoPositionPerformanceEntry {
+  vaultAddress: string
+  netEarningsAssets: string | null
+  returnOnCapital: number | null
+  accountingMethod: string | null
+  lastIndexedBlock: string | null
+}
+
 const vaultCache = new Map<string, CachedVaultsEntry>()
 const morphoMetaCache = new Map<string, CachedMorphoMetaEntry>()
 const morphoCuratorCache = new Map<string, CachedCuratorsEntry>()
 const morphoAllocCache = new Map<string, CachedAllocEntry>()
 const morphoTokenCache = new Map<string, CachedTokenEntry>()
+const morphoPerfCache = new Map<string, { entry: MorphoPositionPerformanceEntry | null; fetchedAt: number }>()
 let sharedKit: AppKit | null = null
 
 const MORPHO_CHAIN_ID: Record<string, number> = {
@@ -624,6 +634,79 @@ export async function GET(req: Request): Promise<Response> {
       }
       const { supplies } = await fetchAaveUserPositions(wallet, chain)
       return apiSuccess({ chain, wallet, supplies })
+    }
+
+    if (action === 'morpho-performance') {
+      const wallet = (url.searchParams.get('wallet') || '').trim().toLowerCase()
+      if (!/^0x[a-f0-9]{40}$/.test(wallet)) {
+        return apiError('Valid EVM wallet address is required.', 'INVALID_WALLET', 400)
+      }
+      const chainId = MORPHO_CHAIN_ID[chain]
+      if (!chainId) {
+        return apiSuccess({ chain, wallet, performances: {} })
+      }
+      const vaultsParam = (url.searchParams.get('vaults') || '').trim()
+      const requestedVaults = Array.from(
+        new Set(
+          vaultsParam
+            .split(',')
+            .map((v) => v.trim().toLowerCase())
+            .filter((v) => /^0x[a-f0-9]{40}$/.test(v))
+        )
+      ).slice(0, 20)
+
+      if (requestedVaults.length === 0) {
+        return apiSuccess({ chain, wallet, performances: {} })
+      }
+
+      const now = Date.now()
+      const performances: Record<string, MorphoPositionPerformanceEntry | null> = {}
+      await Promise.all(
+        requestedVaults.map(async (vaultAddr) => {
+          const perfKey = `${chainId}:${vaultAddr}:${wallet}`
+          const cachedPerf = !forceRefresh ? morphoPerfCache.get(perfKey) : undefined
+          if (cachedPerf && now - cachedPerf.fetchedAt < MORPHO_PERF_CACHE_TTL_MS) {
+            performances[vaultAddr] = cachedPerf.entry
+            return
+          }
+          try {
+            const res = await fetch(
+              `${MORPHO_REST_ORIGIN}/v0/vaults-v2/${chainId}:${vaultAddr}/users/${wallet}/position/performance`,
+              { signal: AbortSignal.timeout(4_000) }
+            )
+            if (!res.ok) {
+              performances[vaultAddr] = cachedPerf?.entry ?? null
+              return
+            }
+            const json = (await res.json()) as { data?: Record<string, unknown> | null }
+            const d = json?.data
+            if (!d || typeof d !== 'object') {
+              performances[vaultAddr] = null
+              morphoPerfCache.set(perfKey, { entry: null, fetchedAt: now })
+              return
+            }
+            const rawNet = d.net_earnings_assets
+            const netEarningsAssets =
+              typeof rawNet === 'string' && /^-?\d+$/.test(rawNet.trim()) ? rawNet.trim() : null
+            const rawRoc = d.return_on_capital
+            const returnOnCapital =
+              typeof rawRoc === 'number' && Number.isFinite(rawRoc) ? rawRoc : null
+            const entry: MorphoPositionPerformanceEntry = {
+              vaultAddress: vaultAddr,
+              netEarningsAssets,
+              returnOnCapital,
+              accountingMethod: typeof d.accounting_method === 'string' ? d.accounting_method : null,
+              lastIndexedBlock:
+                d.last_indexed_block != null ? String(d.last_indexed_block) : null,
+            }
+            performances[vaultAddr] = entry
+            morphoPerfCache.set(perfKey, { entry, fetchedAt: now })
+          } catch {
+            performances[vaultAddr] = cachedPerf?.entry ?? null
+          }
+        })
+      )
+      return apiSuccess({ chain, wallet, performances })
     }
 
     const sortBy = (ALLOWED_SORT_BY.has(sortByRaw) ? sortByRaw : 'tvl') as 'apy' | 'tvl' | 'name'

@@ -74,6 +74,52 @@ export interface EarnActionResult {
   amount: string
 }
 
+export interface MorphoPositionPerformance {
+  vaultAddress: string
+  netEarningsAssets: string | null
+  returnOnCapital: number | null
+  accountingMethod: string | null
+  lastIndexedBlock: string | null
+}
+
+/** Fetches realized + unrealized net earnings from Morpho Core REST via /api/earn. */
+export async function fetchMorphoPositionPerformances(
+  walletAddress: string,
+  vaultAddresses: readonly string[],
+  forceRefresh = false
+): Promise<Record<string, MorphoPositionPerformance | null>> {
+  const validWallet = walletAddress.trim().toLowerCase()
+  const uniqueVaults = Array.from(
+    new Set(
+      vaultAddresses
+        .map((addr) => addr.trim().toLowerCase())
+        .filter((addr) => /^0x[a-f0-9]{40}$/.test(addr))
+    )
+  ).slice(0, 20)
+
+  if (!/^0x[a-f0-9]{40}$/.test(validWallet) || uniqueVaults.length === 0) {
+    return {}
+  }
+
+  const params = new URLSearchParams({
+    action: 'morpho-performance',
+    chain: 'Arc',
+    wallet: validWallet,
+    vaults: uniqueVaults.join(','),
+  })
+  if (forceRefresh) params.set('refresh', 'true')
+
+  const res = await fetch(`/api/earn?${params.toString()}`, {
+    signal: AbortSignal.timeout(10_000),
+    cache: 'no-store',
+  })
+  if (!res.ok) return {}
+  const json = await res.json()
+  return json?.success && json?.performances && typeof json.performances === 'object'
+    ? (json.performances as Record<string, MorphoPositionPerformance | null>)
+    : {}
+}
+
 const ERC4626_READ_ABI = [
   {
     name: 'balanceOf',

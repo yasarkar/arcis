@@ -37,9 +37,13 @@ import {
   countActiveAdvancedFilters,
   countActiveEarnFilters,
   filterAndSortEarnVaults,
+  formatApyPct,
+  formatCompactAmount,
+  formatCompactUsdBadge,
   formatCreationDate,
   loadEarnColumnOrder,
   loadEarnVisibleColumns,
+  resolveUsdValue,
   saveEarnColumnOrder,
   saveEarnVisibleColumns,
   type EarnSortDirection,
@@ -60,22 +64,14 @@ export interface EarnVaultsTableProps {
   onSelectVault: (vault: EarnVault) => void
 }
 
-function formatCompactAmount(value: number): string {
-  if (!Number.isFinite(value) || value <= 0) return '0'
-  if (value >= 1_000_000_000) return `${(value / 1_000_000_000).toFixed(2)}B`
-  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(2)}M`
-  if (value >= 1_000) return `${(value / 1_000).toFixed(2)}K`
-  return value.toFixed(2)
-}
-
-const EXPOSURE_RING_COLORS = [
+export const EXPOSURE_RING_COLORS = [
   'var(--earned-green)',
   'var(--purple-1)',
   'var(--secondary-colors--sky-sync)',
   'var(--secondary-colors--blockstream-gold)',
 ]
 
-function MiniDonutRing({ pct, color }: { pct: number; color: string }) {
+export function MiniDonutRing({ pct, color }: { pct: number; color: string }) {
   const clamped = Math.max(0, Math.min(1, Number.isFinite(pct) ? pct : 0))
   const r = 6.5
   const c = 2 * Math.PI * r
@@ -96,36 +92,6 @@ function MiniDonutRing({ pct, color }: { pct: number; color: string }) {
       )}
     </svg>
   )
-}
-
-function formatCompactUsdBadge(value: number | null): string | null {
-  if (value === null || !Number.isFinite(value) || value <= 0) return null
-  if (value >= 1_000_000_000) return `$${(value / 1_000_000_000).toFixed(2)}B`
-  if (value >= 1_000_000) return `$${(value / 1_000_000).toFixed(2)}M`
-  if (value >= 1_000) return `$${(value / 1_000).toFixed(2)}K`
-  return `$${value.toFixed(2)}`
-}
-
-function resolveUsdValue(
-  amount: number,
-  asset: string,
-  prices?: TokenPriceMap | null,
-  unitPriceUsd?: number | null
-): number | null {
-  if (!Number.isFinite(amount) || amount <= 0) return null
-  if (typeof unitPriceUsd === 'number' && Number.isFinite(unitPriceUsd) && unitPriceUsd > 0) {
-    return amount * unitPriceUsd
-  }
-  const upper = asset.trim().toUpperCase()
-  if (upper === 'USDC') return amount
-  const price = prices?.[asset] ?? prices?.[upper] ?? (upper === 'EURC' ? prices?.EUR : undefined)
-  if (typeof price !== 'number' || !Number.isFinite(price) || price <= 0) return null
-  return amount * price
-}
-
-function formatApyPct(decimalApy: number | null): string {
-  if (decimalApy === null || !Number.isFinite(decimalApy)) return '—'
-  return `${(decimalApy * 100).toFixed(2)}%`
 }
 
 function formatFeePct(decimalFee: number | null): string {

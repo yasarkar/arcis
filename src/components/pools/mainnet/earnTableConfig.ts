@@ -1,4 +1,5 @@
 import type { EarnVault } from '../../../services/earnService'
+import type { TokenPriceMap } from '../../../services/tokenPriceService'
 
 export type EarnTableColumnId =
   | 'network'
@@ -306,5 +307,135 @@ export function formatCreationDate(unixSeconds: number | null): string {
     day: 'numeric',
     year: 'numeric',
     timeZone: 'UTC',
+  })
+}
+
+export function formatCompactAmount(value: number): string {
+  if (!Number.isFinite(value) || value <= 0) return '0'
+  if (value >= 1_000_000_000) return `${(value / 1_000_000_000).toFixed(2)}B`
+  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(2)}M`
+  if (value >= 1_000) return `${(value / 1_000).toFixed(2)}K`
+  return value.toFixed(2)
+}
+
+/** Keeps small nonzero balances visible instead of rounding them down to 0.00. */
+export function formatPositionAmount(value: number): string {
+  if (!Number.isFinite(value)) return '—'
+  if (value === 0) return '0.00'
+  const sign = value < 0 ? '-' : ''
+  const abs = Math.abs(value)
+  if (abs >= 1_000_000_000) return `${sign}${(abs / 1_000_000_000).toFixed(2)}B`
+  if (abs >= 1_000_000) return `${sign}${(abs / 1_000_000).toFixed(2)}M`
+  if (abs >= 1_000) return `${sign}${(abs / 1_000).toFixed(2)}K`
+  if (abs < 0.01) return `${sign}${abs.toFixed(6).replace(/0+$/, '').replace(/\.$/, '')}`
+  return `${sign}${abs.toFixed(abs < 1 ? 3 : 2)}`
+}
+
+export function formatCompactUsdBadge(value: number | null): string | null {
+  if (value === null || !Number.isFinite(value)) return null
+  if (value <= 0) return null
+  if (value >= 1_000_000_000) return `$${(value / 1_000_000_000).toFixed(2)}B`
+  if (value >= 1_000_000) return `$${(value / 1_000_000).toFixed(2)}M`
+  if (value >= 1_000) return `$${(value / 1_000).toFixed(2)}K`
+  if (value < 0.01) return '<$0.01'
+  return `$${value.toFixed(2)}`
+}
+
+export function formatSignedUsdBadge(value: number | null): string | null {
+  if (value === null || !Number.isFinite(value)) return null
+  if (value === 0) return '$0.00'
+  const sign = value < 0 ? '-' : ''
+  const abs = Math.abs(value)
+  if (abs >= 1_000_000_000) return `${sign}$${(abs / 1_000_000_000).toFixed(2)}B`
+  if (abs >= 1_000_000) return `${sign}$${(abs / 1_000_000).toFixed(2)}M`
+  if (abs >= 1_000) return `${sign}$${(abs / 1_000).toFixed(2)}K`
+  if (abs < 0.01) return `${sign}<$0.01`
+  return `${sign}$${abs.toFixed(2)}`
+}
+
+export function resolveUsdValue(
+  amount: number,
+  asset: string,
+  prices?: TokenPriceMap | null,
+  unitPriceUsd?: number | null
+): number | null {
+  if (!Number.isFinite(amount) || amount === 0) return amount === 0 ? 0 : null
+  const upper = asset.trim().toUpperCase()
+  const unit =
+    typeof unitPriceUsd === 'number' && Number.isFinite(unitPriceUsd) && unitPriceUsd > 0
+      ? unitPriceUsd
+      : upper === 'USDC'
+        ? 1
+        : (prices?.[asset] ?? prices?.[upper] ?? (upper === 'EURC' ? prices?.EUR : undefined))
+  if (typeof unit !== 'number' || !Number.isFinite(unit) || unit <= 0) return null
+  return amount * unit
+}
+
+export function formatApyPct(decimalApy: number | null): string {
+  if (decimalApy === null || !Number.isFinite(decimalApy)) return '—'
+  return `${(decimalApy * 100).toFixed(2)}%`
+}
+
+export type EarnPositionSortField =
+  | 'network'
+  | 'vault'
+  | 'deposits'
+  | 'apy7d'
+  | 'earnedInterest'
+
+export interface EarnPositionRow {
+  rowKey: string
+  vault: EarnVault
+  depositedAmount: number
+  depositedFormatted: string
+  depositedUsd: number | null
+  earnedAmount: number | null
+  earnedFormatted: string | null
+  earnedUsd: number | null
+  earnedSource: 'morpho-rest' | 'unavailable'
+  earnedLastIndexedBlock: string | null
+  accruedRewards: Array<{ symbol: string; amount: string }>
+}
+
+function getPositionSortValue(
+  row: EarnPositionRow,
+  field: EarnPositionSortField
+): string | number | null {
+  switch (field) {
+    case 'network':
+      return row.vault.chain.toLowerCase()
+    case 'vault':
+      return row.vault.name.toLowerCase()
+    case 'deposits':
+      return row.depositedUsd
+    case 'apy7d':
+      return row.vault.apy7d
+    case 'earnedInterest':
+      return row.earnedUsd ?? row.earnedAmount
+  }
+}
+
+export function sortEarnPositionRows(
+  rows: readonly EarnPositionRow[],
+  sort: { field: EarnPositionSortField; direction: EarnSortDirection }
+): EarnPositionRow[] {
+  const dir = sort.direction === 'asc' ? 1 : -1
+  return [...rows].sort((a, b) => {
+    const valA = getPositionSortValue(a, sort.field)
+    const valB = getPositionSortValue(b, sort.field)
+
+    // Unknown/null metrics always sort last regardless of direction.
+    if (valA === null && valB === null) return a.vault.name.localeCompare(b.vault.name)
+    if (valA === null) return 1
+    if (valB === null) return -1
+
+    if (typeof valA === 'string' && typeof valB === 'string') {
+      const cmp = valA.localeCompare(valB)
+      return cmp !== 0 ? cmp * dir : a.vault.name.localeCompare(b.vault.name)
+    }
+
+    const diff = (valA as number) - (valB as number)
+    if (diff !== 0) return diff * dir
+    return a.vault.name.localeCompare(b.vault.name)
   })
 }
