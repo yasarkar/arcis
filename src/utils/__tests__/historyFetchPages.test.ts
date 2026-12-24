@@ -142,4 +142,79 @@ describe('fetchHistoryResult', () => {
     expect(result.items).toEqual([])
     expect(fetchMock).not.toHaveBeenCalled()
   })
+
+  it('preserves a transaction added while a server fetch is still in flight', async () => {
+    const raceWallet = `0x${'d4'.repeat(20)}`
+    let resolveGet!: (res: Response) => void
+    vi.stubGlobal('fetch', vi.fn(async (input: unknown) => {
+      if (String(input).startsWith('/api/history?')) {
+        return await new Promise<Response>((resolve) => {
+          resolveGet = resolve
+        })
+      }
+      return jsonResponse({ success: true })
+    }))
+
+    const fetchPromise = fetchHistoryResult(raceWallet)
+    addTransaction({
+      type: 'send',
+      txHash: `0x${'f1'.repeat(32)}`,
+      amount: '5',
+      tokenSymbol: 'USDC',
+      sourceChain: 'Arc_Testnet',
+      userAddress: raceWallet,
+      recipient: `0x${'e5'.repeat(20)}`,
+      status: 'success',
+    })
+    resolveGet(jsonResponse({
+      success: true,
+      hasMore: false,
+      nextCursor: null,
+      transactions: [row({ id: 'server-old', timestamp: 100, status: 'success', userAddress: raceWallet })],
+    }))
+
+    const result = await fetchPromise
+    expect(result.ok).toBe(true)
+    expect(result.items.some((item) => item.txHash === `0x${'f1'.repeat(32)}`)).toBe(true)
+    expect(result.items.some((item) => item.id === 'server-old')).toBe(true)
+  })
+
+  it('notifies both sender and distinct recipient listeners on addTransaction', () => {
+    const sender = `0x${'71'.repeat(20)}`
+    const recipient = `0x${'72'.repeat(20)}`
+    const notified: Array<string | undefined> = []
+
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ success: true })))
+    vi.stubGlobal('window', {
+      dispatchEvent: vi.fn((event: { type: string; detail?: { userAddress?: string } }) => {
+        if (event.type === 'arcis_history_updated') notified.push(event.detail?.userAddress)
+        return true
+      }),
+    })
+    vi.stubGlobal(
+      'CustomEvent',
+      class CustomEvent {
+        type: string
+        detail: unknown
+        constructor(type: string, params: { detail?: unknown } = {}) {
+          this.type = type
+          this.detail = params.detail
+        }
+      }
+    )
+
+    addTransaction({
+      type: 'send',
+      txHash: `0x${'73'.repeat(32)}`,
+      amount: '3',
+      tokenSymbol: 'USDC',
+      sourceChain: 'Arc_Testnet',
+      userAddress: sender,
+      recipient,
+      status: 'success',
+    })
+
+    expect(notified).toContain(sender)
+    expect(notified).toContain(recipient)
+  })
 })

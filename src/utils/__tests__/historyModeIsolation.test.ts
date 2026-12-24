@@ -16,6 +16,48 @@ describe('History Testnet / Mainnet environment isolation', () => {
     expect(sameHistoryTransaction(pending, { ...pending, sourceChain: 'Arc_Testnet', networkMode: 'testnet' })).toBe(false)
     expect(mergeHistoryTransaction<typeof pending | typeof confirmed>(confirmed, pending)).toEqual(confirmed)
   })
+
+  it('applies chain/mode isolation, terminal status protection, and undefined-preservation to all tx types', () => {
+    const sendMainnet = {
+      type: 'send',
+      txHash: TX_HASH,
+      sourceChain: 'Arc',
+      networkMode: 'mainnet',
+      status: 'success' as const,
+      memo: 'invoice-7',
+    }
+    expect(sameHistoryTransaction(sendMainnet, { ...sendMainnet, sourceChain: 'Base' })).toBe(false)
+    expect(sameHistoryTransaction(sendMainnet, { ...sendMainnet, networkMode: 'testnet' })).toBe(false)
+
+    const bridgePending: {
+      type: string
+      txHash: string
+      sourceChain: string
+      networkMode: string
+      status: 'pending' | 'failed' | 'success'
+      memo?: string
+    } = {
+      type: 'bridge',
+      txHash: TX_HASH,
+      sourceChain: 'Arc',
+      networkMode: 'mainnet',
+      status: 'pending',
+      memo: 'keep-me',
+    }
+    expect(
+      mergeHistoryTransaction(
+        { ...bridgePending, status: 'success' },
+        { ...bridgePending, status: 'failed' }
+      ).status
+    ).toBe('success')
+    expect(
+      mergeHistoryTransaction(bridgePending, {
+        ...bridgePending,
+        status: 'success',
+        memo: undefined,
+      }).memo
+    ).toBe('keep-me')
+  })
   it('honors explicit networkMode even when sourceChain is ambiguous', () => {
     expect(resolveHistoryItemMode({ sourceChain: 'Unified_Gateway', networkMode: 'mainnet' })).toBe('mainnet')
     expect(resolveHistoryItemMode({ sourceChain: 'Unified_Gateway', networkMode: 'testnet' })).toBe('testnet')
