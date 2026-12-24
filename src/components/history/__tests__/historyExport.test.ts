@@ -145,6 +145,60 @@ describe('historyToCsv', () => {
     const csv = historyToCsv([item({ memo: 'rent for October', isPrivate: true })], open)
     expect(csv).not.toContain('rent for October')
   })
+
+  it('neutralizes CSV formula-injection prefixes on text cells while keeping negative numbers intact', () => {
+    const csv = historyToCsv(
+      [item({ memo: '=SUM(A1:A2)', poolName: '+cmd', serviceName: '@evil', amount: '-12.5' })],
+      open
+    )
+    expect(csv).toContain("'=SUM(A1:A2)")
+    expect(csv).toContain("'+cmd")
+    expect(csv).toContain("'@evil")
+    expect(csv).toContain(',-12.5,')
+  })
+
+  it('exports extended fields and masks sensitive numeric values in privacy mode', () => {
+    const [visible] = toHistoryExportRows(
+      [
+        item({
+          networkMode: 'mainnet',
+          usdValueAtTx: 125.5,
+          feeAmount: '0.002',
+          feeSymbol: 'USDC',
+          feeUsdAtTx: 0.002,
+          swapProvider: 'Arcis AMM',
+          claimedRewards: [{ symbol: 'USDC', amount: '5.25' }],
+        }),
+      ],
+      open
+    )
+    expect(visible.networkMode).toBe('mainnet')
+    expect(visible.usdValueAtTx).toBe('125.5')
+    expect(visible.feeAmount).toBe('0.002')
+    expect(visible.feeSymbol).toBe('USDC')
+    expect(visible.feeUsdAtTx).toBe('0.002')
+    expect(visible.swapProvider).toBe('Arcis AMM')
+    expect(visible.claimedRewards).toBe('5.25 USDC')
+
+    const [hidden] = toHistoryExportRows(
+      [
+        item({
+          isPrivate: true,
+          usdValueAtTx: 125.5,
+          feeAmount: '0.002',
+          feeUsdAtTx: 0.002,
+          swapProvider: 'Arcis AMM',
+          claimedRewards: [{ symbol: 'USDC', amount: '5.25' }],
+        }),
+      ],
+      open
+    )
+    expect(hidden.usdValueAtTx).toBe(open.maskSymbol)
+    expect(hidden.feeAmount).toBe(open.maskSymbol)
+    expect(hidden.feeUsdAtTx).toBe(open.maskSymbol)
+    expect(hidden.swapProvider).toBe('*****')
+    expect(hidden.claimedRewards).toBe(open.maskSymbol)
+  })
 })
 
 describe('historyToJson', () => {

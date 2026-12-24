@@ -24,6 +24,8 @@ const FULL_STATE: HistoryUrlState = {
   sortField: 'amount',
   sortDirection: 'asc',
   page: 3,
+  pageSize: 25,
+  timeFormat: 'utc',
   tx: TX_HASH,
 }
 
@@ -150,6 +152,16 @@ describe('writeHistoryUrlState', () => {
     expect(() => writeHistoryUrlState(DEFAULT_HISTORY_URL_STATE)).not.toThrow()
   })
 
+  it('round-trips multi-select type and network values and drops invalid entries', () => {
+    const parsed = readHistoryUrlState('?type=swap,bogus,bridge,swap&network=arc,base,arc')
+    expect(parsed.type).toBe('swap,bridge')
+    expect(parsed.network).toBe('arc,base,arc')
+
+    const params = buildHistorySearchParams({ ...DEFAULT_HISTORY_URL_STATE, type: 'swap,bridge', network: 'arc,base' })
+    expect(params.get('type')).toBe('swap,bridge')
+    expect(params.get('network')).toBe('arc,base')
+  })
+
   it('round-trips USD value bounds via vmin and vmax params', () => {
     const params = buildHistorySearchParams({ ...DEFAULT_HISTORY_URL_STATE, vmin: 100, vmax: 500 })
     expect(params.get('vmin')).toBe('100')
@@ -162,5 +174,16 @@ describe('writeHistoryUrlState', () => {
     const invalid = readHistoryUrlState('?vmin=abc&vmax=Infinity')
     expect(invalid.vmin).toBeUndefined()
     expect(invalid.vmax).toBeUndefined()
+  })
+
+  it('round-trips valid pageSize and timeFormat and falls back for invalid values', () => {
+    const params = buildHistorySearchParams({ ...DEFAULT_HISTORY_URL_STATE, pageSize: 50, timeFormat: 'utc' })
+    expect(params.get('pageSize')).toBe('50')
+    expect(params.get('tf')).toBe('utc')
+    expect(readHistoryUrlState(`?${params.toString()}`)).toMatchObject({ pageSize: 50, timeFormat: 'utc' })
+
+    const invalid = readHistoryUrlState('?pageSize=999&tf=local')
+    expect(invalid.pageSize).toBe(10)
+    expect(invalid.timeFormat).toBe('relative')
   })
 })
