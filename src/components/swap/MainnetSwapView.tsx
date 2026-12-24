@@ -593,7 +593,7 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
       addTransaction({
         type: 'swap', amount: tracked.amountIn, tokenSymbol: tracked.tokenIn,
         amountIn: tracked.amountIn, amountOut, tokenIn: tracked.tokenIn, tokenOut: tracked.tokenOut,
-        sourceChain: tracked.chainKey, destChain: tracked.destination, txHash: tracked.txHash,
+        sourceChain: tracked.chainKey, destChain: tracked.destination, networkMode: 'mainnet', txHash: tracked.txHash,
         status, recipient: tracked.recipient, userAddress: tracked.owner, feeAmount, feeSymbol, destTxHash,
         swapProvider: tracked.toolName,
       })
@@ -1189,7 +1189,7 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
       if (hash && stage === 'swap') addTransaction({
         type: 'swap', amount: proposed.fromAmount, amountIn: proposed.fromAmount, tokenSymbol: proposed.fromToken.symbol,
         tokenIn: proposed.fromToken.symbol, tokenOut: proposed.toToken.symbol,
-        sourceChain: selectedChain, destChain: destination, txHash: hash, status: 'pending',
+        sourceChain: selectedChain, destChain: destination, networkMode: 'mainnet', txHash: hash, status: 'pending',
         recipient: recipient!, userAddress: connectedAddress, swapProvider: pending.toolName,
       })
     }
