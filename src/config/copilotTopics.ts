@@ -1,4 +1,6 @@
-import type { CopilotMessage } from '../types/marketplace'
+import type { CopilotMessage } from '../types/marketplace.js'
+import type { NetworkMode } from './networks/networkRegistry.js'
+import { foldTurkish } from '../utils/copilotIntent.js'
 
 export interface TopicQuestion {
   id: string
@@ -6,6 +8,8 @@ export interface TopicQuestion {
   prompt: string
   /** A paid call: only worth offering once a wallet is connected to pay for it. */
   requiresWallet?: boolean
+  /** Shown only in this network mode; without it the question fits both. */
+  network?: NetworkMode
 }
 
 export interface TopicCategory {
@@ -19,10 +23,16 @@ export interface TopicCategory {
  * The questions a topic shows. Paid flows are hidden until a wallet is connected, so a chip
  * never walks the user into a call that can only answer "Connect a wallet first".
  */
-export function exploreTopicQuestions(categoryId: string, walletConnected: boolean): TopicQuestion[] {
+export function exploreTopicQuestions(
+  categoryId: string,
+  walletConnected: boolean,
+  mode: NetworkMode = 'testnet'
+): TopicQuestion[] {
   const category = EXPLORE_TOPIC_CATEGORIES.find((topic) => topic.id === categoryId)
   if (!category) return []
-  return category.questions.filter((question) => !question.requiresWallet || walletConnected)
+  return category.questions.filter(
+    (question) => (!question.requiresWallet || walletConnected) && (!question.network || question.network === mode)
+  )
 }
 
 export const EXPLORE_TOPIC_CATEGORIES: TopicCategory[] = [
@@ -80,6 +90,7 @@ export const EXPLORE_TOPIC_CATEGORIES: TopicCategory[] = [
       },
       {
         id: 'sw-4',
+        network: 'testnet',
         title: 'How does split-routing protect large trades from slippage?',
         prompt: 'How does split-routing protect large trades from slippage?',
       },
@@ -97,23 +108,39 @@ export const EXPLORE_TOPIC_CATEGORIES: TopicCategory[] = [
     questions: [
       {
         id: 'lq-1',
-        title: 'How does the Real-Yield Vault (af-USDC) earn ~8.42% APY?',
-        prompt: 'How does the Real-Yield Vault (af-USDC) earn ~8.42% APY?',
+        network: 'testnet',
+        title: 'How does the Real-Yield Vault (af-USDC) earn its yield?',
+        prompt: 'How does the Real-Yield Vault (af-USDC) earn its yield?',
       },
       {
         id: 'lq-2',
+        network: 'testnet',
         title: 'What is af-USDC and are there any lockup periods or withdrawal fees?',
         prompt: 'What is af-USDC and are there any lockup periods or withdrawal fees?',
       },
       {
         id: 'lq-3',
+        network: 'testnet',
         title: 'How do I deposit USDC to start earning streaming compound yield?',
         prompt: 'How do I deposit USDC to start earning streaming compound yield?',
       },
       {
         id: 'lq-4',
+        network: 'testnet',
         title: 'How do the Yield options compare (Single-Sided Vault vs LP Pools)?',
         prompt: 'How do the Yield options compare (Single-Sided Vault vs LP Pools)?',
+      },
+      {
+        id: 'lq-m1',
+        network: 'mainnet',
+        title: 'How do Earn vaults work?',
+        prompt: 'How do Earn vaults work?',
+      },
+      {
+        id: 'lq-m2',
+        network: 'mainnet',
+        title: 'How does Borrow work, and what is the health factor?',
+        prompt: 'How does Borrow work, and what is the health factor?',
       },
       {
         id: 'lq-5',
@@ -129,34 +156,46 @@ export const EXPLORE_TOPIC_CATEGORIES: TopicCategory[] = [
     questions: [
       {
         id: 'arb-1',
+        network: 'testnet',
         title: 'How does the x402 Nanopayments protocol work (HTTP 402)?',
         prompt: 'How does the x402 Nanopayments protocol work (HTTP 402)?',
       },
       {
         id: 'arb-2',
+        network: 'testnet',
         title: 'Scan all 6 live Arc DEX pools for price spreads.',
         prompt: 'Scan live Arc DEX pools for highest arbitrage spread.',
       },
       {
         id: 'arb-3',
+        network: 'testnet',
         title: 'What are the micro-pricing rates for x402 AI services?',
         prompt: 'What are the micro-pricing rates for x402 AI services?',
       },
       {
         id: 'arb-4',
+        network: 'testnet',
         title: 'How can developers list & monetize their own AI models?',
         prompt: 'How can developers list and monetize their own AI models on Arcis?',
       },
       {
         id: 'arb-5',
+        network: 'testnet',
         title: 'Which x402 AI service should I use for my use case?',
         prompt: 'Which x402 AI service should I use for my use case?',
       },
       {
         id: 'arb-6',
+        network: 'testnet',
         title: 'Run a full portfolio, LP & vault health audit on my wallet.',
         prompt: 'Run a portfolio risk analysis on my wallet.',
         requiresWallet: true,
+      },
+      {
+        id: 'arb-m1',
+        network: 'mainnet',
+        title: 'Are AI Services available on Mainnet?',
+        prompt: 'Are AI Services available on Mainnet?',
       },
     ],
   },
@@ -182,13 +221,20 @@ export const EXPLORE_TOPIC_CATEGORIES: TopicCategory[] = [
       },
       {
         id: 'sp-4',
-        title: 'How does gasless sending work without holding native ETH?',
-        prompt: 'How does gasless sending work without holding native ETH?',
+        title: 'Do I need ETH to send on Arc?',
+        prompt: 'Do I need ETH to send on Arc?',
       },
       {
         id: 'sp-5',
+        network: 'testnet',
         title: 'How do I send USDC cross-chain from Sepolia or Base via the Gateway?',
         prompt: 'How do I send USDC cross-chain from Sepolia or Base via the Gateway?',
+      },
+      {
+        id: 'sp-m5',
+        network: 'mainnet',
+        title: 'How do I send USDC cross-chain via the Gateway?',
+        prompt: 'How do I send USDC cross-chain via the Gateway?',
       },
     ],
   },
@@ -204,6 +250,7 @@ export const EXPLORE_TOPIC_CATEGORIES: TopicCategory[] = [
       },
       {
         id: 'gw-2',
+        network: 'testnet',
         title: 'How are cross-chain USDC inflows tracked on Arc L1?',
         prompt: 'How are cross-chain USDC inflows tracked on Arc L1?',
       },
@@ -214,8 +261,15 @@ export const EXPLORE_TOPIC_CATEGORIES: TopicCategory[] = [
       },
       {
         id: 'gw-4',
+        network: 'testnet',
         title: 'How do I deposit funds into Gateway from Sepolia or Base?',
         prompt: 'How do I deposit funds into Gateway from Sepolia or Base?',
+      },
+      {
+        id: 'gw-m4',
+        network: 'mainnet',
+        title: 'How do I deposit funds into Gateway from Ethereum or Base?',
+        prompt: 'How do I deposit funds into Gateway from Ethereum or Base?',
       },
       {
         id: 'gw-5',
@@ -224,6 +278,7 @@ export const EXPLORE_TOPIC_CATEGORIES: TopicCategory[] = [
       },
       {
         id: 'gw-6',
+        network: 'testnet',
         title: 'Generate a live report of USDC inflows to Arc L1 (last 1 hour).',
         prompt: 'Generate a live report of USDC inflows to Arc L1 (last 1 hour).',
         requiresWallet: true,
@@ -242,18 +297,19 @@ export const EXPLORE_TOPIC_CATEGORIES: TopicCategory[] = [
       },
       {
         id: 'faq-2',
-        title: 'What are the network details for Arc Testnet (RPC & Chain ID)?',
-        prompt: 'What are the network details for Arc Testnet (RPC & Chain ID)?',
+        title: 'What are the network details for Arc (RPC & Chain ID)?',
+        prompt: 'What are the network details for Arc (RPC & Chain ID)?',
       },
       {
         id: 'faq-3',
+        network: 'testnet',
         title: 'What is the session budget and how does it protect my wallet?',
         prompt: 'What is the session budget and how does it protect my wallet?',
       },
       {
         id: 'faq-4',
-        title: "How does Arcis's APS privacy encryption protect my transactions?",
-        prompt: "How does Arcis's APS privacy encryption protect my transactions?",
+        title: 'What does the APS privacy lock hide?',
+        prompt: 'What does the APS privacy lock hide?',
       },
       {
         id: 'faq-5',
@@ -302,10 +358,13 @@ export const QUICK_PROMPTS = [
   },
 ]
 
-export const createArcisWelcomeMessage = (): CopilotMessage => ({
+export const createArcisWelcomeMessage = (mode: NetworkMode = 'testnet'): CopilotMessage => ({
   id: 'welcome-' + Date.now(),
   role: 'assistant',
-  content: "Hey! I'm Arco 👋 Ask me anything about Arcis, DEX arbitrage opportunities, pool liquidity depth, slippage optimization, cross-chain Gateway flows, and more.",
+  content:
+    mode === 'mainnet'
+      ? "Hey! I'm Arco 👋 Here I can help you with <strong>Bridge, Send &amp; Swap</strong>, plus live <strong>Earn / Borrow</strong> previews — you review and sign every transaction in your wallet."
+      : "Hey! I'm Arco 👋 Ask me anything about Arcis: swaps, sending, bridging, yield, Circle Gateway, and more.",
   timestamp: Date.now(),
 })
 
@@ -328,17 +387,35 @@ export function isGatewayFlowReportQuery(query: string): boolean {
     p.includes('cross-chain usdc flow') ||
     p.includes('cross-chain gateway flow') ||
     p.includes('gateway flow') ||
-    p.includes('usdc flow report')
+    p.includes('usdc flow report') ||
+    isTurkishFlowReportQuery(foldTurkish(query))
   )
+}
+
+/** "son 24 saatin gateway akış raporu", "Arc'a gelen USDC'yi göster". "giriş" and "gelen" alone are too common. */
+function isTurkishFlowReportQuery(text: string): boolean {
+  if (!/\b(?:gateway|usdc|zincirler\s*arasi|aglar\s*arasi)\b/.test(text)) return false
+  if (/\bakis(?!kan)[a-z]*/.test(text)) return true
+  return /\b(?:giris|cikis|gelen|giren|cikan)[a-z]*/.test(text) &&
+    /\b(?:rapor|goster|listele|analiz|hesapla|son\s+\d|gunluk|haftalik)/.test(text)
+}
+
+/** A request to look for price gaps between the pools, which the paid spread scanner answers. */
+export function isArbitrageScanQuery(query: string): boolean {
+  const text = foldTurkish(query || '')
+  if (/strateg|stratej|\boner/.test(text)) return false
+  const scans = /\b(?:tara|bul|goster|listele|ara\b|kontrol|rapor|scan|find|show|check|report)/.test(text)
+  return scans && /arbitra[gj]|\bhavuz[a-z]*\b.*\bfiyat\s+fark|\bfiyat\s+fark[a-z]*\b.*\bhavuz/.test(text)
 }
 
 /** Extracts the requested Gateway flow observation window from natural language, defaulting to 1h. */
 export function resolveGatewayFlowTimeWindow(query: string): '1h' | '24h' | '7d' {
-  const p = (query || '').toLowerCase()
-  if (/\b(?:7\s*d|7\s*days?|7\s*gün|weekly|haftalık|past\s+week|last\s+week|son\s+hafta)\b/i.test(p)) {
+  // Folded first: a Turkish ending ("24 saatin", "7 günlük") must not turn the period into the default hour.
+  const p = foldTurkish(query || '')
+  if (/\b(?:7\s*d|7\s*days?|(?:7|yedi)\s*gun[a-z]*|weekly|haftalik|past\s+week|last\s+week|(?:(?:son|gecen|bu)\s+(?:(?:1|bir)\s+)?|(?:1|bir)\s*)hafta[a-z]*)\b/.test(p)) {
     return '7d'
   }
-  if (/\b(?:24\s*h|24\s*hours?|24\s*saat|daily|günlük|past\s+day|last\s+day|1\s*day|1\s*gün)\b/i.test(p)) {
+  if (/\b(?:24\s*h|24\s*hours?|24\s*saat[a-z]*|daily|gunluk|past\s+day|last\s+day|1\s*day|(?:1|bir)\s*gun[a-z]*|son\s+gun[a-z]*|bugun[a-z]*)\b/.test(p)) {
     return '24h'
   }
   return '1h'
@@ -377,17 +454,36 @@ export function isPortfolioAnalysisQuery(query: string): boolean {
   ].some((keyword) => p.includes(keyword))
 }
 
+const topicText = (text: string) => text.toLowerCase().replace(/\s+/g, ' ').replace(/[?!.\s]+$/, '').trim()
+
+/**
+ * True for a suggested question, whole or with words added. A shortened one counts only from its
+ * first word and with at least four words, so "arc", "usdc" or "fees" alone is never a topic.
+ */
 export function isTopicPrompt(query: string): boolean {
   if (!query) return false
-  const p = query.toLowerCase().trim()
+  const p = topicText(query)
+  if (!p) return false
+  const isOpening = p.split(' ').length >= 4
   return EXPLORE_TOPIC_CATEGORIES.some((cat) =>
     cat.questions.some((q) => {
-      const qPrompt = q.prompt.toLowerCase().trim()
-      const qTitle = q.title.toLowerCase().trim()
-      return p === qPrompt || p === qTitle || p.includes(qPrompt) || qPrompt.includes(p)
+      const qPrompt = topicText(q.prompt)
+      return p === topicText(q.title) || p.includes(qPrompt) || (isOpening && qPrompt.startsWith(`${p} `))
     })
   )
 }
+
+/** Matches only from the start of a word: "earn" is not in "learn". `whole` also needs the word to end there. */
+const startsWord = (stems: string) => new RegExp(`(?<![\\p{L}\\d])(?:${stems})`, 'iu')
+const wholeWord = (words: string) => new RegExp(`(?<![\\p{L}\\d])(?:${words})(?![\\p{L}\\d])`, 'iu')
+const SWAP_STEMS = startsWord('swap|takas|trade|convert|dönüştür|çevir')
+/** Whole words, because "al" is also inside "all", "total" and "wallet". */
+const SWAP_WORDS = wholeWord('(?:al|sat)(?:mak|ay[ıi]m|al[ıi]m|abil\\p{L}*)?|buy|sell')
+const DEPOSIT_STEMS = startsWord('deposit|yatır|stake|unstake|havuz|vault|earn|borrow|loan|repay|kredi|borç|yield|kilitle|compound|kazanç|faiz')
+const BRIDGE_STEMS = startsWord('bridge|köprü|aktar|gateway|sepolia|arbitrum|solana|amoy|polygon')
+const BRIDGE_WORDS = wholeWord('base')
+const SEND_STEMS = startsWord('send|gönder|yolla|transfer|öde')
+const SEND_WORDS = wholeWord('pay')
 
 export function isPureEducationalQuery(query: string): boolean {
   if (!query) return false
@@ -435,6 +531,7 @@ export function isPureEducationalQuery(query: string): boolean {
     'what are transaction memos',
     'what fees does arcis charge',
     'how does gasless sending work',
+    'do i need eth to send on arc',
     'how do i send tokens on arc l1',
     'send tokens on arc l1',
     'send usdc or eurc on arc l1',
@@ -447,12 +544,14 @@ export function isPureEducationalQuery(query: string): boolean {
     'smart contract wallet on arcis',
     'rpc goes down',
     'who audits arcis',
+    'privacy encryption',
     'liquidity providers earn',
     'how to calculate impermanent loss',
     'bridge back to ethereum',
     'protect against reentrancy',
     'maximum slippage allowed',
     'protocol revenue sharing work',
+    'network details for arc',
   ]
 
   return faqKeywords.some((kw) => p.includes(kw))
@@ -470,6 +569,7 @@ export function isActionOrStrategyIntent(query: string): boolean {
   if (isGatewayFlowReportQuery(query)) return false
   // Paid analysis/reporting intents are measurements, not transaction actions.
   if (isPortfolioAnalysisQuery(query)) return false
+  if (isArbitrageScanQuery(query)) return false
 
   const p = query.toLowerCase().trim()
   const isStrategyOrPortfolio =
@@ -552,17 +652,7 @@ export function isActionOrStrategyIntent(query: string): boolean {
   }
 
   // 6. Swap, trade, convert intents
-  const hasSwapVerb =
-    p.includes('swap') ||
-    p.includes('takas') ||
-    p.includes('trade') ||
-    p.includes('convert') ||
-    p.includes('dönüştür') ||
-    p.includes('çevir') ||
-    p.includes('al') ||
-    p.includes('sat') ||
-    p.includes('buy') ||
-    p.includes('sell')
+  const hasSwapVerb = SWAP_STEMS.test(p) || SWAP_WORDS.test(p)
 
   const isPureSwapFaq =
     p.includes('how do token swaps work') ||
@@ -581,17 +671,7 @@ export function isActionOrStrategyIntent(query: string): boolean {
   }
 
   // 7. Deposit, vault, stake, yield intents
-  const hasDepositVerb =
-    p.includes('deposit') ||
-    p.includes('yatır') ||
-    p.includes('stake') ||
-    p.includes('havuz') ||
-    p.includes('vault') ||
-    p.includes('yield') ||
-    p.includes('kilitle') ||
-    p.includes('compound') ||
-    p.includes('kazanç') ||
-    p.includes('faiz')
+  const hasDepositVerb = DEPOSIT_STEMS.test(p)
 
   const isPureDepositFaq =
     p.includes('how does the real-yield vault') ||
@@ -609,16 +689,8 @@ export function isActionOrStrategyIntent(query: string): boolean {
 
   // 8. Bridge, gateway, cross-chain transfer intents
   const hasBridgeVerb =
-    p.includes('bridge') ||
-    p.includes('köprü') ||
-    p.includes('aktar') ||
-    p.includes('gateway') ||
-    p.includes('sepolia') ||
-    p.includes('base') ||
-    p.includes('arbitrum') ||
-    p.includes('solana') ||
-    p.includes('amoy') ||
-    p.includes('polygon') ||
+    BRIDGE_STEMS.test(p) ||
+    BRIDGE_WORDS.test(p) ||
     p.includes('->') ||
     p.includes('➔') ||
     p.includes('=>')
@@ -641,18 +713,15 @@ export function isActionOrStrategyIntent(query: string): boolean {
 
   // 9. Send / Transfer / Payment intent
   const hasSendVerb =
-    p.includes('send') ||
-    p.includes('gönder') ||
-    p.includes('yolla') ||
-    p.includes('transfer') ||
-    p.includes('pay') ||
-    p.includes('öde') ||
+    SEND_STEMS.test(p) ||
+    SEND_WORDS.test(p) ||
     /0x[a-fA-F0-9]{40}/.test(p)
 
   const isPureSendFaq =
     p.includes('what are transaction memos') ||
     p.includes('what fees does arcis charge') ||
     p.includes('how does gasless sending work') ||
+    p.includes('do i need eth to send on arc') ||
     p.includes('how do i send tokens on arc l1') ||
     p.includes('send tokens on arc l1') ||
     p.includes('send usdc or eurc on arc l1') ||

@@ -1,6 +1,7 @@
+import { useRef } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
-  getLiveTokenPrices,
+  getLiveTokenPrices, fetchArcPrices, freshArcPrices, type ArcPrice,
   normalizeTokenSymbol,
   type TokenPriceMap,
 } from '../services/tokenPriceService'
@@ -13,10 +14,12 @@ const log = logger.createScope('useLiveTokenPrices')
  * Shared TanStack Query hook for real-time token prices across modals and pools.
  * Refetches every 30 seconds with 30s stale time.
  */
-export function useLiveTokenPrices() {
-  return useQuery({
-    queryKey: ['liveTokenPrices'],
-    queryFn: async () => {
+export function useLiveTokenPrices(chain?: 'Arc') {
+  const force = useRef(false)
+  const query = useQuery({
+    queryKey: chain === 'Arc' ? ['liveTokenPrices', 'Arc'] : ['liveTokenPrices'],
+    queryFn: async ({ signal }): Promise<TokenPriceMap | ArcPrice[]> => {
+      if (chain === 'Arc') return fetchArcPrices(signal, force.current)
       log.debug('Triggering live token prices query')
       const prices = await getLiveTokenPrices()
       log.debug('Received live token prices', prices)
@@ -32,6 +35,20 @@ export function useLiveTokenPrices() {
     // (see `gatewayPollVisibility.test.ts`).
     refetchIntervalInBackground: false,
   })
+  const records = Array.isArray(query.data) ? query.data : undefined
+  return {
+    ...query,
+    records,
+    data: records ? freshArcPrices(records) : query.data as TokenPriceMap | undefined,
+    refresh: async () => {
+      force.current = true
+      try {
+        await query.refetch()
+      } finally {
+        force.current = false
+      }
+    },
+  }
 }
 
 /**

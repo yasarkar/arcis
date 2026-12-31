@@ -471,6 +471,21 @@ export function resolveNetworkKey(chainKeyOrName?: string, mode: NetworkMode = A
   return resolveNetworkFuzzy(chainKeyOrName, mode)?.key || getActiveArcKey(mode)
 }
 
+/**
+ * Strict lookup for fund-moving paths: undefined for an unknown name or one that belongs to the other
+ * environment. Unlike `resolveNetworkKey`, it never falls back to Arc.
+ */
+export function findNetworkKey(chainKeyOrName: string | undefined, mode: NetworkMode): string | undefined {
+  const name = chainKeyOrName?.trim()
+  if (!name) return undefined
+  const exact = getNetworksForMode(mode)
+  const net = resolveNetworkFuzzy(name, mode)
+  if (!net || !exact[net.key]) return undefined
+  // The fuzzy rules read "Base Sepolia" as Base in Mainnet mode; an explicit testnet name is a mismatch.
+  if (mode === 'mainnet' && /sepolia|testnet|devnet|amoy|fuji|apothem|hoodi/i.test(name)) return undefined
+  return net.key
+}
+
 function getDefaultExplorerBaseUrl(mode: NetworkMode = APP_ENV): string {
   return getArcExplorerUrl(mode)
 }

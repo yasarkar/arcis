@@ -508,6 +508,23 @@ export function getBridgePlatformFeeValue(
 }
 
 /**
+ * The fee an Ask Arco bridge adds on top of its amount, as `executeCopilotBridgeAction` charges it: a Circle UCW
+ * signature carries no fee, but on Arc Testnet the session account may pay instead, and then it is charged.
+ */
+export function getCopilotBridgeFee(params: {
+  amount: number
+  sourceIsArcTestnet: boolean
+  authSource?: 'passkey' | 'ucw' | 'evm' | null
+  networkMode: NetworkMode
+}): { usdc: number; certain: boolean } {
+  const { amount, sourceIsArcTestnet, authSource, networkMode } = params
+  const isUcw = authSource === 'ucw'
+  if (isUcw && !sourceIsArcTestnet) return { usdc: 0, certain: true }
+  if (!isBridgePlatformFeeCharged({ bridgeMode: 'direct', authSource: 'evm', networkMode })) return { usdc: 0, certain: true }
+  return { usdc: getBridgePlatformFeeValue(amount, networkMode), certain: !isUcw }
+}
+
+/**
  * Human-readable platform-fee line for the Bridge tab.
  */
 export function getBridgePlatformFeeDisplay(

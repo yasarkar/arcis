@@ -9,6 +9,7 @@
 
 import { numberToExactDecimal } from '../utils/copilotAmount.js'
 import type { CopilotActionPayload } from '../types/marketplace.js'
+import { getNetwork } from './networks/networkRegistry.js'
 
 /** Tokens the copilot can send or swap on Arc Testnet, in their canonical display casing. */
 export const COPILOT_SUPPORTED_TOKENS = ['USDC', 'EURC', 'WETH', 'cirBTC', 'af-USDC'] as const
@@ -32,6 +33,8 @@ export const COPILOT_SEND_DECIMALS: Record<string, number> = {
   EURC: 6,
   cirBTC: 8,
   WETH: 18,
+  // Native, and only outside Arc: see sendTokenOnNetwork.
+  ETH: 18,
 }
 
 /** Canonical zero address — a transfer to it irreversibly burns the funds. */
@@ -87,7 +90,7 @@ export function validateSendAmount(amount: unknown, tokenSymbol: string): SendAm
 
 /** Plain-text guidance shown when the user asks for a token that has no Arc deployment. */
 export const WBTC_UNSUPPORTED_MESSAGE =
-  'WBTC is not available on Arc Testnet. Arc\'s Bitcoin asset is cirBTC (Circle Wrapped Bitcoin) — use "cirBTC" instead.'
+  'WBTC is not available on Arc. Arc\'s Bitcoin asset is cirBTC (Circle Wrapped Bitcoin) — use "cirBTC" instead.'
 
 /**
  * Normalizes any user- or model-supplied token string into a canonical copilot symbol.
@@ -100,9 +103,23 @@ export function canonicalCopilotTokenSymbol(raw?: string | null): CopilotTokenSy
   if (t === 'cirbtc' || t === 'circlebtc' || t === 'circlebitcoin' || t === 'circlewrappedbitcoin') return 'cirBTC'
   if (t === 'btc' || t === 'wbtc' || t === 'bitcoin' || t === 'wrappedbitcoin') return 'WBTC'
   if (t === 'eth' || t === 'weth' || t === 'ethereum') return 'WETH'
-  if (t === 'eur' || t === 'eurc' || t === 'euro') return 'EURC'
+  if (t === 'eur' || t === 'eurc' || t === 'euro' || t === 'euros' || t === 'avro') return 'EURC'
   if (t === 'afusdc' || t === 'vault') return 'af-USDC'
   return 'USDC'
+}
+
+/** True on the networks whose own gas coin is ETH. */
+export function hasNativeEth(chainKey: string): boolean {
+  return getNetwork(chainKey)?.nativeCurrency.symbol === 'ETH'
+}
+
+/**
+ * The token a transfer moves on one network. Outside Arc "ETH" and "WETH" are two tokens and neither may stand
+ * in for the other; Arc has no native ETH, so there "ETH" means WETH.
+ */
+export function sendTokenOnNetwork(raw: string, chainKey: string): string {
+  const isArc = chainKey === 'Arc' || chainKey === 'Arc_Testnet'
+  return !isArc && /^eth(?:ereum)?$/i.test(raw.trim()) ? 'ETH' : canonicalCopilotTokenSymbol(raw)
 }
 
 /** True when a canonical symbol can be sent through the copilot on Arc Testnet. */
@@ -128,57 +145,19 @@ export function mentionsUnsupportedBtc(prompt: string): boolean {
   return p.includes('wbtc') || /\bbtc\b/.test(p) || p.includes('bitcoin')
 }
 
-/**
- * Detects if a prompt specifies a non-USDC token for bridging (e.g. WETH, ETH, cirBTC, BTC, EURC).
- * Copilot bridge operations are strictly USDC-only; any non-USDC token must be refused with guidance
- * rather than silently converting to USDC.
- */
-export function detectNonUsdcBridgeToken(prompt: string): string | null {
-  const p = (prompt || '').toLowerCase()
-
-  // First, check if an explicit amount is attached to a token symbol
-  const amountToken = p.match(/\b\d+(?:[.,]\d+)?\s*(weth|eth|cirbtc|btc|wbtc|eurc|usdc)\b/)
-    || p.match(/\b(weth|eth|cirbtc|btc|wbtc|eurc|usdc)\s*\d+(?:[.,]\d+)?\b/)
-
-  if (amountToken) {
-    const sym = (amountToken[1] || amountToken[2] || '').toLowerCase()
-    if (sym === 'usdc') return null
-    if (sym === 'weth' || sym === 'eth') return 'WETH'
-    if (sym === 'cirbtc' || sym === 'btc' || sym === 'wbtc') return 'cirBTC'
-    if (sym === 'eurc') return 'EURC'
-  }
-
-  // If the prompt explicitly specifies a USDC amount anywhere, it is a USDC bridge
-  if (/\b\d+(?:[.,]\d+)?\s*usdc\b/.test(p) || /\busdc\s*\d+(?:[.,]\d+)?\b/.test(p)) {
-    return null
-  }
-
-  if (/\bcirbtc\b/.test(p) || /circle\s*btc/.test(p)) return 'cirBTC'
-  if (/\b(wbtc|btc|bitcoin)\b/.test(p)) return 'cirBTC'
-  if (/\bweth\b/.test(p)) return 'WETH'
-  if (/\beurc\b/.test(p) || /\beuro\b/.test(p)) return 'EURC'
-
-  // Bare ETH check: ensure it's not a chain reference like "to eth", "from eth", "eth sepolia"
-  if (/\beth\b/.test(p) && !/(?:from|to|den|dan|ten|tan|ye|ya)\s+eth\b/.test(p) && !/\beth\s+sepolia\b/.test(p)) {
-    return 'WETH'
-  }
-
-  return null
-}
-
-/** Plain-text / markdown guidance shown when the user asks to bridge a non-USDC token in Copilot. */
+/** Plain-text / markdown guidance when a USDC bridge card arrives with another token. Written requests get a `bridge_preview` card instead. */
 export function unsupportedBridgeTokenGuidance(tokenName: string): {
   message: string
   actionPayload: CopilotActionPayload
 } {
   return {
-    message: `<strong>Unsupported bridge token.</strong>\n\nAsk Arco currently supports bridging for <strong>USDC only</strong> via Circle Gateway. To bridge <strong>${tokenName}</strong>, please use the manual <strong>Bridge</strong> tab in the navigation menu where CCTP-X multi-asset routes are supported.`,
+    message: `<strong>Unsupported bridge token.</strong>\n\nAsk Arco currently supports bridging for <strong>USDC only</strong> via Circle CCTP. To bridge <strong>${tokenName}</strong>, please use the manual <strong>Bridge</strong> tab in the navigation menu where CCTP-X multi-asset routes are supported.`,
     actionPayload: {
       type: 'unsupported_bridge',
       title: 'Unsupported Bridge Asset',
       data: {
         token: tokenName,
-        reason: `Ask Arco currently supports bridging for USDC only via Circle Gateway. To bridge ${tokenName}, please use the manual Bridge tab in the navigation menu where CCTP-X multi-asset routes are supported.`,
+        reason: `Ask Arco currently supports bridging for USDC only via Circle CCTP. To bridge ${tokenName}, please use the manual Bridge tab in the navigation menu where CCTP-X multi-asset routes are supported.`,
       },
     },
   }

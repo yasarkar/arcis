@@ -64,6 +64,7 @@ vi.mock('../../services/tokenPriceService', () => ({
   getLiveTokenPrices: vi.fn(async () => ({ USDC: 1 })),
   tokenAmountToUsd: (_symbol: string, amount: number) => amount,
 }))
+vi.mock('../../services/copilot/copilotMainnetPoolsPreview', () => ({ enrichMainnetPortfolioSummary: async (snapshot: any) => snapshot }))
 vi.mock('../../services/llmService', () => ({ queryArcisLLM: vi.fn() }))
 vi.mock('../../services/gatewayFlowIndexer', async (original) => ({
   ...(await original<typeof import('../../services/gatewayFlowIndexer')>()),
@@ -79,6 +80,7 @@ import {
   buildInstitutionalReport,
   institutionalRisk,
 } from '../../services/x402/institutionalReport'
+import { queryArcisLLM } from '../../services/llmService'
 import { executeX402Call } from '../../services/x402Client'
 import {
   exploreTopicQuestions,
@@ -154,6 +156,26 @@ async function query(
   await vi.runAllTimersAsync()
 }
 
+const paidCard = () => messages().filter((message) => message.actionPayload?.type === 'paid_report').at(-1)
+
+/** Presses a button of the last paid report card. */
+async function answer(choice: 'buy' | 'free' | 'dismiss', wallet: string | undefined = WALLET, authSource: 'evm' | 'ucw' = 'evm', handlers: Record<string, any> = {}) {
+  const card = paidCard()!
+  const pressed = render(wallet, authSource, handlers).executeInlineAction(card.id, {
+    ...card.actionPayload!, data: { ...card.actionPayload!.data, choice },
+  })
+  await vi.runAllTimersAsync()
+  await pressed
+}
+
+/** Asks for a report, checks that asking alone buys nothing, then approves it. */
+async function buy(prompt: string, wallet: string | undefined = WALLET, authSource: 'evm' | 'ucw' = 'evm', handlers: Record<string, any> = {}) {
+  const before = vi.mocked(executeX402Call).mock.calls.length
+  await query(prompt, wallet, authSource, handlers)
+  expect(executeX402Call).toHaveBeenCalledTimes(before)
+  await answer('buy', wallet, authSource, handlers)
+}
+
 beforeEach(() => {
   harness.states = []
   harness.refs = []
@@ -180,8 +202,41 @@ describe('paid portfolio analysis intent', () => {
     expect(isPortfolioAnalysisQuery('Analyze my wallet portfolio and propose the optimal DeFi yield strategy.')).toBe(false)
   })
 
+  it.each(['Run a portfolio risk analysis on my wallet.', 'portföyümü analiz et', 'portföyümün riski nedir?'])('answers a portfolio request on Mainnet for free: %s', async (prompt) => {
+    vi.mocked(queryArcisLLM).mockResolvedValue({ message: 'Free summary' } as any)
+    harness.stateIndex = 0
+    harness.refIndex = 0
+    await useArcCopilot(WALLET, {} as any, { authSource: 'evm' } as any, false, 'mainnet').executeQuery(prompt)
+    await vi.runAllTimersAsync()
+    expect(executeX402Call).not.toHaveBeenCalled()
+    expect(paidCard()).toBeUndefined()
+    expect(vi.mocked(queryArcisLLM).mock.calls[0][5]).toBe('mainnet')
+    expect(messages().at(-1)!.content).toBe('Free summary')
+  })
+
+  it.each([
+    'Run a portfolio risk analysis on 0x2222222222222222222222222222222222222222',
+    'Analyze institutional Circle Gateway USDC inflows into Arc L1 over the last hour.',
+    'Scan live Arc DEX pools for the highest arbitrage spread right now.',
+  ])('never starts a paid call on Mainnet: %s', async (prompt) => {
+    harness.stateIndex = 0
+    harness.refIndex = 0
+    await useArcCopilot(WALLET, {} as any, { authSource: 'evm' } as any, false, 'mainnet').executeQuery(prompt)
+    await vi.runAllTimersAsync()
+    expect(executeX402Call).not.toHaveBeenCalled()
+    expect(messages().at(-1)!.content).toContain('Testnet-only')
+  })
+
+  it.each(['What is arbitrage?', 'Which pool has the highest arbitrage?', 'Arbitraj nedir?'])('answers a question without buying a report: %s', async (prompt) => {
+    harness.stateIndex = 0
+    harness.refIndex = 0
+    await useArcCopilot(WALLET, {} as any, { authSource: 'evm' } as any).executeQuery(prompt)
+    await vi.runAllTimersAsync()
+    expect(executeX402Call).not.toHaveBeenCalled()
+  })
+
   it('buys the measured risk report, reporting cost', async () => {
-    await query('Run a portfolio risk analysis on my wallet.')
+    await buy('Run a portfolio risk analysis on my wallet.')
 
     const calls = vi.mocked(executeX402Call).mock.calls
     expect(calls.map(([service]) => service.id)).toEqual([
@@ -216,7 +271,7 @@ describe('paid portfolio analysis intent', () => {
       ) as any
     )
 
-    await query('Run a portfolio risk analysis on my wallet.')
+    await buy('Run a portfolio risk analysis on my wallet.')
 
     const final = messages().filter((message) => message.role === 'assistant').at(-1)!
     expect(final.content).toContain('DeFi positions:')
@@ -254,7 +309,7 @@ describe('paid portfolio analysis intent', () => {
       paidResult({ ...RISK_DATA, report }, 0.004) as any
     )
 
-    await query('Run a portfolio risk analysis on my wallet.')
+    await buy('Run a portfolio risk analysis on my wallet.')
 
     const final = messages().filter((message) => message.role === 'assistant').at(-1)!
     expect(final.content).toContain('ARX-')
@@ -275,7 +330,7 @@ describe('paid portfolio analysis intent', () => {
       ) as any
     )
 
-    await query('portfolio risk analysis with 0x2222222222222222222222222222222222222222')
+    await buy('portfolio risk analysis with 0x2222222222222222222222222222222222222222')
 
     expect(executeX402Call).toHaveBeenCalledTimes(1)
     const final = messages().filter((message) => message.role === 'assistant').at(-1)!
@@ -303,7 +358,7 @@ describe('paid portfolio analysis intent', () => {
   it('pays through a Circle Wallet EOA challenge signer instead of an injected EOA', async () => {
     const signTypedData = vi.fn(async () => ({ success: true, signature: `0x${'ab'.repeat(65)}` }))
 
-    await query('Run a portfolio risk analysis on my wallet.', WALLET, 'ucw', { signTypedData })
+    await buy('Run a portfolio risk analysis on my wallet.', WALLET, 'ucw', { signTypedData })
 
     const calls = vi.mocked(executeX402Call).mock.calls
     expect(calls.map(([service]) => service.id)).toEqual([
@@ -341,7 +396,7 @@ describe('paid portfolio analysis intent', () => {
     vi.mocked(executeX402Call)
       .mockImplementationOnce(async () => paidResult({ ...RISK_DATA, report }, 0.004) as any)
 
-    await query('Run a portfolio risk analysis on my wallet.')
+    await buy('Run a portfolio risk analysis on my wallet.')
 
     const final = messages().filter((message) => message.role === 'assistant').at(-1)!
     expect(final.content).toContain('ARX-PRX-20261022-0A1B2C3D')
@@ -349,6 +404,120 @@ describe('paid portfolio analysis intent', () => {
     expect(final.content).toContain('[HIGH] Single-asset concentration above the review threshold')
     expect(final.content).toContain('Threshold: Largest single-asset share > 50%')
     expect(final.content).toContain('Action: The report states the measured share.')
+  })
+})
+
+describe('approval before a paid report (bulgu 13)', () => {
+  it.each([
+    ['Run a portfolio risk analysis on my wallet.', 0.004, true, { kind: 'portfolio', address: WALLET }],
+    ['portföyümü analiz et', 0.004, true, { kind: 'portfolio', address: WALLET }],
+    ['portfolio risk analysis with 0x2222222222222222222222222222222222222222', 0.004, false, { kind: 'portfolio', address: '0x2222222222222222222222222222222222222222' }],
+    ['Scan live Arc DEX pools for the highest arbitrage spread right now.', 0.005, false, { kind: 'arbitrage' }],
+    // "all" once counted as the Turkish verb "al" (buy) and sent this to the model.
+    ['scan all pools for arbitrage', 0.005, false, { kind: 'arbitrage' }],
+    ['arbitraj tara', 0.005, false, { kind: 'arbitrage' }],
+    ['havuzlardaki fiyat farklarını tara', 0.005, false, { kind: 'arbitrage' }],
+    ['son 24 saatin gateway akış raporu', 0.003, false, { kind: 'gateway-flow', timeWindow: '24h' }],
+    ['son 7 günlük USDC akış raporu hazırla', 0.003, false, { kind: 'gateway-flow', timeWindow: '7d' }],
+    ["Arc'a gelen USDC girişlerini göster", 0.003, false, { kind: 'gateway-flow', timeWindow: '1h' }],
+    ['Show me the cross-chain usdc flow report for the past 24 hours.', 0.003, false, { kind: 'gateway-flow', timeWindow: '24h' }],
+  ])('shows the price and the payer, and charges nothing: %s', async (prompt, priceUsdc, freeSummary, request) => {
+    await query(prompt)
+    expect(executeX402Call).not.toHaveBeenCalled()
+    expect(paidCard()?.actionPayload?.data).toEqual(expect.objectContaining({
+      priceUsdc, freeSummary, request, payerKind: 'external_eoa', payerAddress: WALLET,
+    }))
+    expect(paidCard()?.content).toContain(`${priceUsdc} USDC`)
+  })
+
+  it.each(['portföy analizi nasıl yapılır?', 'what is portfolio risk?', 'portföyümün riski nedir?'])('answers a question for free, without an offer: %s', async (prompt) => {
+    vi.mocked(queryArcisLLM).mockResolvedValue({ message: 'Free answer.' } as any)
+    await query(prompt)
+    expect(paidCard()).toBeUndefined()
+    expect(executeX402Call).not.toHaveBeenCalled()
+    expect(queryArcisLLM).toHaveBeenCalledTimes(1)
+    expect(messages().at(-1)!.content).toBe('Free answer.')
+  })
+
+  it('names the period that is being bought', async () => {
+    await query('son 3 günün gateway akış raporu')
+    expect(paidCard()?.content).toContain('Dönem: son 1 saat')
+    await query('haftalık gateway akış raporu')
+    expect(paidCard()?.content).toContain('Dönem: son 7 gün')
+  })
+
+  it.each(['arbitraj nedir?', 'arbitraj fırsatı var mı?', 'arbitraj stratejisi öner', 'USDC girişi nasıl yapılır?'])('offers no report for a question or advice: %s', async (prompt) => {
+    vi.mocked(queryArcisLLM).mockResolvedValue({ message: 'Ücretsiz yanıt.' } as any)
+    await query(prompt)
+    expect(paidCard()).toBeUndefined()
+    expect(messages().at(-1)!.content).toBe('Ücretsiz yanıt.')
+  })
+
+  it('does not turn a transaction command into a report offer', async () => {
+    vi.mocked(queryArcisLLM).mockResolvedValue({ message: 'Draft.' } as any)
+    await query('swap 10 USDC to EURC to lower my portfolio risk')
+    expect(paidCard()).toBeUndefined()
+    expect(queryArcisLLM).toHaveBeenCalledTimes(1)
+  })
+
+  it('gives the free summary instead, and cannot be bought afterwards', async () => {
+    vi.mocked(queryArcisLLM).mockResolvedValue({ message: 'Free summary.' } as any)
+    await query('portföyümü analiz et')
+    await answer('free')
+    expect(vi.mocked(queryArcisLLM).mock.calls[0][0]).toBe('portföyümü analiz et')
+    expect(messages().at(-1)!.content).toBe('Free summary.')
+    await answer('buy')
+    expect(executeX402Call).not.toHaveBeenCalled()
+  })
+
+  it('charges once however often the button is pressed', async () => {
+    await query('Run a portfolio risk analysis on my wallet.')
+    const card = paidCard()!
+    const hook = render()
+    const press = () => hook.executeInlineAction(card.id, { ...card.actionPayload!, data: { ...card.actionPayload!.data, choice: 'buy' } })
+    const presses = [press(), press()]
+    await vi.runAllTimersAsync()
+    await Promise.all(presses)
+    await answer('buy')
+    expect(executeX402Call).toHaveBeenCalledTimes(1)
+  })
+
+  it('asks again when a different account would pay', async () => {
+    await query('Run a portfolio risk analysis on my wallet.')
+    const ENCLAVE = '0x9999999999999999999999999999999999999999'
+    harness.states = harness.states.map((state) => (state === harness.sessionConfig ? { isActive: true, expiresAt: Date.now() + 3_600_000, sessionPublicKey: ENCLAVE } : state))
+    harness.enclaveAccount = { address: ENCLAVE }
+    harness.enclaveGatewayBalance = '5'
+    await answer('buy')
+    expect(executeX402Call).not.toHaveBeenCalled()
+    expect(paidCard()?.actionPayload?.data).toMatchObject({ payerKind: 'session_eoa', payerAddress: ENCLAVE })
+    expect(paidCard()?.actionPayload?.data?.choice).toBeUndefined()
+    await answer('buy')
+    expect(executeX402Call).toHaveBeenCalledTimes(1)
+  })
+
+  it('withdraws the offer on cancel, and after a decline', async () => {
+    await query('Run a portfolio risk analysis on my wallet.')
+    const { id, actionPayload } = paidCard()!
+    await query('iptal')
+    expect(paidCard()).toBeUndefined()
+    await render().executeInlineAction(id, { ...actionPayload!, data: { ...actionPayload!.data, choice: 'buy' } })
+    await query('Scan live Arc DEX pools for the highest arbitrage spread right now.')
+    await answer('dismiss')
+    await answer('buy')
+    expect(executeX402Call).not.toHaveBeenCalled()
+  })
+
+  it('never charges an approval that arrives on Mainnet', async () => {
+    await query('Run a portfolio risk analysis on my wallet.')
+    const { id, actionPayload } = paidCard()!
+    harness.stateIndex = 0
+    harness.refIndex = 0
+    const pressed = useArcCopilot(WALLET, {} as any, { authSource: 'evm' } as any, false, 'mainnet')
+      .executeInlineAction(id, { ...actionPayload!, data: { ...actionPayload!.data, choice: 'buy' } })
+    await vi.runAllTimersAsync()
+    await pressed
+    expect(executeX402Call).not.toHaveBeenCalled()
   })
 })
 
@@ -391,7 +560,7 @@ describe('session enclave payment fallback (ARCO-09)', () => {
     harness.enclaveGatewayBalance = '0.000000'
 
     // 1. Primary MetaMask/EOA wallet must NOT be hijacked by an unfunded enclave
-    await query('Run a portfolio risk analysis on my wallet.', WALLET, 'evm')
+    await buy('Run a portfolio risk analysis on my wallet.', WALLET, 'evm')
     expect(vi.mocked(executeX402Call)).toHaveBeenCalledTimes(1)
     expect(vi.mocked(executeX402Call).mock.calls[0][4]).toBe('external_eoa')
 
@@ -400,7 +569,7 @@ describe('session enclave payment fallback (ARCO-09)', () => {
     harness.states = []
     harness.refs = []
     const signTypedData = vi.fn(async () => ({ success: true, signature: `0x${'1'.repeat(130)}` }))
-    await query('Run a portfolio risk analysis on my wallet.', WALLET, 'ucw', { signTypedData })
+    await buy('Run a portfolio risk analysis on my wallet.', WALLET, 'ucw', { signTypedData })
     expect(vi.mocked(executeX402Call)).toHaveBeenCalledTimes(1)
     expect(vi.mocked(executeX402Call).mock.calls[0][4]).toBe('ucw_eoa')
     expect(vi.mocked(executeX402Call).mock.calls[0][5]).toBeTypeOf('function')
@@ -418,7 +587,7 @@ describe('session enclave payment fallback (ARCO-09)', () => {
     harness.enclaveGatewayBalance = '5.000000'
 
     // 1. Funded enclave enables zero-popup session_eoa payment even with primary EOA connected
-    await query('Run a portfolio risk analysis on my wallet.', WALLET, 'evm')
+    await buy('Run a portfolio risk analysis on my wallet.', WALLET, 'evm')
     expect(vi.mocked(executeX402Call)).toHaveBeenCalledTimes(1)
     expect(vi.mocked(executeX402Call).mock.calls[0][4]).toBe('session_eoa')
     expect(vi.mocked(executeX402Call).mock.calls[0][5]).toBeUndefined()
@@ -428,8 +597,7 @@ describe('session enclave payment fallback (ARCO-09)', () => {
     harness.states = []
     harness.refs = []
     harness.enclaveGatewayBalance = '0.000000'
-    await render(WALLET, 'passkey' as any).executeQuery('Run a portfolio risk analysis on my wallet.')
-    await vi.runAllTimersAsync()
+    await buy('Run a portfolio risk analysis on my wallet.', WALLET, 'passkey' as any)
     expect(vi.mocked(executeX402Call)).toHaveBeenCalledTimes(1)
     expect(vi.mocked(executeX402Call).mock.calls[0][4]).toBe('session_eoa')
   })
@@ -449,7 +617,7 @@ describe('session enclave payment fallback (ARCO-09)', () => {
     vi.mocked(executeX402Call).mockResolvedValueOnce(
       paidResult({ status: 'LIVE', timeWindow: '24h', grossInflowUsdc: 100, grossOutflowUsdc: 0, netUsdcInflowUsdc: 100, topSourceChains: [] }, 0.003) as any
     )
-    await query('Show me the cross-chain usdc flow report for the past 24 hours.', WALLET, 'evm')
+    await buy('Show me the cross-chain usdc flow report for the past 24 hours.', WALLET, 'evm')
     expect(vi.mocked(executeX402Call).mock.calls[0][1]).toEqual({ timeWindow: '24h' })
   })
 })

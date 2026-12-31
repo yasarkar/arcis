@@ -10,6 +10,7 @@ import type {
   ServiceHealth,
   X402ExecutionReceipt,
 } from './x402.js'
+import type { SupportedBridgeToken } from './bridge.js'
 
 export type {
   ServiceCategory,
@@ -57,9 +58,68 @@ export interface SwapPrefillIntent {
   chainKey?: string
 }
 
+export interface PoolsPrefillIntent {
+  subTab: 'earn' | 'borrow'
+  targetId?: string
+  protocol?: string
+  asset?: string
+  /** Fills the window's one amount field: a loan is sized by its collateral, so with `borrow` this is collateral. */
+  amount?: string
+  /** Collateral token of `amount` when the mode is `borrow`. Without it the amount is not filled in. */
+  collateral?: string
+  mode?: 'deposit' | 'withdraw' | 'borrow' | 'repay'
+}
+
+/** A Gateway card's request, filled into the Unified Balance deposit form or the Send form in Gateway mode. */
+export interface GatewayPrefillIntent {
+  action: 'deposit' | 'spend'
+  /** The mode the card was written for; another mode ignores it. */
+  networkMode: 'testnet' | 'mainnet'
+  /** Deposit: the network the USDC leaves. Spend: the network it arrives on. */
+  chainKey: string
+  amount?: string
+  recipient?: string
+  /** The recipient is the wallet that was connected when the card was written; another wallet must not use it. */
+  toOwnWallet?: boolean
+}
+
+/** One click on a card; the form that applies it reports back, so it is never applied twice. */
+export type GatewayPrefill = GatewayPrefillIntent & { nonce: number }
+
+/** An EURC, WETH or cirBTC bridge asked for in Ask Arco, filled into the Bridge form in direct mode. */
+export interface BridgePrefillIntent {
+  /** The mode the card was written for; another mode ignores it. */
+  networkMode: 'testnet' | 'mainnet'
+  /** `ETH` is native ETH, which the Bridge tab wraps first; it arrives as WETH. */
+  token: Exclude<SupportedBridgeToken, 'USDC'>
+  sourceChain: string
+  destChain: string
+  amount?: string
+  /** Left out for the user's own wallet. */
+  recipient?: string
+}
+
+export type BridgePrefill = BridgePrefillIntent & { nonce: number }
+
+/** One transfer of an Ask Arco list, filled into the Send form in wallet mode. */
+export interface SendPrefillIntent {
+  /** The mode the card was written for; another mode ignores it. */
+  networkMode: 'testnet' | 'mainnet'
+  chainKey: string
+  token: string
+  amount: string
+  recipient: string
+}
+
+export type SendPrefill = SendPrefillIntent & { nonce: number }
+
 export interface TabNavigationOptions {
   chainKey?: string
   swapPrefill?: SwapPrefillIntent
+  poolsPrefill?: PoolsPrefillIntent
+  gatewayPrefill?: GatewayPrefillIntent
+  bridgePrefill?: BridgePrefillIntent
+  sendPrefill?: SendPrefillIntent
 }
 
 export interface ActionableSignalPayload {
@@ -127,12 +187,54 @@ export type CopilotActionType =
   | 'interactive_deposit'
   | 'interactive_lp_deposit'
   | 'interactive_lp_remove'
+  | 'interactive_vault_withdraw'
   | 'interactive_claim_fees'
   | 'interactive_bridge'
   | 'interactive_send'
-  | 'interactive_batch_send'
+  | 'interactive_earn_preview'
+  | 'interactive_borrow_preview'
+  /** Opens the Unified Balance or Send tab with the form filled in; not `interactive_`, so no session is asked for. */
+  | 'gateway_preview'
+  /** Opens the Bridge tab filled in, for the tokens the USDC bridge card does not carry. */
+  | 'bridge_preview'
+  /** Several transfers, one Send form each. It cannot run in the chat, so its name has no "send". */
+  | 'transfer_list'
   | 'configure_session'
   | 'unsupported_bridge'
+  | 'paid_report'
+  /** Only a button: the app changes its network mode, no wallet request is made. */
+  | 'switch_network'
+  /** The next step of a message with several: its button only prepares that step's own card. */
+  | 'next_step'
+
+/** The measurement a paid report buys; it is all the hook needs to run the call after approval. */
+export type PaidReportRequest =
+  | { kind: 'portfolio'; address: string }
+  | { kind: 'arbitrage' }
+  | { kind: 'gateway-flow'; timeWindow: '1h' | '24h' | '7d' }
+
+/** `data` of a `paid_report` card. Nothing is requested or charged while `choice` is unset. */
+export interface PaidReportOffer {
+  request: PaidReportRequest
+  serviceName: string
+  priceUsdc: number
+  payerKind: 'session_eoa' | 'external_eoa' | 'ucw_eoa'
+  payerAddress: string
+  /** The user's own words, answered for free when they choose the summary. */
+  question: string
+  freeSummary: boolean
+  choice?: 'buy' | 'free' | 'dismiss'
+}
+
+/** `data` of a `next_step` card. */
+export interface NextStepOffer {
+  number: number
+  total: number
+  /** The user's own words for this step. */
+  text: string
+  /** What the confirmed step brought, when this step spends it. */
+  received?: string
+}
 
 export interface CopilotClaimablePoolItem {
   poolId: string
@@ -232,6 +334,8 @@ export interface CopilotMessage {
   isStreaming?: boolean
   /** True for non-action validation replies to an invalid correction that leave the prior draft editable. */
   preservesActiveDraft?: boolean
+  /** Set when the card heading should be shown in Turkish. */
+  language?: 'tr'
 }
 
 export interface MarketplaceStats {

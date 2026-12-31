@@ -225,7 +225,7 @@ export async function prefetchPoolsData(queryClient: QueryClient): Promise<void>
     }),
     queryClient.prefetchQuery({
       queryKey: LIVE_TOKEN_PRICES_QUERY_KEY,
-      queryFn: getLiveTokenPrices,
+      queryFn: () => getLiveTokenPrices(),
       staleTime: 30_000,
     }),
   ])

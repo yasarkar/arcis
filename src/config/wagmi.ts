@@ -101,7 +101,7 @@ function buildConnectors(): any[] {
         projectId: walletConnectProjectId,
         showQrModal: true,
         qrModalOptions: {
-          themeMode: 'dark',
+          themeMode: 'light',
           themeVariables: {
             '--wcm-z-index': '100050',
           },
