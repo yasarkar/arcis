@@ -3,6 +3,8 @@
 // Redis cache layer with TTL support for Arcis Pool & Position states.
 // Connects to Vercel KV / Upstash Redis with a graceful in-memory TTL fallback.
 
+import { withinBudget } from './_utils/defiRead.js'
+import { arcPrices } from './_utils/defiPrices.js'
 import { apiSuccess, apiError } from './_utils/apiResponse.js'
 import {
   kvGet,
@@ -31,6 +33,14 @@ export async function GET(req: Request) {
   }
 
   try {
+    if (key === 'arcis:token_prices:v1' && url.searchParams.get('chain') === 'Arc') {
+      const { data: prices } = await withinBudget(
+        () => arcPrices(url.searchParams.get('refresh') === 'true'), 5000, false, req.signal
+      )
+      return apiSuccess({
+        hit: Object.keys(prices.data).length > 0, source: getStorageDriver(), key, ...prices,
+      }, 200, { 'Cache-Control': 'no-cache' })
+    }
     const raw = await kvGet(key)
     if (raw !== null) {
       try {

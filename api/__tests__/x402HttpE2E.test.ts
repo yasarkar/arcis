@@ -44,7 +44,11 @@ function freePort(): Promise<number> {
   })
 }
 
-async function waitUntilReady(timeoutMs = 45_000): Promise<void> {
+// Importing the server's SDKs takes ~15 s on an idle machine and several times that while the full
+// suite saturates the CPU. A crashed server still fails at once through the exitCode check below.
+const SERVER_READY_TIMEOUT_MS = 150_000
+
+async function waitUntilReady(timeoutMs = SERVER_READY_TIMEOUT_MS): Promise<void> {
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
     if (child?.exitCode !== null && child?.exitCode !== undefined) {
@@ -87,7 +91,7 @@ beforeAll(async () => {
   child.stderr?.on('data', (chunk) => (serverLogs += String(chunk)))
 
   await waitUntilReady()
-}, 60_000)
+}, SERVER_READY_TIMEOUT_MS + 15_000)
 
 afterAll(async () => {
   if (!child || child.exitCode !== null) return

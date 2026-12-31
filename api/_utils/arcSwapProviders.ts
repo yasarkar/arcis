@@ -3,7 +3,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto'
 import { env as serverEnv } from 'node:process'
 import { formatUnits, getAddress, zeroAddress, type Hex } from 'viem'
 import { MAINNET_NETWORKS } from '../../src/config/networks/networkRegistry.js'
-import { readLifiDurationSeconds, readLifiRouteFees } from './lifiSwapQuoteDetails.js'
+import { readLifiDurationSeconds, readLifiNativeGas, readLifiRouteFees } from './lifiSwapQuoteDetails.js'
 import {
   ARC_SWAP_CHAIN_ID, DE1_ARC_ROUTER, LIFI_ARC_BASE_ROUTERS, UNISWAP_ARC_ROUTER, UNISWAP_PERMIT2,
   type ArcBaseChain,
@@ -298,19 +298,15 @@ export async function getLifiCrossQuote(request: ExternalSwapRequest): Promise<E
   const tools = segments.length ? segments.map((step: any) => step.tool.toLowerCase()) : [result.tool.toLowerCase()]
   const steps = segments.length ? segments.map((step: any) => String(step.toolDetails?.name || step.tool).slice(0, 60)) :
     [String(result.toolDetails?.name || result.tool).slice(0, 60)]
-  const networkGas = Array.isArray(estimate.gasCosts) ? estimate.gasCosts : []
   const nativeSymbol = MAINNET_NETWORKS[chain].nativeCurrency.symbol
-  const gasAmount = networkGas.length && networkGas.every((fee: any) => fee.token?.symbol === nativeSymbol &&
-    typeof fee.amount === 'string' && UINT.test(fee.amount) && Number(fee.token?.decimals) >= 0 && Number(fee.token?.decimals) <= 18)
-    ? networkGas.reduce((total: number, fee: any) => total + Number(formatUnits(BigInt(fee.amount), Number(fee.token.decimals))), 0)
-    : null
+  const nativeGas = readLifiNativeGas(estimate.gasCosts, nativeSymbol)
   const feeItems = Array.isArray(estimate.feeCosts) ? estimate.feeCosts : []
   const fees = readLifiRouteFees(feeItems)
   const quotedAt = Date.now()
   return {
     quoteId: String(result.id ?? quotedAt), request, quotedAt, expiresAt: quotedAt + EXPIRES_MS,
-    expected, minimum, gasUsdc: chain === 'Arc' && gasAmount !== null ? String(gasAmount) : null,
-    gasLabel: gasAmount === null ? undefined : gasAmount.toPrecision(3) + ' ' + nativeSymbol,
+    expected, minimum, gasUsdc: chain === 'Arc' && nativeGas !== null ? String(nativeGas.amount) : null,
+    gasLabel: nativeGas?.label,
     steps, tools, fees, bridge: result.tool, deliverySeconds: readLifiDurationSeconds(estimate.executionDuration),
     routeKey: JSON.stringify([tx.to, tools, feeItems.map((fee: any) => [fee?.name, fee?.amount, fee?.token?.address, fee?.included])]),
     transaction: tx,

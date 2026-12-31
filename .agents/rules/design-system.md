@@ -1,8 +1,16 @@
-# Design System Rule for Arcis UI
+---
+trigger: always_on
+description: Arcis primary UI design system rule — use Home / Overview USDC Liquid Meridian as the first reference across the project.
+---
 
-When creating, editing, or refactoring UI components in Arcis:
-1. Refer to [DESIGN.md](file:///c:/arc-mini-app/DESIGN.md) as the single source of truth for all styling, typography, colors, animations, and component conventions.
-2. Adhere strictly to the "Aave Luxury + Arc Obsidian" visual identity.
-3. Use semantic CSS variables (`var(--color-brand-*)`, `var(--primary-colors-*)`, `var(--earned-green)`, `var(--purple-1)`) instead of hardcoded or generic Tailwind colors.
-4. Apply the defined font hierarchy: `Space Grotesk` (balances & stats with `tabular-nums`), `Space Mono` (eyebrow labels, badges, hashes), `Inter` (body & forms), `Outfit`/`DM Sans` (headers).
-5. Respect the "Paint Diet" performance rule: freeze animations when tabs are hidden (`.tab-hidden`), and provide full `@media (prefers-reduced-motion: reduce)` fallbacks.
+# Design System Rule for Arcis UI (Primary Reference: Home / USDC Liquid Meridian)
+
+When creating, redesigning, or refactoring UI components anywhere in Arcis:
+1. **Primary reference:** Follow [DESIGN.md](../../DESIGN.md) and the shipped Home / Overview implementation as the #1 reference for design philosophy, colors, typography, glass surfaces, spacing, motion, and component patterns:
+   - Tokens & utilities: [src/index.css](../../src/index.css) (`[data-arcis-surface="light"]`, `--v2-*`, `.meridian-*`)
+   - Reference screens & shell: [HomePage.tsx](../../src/components/home/HomePage.tsx), [UsdcMeridianCanvas.tsx](../../src/components/home/UsdcMeridianCanvas.tsx), [Header.tsx](../../src/components/Header.tsx), [Footer.tsx](../../src/components/Footer.tsx), [ArcisLogo.tsx](../../src/components/common/ArcisLogo.tsx), [CopilotRobotWidget.tsx](../../src/components/copilot/CopilotRobotWidget.tsx)
+2. **Visual identity — USDC Liquid Meridian (daylight-first):** Porcelain canvas (`--v2-canvas` `#F6FAFF`), sapphire-tinted frosted glass hierarchy (`.meridian-glass`, `.meridian-glass-quiet`, `.meridian-glass-bar`), midnight ink (`--v2-ink` `#0B1A33`), cobalt primary actions (`--v2-accent` `#0B53BF`, hover `--v2-accent-hover` `#084196`), USDC blue (`--v2-accent-mid` `#2775CA`), and mode-aware network tints (Mainnet `--v2-mainnet` / `--v2-mainnet-text` `#087351` / `--v2-mainnet-soft`; Testnet `--v2-testnet` `#A3510A` / `--v2-testnet-soft`; Danger `--v2-danger` `#C81E1E` / `--v2-danger-soft`).
+3. **Typography & contrast discipline:** Use `IBM Plex Sans` (`--v2-font-sans`) for UI/headlines/body and `IBM Plex Mono` (`--v2-font-mono`) for chain IDs, wallet addresses, and technical tags. Apply `.v2-tabular` (`tabular-nums`) to every number. Use `--v2-ink-muted` (`#3A506E`) over glass/gradients and reserve `--v2-ink-subtle` (`#556D8B`) for solid white surfaces only. Never use generic Tailwind bright colors (`bg-blue-600`, `text-green-500`, `text-emerald-400`), raw `#0C8A61` text, or ad-hoc `bg-white/80..94`.
+4. **Shapes, motion & Paint Diet:** Pill CTAs (`rounded-full`, `.meridian-cta-btn`), `rounded-2xl` glass cards, `rounded-xl` icon wells/menus, `rounded-lg` utility controls, hairline `var(--v2-border)` dividers. Never use `transition-all`; list explicit properties (`cubic-bezier(0.16, 1, 0.3, 1)`), gate hover lifts/sheens inside `@media (hover: hover) and (pointer: fine)`, attach `.v2-focus-ring`, pause animations under `.tab-hidden`, and register every new infinite animation inside `@media (prefers-reduced-motion: reduce)` in `src/index.css`.
+5. **Operate-mode adaptation:** Reuse the exact `--v2-*` tokens, glass tiers, typography, pills, and hairline strips on all workspace tabs (`unified`, `pools`, `send`, `swap`, `bridge`, `ai-services`, and `history` are migrated with `.meridian-operate-backdrop`) without forcing scroll-snapped chapters or 3D backdrops behind dense tables/forms. Do **not** copy the legacy dark obsidian palette for new UI or redesigns, and never mix `--v2-*` light tokens directly inside a dark surface.
+6. **App invariants:** Account for `body { zoom: 0.90 }`, use `createPortal` + `.modal-unzoom-100` for overlays below WalletConnect (`100050`), keep both Arc Mainnet (`5042`) and Testnet (`5042002`) distinct, and never signal status by color alone or show `0.00` for an unreadable read.

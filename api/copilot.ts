@@ -1,6 +1,9 @@
 // api/copilot.ts
 // Secure Server-Side AI Copilot Orchestrator for Arcis
 import { arcTestnet } from '../src/config/arcChain.js'
+import { isBridgeRouteSupported } from '../src/config/bridgeRouteMatrix.js'
+import { findNetworkKey, getActiveArcKey, getNetwork } from '../src/config/networks/networkRegistry.js'
+import { MAINNET_SWAP_CHAIN_KEYS, type MainnetSwapChainKey } from '../src/config/networks/mainnetSwapRoutes.js'
 import { ARC_GAS_LIMITS } from '../src/config/feeTiers.js'
 import { calculateArcGasCostFromFee, getDynamicArcGasOptions } from '../src/services/arcGasService.js'
 import { getSwapEstimate } from '../src/services/swapService.js'
@@ -9,13 +12,16 @@ import { apiSuccess, apiError, safeJsonParse } from './_utils/apiResponse.js'
 import { checkRateLimit } from './_utils/rateLimiter.js'
 import { extractTrustedClientIp } from './_utils/trustedIp.js'
 import { parseCopilotPromptAmount } from '../src/utils/copilotAmount.js'
-import { classifyCopilotIntent, copilotActionIntent } from '../src/utils/copilotIntent.js'
-import { parseLocalIntentFallback, attachLiveQuote } from '../src/services/llmService.js'
+import { classifyCopilotIntent, copilotActionIntent, isCopilotQuestion } from '../src/utils/copilotIntent.js'
+import { parseLocalIntentFallback, attachLiveQuote, isTokenBridgeCommand, sendRecipientGuidance } from '../src/services/llmService.js'
 // Single owner of the portfolio → prompt contract, shared with the browser so field names cannot drift.
-import { formatPortfolioForPrompt, availableTokenBalance } from '../src/utils/portfolioPrompt.js'
-import { COPILOT_EXECUTION_POLICY } from '../src/utils/copilotExecutionPolicy.js'
+import { formatPortfolioForPrompt, availableTokenBalance, VAULT_RATE_POLICY } from '../src/utils/portfolioPrompt.js'
+import { COPILOT_EXECUTION_POLICY, NO_CARD_POLICY, STRATEGY_CARD_POLICY } from '../src/utils/copilotExecutionPolicy.js'
+import { conversationLanguage, replyLanguagePolicy } from '../src/utils/copilotLanguage.js'
 import {
   canonicalCopilotTokenSymbol,
+  hasNativeEth,
+  sendTokenOnNetwork,
   isUnsupportedCopilotToken,
   validateSendAmount,
   isValidEvmAddress,
@@ -26,7 +32,7 @@ import {
 // A BYOK credential is honored only when it is unmistakably an OpenRouter key.
 // Any other Authorization value is ignored, so an arbitrary header can never be forwarded
 // upstream as the provider key. Keys are never logged.
-const BYOK_KEY_PATTERN = /^sk-(or-)?[A-Za-z0-9_-]{16,}$/
+const BYOK_KEY_PATTERN = /^sk-or-[A-Za-z0-9_-]{16,}$/
 const MAX_USER_PROMPT_CHARS = 2_000
 const MAX_HISTORY_TURNS = 6
 const MAX_HISTORY_ITEM_CHARS = 1_200
@@ -118,11 +124,22 @@ export async function POST(req: Request) {
 
     const intent = classifyCopilotIntent(userPrompt)
     if (intent.kind === 'cancel' || intent.kind === 'ambiguous') return apiSuccess({ message: intent.message, source: 'local-nlp' })
-    if (intent.kind === 'correction' && !isMainnetMode) {
+    if (intent.kind === 'correction' && isMainnetMode) {
+      const local = parseLocalIntentFallback(userPrompt, walletAddress, livePrices, chatHistory, portfolio, undefined, 'mainnet')
+      return apiSuccess({ ...local, source: 'local-nlp' })
+    }
+    if (intent.kind === 'correction') {
       const local = parseLocalIntentFallback(userPrompt, walletAddress, livePrices, chatHistory, portfolio)
       const quoted = await attachLiveQuote(local, walletAddress, portfolio)
       return apiSuccess({ ...quoted, source: 'local-nlp' })
     }
+
+    if (isTokenBridgeCommand(userPrompt, isMainnetMode ? 'mainnet' : 'testnet') || (intent.kind === 'command' && (intent.action === 'gateway_deposit' || intent.action === 'gateway_spend'))) {
+      const local = parseLocalIntentFallback(userPrompt, walletAddress, livePrices, chatHistory, undefined, undefined, isMainnetMode ? 'mainnet' : 'testnet')
+      return apiSuccess({ ...local, source: 'local-nlp' })
+    }
+    const badRecipient = sendRecipientGuidance(userPrompt)
+    if (badRecipient) return apiSuccess({ ...badRecipient, source: 'local-nlp' })
 
     // The raw user amount is authoritative; providers cannot resolve ambiguous separators for us.
     const promptAmount = parseCopilotPromptAmount(userPrompt)
@@ -131,29 +148,45 @@ export async function POST(req: Request) {
     }
 
     // Serialize the client snapshot through the shared contract (see src/utils/portfolioPrompt.ts).
-    const portfolioText = formatPortfolioForPrompt(portfolio)
+    // A Testnet snapshot must never be presented to the model as Mainnet holdings, nor a placeholder wallet as empty.
+    const portfolioText = formatPortfolioForPrompt(
+      isMainnetMode && (portfolio?.networkMode !== 'mainnet' || !/^0x[a-fA-F0-9]{40}$/.test(portfolio.walletAddress || ''))
+        ? null
+        : portfolio
+    )
 
+    const languagePolicy = replyLanguagePolicy(conversationLanguage(userPrompt, Array.isArray(chatHistory) ? chatHistory : []))
     const systemPrompt = isMainnetMode
       ? `You are Arco, the AI DeFi Strategist & Mainnet Advisory Copilot of Arcis Protocol on Arc Mainnet (Chain ID: 5042) and connected EVM Mainnet chains.
 Arcis Mainnet capabilities:
-- Unified Balance: Circle Gateway Mainnet across 13 supported chains (instant cross-chain USDC balance).
-- Bridge: Circle CCTP v2 (22 EVM Mainnet chains for USDC, 5 domains for EURC) and CCTP-X (wETH, cirBTC).
+- Unified Balance: Circle Gateway Mainnet across 13 supported chains (instant cross-chain USDC balance). The user can write you "deposit 50 USDC to Gateway" or "withdraw 20 USDC from Gateway to Base": the app then opens a card without you, and signing happens in the tab. Never use execute_bridge or execute_send for a Gateway balance.
+- Bridge: Circle CCTP v2 (22 EVM Mainnet chains for USDC, 5 domains for EURC) and CCTP-X (wETH, cirBTC). For EURC, wETH and cirBTC the user can write you "bridge 50 EURC from Arc to Base": the app then opens a card without you, and signing happens in the Bridge tab. execute_bridge moves USDC only.
 - Pools → Earn: Live institutional Morpho & Veda vaults on Arc Mainnet (USDC & EURC) via Circle App Kit.
 - Pools → Borrow: Live Morpho collateralized borrow markets on Arc Mainnet (e.g. cirBTC → USDC) with Health Factor & LTV tracking.
 - Swap: Non-custodial Mainnet DEX Aggregator across 13 EVM chains (Base, Ethereum, Arbitrum, Optimism, Polygon, Avalanche, etc.) signed directly in the user's EVM browser wallet.
 - Send & History: Direct Mainnet transfers with Mainnet-only history and explorer links.
+- Contacts: the user can write you "save 0x... as Ahmet", then send to that name, or name several recipients in one command; the app answers these without you. You cannot save, rename or remove a contact and you never see the list (each connected wallet has its own; the user sees it with "my contacts" / "kayıtlı adreslerim"), so never say that one was saved and never give or guess the address behind a name. If a message about saving reaches you, the app could not read it: tell the user to write exactly "0x... adresini Ahmet olarak kaydet" / "save 0x... as Ahmet". There is no Contacts tab, page or button; never mention one.
+- Several steps: a message such as "swap 50 USDC to EURC and send it to 0x..." is split by the app into at most 3 steps, each with its own card and confirmation. You receive one step at a time, so prepare only what the message says and never announce or add a further transaction.
+
+${portfolioText}
+
+PORTFOLIO RULES:
+- Answer portfolio, balance and risk questions from the snapshot above. It is free: never present a portfolio summary as paid or Testnet-only.
+- "unavailable" means the value could not be read. Say so; never report it as zero and never guess it.
 
 MAINNET SAFETY RULES (STRICT):
-- You are running in MAINNET ADVISORY MODE. Do NOT suggest Faucet, Arc Testnet AMM pools, or autonomous Copilot transaction execution.
-- Never generate testnet transaction instructions. Direct users to execute real-fund transactions directly in the dedicated Mainnet tabs (Swap, Bridge, Send, Pools → Earn / Borrow, Unified Balance).
+- You are running in MAINNET ADVISORY MODE. On Mainnet, you may prepare interactive confirmation cards ONLY for USDC Bridge (execute_bridge), Send (execute_send), and non-custodial DEX Swap (execute_swap) — every transaction requires explicit wallet confirmation (never autonomous/session-key).
+- For Earn (Morpho / Aave V4 / Veda vaults) and Borrow (Morpho / Aave V4 markets), call recommend_earn or recommend_borrow to show a read-only live preview card that deep-links into the official Mainnet Pools modal (where MorphoConsent, Health Factor checks, and signing stay enforced).
+- Do NOT suggest Faucet, Arc Testnet AMM pools, Testnet Yield Vault deposits, LP actions, or x402 paid agents on Mainnet.
 - x402 AI Services currently settle on Arc Testnet only; if asked to run a paid x402 agent, advise switching to Testnet in the header.
-- FORMATTING RULES: Never use markdown bold asterisks (**). Use <strong> tags for headings and key bullet points. Keep answers concise and actionable.`
+- FORMATTING RULES: Never use markdown bold asterisks (**). Use <strong> tags for headings and key bullet points. Keep answers concise and actionable.${intent.kind === 'command' ? '' : `\n- ${NO_CARD_POLICY}`}
+${languagePolicy}`
       : `You are Arco, the ultra-smart autonomous AI Copilot & Chief DeFi Strategist of Arcis Protocol on Arc Testnet blockchain (Chain ID: ${arcTestnet.id}).
 Arcis features:
 - Gas Currency: ${arcTestnet.nativeCurrency.symbol} (no ETH needed; network fees are paid in USDC at the live Arc base fee)
 - Speed: <500ms deterministic sub-second finality
 - Supported Tokens: USDC, EURC, WETH, cirBTC, af-USDC (there is NO WBTC on Arc Testnet — never use WBTC; the Bitcoin asset is cirBTC)
-- Real-Yield Vault (af-USDC): 8.42% APY compound real yield (single-asset USDC)
+- Real-Yield Vault (af-USDC): single-asset USDC. ${VAULT_RATE_POLICY}
 - AMM Liquidity Pools (6 live pools):
   • USDC/EURC (StableSwap 0.12%, Zap + Dual), USDC/cirBTC (0.25%, Zap + Dual), USDC/WETH (0.30%, Zap + Dual)
   • EURC/WETH (0.30%, Dual only), EURC/cirBTC (0.25%, Dual only), cirBTC/WETH (0.30%, Dual only)
@@ -167,21 +200,24 @@ CHIEF DEFI STRATEGIST & PORTFOLIO RULES:
 - You act as the user's personal proactive DeFi Strategist.
 - ${COPILOT_EXECUTION_POLICY}
 - When the user asks exploratory questions about their portfolio, balance, what to do with funds, advice, or strategy ("portföyümü analiz et", "ne yapmalıyım", "strateji öner", "portfolio status", "where to get yield"), analyze their exact real-time liquid vs staked vs cross-chain balances from the snapshot above:
-  - If the user has idle USDC on Arc Testnet (> $50), recommend depositing into the Real-Yield Vault (8.42% APY) while keeping sufficient liquidity for gas/swaps, and call execute_deposit_yield.
-  - If the user has cross-chain USDC on Circle Gateway, recommend bridging to Arc Testnet for instant sub-second finality, and call execute_bridge.
+  - If the user has idle USDC on Arc Testnet (> $50), recommend depositing the snapshot's Recommended Vault Allocation into the Real-Yield Vault while keeping the rest liquid for gas/swaps. ${STRATEGY_CARD_POLICY}
+  - If the user has a Circle Gateway unified balance, tell them it can be spent on Arc Testnet from the Bridge or Send tab in Gateway mode, or by writing you a command such as "withdraw 20 USDC from Gateway to Base". Do NOT call execute_bridge for it: that tool uses Circle CCTP and moves only USDC held in the wallet on the source network.
   - If the user has $0 balance and specifically asks how to get started or requests free testnet funds, recommend clicking the Faucet button in the top header to claim free testnet USDC.
+- Contacts: the user can write you "save 0x... as Ahmet", then send to that name, or name several recipients in one command; the app answers these without you. You cannot save, rename or remove a contact and you never see the list (each connected wallet has its own; the user sees it with "my contacts" / "kayıtlı adreslerim"), so never say that one was saved and never give or guess the address behind a name. If a message about saving reaches you, the app could not read it: tell the user to write exactly "0x... adresini Ahmet olarak kaydet" / "save 0x... as Ahmet". There is no Contacts tab, page or button; never mention one.
+- Several steps: a message such as "swap 50 USDC to EURC and send it to 0x..." is split by the app into at most 3 steps, each with its own card and confirmation. You receive one step at a time, so prepare only what the message says and never announce or add a further transaction.
 - CONTEXT & MULTI-TURN DIALOGUE:
   - You have full awareness of the recent conversation history.
   - If the user corrects or updates a previous action (e.g. "actually make it 250", "swap to WETH instead"), seamlessly resolve parameters and trigger the updated tool call.
 - FORMATTING RULES:
   - Never use markdown bold asterisks (do not use **).
   - Use <strong> tags for bold headings and key bullet points.
-  - NEVER repeat transaction parameters (amount, tokens, recipient, fee, network, slippage) as
+  - When you call a tool, NEVER repeat transaction parameters (amount, tokens, recipient, fee, network, slippage) as
     bullet lists in your message. The interactive action card and the transaction receipt already
     render every detail — your message is only a short professional lead-in sentence (one or two
     sentences) that introduces the card below it.
   - Leave generous blank lines between paragraphs.
-  - Keep tone professional, welcoming, and high-tech.`
+  - Keep tone professional, welcoming, and high-tech.
+${languagePolicy}`
 
     const ARC_COPILOT_TOOLS = [
       {
@@ -205,7 +241,7 @@ CHIEF DEFI STRATEGIST & PORTFOLIO RULES:
         type: 'function',
         function: {
           name: 'execute_deposit_yield',
-          description: 'Deposit USDC into Arcis Real-Yield vault earning 8.42% APY',
+          description: 'Deposit USDC into Arcis Real-Yield vault (variable yield, no fixed rate)',
           parameters: {
             type: 'object',
             properties: {
@@ -249,6 +285,20 @@ CHIEF DEFI STRATEGIST & PORTFOLIO RULES:
               percent: { type: 'number', description: 'Percentage of LP position to remove (1-100)' },
               lpAmount: { type: 'number', description: 'Exact LP token amount to remove' },
               slippage: { type: 'number', description: 'Optional slippage tolerance percentage e.g. 0.5' },
+            },
+          },
+        },
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'execute_withdraw_yield',
+          description: 'Withdraw USDC from the Arcis Real-Yield vault back to the connected wallet, by USDC amount or percentage of the position. Never use it for AMM LP pools.',
+          parameters: {
+            type: 'object',
+            properties: {
+              amount: { type: 'number', description: 'USDC amount to withdraw' },
+              percent: { type: 'number', description: 'Percentage of the vault position (1-100)' },
             },
           },
         },
@@ -301,6 +351,95 @@ CHIEF DEFI STRATEGIST & PORTFOLIO RULES:
       },
     ]
 
+    const ARC_MAINNET_POOL_PREVIEW_TOOLS = [
+      {
+        type: 'function',
+        function: {
+          name: 'recommend_earn',
+          description:
+            'Show a read-only live Arc Mainnet Earn preview card (Morpho, Aave V4, or Veda vaults) that opens the official Pools -> Earn modal prefilled. Never signs a transaction.',
+          parameters: {
+            type: 'object',
+            properties: {
+              asset: { type: 'string', description: 'Optional asset symbol (USDC or EURC; Aave also takes WETH and cirBTC)' },
+              protocol: { type: 'string', description: 'Optional protocol filter (MORPHO, AAVE, VEDA)' },
+              amount: { type: 'number', description: 'Optional deposit or withdraw amount to prefill' },
+              mode: { type: 'string', enum: ['deposit', 'withdraw'], description: 'Optional modal action' },
+            },
+          },
+        },
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'recommend_borrow',
+          description:
+            'Show a read-only live Arc Mainnet Borrow preview card (Morpho or Aave V4 credit markets) that opens the official Pools -> Borrow modal prefilled. Never signs a transaction.',
+          parameters: {
+            type: 'object',
+            properties: {
+              asset: { type: 'string', description: 'Optional loan asset symbol (e.g. USDC, EURC)' },
+              collateral: { type: 'string', description: 'Optional collateral asset symbol (e.g. cirBTC, WETH)' },
+              protocol: { type: 'string', description: 'Optional protocol filter (MORPHO, AAVE)' },
+              amount: { type: 'number', description: 'Optional borrow or repay amount to prefill' },
+              mode: { type: 'string', enum: ['borrow', 'repay'], description: 'Optional modal action' },
+            },
+          },
+        },
+      },
+    ]
+
+    const ARC_MAINNET_COPILOT_TOOLS = [
+      ...ARC_COPILOT_TOOLS.filter(
+        (t) =>
+          t.function.name === 'execute_swap' ||
+          t.function.name === 'execute_bridge' ||
+          t.function.name === 'execute_send'
+      ).map((t) =>
+        t.function.name === 'execute_swap'
+          ? {
+              ...t,
+              function: {
+                ...t.function,
+                description:
+                  'Prepare a non-custodial Mainnet DEX swap via aggregator across 13 EVM Mainnet chains (e.g. Arc, Base, Ethereum, Arbitrum, Optimism, Polygon, Avalanche). Requires explicit EVM browser wallet confirmation.',
+                parameters: {
+                  ...t.function.parameters,
+                  properties: {
+                    ...t.function.parameters.properties,
+                    chain: { type: 'string', description: 'Optional Mainnet chain name (default: Arc).' },
+                  },
+                },
+              },
+            }
+          : t.function.name === 'execute_bridge'
+            ? {
+                ...t,
+                function: {
+                  ...t.function,
+                  description:
+                    'Bridge USDC via Circle CCTP v2 between Arc Mainnet and supported EVM Mainnet chains (e.g. Ethereum, Base, Arbitrum, Optimism, Polygon, Avalanche). Requires explicit wallet confirmation.',
+                },
+              }
+            : {
+                ...t,
+                function: {
+                  ...t.function,
+                  description:
+                    'Send or transfer USDC/EURC/WETH/cirBTC to a recipient address on Arc Mainnet or a supported EVM Mainnet chain. Native ETH works on chains whose gas coin is ETH (e.g. Ethereum, Base); ETH and WETH are two tokens there. Requires explicit wallet confirmation.',
+                  parameters: {
+                    ...t.function.parameters,
+                    properties: {
+                      ...t.function.parameters.properties,
+                      chain: { type: 'string', description: 'Optional Mainnet chain name (default: Arc).' },
+                    },
+                  },
+                },
+              }
+      ),
+      ...ARC_MAINNET_POOL_PREVIEW_TOOLS,
+    ]
+
     const endpoint = 'https://openrouter.ai/api/v1/chat/completions'
     const configuredModel = String(globalEnv.OPENROUTER_MODEL || '').trim()
     const modelName = configuredModel
@@ -345,12 +484,15 @@ CHIEF DEFI STRATEGIST & PORTFOLIO RULES:
         body: JSON.stringify({
           model: modelName,
           messages,
-          ...(isMainnetMode
-            ? {}
-            : {
-                tools: ARC_COPILOT_TOOLS,
-                tool_choice: intent.kind === 'read-only' ? 'none' : 'auto',
-              }),
+          // Only a command may prepare a transaction. Offering those tools for anything else makes the model
+          // answer with a tool call that is refused below, and its advice is lost.
+          tools: !isMainnetMode
+            ? ARC_COPILOT_TOOLS
+            : intent.kind === 'command'
+              ? ARC_MAINNET_COPILOT_TOOLS
+              : ARC_MAINNET_COPILOT_TOOLS.filter((tool) => !tool.function.name.startsWith('execute_')),
+          tool_choice:
+            intent.kind === 'command' || (isMainnetMode && intent.kind === 'other' && !isCopilotQuestion(intent)) ? 'auto' : 'none',
           temperature: 0.3,
           max_tokens: maxTokens,
         }),
@@ -394,10 +536,31 @@ CHIEF DEFI STRATEGIST & PORTFOLIO RULES:
     let outputMessage = message?.content || ''
     let actionPayload: any = undefined
 
+    // The model may answer a command with words alone. The card comes from the user's words, never from that text.
+    if (isMainnetMode && intent.kind === 'command' && !message?.tool_calls?.length) {
+      const local = parseLocalIntentFallback(userPrompt, walletAddress, livePrices, undefined, portfolio, undefined, networkMode)
+      const action = copilotActionIntent(local.actionPayload) ? { ...local.actionPayload, draftId: crypto.randomUUID(), revision: 1 } : local.actionPayload
+      return apiSuccess({ message: local.message, actionPayload: action, source: 'local-nlp' })
+    }
+
     // Check function/tool call
     if (message?.tool_calls && message.tool_calls.length > 0) {
       const toolCall = message.tool_calls[0]
       const funcName = toolCall.function?.name
+      if (
+        isMainnetMode &&
+        funcName !== 'execute_bridge' &&
+        funcName !== 'execute_send' &&
+        funcName !== 'execute_swap' &&
+        funcName !== 'recommend_earn' &&
+        funcName !== 'recommend_borrow'
+      ) {
+        return apiSuccess({
+          message:
+            '<strong>Mainnet Mode</strong><br/><br/>Ask Arco prepares <strong>Bridge</strong>, <strong>Send</strong>, and <strong>Swap</strong> cards plus live <strong>Earn / Borrow</strong> modal previews on Mainnet.',
+          source: 'local-nlp',
+        })
+      }
       if (intent.kind === 'read-only') return apiSuccess({ message: intent.message, source: 'local-nlp' })
       const toolIntent: Record<string, string> = {
         execute_send: 'send',
@@ -405,10 +568,14 @@ CHIEF DEFI STRATEGIST & PORTFOLIO RULES:
         execute_deposit_yield: 'deposit',
         execute_add_liquidity: 'lp_deposit',
         execute_remove_liquidity: 'lp_remove',
+        execute_withdraw_yield: 'vault_withdraw',
         execute_claim_fees: 'claim_fees',
         execute_bridge: 'bridge',
       }
       if (toolIntent[funcName] && (intent.kind !== 'command' || intent.action !== toolIntent[funcName])) {
+        if (intent.kind !== 'command' && outputMessage.trim()) {
+          return apiSuccess({ message: `${outputMessage}\n\nNo transaction prepared / İşlem hazırlanmadı.`, source: sourceLabel })
+        }
         return apiSuccess({ message: 'No transaction prepared / İşlem hazırlanmadı. The tool does not match an explicit new command.', source: 'local-nlp' })
       }
       let args: any = {}
@@ -421,7 +588,7 @@ CHIEF DEFI STRATEGIST & PORTFOLIO RULES:
       let localLpPrepared: { message: string; actionPayload?: any } | undefined
       if (toolIntent[funcName]) {
         // The model cannot inherit old token/recipient/chain fields for a new command.
-        const local = parseLocalIntentFallback(userPrompt, walletAddress, livePrices, undefined, portfolio)
+        const local = parseLocalIntentFallback(userPrompt, walletAddress, livePrices, undefined, portfolio, undefined, networkMode)
         if (!local.actionPayload) return apiSuccess({ message: local.message, source: 'local-nlp' })
         if (funcName === 'execute_add_liquidity') {
           localLpPrepared = local
@@ -430,7 +597,98 @@ CHIEF DEFI STRATEGIST & PORTFOLIO RULES:
         args = { ...data, token: data.tokenSymbol }
       }
 
-      if (funcName === 'execute_swap') {
+      if (isMainnetMode && (funcName === 'recommend_earn' || funcName === 'recommend_borrow')) {
+        const numAmount = Number(args.amount)
+        const hasAmount = Number.isFinite(numAmount) && numAmount > 0
+        if (funcName === 'recommend_earn') {
+          actionPayload = {
+            type: 'interactive_earn_preview',
+            title: 'Earn Preview',
+            data: {
+              subTab: 'earn',
+              // The user's own words decide the direction; the model only fills in when they do not.
+              mode:
+                intent.kind === 'command' && (intent.action === 'vault_withdraw' || intent.action === 'deposit')
+                  ? intent.action === 'vault_withdraw' ? 'withdraw' : 'deposit'
+                  : args.mode === 'withdraw' ? 'withdraw' : 'deposit',
+              ...(typeof args.asset === 'string' && args.asset.trim() ? { asset: args.asset.trim().toUpperCase() } : {}),
+              ...(typeof args.protocol === 'string' && args.protocol.trim() ? { protocol: args.protocol.trim().toUpperCase() } : {}),
+              ...(hasAmount ? { amount: numAmount, amountDecimal: String(numAmount) } : {}),
+              networkMode: 'mainnet',
+            },
+          }
+          if (!outputMessage) {
+            outputMessage = 'Here is a live Arc Mainnet Earn preview. Click below to review Morpho/Aave/Veda details and sign inside the official Earn modal.'
+          }
+        } else {
+          actionPayload = {
+            type: 'interactive_borrow_preview',
+            title: 'Borrow Preview',
+            data: {
+              subTab: 'borrow',
+              mode: args.mode === 'repay' ? 'repay' : 'borrow',
+              ...(typeof args.asset === 'string' && args.asset.trim() ? { asset: args.asset.trim().toUpperCase() } : {}),
+              ...(typeof args.collateral === 'string' && args.collateral.trim() ? { collateral: args.collateral.trim() } : {}),
+              ...(typeof args.protocol === 'string' && args.protocol.trim() ? { protocol: args.protocol.trim().toUpperCase() } : {}),
+              ...(hasAmount ? { amount: numAmount, amountDecimal: String(numAmount) } : {}),
+              networkMode: 'mainnet',
+            },
+          }
+          if (!outputMessage) {
+            outputMessage = 'Here is a live Arc Mainnet Borrow preview. Click below to verify Health Factor, LTV, and sign inside the official Borrow modal.'
+          }
+        }
+      } else if (funcName === 'execute_swap') {
+        if (isMainnetMode) {
+          const rawSwapChain = String(args.chain || args.fromChain || args.network || 'Arc')
+          const isTestnetChainHint = /(?:sepolia|amoy|fuji|devnet|testnet|apothem)/i.test(rawSwapChain)
+          const swapChainKey = isTestnetChainHint ? undefined : findNetworkKey(rawSwapChain, 'mainnet')
+          const swapNet = swapChainKey ? getNetwork(swapChainKey) : undefined
+          if (!swapChainKey || !swapNet || swapNet.testnet || !MAINNET_SWAP_CHAIN_KEYS.includes(swapChainKey as MainnetSwapChainKey)) {
+            return apiSuccess({
+              message: `${rawSwapChain} is not supported for Mainnet swaps.`,
+              source: sourceLabel,
+            })
+          }
+          const nativeSym = swapNet.nativeCurrency?.symbol
+          const availableSyms = Array.from(
+            new Set([...Object.keys(swapNet.tokens || {}), ...(nativeSym ? [nativeSym] : [])])
+          )
+          const fromTok = availableSyms.find((s) => s.toLowerCase() === String(args.fromToken || '').toLowerCase())
+          const toTok = availableSyms.find((s) => s.toLowerCase() === String(args.toToken || '').toLowerCase())
+          if (!fromTok || !toTok || fromTok.toLowerCase() === toTok.toLowerCase()) {
+            return apiSuccess({
+              message: `Please specify a valid swap pair supported on ${swapNet.name}.`,
+              source: sourceLabel,
+            })
+          }
+          const amountCheck = validateSendAmount(args.amount, fromTok)
+          if (!amountCheck.ok || amountCheck.normalized == null) {
+            return apiSuccess({ message: `Invalid swap amount. ${amountCheck.error || 'Please provide an amount greater than zero.'}`, source: sourceLabel })
+          }
+          const amount = amountCheck.normalized
+          const rawBps = Number(args.slippageBps)
+          const slippageBps = Number.isFinite(rawBps) && rawBps > 0
+            ? Math.min(Math.max(Math.round(rawBps), 5), 500)
+            : 50
+          actionPayload = {
+            type: 'interactive_swap',
+            title: `🔄 Confirm Swap: ${amount} ${fromTok} on ${swapNet.name}`,
+            data: {
+              fromToken: fromTok,
+              toToken: toTok,
+              amount,
+              slippageBps,
+              chain: swapChainKey,
+              fromChain: swapChainKey,
+              network: swapNet.name,
+              networkMode: 'mainnet',
+            },
+          }
+          if (!outputMessage) {
+            outputMessage = `I have prepared your non-custodial swap on ${swapNet.name}. Confirm below to execute via your EVM browser wallet.`
+          }
+        } else {
         // Preserve display casing (cirBTC, af-USDC) while looking prices up by upper-case key.
         const fromTok = args.fromToken ? canonicalCopilotTokenSymbol(args.fromToken) : 'USDC'
         const toTok = args.toToken ? canonicalCopilotTokenSymbol(args.toToken) : 'EURC'
@@ -483,20 +741,18 @@ CHIEF DEFI STRATEGIST & PORTFOLIO RULES:
         if (!outputMessage) {
           outputMessage = `I have prepared your instant token swap on Arc Testnet. Click below to confirm and execute the trade.`
         }
+        }
       } else if (funcName === 'execute_deposit_yield') {
         const amountCheck = validateSendAmount(args.amount, 'USDC')
         if (!amountCheck.ok || amountCheck.normalized == null) {
           return apiSuccess({ message: `Invalid deposit amount. ${amountCheck.error || 'Please provide an amount greater than zero.'}`, source: sourceLabel })
         }
         const amount = amountCheck.normalized
-        const yearlyReturn = Number((amount * 0.0842).toFixed(2))
         actionPayload = {
           type: 'interactive_deposit',
-          title: `🏦 Deposit ${amount} USDC into Yield Vault (8.42% APY)`,
+          title: `🏦 Deposit ${amount} USDC into Yield Vault`,
           data: {
             amount,
-            apy: '8.42%',
-            estimatedYieldUsdcYearly: yearlyReturn,
           },
         }
         if (!outputMessage) {
@@ -515,7 +771,7 @@ CHIEF DEFI STRATEGIST & PORTFOLIO RULES:
         if (!outputMessage) {
           outputMessage = quoted.message
         }
-      } else if (funcName === 'execute_remove_liquidity') {
+      } else if (funcName === 'execute_remove_liquidity' || funcName === 'execute_withdraw_yield') {
         const prepared = parseLocalIntentFallback(userPrompt, walletAddress, livePrices, undefined, portfolio)
         if (!prepared.actionPayload) {
           return apiSuccess({ message: prepared.message, source: sourceLabel })
@@ -542,8 +798,29 @@ CHIEF DEFI STRATEGIST & PORTFOLIO RULES:
           outputMessage = quoted.message
         }
       } else if (funcName === 'execute_bridge') {
-        const fromChain = args.fromChain || 'Ethereum Sepolia'
-        const toChain = args.toChain || 'Arc Testnet'
+        const defaultFrom = isMainnetMode ? 'Arc' : 'Ethereum Sepolia'
+        const defaultTo = isMainnetMode ? 'Base' : 'Arc Testnet'
+        const fromChain = args.fromChain || defaultFrom
+        const toChain = args.toChain || defaultTo
+        const fromKey = findNetworkKey(fromChain, networkMode)
+        const toKey = findNetworkKey(toChain, networkMode)
+        const fromNet = fromKey ? getNetwork(fromKey) : undefined
+        const toNet = toKey ? getNetwork(toKey) : undefined
+        const expectedTestnet = !isMainnetMode
+        if (
+          !fromKey ||
+          !toKey ||
+          !fromNet ||
+          !toNet ||
+          fromNet.testnet !== expectedTestnet ||
+          toNet.testnet !== expectedTestnet ||
+          !isBridgeRouteSupported('USDC', fromKey, toKey)
+        ) {
+          return apiSuccess({
+            message: `USDC bridge route from ${fromChain} to ${toChain} is not supported in ${networkMode} mode.`,
+            source: sourceLabel,
+          })
+        }
         const amountCheck = validateSendAmount(args.amount, 'USDC')
         if (!amountCheck.ok || amountCheck.normalized == null) {
           return apiSuccess({ message: `Invalid bridge amount. ${amountCheck.error || 'Please provide an amount greater than zero.'}`, source: sourceLabel })
@@ -551,24 +828,41 @@ CHIEF DEFI STRATEGIST & PORTFOLIO RULES:
         const amount = amountCheck.normalized
         actionPayload = {
           type: 'interactive_bridge',
-          title: `🌉 Bridge ${amount} USDC (${fromChain} ➔ ${toChain})`,
-          data: { fromChain, toChain, amount },
+          title: `🌉 Bridge ${amount} USDC (${fromNet.name} ➔ ${toNet.name})`,
+          data: { fromChain: fromNet.name, toChain: toNet.name, amount, ...(args.recipient ? { recipient: args.recipient } : {}), networkMode },
         }
         if (!outputMessage) {
-          outputMessage = `I prepared the Circle Gateway bridge transfer. You can confirm the transfer by clicking the card below.`
+          outputMessage = `I prepared the USDC bridge over Circle CCTP. Review and confirm it on the card below.`
         }
       } else if (funcName === 'execute_send') {
         const recipient = args.recipient || ''
         const source = sourceLabel
+        const defaultArcKey = getActiveArcKey(networkMode)
+        const rawSendChain = String(args.chain || args.network || defaultArcKey)
+        const sendChainKey = findNetworkKey(rawSendChain, networkMode)
+        const sendNet = sendChainKey ? getNetwork(sendChainKey) : undefined
+        const expectedTestnet = !isMainnetMode
+        if (!sendChainKey || !sendNet || sendNet.testnet !== expectedTestnet || !sendNet.capabilities.send) {
+          return apiSuccess({
+            message: `${rawSendChain} is not supported for ${networkMode} transfers.`,
+            source,
+          })
+        }
         // Canonical casing matters: 'cirBTC' is a real Arc ERC-20 (8 decimals), 'CIRBTC' would not
         // resolve in the App Kit / Circle transfer APIs and 'WBTC' does not exist on Arc at all.
-        const token = canonicalCopilotTokenSymbol(args.token)
+        const token = sendTokenOnNetwork(String(args.token || ''), sendChainKey)
         if (isUnsupportedCopilotToken(token)) {
           return apiSuccess({ message: WBTC_UNSUPPORTED_MESSAGE, source })
         }
+        if (token === 'ETH' ? !hasNativeEth(sendChainKey) : !sendNet.tokens?.[token]) {
+          return apiSuccess({
+            message: `${token} is not configured for transfers on ${sendNet.name}.`,
+            source,
+          })
+        }
         if (!isValidEvmAddress(recipient)) {
           return apiSuccess({
-            message: 'Please provide a valid Arc (EVM) wallet address (0x...) to send funds.',
+            message: 'Please provide a valid EVM wallet address (0x...) to send funds.',
             source,
           })
         }
@@ -584,14 +878,21 @@ CHIEF DEFI STRATEGIST & PORTFOLIO RULES:
           return apiSuccess({ message: `Invalid transfer amount. ${amountCheck.error}`, source })
         }
         const amount = amountCheck.normalized!
-        const available = availableTokenBalance(portfolio, token)
+        const available = sendChainKey === defaultArcKey ? availableTokenBalance(portfolio, token) : null
         if (available !== null && amount > available) {
           return apiSuccess({
-            message: `Insufficient balance. You have ${available} ${token} available on Arc Testnet, but this transfer is ${amount} ${token}.`,
+            message: `Insufficient balance. You have ${available} ${token} available on ${sendNet.name}, but this transfer is ${amount} ${token}.`,
             source,
           })
         }
         const memo = args.memo || ''
+        const isArcSend = sendChainKey === 'Arc' || sendChainKey === 'Arc_Testnet'
+        if (memo.trim().length > 0 && !isArcSend) {
+          return apiSuccess({
+            message: `On-chain memos are only supported on Arc chains (${sendNet.name} does not support memos).`,
+            source,
+          })
+        }
         const shortRec = recipient ? `${recipient.slice(0, 6)}...${recipient.slice(-4)}` : 'Recipient'
         const isNativeUsdc = token.toUpperCase() === 'USDC'
         const sendGasLimit = memo.trim().length > 0
@@ -599,7 +900,7 @@ CHIEF DEFI STRATEGIST & PORTFOLIO RULES:
           : isNativeUsdc
             ? ARC_GAS_LIMITS.nativeTransfer
             : ARC_GAS_LIMITS.erc20Transfer
-        const dynamicGas = await getEstimatedArcGasUsdc(sendGasLimit)
+        const dynamicGas = isArcSend && !isMainnetMode ? await getEstimatedArcGasUsdc(sendGasLimit) : null
         actionPayload = {
           type: 'interactive_send',
           title: `📤 Send ${amount} ${token} to ${shortRec}`,
@@ -608,11 +909,13 @@ CHIEF DEFI STRATEGIST & PORTFOLIO RULES:
             amount,
             tokenSymbol: token,
             memo,
-            estimatedFeeUsdc: dynamicGas.amount,
-            feeEstimateSource: dynamicGas.source,
+            chain: sendChainKey,
+            network: sendNet.name,
+            networkMode,
+            ...(dynamicGas ? { estimatedFeeUsdc: dynamicGas.amount, feeEstimateSource: dynamicGas.source } : {}),
           },
         }
-        outputMessage = `I have prepared your transfer on Arc Testnet.${memo ? ` Memo: ${memo}.` : ''} Click below to sign and broadcast the transfer.`
+        outputMessage = `I have prepared your transfer on ${sendNet.name}.${memo ? ` Memo: ${memo}.` : ''} Click below to sign and broadcast the transfer.`
       }
     }
 

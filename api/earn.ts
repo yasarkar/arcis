@@ -1,15 +1,17 @@
+import { collectPages, morphoPages } from './_utils/defiPages.js'
+import { BoundedMap, defiFetch, incomplete, forced } from './_utils/defiRead.js'
+import { catalog, privateResponse } from './_utils/defiCatalog.js'
 // api/earn.ts
 // Server-side read proxy for Circle App Kit Earn vault discovery (Arc Mainnet).
 // Keeps both Circle API keys strictly server-side (App Kit rejects API keys passed from browsers)
 // and caches vault listings briefly to stay within Circle rate limits.
 
 import { getCircleApiKey } from './_utils/circleCredentials.js'
-import { fetchAaveEarnVaults, fetchAaveExecutionPlan, fetchAaveUserPositions } from './_utils/aaveV4.js'
+import { previewWithdrawal, fetchAaveEarnVaults, fetchAaveExecutionPlan, fetchAaveUserPositions } from './_utils/aaveV4.js'
 import { AppKit } from '@circle-fin/app-kit'
 import { apiError, apiSuccess } from './_utils/apiResponse.js'
 import { isHiddenEarnVault } from '../src/config/earnVaultBlacklist.js'
 
-const CACHE_TTL_MS = 30_000
 const MORPHO_META_CACHE_TTL_MS = 6 * 60 * 60 * 1000 // Immutable contract/curator metadata
 const MORPHO_ALLOC_CACHE_TTL_MS = 10 * 60 * 1000 // Active exposure allocations
 const MORPHO_TOKEN_CACHE_TTL_MS = 24 * 60 * 60 * 1000 // Immutable token symbol & logo
@@ -18,11 +20,6 @@ const MORPHO_REST_ORIGIN = 'https://api.morpho.org'
 const ALLOWED_CHAINS = new Set(['Arc', 'Arc_Testnet'])
 const ALLOWED_SORT_BY = new Set(['apy', 'tvl', 'name'])
 
-interface CachedVaultsEntry {
-  vaults: unknown[]
-  totalCount: number
-  fetchedAt: number
-}
 
 interface MorphoVaultMeta {
   creationTimestamp: number | null
@@ -80,14 +77,15 @@ interface MorphoPositionPerformanceEntry {
   returnOnCapital: number | null
   accountingMethod: string | null
   lastIndexedBlock: string | null
+  fetchedAt: number
+  stale?: boolean
 }
 
-const vaultCache = new Map<string, CachedVaultsEntry>()
-const morphoMetaCache = new Map<string, CachedMorphoMetaEntry>()
-const morphoCuratorCache = new Map<string, CachedCuratorsEntry>()
-const morphoAllocCache = new Map<string, CachedAllocEntry>()
-const morphoTokenCache = new Map<string, CachedTokenEntry>()
-const morphoPerfCache = new Map<string, { entry: MorphoPositionPerformanceEntry | null; fetchedAt: number }>()
+const morphoMetaCache = new BoundedMap<string, CachedMorphoMetaEntry>()
+const morphoCuratorCache = new BoundedMap<string, CachedCuratorsEntry>()
+const morphoAllocCache = new BoundedMap<string, CachedAllocEntry>()
+const morphoTokenCache = new BoundedMap<string, CachedTokenEntry>()
+const morphoPerfCache = new BoundedMap<string, { entry: MorphoPositionPerformanceEntry | null; fetchedAt: number }>()
 let sharedKit: AppKit | null = null
 
 const MORPHO_CHAIN_ID: Record<string, number> = {
@@ -108,11 +106,11 @@ interface ContractCreationMeta {
   creationBlockNumber: string
 }
 
-const contractCreationCache = new Map<string, ContractCreationMeta>()
-const contractCreationInFlight = new Map<string, Promise<ContractCreationMeta | null>>()
+const contractCreationCache = new BoundedMap<string, ContractCreationMeta>()
+const contractCreationInFlight = new BoundedMap<string, Promise<ContractCreationMeta | null>>()
 
 async function jsonRpcCall(rpcUrl: string, method: string, params: unknown[]): Promise<unknown> {
-  const res = await fetch(rpcUrl, {
+  const res = await defiFetch(rpcUrl, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
@@ -209,54 +207,39 @@ async function getMorphoVaultMetaMap(chain: string): Promise<Map<string, MorphoV
 
   const now = Date.now()
   const cached = morphoMetaCache.get(chain)
-  if (cached && now - cached.fetchedAt < MORPHO_META_CACHE_TTL_MS) {
+  if (!forced() && cached && now - cached.fetchedAt < MORPHO_META_CACHE_TTL_MS) {
     return cached.byAddress
   }
 
   const byAddress = new Map<string, MorphoVaultMeta>()
   try {
-    let cursor: string | null = null
-    const seenCursors = new Set<string>()
-    for (let page = 0; page < 5; page += 1) {
-      const params = new URLSearchParams({ chain_ids: String(chainId), limit: '50' })
-      if (cursor) params.set('cursor', cursor)
-      const res = await fetch(`${MORPHO_REST_ORIGIN}/v0/vaults-v2?${params.toString()}`, {
-        signal: AbortSignal.timeout(4_000),
+    const result = await morphoPages<{
+      vault_address?: string
+      creation_timestamp?: number | string | null
+      creation_block_number?: number | string | null
+      curator?: string | null
+      owner?: string | null
+    }>('/v0/vaults-v2', {
+      chain_ids: String(chainId), limit: '50',
+    })
+    if (!result.complete && cached) return cached.byAddress
+    for (const row of result.rows) {
+      const addr = String(row?.vault_address || '').trim().toLowerCase()
+      if (!/^0x[a-f0-9]{40}$/.test(addr)) continue
+      const tsNum = Number(row?.creation_timestamp)
+      const curatorRaw = String(row?.curator || '').trim().toLowerCase()
+      const ownerRaw = String(row?.owner || '').trim().toLowerCase()
+      byAddress.set(addr, {
+        creationTimestamp: Number.isFinite(tsNum) && tsNum > 0 ? Math.floor(tsNum) : null,
+        creationBlockNumber: row?.creation_block_number != null ? String(row.creation_block_number) : null,
+        curatorAddress: /^0x[a-f0-9]{40}$/.test(curatorRaw) ? curatorRaw : null,
+        ownerAddress: /^0x[a-f0-9]{40}$/.test(ownerRaw) ? ownerRaw : null,
       })
-      if (!res.ok) break
-      const json = (await res.json()) as {
-        data?: Array<{
-          vault_address?: string
-          creation_timestamp?: number | string | null
-          creation_block_number?: number | string | null
-          curator?: string | null
-          owner?: string | null
-        }>
-        cursor?: string | null
-      }
-      const rows = Array.isArray(json?.data) ? json.data : []
-      for (const row of rows) {
-        const addr = String(row?.vault_address || '').trim().toLowerCase()
-        if (!/^0x[a-f0-9]{40}$/.test(addr)) continue
-        const tsNum = Number(row?.creation_timestamp)
-        const curatorRaw = String(row?.curator || '').trim().toLowerCase()
-        const ownerRaw = String(row?.owner || '').trim().toLowerCase()
-        byAddress.set(addr, {
-          creationTimestamp: Number.isFinite(tsNum) && tsNum > 0 ? Math.floor(tsNum) : null,
-          creationBlockNumber: row?.creation_block_number != null ? String(row.creation_block_number) : null,
-          curatorAddress: /^0x[a-f0-9]{40}$/.test(curatorRaw) ? curatorRaw : null,
-          ownerAddress: /^0x[a-f0-9]{40}$/.test(ownerRaw) ? ownerRaw : null,
-        })
-      }
-      const nextCursor = typeof json?.cursor === 'string' && json.cursor.trim() ? json.cursor.trim() : null
-      if (!nextCursor || seenCursors.has(nextCursor)) break
-      seenCursors.add(nextCursor)
-      cursor = nextCursor
     }
-    if (byAddress.size > 0) {
-      morphoMetaCache.set(chain, { byAddress, fetchedAt: now })
-    }
+    if (!byAddress.size) throw new Error('Empty Morpho vault metadata.')
+    if (result.complete) morphoMetaCache.set(chain, { byAddress, fetchedAt: now })
   } catch {
+    incomplete('Morpho')
     if (cached) return cached.byAddress
   }
   return byAddress
@@ -269,72 +252,49 @@ async function getMorphoCuratorsMaps(chain: string): Promise<CachedCuratorsEntry
 
   const now = Date.now()
   const cached = morphoCuratorCache.get(chain)
-  if (cached && now - cached.fetchedAt < MORPHO_META_CACHE_TTL_MS) {
+  if (!forced() && cached && now - cached.fetchedAt < MORPHO_META_CACHE_TTL_MS) {
     return cached
   }
 
   const byAddress = new Map<string, MorphoCuratorInfo>()
   const byName = new Map<string, MorphoCuratorInfo>()
   try {
-    const res = await fetch(`${MORPHO_REST_ORIGIN}/v0/curators?chain_ids=${chainId}&limit=100`, {
-      signal: AbortSignal.timeout(4_000),
+    const result = await morphoPages<{
+      name?: string
+      image_url?: string | null
+      verified?: boolean
+      addresses?: Array<{ chain_id?: number; curator_address?: string }>
+    }>('/v0/curators', {
+      chain_ids: String(chainId), limit: '100',
     })
-    if (res.ok) {
-      const json = (await res.json()) as {
-        data?: Array<{
-          name?: string
-          image_url?: string | null
-          verified?: boolean
-          addresses?: Array<{ chain_id?: number; curator_address?: string }>
-        }>
+    if (!result.complete) throw new Error('Incomplete curator list.')
+    for (const row of result.rows) {
+      const name = String(row?.name || '').trim()
+      if (!name) continue
+      const info: MorphoCuratorInfo = {
+        name,
+        imageUrl: safeHttpsUrl(row?.image_url),
+        verified: Boolean(row?.verified),
       }
-      for (const row of Array.isArray(json?.data) ? json.data : []) {
-        const name = String(row?.name || '').trim()
-        if (!name) continue
-        const info: MorphoCuratorInfo = {
-          name,
-          imageUrl: safeHttpsUrl(row?.image_url),
-          verified: Boolean(row?.verified),
-        }
-        byName.set(name.toLowerCase(), info)
-        for (const a of Array.isArray(row?.addresses) ? row.addresses : []) {
-          if (a?.chain_id !== chainId) continue
-          const addr = String(a?.curator_address || '').trim().toLowerCase()
-          if (/^0x[a-f0-9]{40}$/.test(addr)) byAddress.set(addr, info)
-        }
+      byName.set(name.toLowerCase(), info)
+      for (const a of Array.isArray(row?.addresses) ? row.addresses : []) {
+        if (a?.chain_id !== chainId) continue
+        const addr = String(a?.curator_address || '').trim().toLowerCase()
+        if (/^0x[a-f0-9]{40}$/.test(addr)) byAddress.set(addr, info)
       }
-      const entry: CachedCuratorsEntry = { byAddress, byName, fetchedAt: now }
-      if (byName.size > 0) morphoCuratorCache.set(chain, entry)
-      return entry
     }
+    const entry: CachedCuratorsEntry = { byAddress, byName, fetchedAt: now }
+    if (byName.size > 0) morphoCuratorCache.set(chain, entry)
+    return entry
   } catch {
+    incomplete('Morpho')
     if (cached) return cached
   }
   return cached ?? empty
 }
 
-function matchCurator(
-  curators: CachedCuratorsEntry,
-  meta: MorphoVaultMeta | undefined,
-  circleManagerName: string
-): MorphoCuratorInfo | null {
-  if (meta?.curatorAddress) {
-    const hit = curators.byAddress.get(meta.curatorAddress)
-    if (hit) return hit
-  }
-  if (meta?.ownerAddress) {
-    const hit = curators.byAddress.get(meta.ownerAddress)
-    if (hit) return hit
-  }
-  const needle = circleManagerName.trim().toLowerCase()
-  if (needle) {
-    const exact = curators.byName.get(needle)
-    if (exact) return exact
-    for (const [key, info] of curators.byName.entries()) {
-      if (key.includes(needle) || needle.includes(key)) return info
-    }
-  }
-  return null
+function matchCurator(curators: CachedCuratorsEntry, meta: MorphoVaultMeta | undefined) {
+  return meta?.curatorAddress ? curators.byAddress.get(meta.curatorAddress) ?? null : null
 }
 
 async function getMorphoVaultAllocAndState(
@@ -344,18 +304,20 @@ async function getMorphoVaultAllocAndState(
   const key = `${chainId}:${vaultAddress}`
   const now = Date.now()
   const cached = morphoAllocCache.get(key)
-  if (cached && now - cached.fetchedAt < MORPHO_ALLOC_CACHE_TTL_MS) {
+  if (!forced() && cached && now - cached.fetchedAt < MORPHO_ALLOC_CACHE_TTL_MS) {
     return { exposures: cached.exposures, state: cached.state }
   }
 
+  let allocationsOk = false
+  let stateOk = false
   let exposures: MorphoCollateralExposure[] = cached?.exposures ?? []
   let state: MorphoVaultStateMeta | null = cached?.state ?? null
 
   const [allocRes, stateRes] = await Promise.allSettled([
-    fetch(`${MORPHO_REST_ORIGIN}/v0/vaults-v2/${chainId}:${vaultAddress}/allocations`, {
+    defiFetch(`${MORPHO_REST_ORIGIN}/v0/vaults-v2/${chainId}:${vaultAddress}/allocations`, {
       signal: AbortSignal.timeout(4_000),
     }),
-    fetch(`${MORPHO_REST_ORIGIN}/v1/vaults-v2/${chainId}:${vaultAddress}/state`, {
+    defiFetch(`${MORPHO_REST_ORIGIN}/v1/vaults-v2/${chainId}:${vaultAddress}/state`, {
       signal: AbortSignal.timeout(4_000),
     }),
   ])
@@ -371,7 +333,8 @@ async function getMorphoVaultAllocAndState(
           }>
         }
       }
-      const caps = Array.isArray(json?.data?.unscoped_caps) ? json.data.unscoped_caps : []
+      if (!Array.isArray(json?.data?.unscoped_caps)) throw new Error('Missing allocations.')
+      const caps = json.data.unscoped_caps
       const next: MorphoCollateralExposure[] = []
       for (const cap of caps) {
         if (cap?.cap_type !== 'collateral') continue
@@ -381,11 +344,12 @@ async function getMorphoVaultAllocAndState(
         try {
           allocated = BigInt(String(cap?.allocated_assets ?? '0'))
         } catch {
-          allocated = 0n
+          throw new Error('Invalid allocation.')
         }
         if (allocated > 0n) next.push({ assetAddress: addr, allocatedAssets: allocated })
       }
       exposures = next
+      allocationsOk = true
     } catch {
       // Preserve previous cached exposures on parse failure.
     }
@@ -403,13 +367,18 @@ async function getMorphoVaultAllocAndState(
           totalAssets: BigInt(String(totalRaw)),
           idleAssets: BigInt(String(idleRaw)),
         }
+        stateOk = true
       }
     } catch {
       // Preserve previous cached state on parse failure.
     }
   }
 
-  morphoAllocCache.set(key, { exposures, state, fetchedAt: now })
+  if (allocationsOk && stateOk) morphoAllocCache.set(key, { exposures, state, fetchedAt: Date.now() })
+  else {
+    incomplete('Morpho allocations / state')
+    if (cached) return cached
+  }
   return { exposures, state }
 }
 
@@ -417,12 +386,12 @@ async function getMorphoTokenInfo(chainId: number, address: string): Promise<Mor
   const key = `${chainId}:${address}`
   const now = Date.now()
   const cached = morphoTokenCache.get(key)
-  if (cached && now - cached.fetchedAt < MORPHO_TOKEN_CACHE_TTL_MS) {
+  if (!forced() && cached && now - cached.fetchedAt < MORPHO_TOKEN_CACHE_TTL_MS) {
     return cached.info
   }
 
   try {
-    const res = await fetch(`${MORPHO_REST_ORIGIN}/v0/tokens/${chainId}:${address}`, {
+    const res = await defiFetch(`${MORPHO_REST_ORIGIN}/v0/tokens/${chainId}:${address}`, {
       signal: AbortSignal.timeout(4_000),
     })
     if (!res.ok) return cached?.info ?? null
@@ -494,6 +463,7 @@ async function enrichVaultsWithMorpho(
     mapWithConcurrency(vedaCreationTargets, 2, async (addr) => {
       const created = await resolveContractCreationMeta(chain, addr)
       if (created) vedaCreationByVault.set(addr, created)
+      else incomplete('Veda creation date')
     }),
   ])
 
@@ -523,9 +493,7 @@ async function enrichVaultsWithMorpho(
     const v = item as Record<string, unknown>
     const addr = String(v.vaultAddress || v.address || '').trim().toLowerCase()
     const meta = metaMap.get(addr)
-    const managerObj = (v.manager && typeof v.manager === 'object' ? v.manager : null) as Record<string, unknown> | null
-    const circleManagerName = String(managerObj?.name || '')
-    const curatorInfo = matchCurator(curators, meta, circleManagerName)
+    const curatorInfo = matchCurator(curators, meta)
 
     const existingCollateral = Array.isArray(v.collateral)
       ? (v.collateral as Array<Record<string, unknown>>).map((c) => {
@@ -537,7 +505,9 @@ async function enrichVaultsWithMorpho(
 
     const morphoExps = exposureByVault.get(addr) ?? []
     const morphoState = stateByVault.get(addr) ?? null
-    const assetScale = 1_000_000 // USDC and EURC on Arc both use 6 decimals
+    const assetDecimals = Number(v.assetDecimals)
+    const assetScale = Number.isInteger(assetDecimals) && assetDecimals >= 0 && assetDecimals <= 36
+      ? 10 ** assetDecimals : ['USDC', 'EURC'].includes(String(v.asset).toUpperCase()) ? 1_000_000 : NaN
     const idleAssets =
       morphoState && morphoState.idleAssets >= 0n
         ? Number(morphoState.idleAssets) / assetScale
@@ -547,10 +517,13 @@ async function enrichVaultsWithMorpho(
         ? Number((morphoState.idleAssets * 10_000n) / morphoState.totalAssets) / 10_000
         : null
 
+    const allocatedAddresses = new Set<string>()
     let mergedCollateral = existingCollateral.map((c) => {
       const cAddr = String(c?.assetAddress || '').trim().toLowerCase()
       const match = morphoExps.find((e) => e.assetAddress === cAddr)
       if (!match) return c
+      if (allocatedAddresses.has(cAddr)) return { ...c, allocatedAmount: null, allocationPct: null }
+      allocatedAddresses.add(cAddr)
       const allocatedAmount = Number(match.allocatedAssets) / assetScale
       const pct =
         morphoState && morphoState.totalAssets > 0n
@@ -566,16 +539,14 @@ async function enrichVaultsWithMorpho(
           .map((c) => String(c?.assetAddress || '').trim().toLowerCase())
           .filter(Boolean)
       )
-      const totalDenom =
-        morphoState && morphoState.totalAssets > 0n
-          ? morphoState.totalAssets
-          : morphoExps.reduce((sum, e) => sum + e.allocatedAssets, 0n)
+      const totalDenom = morphoState?.totalAssets ?? 0n
       const extras: Array<Record<string, unknown>> = []
       for (const exp of morphoExps) {
         if (seenAddrs.has(exp.assetAddress)) continue
+        seenAddrs.add(exp.assetAddress)
         const tok = tokenInfoByAddr.get(exp.assetAddress)
         if (!tok) continue
-        const pct = totalDenom > 0n ? Number((exp.allocatedAssets * 10_000n) / totalDenom) / 10_000 : 0
+        const pct = totalDenom > 0n ? Number((exp.allocatedAssets * 10_000n) / totalDenom) / 10_000 : null
         extras.push({
           asset: tok.symbol,
           assetAddress: exp.assetAddress,
@@ -614,6 +585,13 @@ function getKit(): AppKit {
 }
 
 export async function GET(req: Request): Promise<Response> {
+  const params = new URL(req.url).searchParams
+  const action = (params.get('action') || 'vaults').trim().toLowerCase()
+  if (action === 'vaults' && !params.has('wallet')) return handleGet(req)
+  return privateResponse(req, handleGet)
+}
+
+async function handleGet(req: Request): Promise<Response> {
   try {
     const url = new URL(req.url)
     const action = (url.searchParams.get('action') || 'vaults').trim().toLowerCase()
@@ -632,8 +610,8 @@ export async function GET(req: Request): Promise<Response> {
       if (!/^0x[a-fA-F0-9]{40}$/.test(wallet)) {
         return apiError('Valid EVM wallet address is required.', 'INVALID_WALLET', 400)
       }
-      const { supplies } = await fetchAaveUserPositions(wallet, chain)
-      return apiSuccess({ chain, wallet, supplies })
+      const positions = await fetchAaveUserPositions(wallet, chain)
+      return apiSuccess({ chain, wallet, ...positions })
     }
 
     if (action === 'morpho-performance') {
@@ -653,7 +631,8 @@ export async function GET(req: Request): Promise<Response> {
             .map((v) => v.trim().toLowerCase())
             .filter((v) => /^0x[a-f0-9]{40}$/.test(v))
         )
-      ).slice(0, 20)
+      )
+      if (requestedVaults.length > 20) return apiError('Use batches of up to 20 vaults.', 'TOO_MANY_VAULTS', 400)
 
       if (requestedVaults.length === 0) {
         return apiSuccess({ chain, wallet, performances: {} })
@@ -664,25 +643,24 @@ export async function GET(req: Request): Promise<Response> {
       await Promise.all(
         requestedVaults.map(async (vaultAddr) => {
           const perfKey = `${chainId}:${vaultAddr}:${wallet}`
-          const cachedPerf = !forceRefresh ? morphoPerfCache.get(perfKey) : undefined
-          if (cachedPerf && now - cachedPerf.fetchedAt < MORPHO_PERF_CACHE_TTL_MS) {
+          const cachedPerf = morphoPerfCache.get(perfKey)
+          if (cachedPerf && now - cachedPerf.fetchedAt < (forceRefresh ? 15000 : MORPHO_PERF_CACHE_TTL_MS)) {
             performances[vaultAddr] = cachedPerf.entry
             return
           }
           try {
-            const res = await fetch(
+            const res = await defiFetch(
               `${MORPHO_REST_ORIGIN}/v0/vaults-v2/${chainId}:${vaultAddr}/users/${wallet}/position/performance`,
               { signal: AbortSignal.timeout(4_000) }
             )
             if (!res.ok) {
-              performances[vaultAddr] = cachedPerf?.entry ?? null
+              performances[vaultAddr] = cachedPerf?.entry ? { ...cachedPerf.entry, stale: true } : null
               return
             }
             const json = (await res.json()) as { data?: Record<string, unknown> | null }
             const d = json?.data
             if (!d || typeof d !== 'object') {
-              performances[vaultAddr] = null
-              morphoPerfCache.set(perfKey, { entry: null, fetchedAt: now })
+              performances[vaultAddr] = cachedPerf?.entry ? { ...cachedPerf.entry, stale: true } : null
               return
             }
             const rawNet = d.net_earnings_assets
@@ -693,6 +671,7 @@ export async function GET(req: Request): Promise<Response> {
               typeof rawRoc === 'number' && Number.isFinite(rawRoc) ? rawRoc : null
             const entry: MorphoPositionPerformanceEntry = {
               vaultAddress: vaultAddr,
+              fetchedAt: Date.now(),
               netEarningsAssets,
               returnOnCapital,
               accountingMethod: typeof d.accounting_method === 'string' ? d.accounting_method : null,
@@ -702,80 +681,57 @@ export async function GET(req: Request): Promise<Response> {
             performances[vaultAddr] = entry
             morphoPerfCache.set(perfKey, { entry, fetchedAt: now })
           } catch {
-            performances[vaultAddr] = cachedPerf?.entry ?? null
+            performances[vaultAddr] = cachedPerf?.entry ? { ...cachedPerf.entry, stale: true } : null
           }
         })
       )
-      return apiSuccess({ chain, wallet, performances })
+      return apiSuccess({ chain, wallet, performances, attemptedAt: now })
     }
 
     const sortBy = (ALLOWED_SORT_BY.has(sortByRaw) ? sortByRaw : 'tvl') as 'apy' | 'tvl' | 'name'
-    const cacheKey = `${chain}|${asset}|${protocol}|${sortBy}`
-    const now = Date.now()
-    const cached = !forceRefresh ? vaultCache.get(cacheKey) : undefined
-
-    if (cached && now - cached.fetchedAt < CACHE_TTL_MS) {
-      return apiSuccess(
-        {
-          chain,
-          vaults: cached.vaults,
-          totalCount: cached.totalCount,
-          cached: true,
-        },
-        200,
-        { 'Cache-Control': 'public, max-age=15, stale-while-revalidate=30' }
-      )
+    if (![asset, protocol].every(value => /^[A-Z0-9_-]{0,24}$/.test(value))) {
+      return apiError('Invalid filter.', 'INVALID_FILTER', 400)
     }
-
-    const apiKey = getCircleApiKey(chain === 'Arc' ? 'mainnet' : 'testnet')
-    const kit = getKit()
-    const shouldFetchCircle = !protocol || protocol !== 'AAVE'
-    const shouldFetchAave = (!protocol || protocol === 'AAVE') && chain === 'Arc'
-    const [result, morphoMeta, morphoCurators, aaveVaultsRaw] = await Promise.all([
-      shouldFetchCircle
-        ? kit.earn.exploreVaults({
+    const providers: Record<string, (base: boolean) => Promise<unknown[]>> = {}
+    if (protocol !== 'AAVE') {
+      providers.Circle = async base => {
+        const apiKey = getCircleApiKey(chain === 'Arc' ? 'mainnet' : 'testnet')
+        const result = await collectPages('Circle', async (_, page) => {
+          const batch = await getKit().earn.exploreVaults({
+            page, pageSize: 100,
             chain: chain as any,
             ...(asset ? { asset } : {}),
             ...(protocol ? { protocol } : {}),
             sortBy,
             ...(apiKey ? { config: { apiKey } } : {}),
           })
-        : Promise.resolve({ vaults: [] }),
-      shouldFetchCircle ? getMorphoVaultMetaMap(chain) : Promise.resolve(new Map()),
-      shouldFetchCircle ? getMorphoCuratorsMaps(chain) : Promise.resolve({ byAddress: new Map(), byName: new Map(), fetchedAt: 0 }),
-      shouldFetchAave ? fetchAaveEarnVaults(chain, forceRefresh) : Promise.resolve([]),
-    ])
-
-    const rawVaults = (Array.isArray(result?.vaults) ? result.vaults : []).filter((item) => {
-      if (!item || typeof item !== 'object') return false
-      const v = item as Record<string, unknown>
-      const addr = String(v.vaultAddress || v.address || '')
-      const name = String(v.name || '')
-      const lp = (v.liquidityProfile && typeof v.liquidityProfile === 'object' ? v.liquidityProfile : null) as Record<string, unknown> | null
-      const totalDeposits = Number.parseFloat(String(v.totalDeposits ?? lp?.totalDeposits ?? 0))
-      return !isHiddenEarnVault(addr, name, Number.isFinite(totalDeposits) ? totalDeposits : 0)
-    })
-    const morphoVaults = shouldFetchCircle
-      ? await enrichVaultsWithMorpho(chain, rawVaults, morphoMeta, morphoCurators)
-      : []
-    const aaveVaults = asset
-      ? aaveVaultsRaw.filter((v) => String((v as Record<string, unknown>)?.asset || '').toUpperCase() === asset)
-      : aaveVaultsRaw
-    const vaults = [...morphoVaults, ...aaveVaults]
-    const totalCount = vaults.length
-
-    vaultCache.set(cacheKey, { vaults, totalCount, fetchedAt: now })
-
-    return apiSuccess(
-      {
-        chain,
-        vaults,
-        totalCount,
-        cached: false,
-      },
-      200,
-      { 'Cache-Control': 'public, max-age=15, stale-while-revalidate=30' }
-    )
+          if (batch.pagination.page !== page || !Number.isInteger(batch.pagination.totalPages) ||
+              batch.pagination.totalPages < (batch.vaults.length ? page : 0)) {
+            throw new Error('Unexpected vault page.')
+          }
+          return { rows: batch.vaults, next: page < batch.pagination.totalPages ? String(page + 1) : null }
+        })
+        const rawVaults = result.rows.filter((item) => {
+          if (!item || typeof item !== 'object') return false
+          const v = item as Record<string, unknown>
+          const addr = String(v.vaultAddress || v.address || '')
+          const name = String(v.name || '')
+          const lp = (v.liquidityProfile && typeof v.liquidityProfile === 'object' ? v.liquidityProfile : null) as Record<string, unknown> | null
+          const totalDeposits = Number.parseFloat(String(v.totalDeposits ?? lp?.totalDeposits ?? 0))
+          return !isHiddenEarnVault(addr, name, Number.isFinite(totalDeposits) ? totalDeposits : 0)
+        })
+        if (base) return rawVaults
+        const [meta, curators] = await Promise.all([getMorphoVaultMetaMap(chain), getMorphoCuratorsMaps(chain)])
+        return enrichVaultsWithMorpho(chain, rawVaults, meta, curators)
+      }
+    }
+    if ((!protocol || protocol === 'AAVE') && chain === 'Arc') {
+      providers.Aave = async base => {
+        const vaults = await fetchAaveEarnVaults(chain, forced(), base)
+        return asset ? vaults.filter(v => String((v as Record<string, unknown>).asset || '').toUpperCase() === asset) : vaults
+      }
+    }
+    return await catalog(req, chain, 'vaults', asset || protocol || sortBy !== 'tvl' ? [asset, protocol, sortBy].join(':') : '', providers)
   } catch (err: any) {
     return apiError(
       err?.message || 'Failed to fetch Circle Earn vaults.',
@@ -786,6 +742,10 @@ export async function GET(req: Request): Promise<Response> {
 }
 
 export async function POST(req: Request): Promise<Response> {
+  return privateResponse(req, handlePost)
+}
+
+async function handlePost(req: Request): Promise<Response> {
   try {
     const body = (await req.json().catch(() => null)) as Record<string, unknown> | null
     if (!body) {
@@ -795,6 +755,11 @@ export async function POST(req: Request): Promise<Response> {
     const action = String(body.action || '').trim().toLowerCase()
     if (!ALLOWED_CHAINS.has(chain)) {
       return apiError(`Unsupported Earn chain: ${chain}`, 'UNSUPPORTED_CHAIN', 400)
+    }
+    if (action === 'preview-withdraw' && chain === 'Arc') {
+      const preview = await previewWithdrawal(String(body.reserveId || ''), String(body.sender || ''),
+        String(body.amount || ''), body.max === true)
+      return apiSuccess({ preview }, 200, { 'Cache-Control': 'private, no-store' })
     }
     if (action !== 'supply' && action !== 'withdraw') {
       return apiError(`Unsupported Earn action: ${action}`, 'INVALID_ACTION', 400)

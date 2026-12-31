@@ -1,19 +1,25 @@
+import { collectPages, morphoPages } from './_utils/defiPages.js'
+import { BoundedMap, defiFetch, incomplete, forced, isIncomplete } from './_utils/defiRead.js'
+import { tokenPrice } from './_utils/defiPrices.js'
+import { catalog, privateResponse } from './_utils/defiCatalog.js'
 // api/borrow.ts
 // Server-side read/preview proxy for Circle App Kit Borrow (Arc Mainnet Morpho markets),
 // enriched with Morpho Core REST metadata (6h/7d rates, total/reallocatable liquidity,
 // total collateral, trusted-by curators, token logos & USD prices).
 
+import { isStalePendingLoan, isUnmatchedPendingCircleLoan, isVerifiedZeroMorphoPosition, mergeLoans } from '../src/services/loanIdentity.js'
 import { AppKit } from '@circle-fin/app-kit'
-import { fetchAaveBorrowMarkets, fetchAaveExecutionPlan, fetchAaveUserPositions } from './_utils/aaveV4.js'
+import { previewBorrowHealth, fetchAaveBorrowMarkets, fetchAaveExecutionPlan, fetchAaveUserPositions } from './_utils/aaveV4.js'
 import { apiError, apiSuccess } from './_utils/apiResponse.js'
 
-const CACHE_TTL_MS = 30_000
 const MORPHO_META_CACHE_TTL_MS = 6 * 60 * 60 * 1000 // Immutable market metadata & curators
 const MORPHO_TRUSTED_CACHE_TTL_MS = 10 * 60 * 1000 // Vault-to-market allocations
 const MORPHO_DYNAMIC_CACHE_TTL_MS = 60 * 1000 // Market state & liquidity
 const MORPHO_RATES_CACHE_TTL_MS = 5 * 60 * 1000 // Rolling APY averages, collateral sum & prices
 const MORPHO_TOKEN_CACHE_TTL_MS = 24 * 60 * 60 * 1000 // Immutable token symbol, decimals & logo
 const MORPHO_REST_ORIGIN = 'https://api.morpho.org'
+const CIRCLE_BORROW_API_ORIGIN = 'https://api.circle.com'
+const CIRCLE_API_CHAIN: Record<string, string> = { Arc: 'ARC', Arc_Testnet: 'ARC-TESTNET' }
 const MAX_BORROW_POSITIONS_PAGES = 10
 const ALLOWED_CHAINS = new Set(['Arc', 'Arc_Testnet'])
 const MORPHO_CHAIN_ID: Record<string, number> = { Arc: 5042 }
@@ -41,10 +47,6 @@ interface MorphoTokenInfo {
   logoUri: string | null
 }
 
-interface MorphoPriceEntry {
-  priceUsd: number | null
-  fetchedAt: number
-}
 
 interface MorphoMarketCuratorTrust {
   name: string
@@ -70,13 +72,12 @@ interface MorphoDynamicEntry {
   ratesFetchedAt: number
 }
 
-const marketCache = new Map<string, CachedMarketsEntry>()
-const morphoMarketMetaCache = new Map<string, { byMarketId: Map<string, MorphoMarketMeta>; fetchedAt: number }>()
-const morphoCuratorCache = new Map<string, { byAddress: Map<string, MorphoCuratorInfo>; fetchedAt: number }>()
-const morphoTrustedCache = new Map<string, { byMarketId: Map<string, MorphoMarketCuratorTrust[]>; fetchedAt: number }>()
-const morphoTokenCache = new Map<string, { info: MorphoTokenInfo; fetchedAt: number }>()
-const morphoPriceCache = new Map<string, MorphoPriceEntry>()
-const morphoDynamicCache = new Map<string, MorphoDynamicEntry>()
+const marketCache = new BoundedMap<string, CachedMarketsEntry>()
+const morphoMarketMetaCache = new BoundedMap<string, { byMarketId: Map<string, MorphoMarketMeta>; fetchedAt: number }>()
+const morphoCuratorCache = new BoundedMap<string, { byAddress: Map<string, MorphoCuratorInfo>; fetchedAt: number }>()
+const morphoTrustedCache = new BoundedMap<string, { byMarketId: Map<string, MorphoMarketCuratorTrust[]>; fetchedAt: number }>()
+const morphoTokenCache = new BoundedMap<string, { info: MorphoTokenInfo; fetchedAt: number }>()
+const morphoDynamicCache = new BoundedMap<string, MorphoDynamicEntry>()
 let sharedKit: AppKit | null = null
 
 function getKit(): AppKit {
@@ -104,11 +105,12 @@ function toNullableFinite(raw: unknown): number | null {
   return Number.isFinite(n) ? n : null
 }
 
-function parseBigIntSafe(raw: unknown): bigint | null {
+function parseBigIntSafe(raw: unknown, signed = false): bigint | null {
   if (raw === null || raw === undefined || raw === '') return null
   try {
+    if (!/^-?\d+$/.test(String(raw)) || (typeof raw === 'number' && !Number.isSafeInteger(raw))) return null
     const value = BigInt(String(raw))
-    return value >= 0n ? value : null
+    return signed || value >= 0n ? value : null
   } catch {
     return null
   }
@@ -163,51 +165,37 @@ async function getMorphoMarketMetaMap(chain: string): Promise<Map<string, Morpho
 
   const now = Date.now()
   const cached = morphoMarketMetaCache.get(chain)
-  if (cached && now - cached.fetchedAt < MORPHO_META_CACHE_TTL_MS) {
+  if (!forced() && cached && now - cached.fetchedAt < MORPHO_META_CACHE_TTL_MS) {
     return cached.byMarketId
   }
 
   const byMarketId = new Map<string, MorphoMarketMeta>()
   try {
-    let cursor: string | null = null
-    const seenCursors = new Set<string>()
-    for (let page = 0; page < 5; page += 1) {
-      const params = new URLSearchParams({ chain_id: String(chainId), listed: 'true', limit: '50' })
-      if (cursor) params.set('cursor', cursor)
-      const res = await fetch(`${MORPHO_REST_ORIGIN}/v0/blue/markets?${params.toString()}`, {
-        signal: AbortSignal.timeout(4_000),
+    const result = await morphoPages<{
+      market_id?: string
+      oracle_address?: string | null
+      irm_address?: string | null
+      creation_timestamp?: number | string | null
+    }>('/v0/blue/markets', {
+      chain_id: String(chainId), listed: 'true', limit: '50',
+    })
+    if (!result.complete && cached) return cached.byMarketId
+    for (const row of result.rows) {
+      const id = String(row?.market_id || '').trim().toLowerCase()
+      if (!/^0x[a-f0-9]{64}$/.test(id)) continue
+      const oracleRaw = String(row?.oracle_address || '').trim()
+      const irmRaw = String(row?.irm_address || '').trim()
+      const tsNum = Number(row?.creation_timestamp)
+      byMarketId.set(id, {
+        oracleAddress: /^0x[a-fA-F0-9]{40}$/.test(oracleRaw) ? oracleRaw : null,
+        irmAddress: /^0x[a-fA-F0-9]{40}$/.test(irmRaw) ? irmRaw : null,
+        creationTimestamp: Number.isFinite(tsNum) && tsNum > 0 ? Math.floor(tsNum) : null,
       })
-      if (!res.ok) break
-      const json = (await res.json()) as {
-        data?: Array<{
-          market_id?: string
-          oracle_address?: string | null
-          irm_address?: string | null
-          creation_timestamp?: number | string | null
-        }>
-        cursor?: string | null
-      }
-      for (const row of Array.isArray(json?.data) ? json.data : []) {
-        const id = String(row?.market_id || '').trim().toLowerCase()
-        if (!/^0x[a-f0-9]{64}$/.test(id)) continue
-        const oracleRaw = String(row?.oracle_address || '').trim()
-        const irmRaw = String(row?.irm_address || '').trim()
-        const tsNum = Number(row?.creation_timestamp)
-        byMarketId.set(id, {
-          oracleAddress: /^0x[a-fA-F0-9]{40}$/.test(oracleRaw) ? oracleRaw : null,
-          irmAddress: /^0x[a-fA-F0-9]{40}$/.test(irmRaw) ? irmRaw : null,
-          creationTimestamp: Number.isFinite(tsNum) && tsNum > 0 ? Math.floor(tsNum) : null,
-        })
-      }
-      const nextCursor = typeof json?.cursor === 'string' && json.cursor.trim() ? json.cursor.trim() : null
-      if (!nextCursor || seenCursors.has(nextCursor)) break
-      seenCursors.add(nextCursor)
-      cursor = nextCursor
     }
-    if (byMarketId.size > 0) {
-      morphoMarketMetaCache.set(chain, { byMarketId, fetchedAt: now })
-    }
+    if (!byMarketId.size) throw new Error('Empty Morpho market metadata.')
+    if (result.complete) morphoMarketMetaCache.set(chain, { byMarketId, fetchedAt: now })
   } catch {
+    incomplete('Morpho')
     if (cached) return cached.byMarketId
   }
   return byMarketId
@@ -219,43 +207,40 @@ async function getMorphoCuratorsByAddress(chain: string): Promise<Map<string, Mo
 
   const now = Date.now()
   const cached = morphoCuratorCache.get(chain)
-  if (cached && now - cached.fetchedAt < MORPHO_META_CACHE_TTL_MS) {
+  if (!forced() && cached && now - cached.fetchedAt < MORPHO_META_CACHE_TTL_MS) {
     return cached.byAddress
   }
 
   const byAddress = new Map<string, MorphoCuratorInfo>()
   try {
-    const res = await fetch(`${MORPHO_REST_ORIGIN}/v0/curators?chain_ids=${chainId}&limit=100`, {
-      signal: AbortSignal.timeout(4_000),
+    const result = await morphoPages<{
+      name?: string
+      image_url?: string | null
+      verified?: boolean
+      addresses?: Array<{ chain_id?: number; curator_address?: string }>
+    }>('/v0/curators', {
+      chain_ids: String(chainId), limit: '100',
     })
-    if (res.ok) {
-      const json = (await res.json()) as {
-        data?: Array<{
-          name?: string
-          image_url?: string | null
-          verified?: boolean
-          addresses?: Array<{ chain_id?: number; curator_address?: string }>
-        }>
+    if (!result.complete) throw new Error('Incomplete curator list.')
+    for (const row of result.rows) {
+      const name = String(row?.name || '').trim()
+      if (!name) continue
+      const info: MorphoCuratorInfo = {
+        name,
+        imageUrl: safeHttpsUrl(row?.image_url),
+        verified: Boolean(row?.verified),
       }
-      for (const row of Array.isArray(json?.data) ? json.data : []) {
-        const name = String(row?.name || '').trim()
-        if (!name) continue
-        const info: MorphoCuratorInfo = {
-          name,
-          imageUrl: safeHttpsUrl(row?.image_url),
-          verified: Boolean(row?.verified),
-        }
-        for (const a of Array.isArray(row?.addresses) ? row.addresses : []) {
-          if (a?.chain_id !== chainId) continue
-          const addr = String(a?.curator_address || '').trim().toLowerCase()
-          if (/^0x[a-f0-9]{40}$/.test(addr)) byAddress.set(addr, info)
-        }
-      }
-      if (byAddress.size > 0) {
-        morphoCuratorCache.set(chain, { byAddress, fetchedAt: now })
+      for (const a of Array.isArray(row?.addresses) ? row.addresses : []) {
+        if (a?.chain_id !== chainId) continue
+        const addr = String(a?.curator_address || '').trim().toLowerCase()
+        if (/^0x[a-f0-9]{40}$/.test(addr)) byAddress.set(addr, info)
       }
     }
+    if (byAddress.size > 0) {
+      morphoCuratorCache.set(chain, { byAddress, fetchedAt: now })
+    }
   } catch {
+    incomplete('Morpho')
     if (cached) return cached.byAddress
   }
   return byAddress
@@ -270,25 +255,19 @@ async function getMorphoTrustedByMarketMap(
 
   const now = Date.now()
   const cached = morphoTrustedCache.get(chain)
-  if (cached && now - cached.fetchedAt < MORPHO_TRUSTED_CACHE_TTL_MS) {
+  if (!forced() && cached && now - cached.fetchedAt < MORPHO_TRUSTED_CACHE_TTL_MS) {
     return cached.byMarketId
   }
 
   const byMarketAndCurator = new Map<string, Map<string, MorphoMarketCuratorTrust>>()
   try {
-    const vaultsRes = await fetch(`${MORPHO_REST_ORIGIN}/v0/vaults-v2?chain_ids=${chainId}&limit=50`, {
-      signal: AbortSignal.timeout(4_000),
-    })
-    if (!vaultsRes.ok) return cached?.byMarketId ?? new Map()
-
-    const vaultsJson = (await vaultsRes.json()) as {
-      data?: Array<{
-        vault_address?: string
-        curator?: string | null
-        owner?: string | null
-      }>
-    }
-    const vaults = Array.isArray(vaultsJson?.data) ? vaultsJson.data : []
+    const { rows: vaults, complete } = await morphoPages<{
+      vault_address?: string
+      curator?: string
+      owner?: string
+    }>('/v0/vaults-v2', { chain_ids: String(chainId), limit: '50' })
+    if (!complete) return cached?.byMarketId ?? new Map()
+    let partial = false
 
     await mapWithConcurrency(vaults, 5, async (vault) => {
       const addr = String(vault?.vault_address || '').trim().toLowerCase()
@@ -299,11 +278,11 @@ async function getMorphoTrustedByMarketMap(
       if (!curatorInfo) return
 
       try {
-        const allocRes = await fetch(
+        const allocRes = await defiFetch(
           `${MORPHO_REST_ORIGIN}/v0/vaults-v2/${chainId}:${addr}/allocations`,
           { signal: AbortSignal.timeout(4_000) }
         )
-        if (!allocRes.ok) return
+        if (!allocRes.ok) { partial = true; return }
         const allocJson = (await allocRes.json()) as {
           data?: {
             allocations?: Array<{
@@ -342,7 +321,7 @@ async function getMorphoTrustedByMarketMap(
           }
         }
       } catch {
-        // Ignore single vault allocation timeout; other vaults still resolve.
+        partial = true
       }
     })
 
@@ -355,9 +334,14 @@ async function getMorphoTrustedByMarketMap(
       })
       byMarketId.set(mId, sorted)
     }
+    if (partial) {
+      incomplete('Morpho allocations')
+      return cached?.byMarketId ?? byMarketId
+    }
     morphoTrustedCache.set(chain, { byMarketId, fetchedAt: now })
     return byMarketId
   } catch {
+    incomplete('Morpho allocations')
     return cached?.byMarketId ?? new Map()
   }
 }
@@ -366,11 +350,11 @@ async function getMorphoTokenInfo(chainId: number, address: string): Promise<Mor
   const key = `${chainId}:${address.toLowerCase()}`
   const now = Date.now()
   const cached = morphoTokenCache.get(key)
-  if (cached && now - cached.fetchedAt < MORPHO_TOKEN_CACHE_TTL_MS) {
+  if (!forced() && cached && now - cached.fetchedAt < MORPHO_TOKEN_CACHE_TTL_MS) {
     return cached.info
   }
   try {
-    const res = await fetch(`${MORPHO_REST_ORIGIN}/v0/tokens/${key}`, {
+    const res = await defiFetch(`${MORPHO_REST_ORIGIN}/v0/tokens/${key}`, {
       signal: AbortSignal.timeout(4_000),
     })
     if (!res.ok) return cached?.info ?? null
@@ -388,25 +372,46 @@ async function getMorphoTokenInfo(chainId: number, address: string): Promise<Mor
   }
 }
 
-async function getMorphoTokenPrice(chainId: number, address: string): Promise<number | null> {
-  const key = `${chainId}:${address.toLowerCase()}`
-  const now = Date.now()
-  const cached = morphoPriceCache.get(key)
-  if (cached && now - cached.fetchedAt < MORPHO_RATES_CACHE_TTL_MS) {
-    return cached.priceUsd
-  }
+async function readOraclePrice(chainId: number, address: string) {
+  if (!/^0x[a-f0-9]{40}$/.test(address)) return null
   try {
-    const res = await fetch(`${MORPHO_REST_ORIGIN}/v0/tokens/${key}/price`, {
-      signal: AbortSignal.timeout(4_000),
+    const res = await defiFetch(`${MORPHO_REST_ORIGIN}/v0/oracles/${chainId}:${address}/state`, {
+      signal: AbortSignal.timeout(4500),
     })
-    if (!res.ok) return cached?.priceUsd ?? null
-    const json = (await res.json()) as { data?: { price?: number | string | null } }
-    const priceUsd = toNullableFinite(json?.data?.price)
-    const validPrice = priceUsd !== null && priceUsd > 0 ? priceUsd : null
-    morphoPriceCache.set(key, { priceUsd: validPrice, fetchedAt: now })
-    return validPrice
+    if (!res.ok) return null
+    const { data } = await res.json()
+    if (data?.chain_id !== chainId || data.oracle_address?.toLowerCase() !== address) return null
+    return parseBigIntSafe(data.price)
   } catch {
-    return cached?.priceUsd ?? null
+    return null
+  }
+}
+
+export function morphoRisk(debt: bigint | null, collateral: bigint | null, oracle: bigint | null, lltv: bigint | null,
+  loanDecimals?: number | null, collateralDecimals?: number | null, loanUsd?: number | null) {
+  const unknown = { ltv: null, healthFactor: null, liquidationPrice: null }
+  if (debt === null || collateral === null || !oracle || !lltv || lltv > 10n ** 18n) return unknown
+  const value = collateral * oracle / 10n ** 36n
+  if (debt === 0n) return { ...unknown, ltv: 0 }
+  const limit = value * lltv / 10n ** 18n
+  const liquidationUsd = collateral && loanDecimals != null && collateralDecimals != null && loanUsd
+    ? Number(debt * 10n ** BigInt(collateralDecimals)) / Number(collateral * lltv) * 10 ** (18 - loanDecimals) * loanUsd
+    : null
+  return {
+    ltv: value ? Number(debt) / Number(value) : null,
+    healthFactor: Number(limit) / Number(debt),
+    liquidationPrice: liquidationUsd && Number.isFinite(liquidationUsd)
+      ? { amount: String(Number(liquidationUsd.toPrecision(8))), token: 'USD (est.)' } : null,
+  }
+}
+
+async function getMorphoTokenPrice(chainId: number, address: string) {
+  if (!/^0x[a-f0-9]{40}$/i.test(address)) return null
+  try {
+    const record = await tokenPrice(chainId, address)
+    return record.fresh ? record : null
+  } catch {
+    return null
   }
 }
 
@@ -417,7 +422,7 @@ async function fetchTotalCollateralRaw(chainId: number, marketId: string): Promi
   for (let page = 0; page < MAX_BORROW_POSITIONS_PAGES; page += 1) {
     const params = new URLSearchParams({ limit: '100' })
     if (cursor) params.set('cursor', cursor)
-    const res = await fetch(
+    const res = await defiFetch(
       `${MORPHO_REST_ORIGIN}/v0/blue/markets/${chainId}:${marketId}/borrow-positions?${params.toString()}`,
       { signal: AbortSignal.timeout(4_000) }
     )
@@ -426,10 +431,11 @@ async function fetchTotalCollateralRaw(chainId: number, marketId: string): Promi
       data?: Array<{ collateral_assets?: string | number | null }>
       cursor?: string | boolean | null
     }
-    const rows = Array.isArray(json?.data) ? json.data : []
-    for (const row of rows) {
+    if (!Array.isArray(json?.data)) return null
+    for (const row of json.data) {
       const col = parseBigIntSafe(row?.collateral_assets)
-      if (col !== null) total += col
+      if (col === null) return null
+      total += col
     }
     const nextCursor = typeof json?.cursor === 'string' && json.cursor.trim() ? json.cursor.trim() : null
     if (!nextCursor) return total
@@ -445,8 +451,8 @@ async function getMorphoMarketDynamic(chainId: number, marketId: string): Promis
   const key = `${chainId}:${marketId}`
   const now = Date.now()
   const cached = morphoDynamicCache.get(key)
-  const needsLiquidity = !cached || now - cached.fetchedAt >= MORPHO_DYNAMIC_CACHE_TTL_MS
-  const needsRatesAndCol = !cached || now - cached.ratesFetchedAt >= MORPHO_RATES_CACHE_TTL_MS
+  const needsLiquidity = forced() || !cached || now - cached.fetchedAt >= MORPHO_DYNAMIC_CACHE_TTL_MS
+  const needsRatesAndCol = forced() || !cached || now - cached.ratesFetchedAt >= MORPHO_RATES_CACHE_TTL_MS
 
   if (!needsLiquidity && !needsRatesAndCol && cached) {
     return cached
@@ -466,15 +472,18 @@ async function getMorphoMarketDynamic(chainId: number, marketId: string): Promis
         lendRate24h: null,
         lendRate7d: null,
         lendRate30d: null,
-        fetchedAt: now,
+        fetchedAt: 0,
         ratesFetchedAt: 0,
       }
 
   const tasks: Promise<void>[] = []
 
+  let ratesOk = false
+  let collateralOk = false
+  let liquidityOk = false
   if (needsLiquidity) {
     tasks.push(
-      fetch(`${MORPHO_REST_ORIGIN}/v0/blue/markets/${key}/liquidity`, {
+      defiFetch(`${MORPHO_REST_ORIGIN}/v0/blue/markets/${key}/liquidity`, {
         signal: AbortSignal.timeout(4_000),
       })
         .then(async (res) => {
@@ -482,9 +491,13 @@ async function getMorphoMarketDynamic(chainId: number, marketId: string): Promis
           const json = (await res.json()) as {
             data?: { market_liquidity?: string | number | null; reallocatable_liquidity?: string | number | null }
           }
-          next.marketLiquidityRaw = parseBigIntSafe(json?.data?.market_liquidity)
-          next.reallocatableLiquidityRaw = parseBigIntSafe(json?.data?.reallocatable_liquidity)
-          next.fetchedAt = now
+          const liquidity = parseBigIntSafe(json?.data?.market_liquidity)
+          const reallocatable = parseBigIntSafe(json?.data?.reallocatable_liquidity)
+          if (liquidity === null || reallocatable === null) return
+          next.marketLiquidityRaw = liquidity
+          next.reallocatableLiquidityRaw = reallocatable
+          next.fetchedAt = Date.now()
+          liquidityOk = true
         })
         .catch(() => undefined)
     )
@@ -492,7 +505,7 @@ async function getMorphoMarketDynamic(chainId: number, marketId: string): Promis
 
   if (needsRatesAndCol) {
     tasks.push(
-      fetch(`${MORPHO_REST_ORIGIN}/v0/blue/markets/${key}/apy-averages`, {
+      defiFetch(`${MORPHO_REST_ORIGIN}/v0/blue/markets/${key}/apy-averages`, {
         signal: AbortSignal.timeout(4_000),
       })
         .then(async (res) => {
@@ -505,6 +518,9 @@ async function getMorphoMarketDynamic(chainId: number, marketId: string): Promis
           }
           const borrow = json?.data?.borrow_apy_averages
           const supply = json?.data?.supply_apy_averages
+          if (!borrow || !supply || !Object.values(borrow).some(v => toNullableFinite(v) !== null) ||
+              !Object.values(supply).some(v => toNullableFinite(v) !== null)) return
+          ratesOk = true
           next.borrowRate6h = toNullableFinite(borrow?.['6h'])
           next.borrowRate24h = toNullableFinite(borrow?.['24h'])
           next.borrowRate7d = toNullableFinite(borrow?.['7d'])
@@ -520,15 +536,25 @@ async function getMorphoMarketDynamic(chainId: number, marketId: string): Promis
     tasks.push(
       fetchTotalCollateralRaw(chainId, marketId)
         .then((totalCol) => {
-          if (totalCol !== null) next.totalCollateralRaw = totalCol
+          if (totalCol !== null) {
+            next.totalCollateralRaw = totalCol
+            collateralOk = true
+          }
         })
         .catch(() => undefined)
     )
 
-    next.ratesFetchedAt = now
   }
 
   await Promise.allSettled(tasks)
+  if (needsLiquidity && !liquidityOk) incomplete('Morpho liquidity')
+  if (needsRatesAndCol) {
+    if (ratesOk && collateralOk) next.ratesFetchedAt = Date.now()
+    else {
+      incomplete('Morpho rates / collateral')
+      if (cached) return cached
+    }
+  }
   morphoDynamicCache.set(key, next)
   return next
 }
@@ -560,7 +586,7 @@ async function enrichMarketsWithMorpho(chain: string, rawMarkets: unknown[]): Pr
 
   const dynamicByMarket = new Map<string, MorphoDynamicEntry>()
   const tokenInfoByAddr = new Map<string, MorphoTokenInfo>()
-  const tokenPriceByAddr = new Map<string, number>()
+  const tokenPriceByAddr = new Map<string, NonNullable<Awaited<ReturnType<typeof getMorphoTokenPrice>>>>()
 
   await Promise.all([
     mapWithConcurrency(marketIds, 4, async (id) => {
@@ -573,6 +599,7 @@ async function enrichMarketsWithMorpho(chain: string, rawMarkets: unknown[]): Pr
       ])
       if (info) tokenInfoByAddr.set(addr, info)
       if (price !== null) tokenPriceByAddr.set(addr, price)
+      else incomplete('Morpho price')
     }),
   ])
 
@@ -585,8 +612,10 @@ async function enrichMarketsWithMorpho(chain: string, rawMarkets: unknown[]): Pr
 
     const loanInfo = tokenInfoByAddr.get(loanAddr)
     const colInfo = tokenInfoByAddr.get(colAddr)
-    const loanPriceUsd = tokenPriceByAddr.get(loanAddr) ?? null
-    const colPriceUsd = tokenPriceByAddr.get(colAddr) ?? null
+    const loanPrice = tokenPriceByAddr.get(loanAddr)
+    const colPrice = tokenPriceByAddr.get(colAddr)
+    const loanPriceUsd = loanPrice?.price ?? null
+    const colPriceUsd = colPrice?.price ?? null
     const loanDecimals = Number.isInteger(m.loanAsset?.decimals) ? m.loanAsset.decimals : (loanInfo?.decimals ?? 6)
     const colDecimals = Number.isInteger(m.collateralAsset?.decimals) ? m.collateralAsset.decimals : (colInfo?.decimals ?? 18)
 
@@ -615,12 +644,14 @@ async function enrichMarketsWithMorpho(chain: string, rawMarkets: unknown[]): Pr
       loanAsset: {
         ...m.loanAsset,
         ...(loanInfo?.logoUri ? { logoUri: loanInfo.logoUri } : {}),
-        ...(loanPriceUsd !== null ? { priceUsd: loanPriceUsd } : {}),
+        priceUsd: loanPriceUsd,
+        priceExpiresAt: loanPrice ? loanPrice.timestamp + 300000 : 0,
       },
       collateralAsset: {
         ...m.collateralAsset,
         ...(colInfo?.logoUri ? { logoUri: colInfo.logoUri } : {}),
-        ...(colPriceUsd !== null ? { priceUsd: colPriceUsd } : {}),
+        priceUsd: colPriceUsd,
+        priceExpiresAt: colPrice ? colPrice.timestamp + 300000 : 0,
       },
       totalLiquidityAmount,
       reallocatableLiquidityAmount: reallocLiq,
@@ -649,59 +680,28 @@ async function fetchMorphoBlueUserLoans(
   if (!chainId) return null
 
   const normalizedWallet = wallet.trim().toLowerCase()
-  const rawPositions: Array<{
+  const { rows: rawPositions } = await morphoPages<{
     market_id?: string
     borrow_shares?: string | number | null
     collateral_assets?: string | number | null
-  }> = []
-
-  try {
-    let cursor: string | null = null
-    const seenCursors = new Set<string>()
-    for (let page = 0; page < MAX_BORROW_POSITIONS_PAGES; page += 1) {
-      const params = new URLSearchParams({
-        chain_ids: String(chainId),
-        active_only: 'true',
-        limit: '50',
-      })
-      if (cursor) params.set('cursor', cursor)
-      const res = await fetch(
-        `${MORPHO_REST_ORIGIN}/v0/blue/users/${normalizedWallet}/positions?${params.toString()}`,
-        { signal: AbortSignal.timeout(5_000) }
-      )
-      if (!res.ok) return null
-      const json = (await res.json()) as {
-        data?: Array<{
-          market_id?: string
-          borrow_shares?: string | number | null
-          collateral_assets?: string | number | null
-        }>
-        cursor?: string | null
-      }
-      if (Array.isArray(json?.data)) {
-        rawPositions.push(...json.data)
-      }
-      const nextCursor = typeof json?.cursor === 'string' && json.cursor.trim() ? json.cursor.trim() : null
-      if (!nextCursor || seenCursors.has(nextCursor)) break
-      seenCursors.add(nextCursor)
-      cursor = nextCursor
-    }
-  } catch {
-    return null
-  }
+  }>(`/v0/blue/users/${normalizedWallet}/positions`, {
+    chain_ids: String(chainId), active_only: 'true', limit: '50',
+  })
 
   const activePositions = rawPositions.filter((pos) => {
     const marketId = String(pos?.market_id || '').trim().toLowerCase()
-    if (!/^0x[a-f0-9]{64}$/.test(marketId)) return false
-    const borrowShares = parseBigIntSafe(pos?.borrow_shares) ?? 0n
-    const collateralAssets = parseBigIntSafe(pos?.collateral_assets) ?? 0n
+    if (!/^0x[a-f0-9]{64}$/.test(marketId)) throw new Error('Invalid Morpho market identity.')
+    const borrowShares = parseBigIntSafe(pos?.borrow_shares)
+    const collateralAssets = parseBigIntSafe(pos?.collateral_assets)
+    if (borrowShares === null || collateralAssets === null) return true
     return borrowShares > 0n || collateralAssets > 0n
   })
 
   if (activePositions.length === 0) return []
 
   // Reuse cached market metadata when /api/borrow?action=markets ran recently.
-  const cachedMarkets = (marketCache.get(chain)?.markets ?? []) as Array<Record<string, unknown>>
+  const recent = marketCache.get(chain)
+  const cachedMarkets = (recent && Date.now() - recent.fetchedAt < 60000 ? recent.markets : []) as Array<Record<string, unknown>>
   const cachedMarketById = new Map<string, Record<string, unknown>>()
   for (const m of cachedMarkets) {
     const id = String(m?.marketId || '').trim().toLowerCase()
@@ -711,106 +711,77 @@ async function fetchMorphoBlueUserLoans(
   const loans = await mapWithConcurrency(activePositions, 4, async (pos) => {
     const marketId = String(pos.market_id || '').trim().toLowerCase()
     const [detailRes, perfRes, marketRes] = await Promise.allSettled([
-      fetch(`${MORPHO_REST_ORIGIN}/v0/blue/markets/${chainId}:${marketId}/users/${normalizedWallet}/position`, {
+      defiFetch(`${MORPHO_REST_ORIGIN}/v0/blue/markets/${chainId}:${marketId}/users/${normalizedWallet}/position`, {
         signal: AbortSignal.timeout(4_500),
       }),
-      fetch(
+      defiFetch(
         `${MORPHO_REST_ORIGIN}/v0/blue/markets/${chainId}:${marketId}/users/${normalizedWallet}/position/performance`,
         { signal: AbortSignal.timeout(4_500) }
       ),
-      fetch(`${MORPHO_REST_ORIGIN}/v0/blue/markets/${chainId}:${marketId}`, {
+      defiFetch(`${MORPHO_REST_ORIGIN}/v0/blue/markets/${chainId}:${marketId}`, {
         signal: AbortSignal.timeout(4_500),
       }),
     ])
 
     const detail =
       detailRes.status === 'fulfilled' && detailRes.value.ok
-        ? ((await detailRes.value.json()) as { data?: Record<string, unknown> })?.data ?? null
+        ? ((await detailRes.value.json().catch(() => null)) as { data?: Record<string, unknown> })?.data ?? null
         : null
     const perf =
       perfRes.status === 'fulfilled' && perfRes.value.ok
-        ? ((await perfRes.value.json()) as { data?: Record<string, unknown> })?.data ?? null
+        ? ((await perfRes.value.json().catch(() => null)) as { data?: Record<string, unknown> })?.data ?? null
         : null
     const marketMeta =
       marketRes.status === 'fulfilled' && marketRes.value.ok
-        ? ((await marketRes.value.json()) as { data?: Record<string, unknown> })?.data ?? null
+        ? ((await marketRes.value.json().catch(() => null)) as { data?: Record<string, unknown> })?.data ?? null
         : null
 
     const loanAddr = String(marketMeta?.loan_token || '').trim().toLowerCase()
     const colAddr = String(marketMeta?.collateral_token || '').trim().toLowerCase()
-    const [loanInfo, colInfo, loanPrice, colPrice] = await Promise.all([
+    const oracle = String(marketMeta?.oracle_address ?? '').toLowerCase()
+    const [loanInfo, colInfo, loanQuote, colQuote, oraclePrice] = await Promise.all([
       loanAddr ? getMorphoTokenInfo(chainId, loanAddr) : Promise.resolve(null),
       colAddr ? getMorphoTokenInfo(chainId, colAddr) : Promise.resolve(null),
       loanAddr ? getMorphoTokenPrice(chainId, loanAddr) : Promise.resolve(null),
       colAddr ? getMorphoTokenPrice(chainId, colAddr) : Promise.resolve(null),
+      readOraclePrice(chainId, oracle),
     ])
 
+    const loanPrice = loanQuote?.price ?? null
+    const colPrice = colQuote?.price ?? null
     const cachedMarket = cachedMarketById.get(marketId)
-    const cachedLoan =
-      cachedMarket?.loanAsset && typeof cachedMarket.loanAsset === 'object'
-        ? (cachedMarket.loanAsset as Record<string, unknown>)
-        : null
-    const cachedCol =
-      cachedMarket?.collateralAsset && typeof cachedMarket.collateralAsset === 'object'
-        ? (cachedMarket.collateralAsset as Record<string, unknown>)
-        : null
-
-    const loanSymbol = loanInfo?.symbol ?? String(cachedLoan?.symbol || 'USDC')
-    const loanDecimals = loanInfo?.decimals ?? (typeof cachedLoan?.decimals === 'number' ? cachedLoan.decimals : 6)
-    const colSymbol = colInfo?.symbol ?? String(cachedCol?.symbol || 'COLLATERAL')
-    const colDecimals = colInfo?.decimals ?? (typeof cachedCol?.decimals === 'number' ? cachedCol.decimals : 18)
-
-    const borrowRaw = parseBigIntSafe(detail?.borrow_assets)
+    const loanDecimals = loanInfo?.decimals
+    const colDecimals = colInfo?.decimals
+    const borrowRaw = parseBigIntSafe(detail?.borrow_assets) ?? (parseBigIntSafe(pos.borrow_shares) === 0n ? 0n : null)
     const colRaw = parseBigIntSafe(detail?.collateral_assets ?? pos.collateral_assets)
-    const netCostRaw = parseBigIntSafe(perf?.borrow_net_cost_assets)
+    const netCostRaw = parseBigIntSafe(perf?.borrow_net_cost_assets, true)
     const lltvRaw = parseBigIntSafe(marketMeta?.lltv_wad)
-    const lltv = lltvRaw !== null ? Number(lltvRaw) / 1e18 : toNullableFinite(cachedMarket?.lltv)
-
-    const borrowFormatted = borrowRaw !== null ? formatBigIntUnits(borrowRaw, loanDecimals) : null
-    const colFormatted = colRaw !== null ? formatBigIntUnits(colRaw, colDecimals) : null
-    const accruedFormatted = netCostRaw !== null ? formatBigIntUnits(netCostRaw, loanDecimals) : null
-
-    const borrowNum = borrowRaw !== null ? bigIntToDecimalNumber(borrowRaw, loanDecimals) : null
-    const colNum = colRaw !== null ? bigIntToDecimalNumber(colRaw, colDecimals) : null
-
-    const effectiveLoanPrice =
-      loanPrice ?? (loanSymbol.toUpperCase() === 'USDC' ? 1 : toNullableFinite(cachedLoan?.priceUsd))
-    const effectiveColPrice = colPrice ?? toNullableFinite(cachedCol?.priceUsd)
-
-    const loanUsd = borrowNum !== null && effectiveLoanPrice !== null ? borrowNum * effectiveLoanPrice : null
-    const colUsd = colNum !== null && effectiveColPrice !== null ? colNum * effectiveColPrice : null
-
-    const ltv = loanUsd !== null && colUsd !== null && colUsd > 0 ? loanUsd / colUsd : null
-    const healthFactor =
-      loanUsd !== null && loanUsd > 0 && colUsd !== null && lltv !== null
-        ? (colUsd * lltv) / loanUsd
-        : null
-    const liquidationPrice =
-      borrowNum !== null &&
-      colNum !== null &&
-      colNum > 0 &&
-      lltv !== null &&
-      lltv > 0 &&
-      effectiveLoanPrice !== null &&
-      effectiveLoanPrice > 0
-        ? {
-            amount: ((borrowNum * effectiveLoanPrice) / (colNum * lltv)).toFixed(2),
-            token: 'USD',
-          }
-        : null
+    const borrowFormatted = borrowRaw !== null && loanDecimals != null ? formatBigIntUnits(borrowRaw, loanDecimals) : null
+    const colFormatted = colRaw !== null && colDecimals != null ? formatBigIntUnits(colRaw, colDecimals) : null
+    const netCost = netCostRaw !== null && loanDecimals != null ? formatBigIntUnits(netCostRaw, loanDecimals) : null
+    const { ltv, healthFactor, liquidationPrice } = morphoRisk(borrowRaw, colRaw, oraclePrice, lltvRaw,
+      loanDecimals, colDecimals, loanPrice)
+    const complete = detail != null && borrowFormatted !== null && colFormatted !== null && netCost !== null &&
+      loanPrice !== null && colPrice !== null && (borrowRaw === 0n || healthFactor !== null)
 
     const borrowApy = toNullableFinite(cachedMarket?.borrowApy)
 
     return {
-      loanId: `${chainId}:${marketId}:${normalizedWallet}`,
+      positionKey: `${chainId}:${marketId}:${normalizedWallet}`,
       chain,
       marketId,
       walletAddress: normalizedWallet,
-      dataStatus: 'LIVE',
-      collateral: colFormatted !== null ? { token: colSymbol, amount: colFormatted } : null,
-      borrowed: borrowFormatted !== null ? { token: loanSymbol, amount: borrowFormatted } : null,
+      dataStatus: complete ? 'LIVE' : 'PARTIAL',
+      lastIndexedBlock: detail?.last_indexed_block ?? perf?.last_indexed_block ?? null,
+      loanPriceUsd: loanPrice,
+      loanPriceExpiresAt: loanQuote ? loanQuote.timestamp + 300000 : 0,
+      collateralPriceExpiresAt: colQuote ? colQuote.timestamp + 300000 : 0,
+      collateralPriceUsd: colPrice,
+      lltv: lltvRaw !== null ? Number(lltvRaw) / 1e18 : null,
+      collateral: colFormatted !== null ? { token: colInfo?.symbol, amount: colFormatted } : null,
+      borrowed: borrowFormatted !== null ? { token: loanInfo?.symbol, amount: borrowFormatted } : null,
       principalBorrowed: null,
-      accruedInterest: accruedFormatted !== null ? { token: loanSymbol, amount: accruedFormatted } : null,
+      netBorrowCost: netCost !== null ? { token: loanInfo?.symbol, amount: netCost } : null,
       borrowApy,
       ltv,
       healthFactor,
@@ -825,6 +796,13 @@ async function fetchMorphoBlueUserLoans(
 }
 
 export async function GET(req: Request): Promise<Response> {
+  const params = new URL(req.url).searchParams
+  const action = (params.get('action') || 'markets').trim().toLowerCase()
+  if (action === 'markets' && !params.has('wallet')) return handleGet(req)
+  return privateResponse(req, handleGet)
+}
+
+async function handleGet(req: Request): Promise<Response> {
   try {
     const url = new URL(req.url)
     const action = (url.searchParams.get('action') || 'markets').trim().toLowerCase()
@@ -837,33 +815,19 @@ export async function GET(req: Request): Promise<Response> {
     const kit = getKit()
 
     if (action === 'markets') {
-      const forceRefresh = url.searchParams.get('refresh') === 'true'
-      const now = Date.now()
-      const cached = !forceRefresh ? marketCache.get(chain) : undefined
-      if (cached && now - cached.fetchedAt < CACHE_TTL_MS) {
-        return apiSuccess(
-          { chain, markets: cached.markets, totalCount: cached.markets.length, cached: true },
-          200,
-          { 'Cache-Control': 'public, max-age=15, stale-while-revalidate=30' }
-        )
+      const providers: Record<string, (base: boolean) => Promise<unknown[]>> = {
+        Circle: async base => {
+          const result = await collectPages('Circle', async pageAfter => {
+            const batch = await kit.borrow.exploreMarkets({ chain: chain as any, pageAfter })
+            return { rows: batch.markets, next: batch.pagination.pageAfter }
+          })
+          const markets = base ? result.rows : await enrichMarketsWithMorpho(chain, result.rows)
+          if (markets.length && !isIncomplete()) marketCache.set(chain, { markets, fetchedAt: Date.now() })
+          return markets
+        },
       }
-
-      // Borrow Service read/quote routes forbid config.apiKey and reject it with a validation error.
-      const [result, aaveMarkets] = await Promise.all([
-        kit.borrow.exploreMarkets({
-          chain: chain as any,
-        }),
-        chain === 'Arc' ? fetchAaveBorrowMarkets(chain, forceRefresh) : Promise.resolve([]),
-      ])
-      const rawMarkets = Array.isArray(result?.markets) ? result.markets : []
-      const morphoMarkets = await enrichMarketsWithMorpho(chain, rawMarkets)
-      const markets = [...morphoMarkets, ...aaveMarkets]
-      marketCache.set(chain, { markets, fetchedAt: now })
-      return apiSuccess(
-        { chain, markets, totalCount: markets.length, cached: false },
-        200,
-        { 'Cache-Control': 'public, max-age=15, stale-while-revalidate=30' }
-      )
+      if (chain === 'Arc') providers.Aave = base => fetchAaveBorrowMarkets(chain, forced(), base)
+      return await catalog(req, chain, 'markets', '', providers)
     }
 
     if (action === 'aave-loans') {
@@ -875,37 +839,121 @@ export async function GET(req: Request): Promise<Response> {
       return apiSuccess({ chain, wallet, borrows, supplies, userReserveStates, spokePositions })
     }
 
+    if (action === 'morpho-index') {
+      const wallet = (url.searchParams.get('wallet') || '').trim().toLowerCase()
+      const marketId = (url.searchParams.get('marketId') || '').trim().toLowerCase()
+      if (!/^0x[a-f0-9]{40}$/.test(wallet) || !/^0x[a-f0-9]{64}$/.test(marketId)) {
+        return apiError('Invalid wallet or market.', 'INVALID_POSITION', 400)
+      }
+      const chainId = MORPHO_CHAIN_ID[chain]
+      const response = await defiFetch(
+        `${MORPHO_REST_ORIGIN}/v0/blue/markets/${chainId}:${marketId}/users/${wallet}/position/performance`,
+        { signal: AbortSignal.timeout(4000) }
+      )
+      if (!response.ok) return apiError('Index unavailable.', 'INDEX_UNAVAILABLE', 502)
+      const { data } = await response.json()
+      const block = String(data?.last_indexed_block ?? '')
+      return apiSuccess({ lastIndexedBlock: /^\d+$/.test(block) ? block : null })
+    }
+
     if (action === 'loans') {
       const wallet = (url.searchParams.get('wallet') || '').trim()
       if (!/^0x[a-fA-F0-9]{40}$/.test(wallet)) {
         return apiError('Valid EVM wallet address is required.', 'INVALID_WALLET', 400)
       }
-      const [morphoLoans, circleLoans] = await Promise.all([
+      const apiChain = CIRCLE_API_CHAIN[chain]
+      // Read the keyless Circle loans route directly so wire-only `registeredAt` survives (SDK schema strips it).
+      const [blue, circle] = await Promise.allSettled([
         fetchMorphoBlueUserLoans(chain, wallet),
-        kit.borrow
-          .getLoans({ walletAddress: wallet, chain: chain as any })
-          .then((res) =>
-            Array.isArray((res as any)?.loans) ? ((res as any).loans as Array<Record<string, unknown>>) : []
-          )
-          .catch(() => [] as Array<Record<string, unknown>>),
+        collectPages('Circle', async pageAfter => {
+          const qs = new URLSearchParams({ walletAddress: wallet, chain: apiChain })
+          if (pageAfter) qs.set('pageAfter', pageAfter)
+          const res = await defiFetch(`${CIRCLE_BORROW_API_ORIGIN}/v1/borrowKit/loans?${qs}`, {
+            signal: AbortSignal.timeout(4_500),
+          })
+          if (!res.ok) throw new Error('Circle loans unavailable.')
+          const payload = (await res.json()) as {
+            data?: { loans?: Array<Record<string, unknown>>; pagination?: { pageAfter?: string } }
+          }
+          const rows = Array.isArray(payload?.data?.loans)
+            ? payload.data.loans.map((loan) => ({
+                ...loan,
+                chain: loan.chain === apiChain ? chain : loan.chain,
+              }))
+            : null
+          if (!rows) throw new Error('Invalid Circle loans payload.')
+          return { rows, next: payload.data?.pagination?.pageAfter }
+        }),
       ])
+      const morphoLoans = blue.status === 'fulfilled' ? blue.value : null
+      const circleLoans = circle.status === 'fulfilled' && Array.isArray(circle.value?.rows)
+        ? circle.value.rows as unknown as Record<string, unknown>[] : null
+      if (!morphoLoans && !circleLoans) return apiError('Loan sources unavailable.', 'LOANS_UNAVAILABLE', 502)
+      const mergedLoans = mergeLoans(morphoLoans ?? [], circleLoans ?? [], wallet, chain)
+      const pendingVerification: Array<{
+        loanId: string
+        marketId: string
+        lastIndexedBlock: string | null
+        registeredAt: string | null
+      }> = []
+      const loans: Record<string, unknown>[] = []
+      const chainId = MORPHO_CHAIN_ID[chain]
+      const normalizedWallet = wallet.toLowerCase()
+      const candidates = morphoLoans !== null && chainId
+        ? mergedLoans.filter(isUnmatchedPendingCircleLoan)
+        : []
+      const verifiedZero = new Map<string, string | null>()
 
-      if (morphoLoans !== null) {
-        const circleLoanIdByMarket = new Map<string, string>()
-        for (const cl of circleLoans) {
-          const mid = String(cl?.marketId || '').trim().toLowerCase()
-          const lid = String(cl?.loanId || '').trim()
-          if (mid && lid) circleLoanIdByMarket.set(mid, lid)
-        }
-        const merged = morphoLoans.map((loan) => {
-          const mid = String(loan.marketId || '').trim().toLowerCase()
-          const circleId = circleLoanIdByMarket.get(mid)
-          return circleId ? { ...loan, loanId: circleId } : loan
+      if (candidates.length > 0) {
+        await mapWithConcurrency(candidates, 4, async (row) => {
+          const marketId = String(row.marketId).trim().toLowerCase()
+          const loanId = String(row.loanId)
+          try {
+            // Use raw fetch so an auxiliary verification failure never marks the main response partial.
+            const res = await fetch(
+              `${MORPHO_REST_ORIGIN}/v0/blue/markets/${chainId}:${marketId}/users/${normalizedWallet}/position`,
+              { signal: AbortSignal.timeout(4_500) }
+            )
+            if (!res.ok) return
+            const payload = (await res.json()) as { data?: Record<string, unknown> }
+            if (isVerifiedZeroMorphoPosition(payload?.data, marketId, normalizedWallet)) {
+              const block = payload.data?.last_indexed_block
+              verifiedZero.set(loanId, block != null ? String(block) : null)
+            }
+          } catch {
+            // Keep the pending loan visible in `loans` when verification cannot complete.
+          }
         })
-        return apiSuccess({ chain, wallet, loans: merged, source: 'morpho-rest' })
       }
 
-      return apiSuccess({ chain, wallet, loans: circleLoans, source: 'circle-fallback' })
+      const nowMs = Date.now()
+      for (const row of mergedLoans) {
+        const loanId = typeof row.loanId === 'string' ? row.loanId : ''
+        if (isUnmatchedPendingCircleLoan(row) && verifiedZero.has(loanId)) {
+          if (isStalePendingLoan(row.registeredAt, nowMs)) continue
+          pendingVerification.push({
+            loanId,
+            marketId: String(row.marketId).trim().toLowerCase(),
+            lastIndexedBlock: verifiedZero.get(loanId) ?? null,
+            registeredAt: typeof row.registeredAt === 'string' ? row.registeredAt : null,
+          })
+        } else {
+          loans.push(row)
+        }
+      }
+
+      return apiSuccess(
+        {
+          chain,
+          wallet,
+          loans,
+          pendingVerification,
+          partial: isIncomplete(),
+          sources: { morpho: !!morphoLoans, circle: !!circleLoans },
+        },
+        200,
+        { 'Cache-Control': 'private, no-store' }
+      )
     }
 
     if (action === 'required-collateral') {
@@ -949,6 +997,10 @@ export async function GET(req: Request): Promise<Response> {
 }
 
 export async function POST(req: Request): Promise<Response> {
+  return privateResponse(req, handlePost)
+}
+
+async function handlePost(req: Request): Promise<Response> {
   try {
     const body = (await req.json().catch(() => null)) as Record<string, unknown> | null
     if (!body) {
@@ -958,6 +1010,10 @@ export async function POST(req: Request): Promise<Response> {
     const action = String(body.action || '').trim().toLowerCase()
     if (!ALLOWED_CHAINS.has(chain)) {
       return apiError(`Unsupported Borrow chain: ${chain}`, 'UNSUPPORTED_CHAIN', 400)
+    }
+    if (action === 'preview' && chain === 'Arc') {
+      const after = await previewBorrowHealth(String(body.reserveId || ''), String(body.sender || ''), String(body.amount || ''))
+      return apiSuccess({ after }, 200, { 'Cache-Control': 'private, no-store' })
     }
     if (action !== 'borrow' && action !== 'repay') {
       return apiError(`Unsupported Borrow action: ${action}`, 'INVALID_ACTION', 400)

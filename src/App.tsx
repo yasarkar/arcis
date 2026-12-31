@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback, useMemo, lazy, Suspense } from 'react'
+import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, lazy, Suspense } from 'react'
 import { useAccount, useDisconnect } from 'wagmi'
 import { useQueryClient } from '@tanstack/react-query'
 import { useUserControlledWallet } from './hooks/useUserControlledWallet'
@@ -10,6 +10,7 @@ import {
   type SafeEip1193Provider,
 } from './utils/safeEip1193Provider'
 import HomePage from './components/home/HomePage'
+import UsdcMeridianCanvas from './components/home/UsdcMeridianCanvas'
 import Header from './components/Header'
 import Footer from './components/Footer'
 import CopilotRobotWidget from './components/copilot/CopilotRobotWidget'
@@ -27,7 +28,8 @@ import {
   resolveActiveAuthSource,
 } from './config/walletAuthPolicy'
 import type { CopilotUcwHandlers } from './services/copilotExecutionService'
-import type { SwapPrefillIntent, TabNavigationOptions } from './types/marketplace'
+import type { BridgePrefill, GatewayPrefill, PoolsPrefillIntent, SendPrefill, SwapPrefillIntent, TabNavigationOptions } from './types/marketplace'
+import { setRecipientOwner } from './utils/recentRecipients'
 
 // ARC-027: the tabs, the four modals and both drawers are the heavy half of the app (the swap/bridge
 // tabs alone pull in the CCTP and Gateway SDK surfaces). Each is loaded on demand — a tab when it is
@@ -79,7 +81,8 @@ interface CopilotHostProps {
   executeUcwContract?: CopilotUcwHandlers['executeUcwContract']
   pollUcwChallengeTx?: CopilotUcwHandlers['pollChallengeTx']
   executeUcwSignTypedData?: CopilotUcwHandlers['signTypedData']
-  onNavigateToTab: (tab: string) => void
+  onNavigateToTab: (tab: string, options?: TabNavigationOptions) => void
+  surface?: 'light' | 'dark'
 }
 
 // P08: the copilot subscription lives here, not in App, and mounts on first click so
@@ -93,6 +96,7 @@ function CopilotHost(props: CopilotHostProps) {
         isOpen={false}
         onClick={() => setActivated(true)}
         isAnalyzing={false}
+        surface={props.surface}
       />
     )
   }
@@ -109,12 +113,22 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<'home' | 'unified' | 'pools' | 'send' | 'swap' | 'bridge' | 'ai-services' | 'history'>('home')
   const [chainPrefill, setChainPrefill] = useState<{ chainKey: string; timestamp: number } | null>(null)
   const [swapPrefill, setSwapPrefill] = useState<(SwapPrefillIntent & { nonce: number }) | null>(null)
+  const [poolsPrefill, setPoolsPrefill] = useState<(PoolsPrefillIntent & { nonce: number }) | null>(null)
+  const [gatewayPrefill, setGatewayPrefill] = useState<GatewayPrefill | null>(null)
+  const clearGatewayPrefill = useCallback(() => setGatewayPrefill(null), [])
+  const [bridgePrefill, setBridgePrefill] = useState<BridgePrefill | null>(null)
+  const clearBridgePrefill = useCallback(() => setBridgePrefill(null), [])
+  const [sendPrefill, setSendPrefill] = useState<SendPrefill | null>(null)
+  const clearSendPrefill = useCallback(() => setSendPrefill(null), [])
 
   // P08: stable identities for memoized Header/Footer/drawers.
   const handleNavigateToTab = useCallback((tab: string, chainKey?: string) => {
     if (chainKey) {
       setChainPrefill({ chainKey, timestamp: Date.now() })
     }
+    setGatewayPrefill(null)
+    setBridgePrefill(null)
+    setSendPrefill(null)
     setActiveTab(tab as any)
   }, [])
 
@@ -138,6 +152,14 @@ export default function App() {
         setChainPrefill({ chainKey: options.swapPrefill.chainKey, timestamp: Date.now() })
       }
     }
+    if (options?.poolsPrefill) {
+      setPoolsPrefill({ ...options.poolsPrefill, nonce: Date.now() })
+    }
+    setGatewayPrefill(options?.gatewayPrefill ? { ...options.gatewayPrefill, nonce: Date.now() } : null)
+    setBridgePrefill(options?.bridgePrefill ? { ...options.bridgePrefill, nonce: Date.now() } : null)
+    setSendPrefill(options?.sendPrefill ? { ...options.sendPrefill, nonce: Date.now() } : null)
+    // The Send and Bridge forms follow an older network choice again when their mode changes, which would undo the card's.
+    if (options?.gatewayPrefill?.action === 'spend' || options?.bridgePrefill || options?.sendPrefill) setChainPrefill(null)
     setActiveTab(tab as any)
   }, [])
   
@@ -295,6 +317,9 @@ export default function App() {
     ? (address || '')
     : ''
 
+  // Saved recipients and contacts belong to one wallet. A layout effect, so no list of the previous wallet is painted.
+  useLayoutEffect(() => setRecipientOwner(walletAddress), [walletAddress])
+
   const walletConnected = Boolean(walletAddress)
 
   // P06: leading-edge throttle for the central refresh. A single tx success can
@@ -413,18 +438,30 @@ export default function App() {
   return (
     <BroadcastProvider>
       <AutoChainSwitchWatcher />
-      <div className="min-h-screen flex flex-col selection:bg-indigo-500/30 overflow-x-hidden w-full max-w-full relative">
-        {/* Background ambient light (P10: home tab only — the two 120px-blur
-            orbs cost a compositor layer on every tab; identity unchanged on home) */}
-        {activeTab === 'home' && (
-          <>
-            <div className="ambient-orb absolute top-0 left-1/4 w-96 h-96 bg-brand-primary/10 rounded-full blur-[120px] pointer-events-none animate-pulse-slow"></div>
-            <div className="ambient-orb absolute top-0 right-1/4 w-96 h-96 bg-brand-secondary/10 rounded-full blur-[120px] pointer-events-none animate-pulse-slow"></div>
-          </>
+      <div
+        data-arcis-surface="light"
+        style={{ backgroundColor: 'var(--v2-canvas)', color: 'var(--v2-ink)' }}
+        className="min-h-screen flex flex-col overflow-x-hidden w-full max-w-full relative selection:bg-[#0B53BF]/15"
+      >
+        {activeTab === 'home' && <UsdcMeridianCanvas isMainnet={mode === 'mainnet'} />}
+        {activeTab !== 'home' && (
+          <div
+            aria-hidden="true"
+            data-mode={mode}
+            className="meridian-operate-backdrop fixed inset-0 pointer-events-none select-none z-0"
+          />
         )}
+
+        <a
+          href="#main-content"
+          className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[10020] focus:px-4 focus:py-2 focus:rounded-full focus:text-sm focus:font-semibold focus:outline-2 focus:outline-offset-2 focus:bg-[#0B53BF] focus:text-white focus:outline-[#0B1A33]"
+        >
+          Skip to main content
+        </a>
 
         {/* Header */}
         <Header
+          surface="light"
           activeTab={activeTab}
           setActiveTab={setActiveTab}
           walletConnected={walletConnected}
@@ -447,16 +484,24 @@ export default function App() {
 
         {/* Main Container */}
         <main
-          className={`flex-1 mx-auto w-full py-6 md:py-10 flex flex-col gap-6 min-h-[calc(100vh+80px)] ${
-            activeTab === 'home' || activeTab === 'history'
-              ? 'max-w-[1380px] px-4 sm:px-6 md:px-8'
-              : 'max-w-7xl px-4 sm:px-6 md:px-8'
+          id="main-content"
+          tabIndex={-1}
+          className={`relative z-10 flex-1 mx-auto w-full flex flex-col gap-6 min-h-[calc(100vh+80px)] ${
+            activeTab === 'home'
+              ? 'max-w-[1380px] px-4 sm:px-6 md:px-8 py-0'
+              : activeTab === 'swap'
+                ? 'max-w-[1680px] px-4 sm:px-6 md:px-8 py-6 md:py-10'
+              : activeTab === 'unified' || activeTab === 'pools' || activeTab === 'send' || activeTab === 'bridge' || activeTab === 'ai-services'
+                ? 'max-w-[1380px] px-4 sm:px-6 md:px-8 py-6 md:py-10'
+              : activeTab === 'history'
+                ? 'max-w-[1380px] px-4 sm:px-6 md:px-8 py-6 md:py-10'
+                : 'max-w-7xl px-4 sm:px-6 md:px-8 py-6 md:py-10'
           }`}
         >
           
           {/* Workspace Content */}
           <SectionErrorBoundary title="This workspace section encountered an error">
-            <section className="flex-1 min-w-0 flex flex-col min-h-[calc(100vh-60px)] pb-12">
+            <section className={`flex-1 min-w-0 flex flex-col min-h-[calc(100vh-60px)] ${activeTab === 'home' ? 'pb-0' : 'pb-12'}`}>
             <Suspense fallback={<TabLoadingFallback />}>
 
             {/* Arcis Homepage / Overview Tab */}
@@ -487,6 +532,8 @@ export default function App() {
                     ((isUcwConnected && !ucwMainnetAvailable) || isPasskeyConnected)
                   }
                   onNavigate={handleTabNavigate}
+                  gatewayPrefill={gatewayPrefill?.action === 'deposit' ? gatewayPrefill : null}
+                  onGatewayPrefillConsumed={clearGatewayPrefill}
                 />
               </div>
             )}
@@ -499,6 +546,7 @@ export default function App() {
                   walletConnected={walletConnected}
                   provider={connectedProvider}
                   authSource={activeAuthSource}
+                  initialPoolsPrefill={poolsPrefill}
                   executeUcwContract={executeUcwContract}
                   pollUcwChallengeTx={pollUcwChallengeTx}
                 />
@@ -530,8 +578,9 @@ export default function App() {
 
             {/* Send Tab (Rendered inline) */}
             {activeTab === 'send' && (
-              <div className="flex-1 flex flex-col items-center justify-start py-4 sm:py-8 min-h-[calc(100vh-80px)]">
+              <div className="flex-1 flex flex-col items-center justify-start pt-2 pb-16 min-h-[calc(100vh-80px)]">
                 <SendModal
+                  surface="light"
                   isOpen={true}
                   isInline={true}
                   onClose={() => {}}
@@ -540,6 +589,10 @@ export default function App() {
                   authSource={activeAuthSource}
                   initialChainKey={chainPrefill?.chainKey}
                   initialChainNonce={chainPrefill?.timestamp}
+                  gatewayPrefill={gatewayPrefill?.action === 'spend' ? gatewayPrefill : null}
+                  onGatewayPrefillConsumed={clearGatewayPrefill}
+                  sendPrefill={sendPrefill}
+                  onSendPrefillConsumed={clearSendPrefill}
                   executeUcwTransfer={executeUcwTransfer}
                   signUcwTypedData={executeUcwSignTypedData}
                   executeUcwContract={executeUcwContract}
@@ -551,8 +604,9 @@ export default function App() {
 
             {/* Swap Tab (Rendered inline) */}
             {activeTab === 'swap' && (
-              <div className="flex-1 flex flex-col items-center justify-start py-4 sm:py-8 min-h-[calc(100vh-80px)]">
+              <div className="flex-1 flex flex-col items-center justify-start pt-2 pb-16 min-h-[calc(100vh-80px)]">
                 <SwapModal
+                  surface="light"
                   isOpen={true}
                   isInline={true}
                   onClose={() => {}}
@@ -575,6 +629,7 @@ export default function App() {
             {activeTab === 'bridge' && (
               <div className="flex-1 flex flex-col items-center justify-start py-4 sm:py-8 min-h-[calc(100vh-80px)]">
                 <BridgeModal
+                  surface="light"
                   isOpen={true}
                   isInline={true}
                   onClose={() => {}}
@@ -585,6 +640,8 @@ export default function App() {
                   initialSourceChain={chainPrefill?.chainKey}
                   initialChainNonce={chainPrefill?.timestamp}
                   executeUcwContract={executeUcwContract}
+                  bridgePrefill={bridgePrefill}
+                  onBridgePrefillConsumed={clearBridgePrefill}
                   signTypedData={executeUcwSignTypedData}
                   resolveUcwChallengeTx={pollUcwChallengeTx}
                   onSuccess={refreshBalances}
@@ -605,6 +662,7 @@ export default function App() {
         </main>
 
         <CopilotHost
+          surface="light"
           walletAddress={walletAddress}
           connectedProvider={connectedProvider}
           activeAuthSource={activeAuthSource}
@@ -613,11 +671,12 @@ export default function App() {
           executeUcwContract={executeUcwContract}
           pollUcwChallengeTx={pollUcwChallengeTx}
           executeUcwSignTypedData={executeUcwSignTypedData}
-          onNavigateToTab={handleNavigateToTab}
+          onNavigateToTab={handleTabNavigate}
         />
 
         {/* Global Professional Footer */}
         <Footer
+          surface="light"
           onNavigate={handleTabNavigate}
           onOpenFaucet={handleOpenFaucet}
         />

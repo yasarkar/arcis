@@ -1,3 +1,4 @@
+import { BoundedMap, defiFetch, incomplete, isIncomplete } from './defiRead.js'
 // api/_utils/aaveV4.ts
 // Server-side adapter for Aave V4 on Arc Mainnet (chainId 5042) via AaveKit GraphQL.
 // - Reads: Hub assets -> Earn vault rows; Spoke borrowable reserves -> Borrow market rows.
@@ -5,6 +6,8 @@
 // - Execution plans: supply / withdraw / borrow / repay calldata (official AaveKit ExecutionPlan).
 // Fields with no Aave V4 equivalent (managementFee, creationTimestamp, trustedBy) stay null/empty
 // so the UI tables render them cleanly as "—".
+
+import { verifyAavePlan } from '../../src/services/aavePlan.js'
 
 const AAVE_V4_GRAPHQL_URL = 'https://api.v4.aave.com/graphql'
 const AAVE_CHAIN_ID: Record<string, number> = { Arc: 5042 }
@@ -44,6 +47,8 @@ export interface AaveUserSupply {
   balance: number
   balanceFormatted: string
   balanceUsd: number | null
+  canSupply?: boolean
+  canWithdraw?: boolean
   withdrawable: number
   withdrawableFormatted: string
 }
@@ -57,6 +62,8 @@ export interface AaveUserBorrow {
   symbol: string
   assetAddress: string
   decimals: number
+  canBorrow?: boolean
+  canRepay?: boolean
   debt: number
   debtFormatted: string
   debtUsd: number | null
@@ -74,6 +81,7 @@ export interface AaveUserReserveState {
 export interface AaveSpokePosition {
   spokeAddress: string
   spokeName: string
+  averageCollateralFactor?: number | null
   healthFactor: number | null
   totalCollateralUsd: number
   totalDebtUsd: number
@@ -165,10 +173,10 @@ interface PrimarySupplyReserve {
   spokeAddress: string
 }
 
-const earnCache = new Map<string, { vaults: unknown[]; fetchedAt: number }>()
-const borrowCache = new Map<string, { markets: unknown[]; fetchedAt: number }>()
-const rateHistoryCache = new Map<string, { byReserveId: Map<string, AaveRateAverages>; fetchedAt: number }>()
-const creationDateCache = new Map<string, { byHubAssetId: Map<string, number>; fetchedAt: number }>()
+const earnCache = new BoundedMap<string, { vaults: unknown[]; fetchedAt: number }>()
+const borrowCache = new BoundedMap<string, { markets: unknown[]; fetchedAt: number }>()
+const rateHistoryCache = new BoundedMap<string, { byReserveId: Map<string, AaveRateAverages>; fetchedAt: number }>()
+const creationDateCache = new BoundedMap<string, { byHubAssetId: Map<string, number>; fetchedAt: number }>()
 
 function safeHttpsUrl(raw: unknown): string | null {
   if (typeof raw !== 'string') return null
@@ -389,15 +397,11 @@ export function mapAaveReservesToBorrowMarkets(
 
     const spokeCollaterals = collateralsBySpoke.get(r.spoke?.id) ?? []
     const primaryCollateral = spokeCollaterals[0] ?? null
-    const maxCf = spokeCollaterals.reduce<number>(
-      (max, c) => (c.collateralFactor !== null && c.collateralFactor > max ? c.collateralFactor : max),
-      0
-    )
     const loanPriceUsd =
       deriveUnitPriceUsd(r.summary?.supplied?.amount?.value, r.summary?.supplied?.exchange?.value) ??
       deriveUnitPriceUsd(r.asset?.summary?.supplied?.amount?.value, r.asset?.summary?.supplied?.exchange?.value)
-    const totalCollateralAmount = toNullableNum(r.summary?.supplied?.amount?.value)
-    const totalCollateralUsd = toNullableNum(r.summary?.supplied?.exchange?.value)
+    const reserveSupplyAmount = toNullableNum(r.summary?.supplied?.amount?.value)
+    const reserveSupplyUsd = toNullableNum(r.summary?.supplied?.exchange?.value)
     const rates = rateHistoryByReserveId.get(r.id)
     const spokeName = String(r.spoke?.displayName || r.spoke?.name || '').trim() || null
 
@@ -408,6 +412,7 @@ export function mapAaveReservesToBorrowMarkets(
       chain,
       spokeName,
       spokeAddress: String(r.spoke?.address || ''),
+      hubAddress: r.asset.hub.address,
       loanAsset: {
         symbol: loanSymbol,
         address: String(r.asset.underlying.address || ''),
@@ -431,7 +436,7 @@ export function mapAaveReservesToBorrowMarkets(
             priceUsd: null,
           },
       collateralAssets: spokeCollaterals,
-      lltv: spokeCollaterals.length > 0 ? maxCf : 0,
+      lltv: null,
       borrowApy: toNum(r.summary?.borrowApy?.value, 0),
       utilization: toNum(r.asset?.summary?.utilizationRate?.value, 0),
       liquidity: {
@@ -444,10 +449,10 @@ export function mapAaveReservesToBorrowMarkets(
         token: loanSymbol,
       },
       refreshedAt: null,
-      totalLiquidityAmount: toNullableNum(r.asset?.summary?.supplied?.amount?.value),
+      totalLiquidityAmount: toNullableNum(r.asset?.summary?.availableLiquidity?.amount?.value),
       reallocatableLiquidityAmount: null,
-      totalCollateralAmount,
-      totalCollateralUsd,
+      reserveSupplyAmount,
+      reserveSupplyUsd,
       borrowRate6h: rates?.borrowRate6h ?? null,
       borrowRate24h: null,
       borrowRate7d: rates?.borrowRate7d ?? null,
@@ -472,7 +477,7 @@ function validateTxRequest(raw: unknown, expectedChainId: number): AaveTxRequest
   const to = String(t.to || '').trim()
   const from = String(t.from || '').trim()
   const data = String(t.data || '').trim()
-  const value = String(t.value ?? '0').trim()
+  const value = String(t.value ?? '').trim()
   const chainId = Number(t.chainId)
 
   if (!EVM_ADDR_RE.test(to) || !EVM_ADDR_RE.test(from)) {
@@ -561,7 +566,7 @@ async function queryAaveGraphQLRaw<T>(
   timeoutMs = 6_000
 ): Promise<{ data: T | null; errorMessage: string | null }> {
   try {
-    const res = await fetch(AAVE_V4_GRAPHQL_URL, {
+    const res = await defiFetch(AAVE_V4_GRAPHQL_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ query }),
@@ -587,8 +592,8 @@ async function queryAaveGraphQLRaw<T>(
 }
 
 async function queryAaveGraphQL<T>(query: string, timeoutMs = 5_000): Promise<T | null> {
-  const { data } = await queryAaveGraphQLRaw<T>(query, timeoutMs)
-  return data
+  const { data, errorMessage } = await queryAaveGraphQLRaw<T>(query, timeoutMs)
+  return errorMessage ? null : data
 }
 
 const PLAN_FRAGMENT = `{
@@ -609,6 +614,41 @@ const PLAN_FRAGMENT = `{
     available { value }
   }
 }`
+
+export async function previewBorrowHealth(reserve: string, sender: string, amount: string) {
+  if (!SAFE_RESERVE_ID_RE.test(reserve) || !EVM_ADDR_RE.test(sender) ||
+      !POSITIVE_DECIMAL_RE.test(amount) || !(Number(amount) > 0)) throw new Error('Invalid preview inputs.')
+  const { data, errorMessage } = await queryAaveGraphQLRaw<{
+    preview: { healthFactor: { __typename: string; after?: string } }
+  }>(`{ preview(request: { action: { borrow: { reserve: "${reserve}", sender: "${sender}",
+    amount: { erc20: { value: "${amount}" } } } } }) {
+    healthFactor { __typename ... on HealthFactorVariation { after } }
+  } }`, 10000)
+  const hf = data?.preview?.healthFactor
+  if (errorMessage || hf?.__typename !== 'HealthFactorVariation' || !Number.isFinite(Number(hf.after))) {
+    throw new Error('Aave health preview unavailable.')
+  }
+  return Number(hf.after)
+}
+
+export async function previewWithdrawal(reserve: string, sender: string, amount: string, max: boolean) {
+  if (!SAFE_RESERVE_ID_RE.test(reserve) || !EVM_ADDR_RE.test(sender) ||
+      (!max && (!POSITIVE_DECIMAL_RE.test(amount) || !(Number(amount) > 0)))) throw new Error('Invalid withdrawal preview.')
+  const input = max ? '{ max: true }' : `{ exact: "${amount}" }`
+  const { data, errorMessage } = await queryAaveGraphQLRaw<{
+    preview: { healthFactor: { __typename: string; current?: string; after?: string }
+      riskPremium: { current: { value: string }; after: { value: string } } }
+  }>(`{ preview(request: { action: { withdraw: { reserve: "${reserve}", sender: "${sender}",
+    amount: { erc20: ${input} } } } }) {
+    healthFactor { __typename ... on HealthFactorVariation { current after } }
+    riskPremium { current { value } after { value } }
+  } }`, 10000)
+  const hf = data?.preview?.healthFactor
+  const premium = data?.preview?.riskPremium
+  if (errorMessage || !hf || !premium) throw new Error(errorMessage || 'Withdrawal preview unavailable.')
+  return { before: toNullableNum(hf.current), after: toNullableNum(hf.after),
+    premiumBefore: toNullableNum(premium.current?.value), premiumAfter: toNullableNum(premium.after?.value) }
+}
 
 /** Requests an official Aave V4 ExecutionPlan for supply / withdraw / borrow / repay on Arc Mainnet. */
 export async function fetchAaveExecutionPlan(params: {
@@ -656,12 +696,14 @@ export async function fetchAaveExecutionPlan(params: {
   }
 
   const { data, errorMessage } = await queryAaveGraphQLRaw<{ plan?: unknown }>(`{ ${queryField} }`, 10_000)
-  if (!data?.plan) {
+  if (errorMessage || !data?.plan) {
     const cleanMsg = (errorMessage || 'Aave V4 failed to build execution plan.').replace(/^bad request:\s*/i, '')
     throw new Error(cleanMsg)
   }
 
-  return normalizeAaveExecutionPlan(data.plan, chainId)
+  const plan = normalizeAaveExecutionPlan(data.plan, chainId)
+  verifyAavePlan(plan, { ...params, reserveId, sender, amount, max: useMax })
+  return plan
 }
 
 /** Fetches user's active Aave V4 supplies, borrows, per-reserve limits, and spoke positions on Arc Mainnet. */
@@ -680,12 +722,15 @@ export async function fetchAaveUserPositions(
     return { supplies: [], borrows: [], userReserveStates: {}, spokePositions: {} }
   }
 
-  const data = await queryAaveGraphQL<{
+  const { data, errorMessage } = await queryAaveGraphQLRaw<{
     supplies?: Array<{
       id: string
       isCollateral?: boolean
       reserve: {
         id: string
+        canSupply?: boolean
+        canBorrow?: boolean
+        status?: { active: boolean; paused: boolean }
         spoke: { name?: string; displayName?: string | null; address?: string }
         asset: { underlying: { address?: string; info?: { symbol?: string; decimals?: number } } }
       }
@@ -696,6 +741,9 @@ export async function fetchAaveUserPositions(
       id: string
       reserve: {
         id: string
+        canSupply?: boolean
+        canBorrow?: boolean
+        status?: { active: boolean; paused: boolean }
         spoke: { name?: string; displayName?: string | null; address?: string }
         asset: { underlying: { address?: string; info?: { symbol?: string; decimals?: number } } }
         summary?: { borrowApy?: { value?: string | null } | null } | null
@@ -714,6 +762,7 @@ export async function fetchAaveUserPositions(
     }>
     positions?: Array<{
       spoke?: { address?: string | null; name?: string | null; displayName?: string | null } | null
+      averageCollateralFactor?: { value?: string }
       healthFactor?: { current?: string | number | null } | null
       totalCollateral?: { current?: { value?: string | null } | null } | null
       totalDebt?: { current?: { value?: string | null } | null } | null
@@ -726,6 +775,7 @@ export async function fetchAaveUserPositions(
       isCollateral
       reserve {
         id
+        canSupply canBorrow status { active paused }
         spoke { name displayName address }
         asset { underlying { address info { symbol decimals } } }
       }
@@ -736,6 +786,7 @@ export async function fetchAaveUserPositions(
       id
       reserve {
         id
+        canSupply canBorrow status { active paused }
         spoke { name displayName address }
         asset { underlying { address info { symbol decimals } } }
         summary { borrowApy { value } }
@@ -755,6 +806,7 @@ export async function fetchAaveUserPositions(
     positions: userPositions(request: { user: "${wallet}", filter: { chainIds: [${chainId}] } }) {
       spoke { address name displayName }
       healthFactor { current }
+      averageCollateralFactor { value }
       totalCollateral { current { value } }
       totalDebt { current { value } }
       maxBorrowingPower { value }
@@ -762,7 +814,12 @@ export async function fetchAaveUserPositions(
     }
   }`, 8_000)
 
+  if (errorMessage || !data || ![data.supplies, data.borrows, data.positions, data.reserveStates].every(Array.isArray)) {
+    throw new Error(errorMessage || 'Incomplete Aave position data.')
+  }
   const supplies: AaveUserSupply[] = (data?.supplies ?? []).map((s) => {
+    if (toNullableNum(s.balance?.amount?.value) === null || toNullableNum(s.withdrawable?.amount?.value) === null ||
+        !Number.isInteger(s.reserve.asset?.underlying?.info?.decimals)) throw new Error('Incomplete Aave supply.')
     const balanceFormatted = String(s.balance?.amount?.value ?? '0')
     const withdrawableFormatted = String(s.withdrawable?.amount?.value ?? '0')
     return {
@@ -775,6 +832,8 @@ export async function fetchAaveUserPositions(
       decimals: Number.isInteger(s.reserve.asset?.underlying?.info?.decimals)
         ? Number(s.reserve.asset.underlying.info!.decimals)
         : 6,
+      canSupply: s.reserve.canSupply === true,
+      canWithdraw: s.reserve.status?.paused === false && Number(withdrawableFormatted) > 0,
       isCollateral: Boolean(s.isCollateral),
       balance: toNum(balanceFormatted, 0),
       balanceFormatted,
@@ -785,6 +844,8 @@ export async function fetchAaveUserPositions(
   })
 
   const borrows: AaveUserBorrow[] = (data?.borrows ?? []).map((b) => {
+    if (toNullableNum(b.debt?.amount?.value) === null ||
+        !Number.isInteger(b.reserve.asset?.underlying?.info?.decimals)) throw new Error('Incomplete Aave debt.')
     const debtFormatted = String(b.debt?.amount?.value ?? '0')
     return {
       id: b.id,
@@ -797,6 +858,8 @@ export async function fetchAaveUserPositions(
       decimals: Number.isInteger(b.reserve.asset?.underlying?.info?.decimals)
         ? Number(b.reserve.asset.underlying.info!.decimals)
         : 6,
+      canBorrow: b.reserve.canBorrow === true,
+      canRepay: b.reserve.status?.paused === false && Number(debtFormatted) > 0,
       debt: toNum(debtFormatted, 0),
       debtFormatted,
       debtUsd: toNullableNum(b.debt?.exchange?.value),
@@ -809,6 +872,8 @@ export async function fetchAaveUserPositions(
   const userReserveStates: Record<string, AaveUserReserveState> = {}
   for (const rs of data?.reserveStates ?? []) {
     if (!rs?.id || !rs.userState) continue
+    if ([rs.userState.borrowable, rs.userState.suppliable, rs.userState.balance]
+      .some(field => toNullableNum(field?.amount?.value) === null)) continue
     userReserveStates[`aave:${chainId}:${rs.id}`] = {
       borrowable: Math.max(0, toNum(rs.userState.borrowable?.amount?.value, 0)),
       suppliable: Math.max(0, toNum(rs.userState.suppliable?.amount?.value, 0)),
@@ -819,10 +884,15 @@ export async function fetchAaveUserPositions(
   const spokePositions: Record<string, AaveSpokePosition> = {}
   for (const p of data?.positions ?? []) {
     const spokeAddr = String(p?.spoke?.address || '').trim()
-    if (!EVM_ADDR_RE.test(spokeAddr)) continue
+    if (!EVM_ADDR_RE.test(spokeAddr)) throw new Error('Missing Aave Spoke identity.')
+    if ([p.totalDebt?.current?.value, p.totalCollateral?.current?.value, p.maxBorrowingPower?.value,
+      p.remainingBorrowingPower?.value].some(value => toNullableNum(value) === null)) {
+      throw new Error('Incomplete Aave Spoke capacity.')
+    }
     spokePositions[spokeAddr.toLowerCase()] = {
       spokeAddress: spokeAddr,
       spokeName: String(p?.spoke?.displayName || p?.spoke?.name || 'Main'),
+      averageCollateralFactor: toNullableNum(p.averageCollateralFactor?.value),
       healthFactor: toNullableNum(p?.healthFactor?.current),
       totalCollateralUsd: Math.max(0, toNum(p?.totalCollateral?.current?.value, 0)),
       totalDebtUsd: Math.max(0, toNum(p?.totalDebt?.current?.value, 0)),
@@ -831,6 +901,7 @@ export async function fetchAaveUserPositions(
     }
   }
 
+  if (borrows.some(b => !spokePositions[b.spokeAddress.toLowerCase()])) throw new Error('Missing Aave debt position.')
   return { supplies, borrows, userReserveStates, spokePositions }
 }
 
@@ -840,8 +911,8 @@ async function fetchAaveCreationTimestamps(
   forceRefresh = false
 ): Promise<Map<string, number>> {
   const now = Date.now()
-  const cached = !forceRefresh ? creationDateCache.get(chain) : undefined
-  if (cached && now - cached.fetchedAt < CREATION_CACHE_TTL_MS) {
+  const cached = creationDateCache.get(chain)
+  if (!forceRefresh && cached && now - cached.fetchedAt < CREATION_CACHE_TTL_MS) {
     return cached.byHubAssetId
   }
 
@@ -868,7 +939,8 @@ async function fetchAaveCreationTimestamps(
     })
   )
 
-  if (chunkResults.every((r) => !r.data)) {
+  if (chunkResults.some((r) => !r.data)) {
+    incomplete('Aave history')
     return cached?.byHubAssetId ?? new Map()
   }
 
@@ -895,12 +967,12 @@ async function fetchAaveCreationTimestamps(
   return byHubAssetId
 }
 
-export async function fetchAaveEarnVaults(chain: string, forceRefresh = false): Promise<unknown[]> {
+export async function fetchAaveEarnVaults(chain: string, forceRefresh = false, baseOnly = false): Promise<unknown[]> {
   const chainId = AAVE_CHAIN_ID[chain]
   if (!chainId) return []
 
   const now = Date.now()
-  const cached = !forceRefresh ? earnCache.get(chain) : undefined
+  const cached = !baseOnly && !forceRefresh ? earnCache.get(chain) : undefined
   if (cached && now - cached.fetchedAt < STATE_CACHE_TTL_MS) {
     return cached.vaults
   }
@@ -941,12 +1013,10 @@ export async function fetchAaveEarnVaults(chain: string, forceRefresh = false): 
     }
   }`)
 
-  if (!data?.hubAssets) {
-    return cached?.vaults ?? []
-  }
+  if (!data?.hubAssets || !data.reserves) throw new Error('Aave vault catalog unavailable.')
 
   const primaryByHubAsset = pickPrimarySupplyReservesByHubAsset(data.reserves ?? [])
-  const creationTsByHubAsset = await fetchAaveCreationTimestamps(
+  const creationTsByHubAsset = baseOnly ? new Map() : await fetchAaveCreationTimestamps(
     chain,
     data.hubAssets.map((ha) => ha.id),
     forceRefresh
@@ -957,7 +1027,7 @@ export async function fetchAaveEarnVaults(chain: string, forceRefresh = false): 
     primaryByHubAsset,
     creationTsByHubAsset
   )
-  earnCache.set(chain, { vaults, fetchedAt: now })
+  if (!baseOnly && !isIncomplete()) earnCache.set(chain, { vaults, fetchedAt: now })
   return vaults
 }
 
@@ -967,8 +1037,8 @@ async function fetchAaveRateHistories(
   forceRefresh = false
 ): Promise<Map<string, AaveRateAverages>> {
   const now = Date.now()
-  const cached = !forceRefresh ? rateHistoryCache.get(chain) : undefined
-  if (cached && now - cached.fetchedAt < RATES_CACHE_TTL_MS) {
+  const cached = rateHistoryCache.get(chain)
+  if (!forceRefresh && cached && now - cached.fetchedAt < RATES_CACHE_TTL_MS) {
     return cached.byReserveId
   }
 
@@ -996,7 +1066,8 @@ async function fetchAaveRateHistories(
     })
   )
 
-  if (chunkResults.every((r) => !r.data)) {
+  if (chunkResults.some((r) => !r.data)) {
+    incomplete('Aave history')
     return cached?.byReserveId ?? new Map()
   }
 
@@ -1018,12 +1089,12 @@ async function fetchAaveRateHistories(
   return byReserveId
 }
 
-export async function fetchAaveBorrowMarkets(chain: string, forceRefresh = false): Promise<unknown[]> {
+export async function fetchAaveBorrowMarkets(chain: string, forceRefresh = false, baseOnly = false): Promise<unknown[]> {
   const chainId = AAVE_CHAIN_ID[chain]
   if (!chainId) return []
 
   const now = Date.now()
-  const cached = !forceRefresh ? borrowCache.get(chain) : undefined
+  const cached = !baseOnly && !forceRefresh ? borrowCache.get(chain) : undefined
   if (cached && now - cached.fetchedAt < STATE_CACHE_TTL_MS) {
     return cached.markets
   }
@@ -1062,15 +1133,13 @@ export async function fetchAaveBorrowMarkets(chain: string, forceRefresh = false
     }
   }`)
 
-  if (!data?.reserves) {
-    return cached?.markets ?? []
-  }
+  if (!data?.reserves) throw new Error('Aave market catalog unavailable.')
 
   const borrowableIds = data.reserves
     .filter((r) => r?.status?.active && !r?.status?.paused && r?.canBorrow)
     .map((r) => r.id)
-  const rates = await fetchAaveRateHistories(chain, borrowableIds, forceRefresh)
+  const rates = baseOnly ? new Map() : await fetchAaveRateHistories(chain, borrowableIds, forceRefresh)
   const markets = mapAaveReservesToBorrowMarkets(data.reserves, rates, chain)
-  borrowCache.set(chain, { markets, fetchedAt: now })
+  if (!baseOnly && !isIncomplete()) borrowCache.set(chain, { markets, fetchedAt: now })
   return markets
 }

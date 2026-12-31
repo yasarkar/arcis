@@ -4,7 +4,7 @@
 // Returns live swap pricing + unsigned transactionRequest calldata for the user's browser wallet to sign.
 
 import { apiError, apiSuccess } from './_utils/apiResponse.js'
-import { readLifiDurationSeconds, readLifiRouteFees } from './_utils/lifiSwapQuoteDetails.js'
+import { readLifiDurationSeconds, readLifiNativeGas, readLifiRouteFees } from './_utils/lifiSwapQuoteDetails.js'
 import { checkRateLimit } from './_utils/rateLimiter.js'
 import { extractTrustedClientIp } from './_utils/trustedIp.js'
 import { LIFI_SAME_CHAIN_ROUTERS } from '../src/config/networks/mainnetSwapRoutes.js'
@@ -152,6 +152,10 @@ export async function GET(req: Request): Promise<Response> {
           0
         )
       : 0
+    const chainNetwork = Object.values(MAINNET_NETWORKS).find((network) => network.chainId === chainId)
+    const nativeGas = chainNetwork
+      ? readLifiNativeGas(parsed.estimate.gasCosts, chainNetwork.nativeCurrency.symbol)
+      : null
 
     const estimatedDurationSec = readLifiDurationSeconds(parsed.estimate.executionDuration)
     const segments = Array.isArray(parsed.includedSteps)
@@ -186,6 +190,7 @@ export async function GET(req: Request): Promise<Response> {
       appliedSlippage: slippage,
       routeFees: readLifiRouteFees(parsed.estimate.feeCosts),
       gasCostUsd: gasUsd,
+      ...(nativeGas ? { gasLabel: nativeGas.label } : {}),
       fromAmountUsd: Number.parseFloat(parsed.estimate.fromAmountUSD || '0') || 0,
       toAmountUsd: Number.parseFloat(parsed.estimate.toAmountUSD || '0') || 0,
       transactionRequest: {

@@ -11,6 +11,7 @@ import {
   type ServerHistoryItem,
 } from './_utils/historyStore.js'
 
+import { parsePoolAction } from '../src/utils/poolAction.js'
 export type { ServerHistoryItem }
 
 const ALLOWED_HISTORY_TYPES = new Set([
@@ -22,6 +23,7 @@ const ALLOWED_HISTORY_TYPES = new Set([
   'add_liquidity',
   'remove_liquidity',
   'harvest',
+  'pool_action',
 ])
 const ALLOWED_STATUSES = new Set(['success', 'pending', 'failed'])
 const EVM_ADDRESS_PATTERN = /^0x[a-f0-9]{40}$/
@@ -219,14 +221,17 @@ export async function POST(req: Request) {
         ? Math.trunc(body.timestamp)
         : Date.now()
 
+    const poolAction = type === 'pool_action' ? parsePoolAction(body.poolAction) : null
+    if (type === 'pool_action' && !poolAction) return apiError('Invalid pool action.', 'INVALID_POOL_ACTION', 400)
     const newItem: ServerHistoryItem = {
+      poolAction: poolAction ?? undefined,
       id: body.id ? String(body.id).trim().slice(0, 128) : generateServerHistoryId(),
       type: type as ServerHistoryItem['type'],
       txHash: String(txHash || '').trim().slice(0, MAX_HASH_LENGTH),
       destTxHash: destTxHash ? String(destTxHash).trim().slice(0, MAX_HASH_LENGTH) : undefined,
       amount: String(amount ?? '0'),
       tokenSymbol: String(tokenSymbol || 'USDC'),
-      claimedRewards: type === 'harvest' && Array.isArray(body.claimedRewards)
+      claimedRewards: (type === 'harvest' || poolAction?.action === 'claim_rewards') && Array.isArray(body.claimedRewards)
         ? body.claimedRewards.flatMap((entry: { symbol?: unknown; amount?: unknown }) =>
             typeof entry?.symbol === 'string' && typeof entry.amount === 'string' && /^\d+(\.\d+)?$/.test(entry.amount)
               ? [{ symbol: entry.symbol, amount: entry.amount }] : [])

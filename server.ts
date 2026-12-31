@@ -236,11 +236,11 @@ if (fs.existsSync(distPath)) {
     if (req.url.startsWith('/api/')) {
       return res.status(404).json({
         success: false,
-        error: `API endpoint '${req.url}' not found.`,
+        error: `API endpoint '${req.path.replace(/0x[a-f0-9]{40}/gi, '[wallet]')}' not found.`,
         code: 'NOT_FOUND',
         errorDetails: {
           code: 'NOT_FOUND',
-          message: `API endpoint '${req.url}' not found.`,
+          message: `API endpoint '${req.path.replace(/0x[a-f0-9]{40}/gi, '[wallet]')}' not found.`,
           details: null,
         },
         timestamp: Date.now(),

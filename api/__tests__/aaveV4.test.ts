@@ -10,9 +10,29 @@ import {
 } from '../_utils/aaveV4'
 import { normalizeEarnVaults } from '../../src/services/earnService'
 import { normalizeBorrowMarkets } from '../../src/services/borrowService'
+import { vi } from 'vitest'
+import { fetchAaveUserPositions } from '../_utils/aaveV4'
+import { morphoRisk } from '../borrow'
 import { computeAaveBorrowQuote } from '../../src/components/pools/mainnet/BorrowActionModal'
 
 describe('aaveV4 adapter', () => {
+  it('rejects partial GraphQL responses instead of treating missing debt as zero', async () => {
+    vi.stubGlobal('fetch', async () => Response.json({
+      data: { supplies: [], borrows: [], positions: [], reserveStates: [] },
+      errors: [{ message: 'userBorrows failed' }],
+    }))
+    try {
+      await expect(fetchAaveUserPositions('0x' + '1'.repeat(40))).rejects.toThrow('userBorrows failed')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+  it('uses raw oracle units for risk and keeps small liquidation prices', () => {
+    const result = morphoRisk(1000000n, 10n ** 21n, 2n * 10n ** 21n, 8n * 10n ** 17n, 6, 18, 1)
+    expect(result).toMatchObject({ ltv: 0.5, healthFactor: 1.6, liquidationPrice: { amount: '0.00125' } })
+    expect(morphoRisk(1n, 1n, null, 8n * 10n ** 17n).healthFactor).toBeNull()
+    expect(morphoRisk(null, 1n, 10n ** 36n, 8n * 10n ** 17n).ltv).toBeNull()
+  })
   it('computes 6h and 7d rolling averages from bi-hourly APY samples', () => {
     const samples = [
       { date: '2026-12-20T00:00:00Z', avgRate: { value: '0.01' } },
@@ -104,7 +124,7 @@ describe('aaveV4 adapter', () => {
           id: 'ha-usdc',
           hub: { id: 'h-core', name: 'Core', address: '0x17288dfc86205301064577b98B02b81017e6F79C' },
           underlying: { address: '0x3600000000000000000000000000000000000000', info: { symbol: 'USDC', decimals: 6 } },
-          summary: { supplied: { amount: { value: '120000' }, exchange: { value: '120000' } }, utilizationRate: { value: '0.45' } },
+          summary: { availableLiquidity: { amount: { value: '75000' } }, supplied: { amount: { value: '120000' }, exchange: { value: '120000' } }, utilizationRate: { value: '0.45' } },
         },
         canBorrow: true,
         canSupply: true,
@@ -130,14 +150,14 @@ describe('aaveV4 adapter', () => {
       marketId: 'aave:5042:res-usdc',
       protocol: 'AAVE',
       spokeName: 'Main',
-      lltv: 0.78,
+      lltv: null,
       borrowApy: 0.025,
       utilization: 0.45,
       liquidityAmount: 55000,
       totalBorrowedAmount: 45000,
-      totalLiquidityAmount: 120000,
-      totalCollateralAmount: 100000,
-      totalCollateralUsd: 100000,
+      totalLiquidityAmount: 75000,
+      reserveSupplyAmount: 100000,
+      reserveSupplyUsd: 100000,
       borrowRate6h: 0.024,
       borrowRate7d: 0.022,
       lendRate6h: 0.015,
@@ -156,6 +176,8 @@ describe('aaveV4 adapter', () => {
         collateralFactor: 0.78,
         loanPriceUsd: 1,
         loanDecimals: 6,
+        debtUsd: 0,
+        weightedUsd: 0,
         existingBorrowableTokens: 0,
         marketLiquidityTokens: 338_000,
         targetHf: 2.0,
@@ -176,6 +198,8 @@ describe('aaveV4 adapter', () => {
         collateralFactor: 0.92,
         loanPriceUsd: 1,
         loanDecimals: 6,
+        debtUsd: 0,
+        weightedUsd: 0,
         existingBorrowableTokens: 0,
         marketLiquidityTokens: 338_000,
         targetHf: 1.5,
@@ -190,6 +214,8 @@ describe('aaveV4 adapter', () => {
         collateralFactor: 0.92,
         loanPriceUsd: 1,
         loanDecimals: 6,
+        debtUsd: 0,
+        weightedUsd: 1_500,
         existingBorrowableTokens: 1_500,
         marketLiquidityTokens: 338_000,
         targetHf: 1.5,
@@ -204,6 +230,8 @@ describe('aaveV4 adapter', () => {
         collateralFactor: 0.78,
         loanPriceUsd: 1,
         loanDecimals: 6,
+        debtUsd: 0,
+        weightedUsd: 0,
         existingBorrowableTokens: 0,
         marketLiquidityTokens: 100_000,
         targetHf: 1.25,
@@ -218,6 +246,8 @@ describe('aaveV4 adapter', () => {
         collateralFactor: 0.78,
         loanPriceUsd: 1,
         loanDecimals: 6,
+        debtUsd: 0,
+        weightedUsd: 0,
         existingBorrowableTokens: 0,
         marketLiquidityTokens: 338_000,
         targetHf: 1.5,
