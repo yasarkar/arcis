@@ -4,6 +4,7 @@ import {
   Ban,
   ChevronDown,
   FileText,
+  Gauge,
   Globe,
   Save,
   Settings,
@@ -73,6 +74,8 @@ import {
   parseUsdcUnits,
 } from '../utils/bridgeAmountUtils'
 import { normalizeCircleBlockchain } from '../utils/circleBlockchain'
+import { gatewayPrefillProblem } from '../utils/copilotGatewayCard'
+import { sendPrefillProblem } from '../utils/copilotTransferList'
 import { normalizeAppError } from '../utils/errorNormalizer'
 import { addTransaction } from '../utils/history'
 import { logger } from '../utils/logger'
@@ -99,6 +102,7 @@ import {
   type TokenItem,
 } from './fintech'
 import { PrivacyLockButton } from './privacy/PrivacyLockButton'
+import type { GatewayPrefill, SendPrefill } from '../types/marketplace'
 
 /** Scoped logger: skipped best-effort work must be traceable without raw console noise. */
 const log = logger.createScope('SendModal')
@@ -242,6 +246,12 @@ interface SendModalProps {
   authSource?: 'passkey' | 'ucw' | 'evm' | null
   initialChainKey?: string
   initialChainNonce?: number
+  /** A Gateway transfer asked for in Ask Arco: fills the form in Gateway mode. The user still presses Send and signs. */
+  gatewayPrefill?: GatewayPrefill | null
+  onGatewayPrefillConsumed?: () => void
+  /** One transfer of an Ask Arco list: fills the form in wallet mode. The user still presses Send and signs. */
+  sendPrefill?: SendPrefill | null
+  onSendPrefillConsumed?: () => void
   executeUcwTransfer?: (params: {
     destinationAddress: string
     amount: string
@@ -272,6 +282,7 @@ interface SendModalProps {
   }) => Promise<{ success: boolean; txHash?: string; error?: string }>
   pollUcwChallengeTx?: (challengeId: string, blockchain: string) => Promise<string | undefined>
   onSuccess?: (amount?: string, txHash?: string) => void
+  surface?: 'light' | 'dark'
 }
 
 export default function SendModal({
@@ -283,11 +294,16 @@ export default function SendModal({
   authSource,
   initialChainKey,
   initialChainNonce,
+  gatewayPrefill,
+  onGatewayPrefillConsumed,
+  sendPrefill,
+  onSendPrefillConsumed,
   executeUcwTransfer,
   signUcwTypedData,
   executeUcwContract,
   pollUcwChallengeTx,
   onSuccess,
+  surface = 'light',
 }: SendModalProps) {
   const { mode: networkMode, isTestnet } = useNetworkMode()
   const activeArcKey = getActiveArcKey(networkMode)
@@ -586,6 +602,49 @@ export default function SendModal({
     setEstimatedFee(null)
   }, [networkMode])
 
+  // A running transfer keeps its own values: the request is dropped, not queued behind it.
+  useEffect(() => {
+    if (!gatewayPrefill) return
+    onGatewayPrefillConsumed?.()
+    if (isSending) return
+    const problem = gatewayPrefillProblem(gatewayPrefill, { networkMode, authSource, walletAddress: connectedAddress })
+    setSuccessReceipt(null)
+    setIsCanceledError(false)
+    setMaxReserveNotice(null)
+    setRecipientError(null)
+    setError(problem ?? null)
+    setAmount(problem ? '' : gatewayPrefill.amount ?? '')
+    setRecipient(problem ? '' : gatewayPrefill.recipient ?? '')
+    if (problem) return
+    setIsPrivateSend(false)
+    setSendMode('gateway')
+    setSelectedChain(gatewayPrefill.chainKey)
+  }, [gatewayPrefill, onGatewayPrefillConsumed, isSending, networkMode, authSource, connectedAddress])
+
+  useEffect(() => {
+    if (!sendPrefill) return
+    onSendPrefillConsumed?.()
+    if (isSending) return
+    const problem = sendPrefillProblem(sendPrefill, { networkMode, authSource, walletAddress: connectedAddress })
+    setSuccessReceipt(null)
+    setIsCanceledError(false)
+    setMaxReserveNotice(null)
+    setRecipientError(null)
+    // The list carries no memo, so one left from an earlier transfer must not go out with it.
+    setMemoText('')
+    setCustomMemoId('')
+    setSelectedPresetId(null)
+    setError(problem ?? null)
+    setAmount(problem ? '' : sendPrefill.amount)
+    setRecipient(problem ? '' : sendPrefill.recipient)
+    if (problem) return
+    setIsPrivateSend(false)
+    setIsCustom(false)
+    setSendMode('direct')
+    setSelectedChain(sendPrefill.chainKey)
+    setToken(sendPrefill.token)
+  }, [sendPrefill, onSendPrefillConsumed, isSending, networkMode, authSource, connectedAddress])
+
   // Active Solana session filtered by network mode (Mainnet restricts to Solflare)
   const multiChainWallet = useContext(MultiChainWalletContext)
   const activeSolana = useMemo(
@@ -655,6 +714,11 @@ export default function SendModal({
     !isCustom &&
     (token === 'NATIVE' ||
       (nativeSymbol && token === nativeSymbol && nativeSymbol !== 'USDC'))
+  const evmSendGasLimit = isArcKey(selectedChain)
+    ? arcPreviewGasLimit
+    : isNative
+      ? ARC_GAS_LIMITS.nativeTransfer
+      : ARC_GAS_LIMITS.erc20Transfer
 
   // Determine active balance depending on send mode and token selection
   const activeBalance =
@@ -2124,13 +2188,21 @@ export default function SendModal({
   const modeOptions: ModeOption[] = [
     {
       id: 'direct',
-      label: 'DIRECT WALLET',
+      label: 'Direct wallet',
       icon: <Wallet className="w-3.5 h-3.5" />,
     },
     {
       id: 'gateway',
-      label: 'GATEWAY FAST',
-      icon: <Zap className="w-3.5 h-3.5 text-indigo-400" />,
+      label: 'Gateway fast',
+      icon: (
+        <Zap
+          className={`w-3.5 h-3.5 ${
+            sendMode === 'gateway'
+              ? 'text-[var(--v2-accent)]'
+              : 'text-[var(--v2-ink-muted)]'
+          }`}
+        />
+      ),
     },
   ]
 
@@ -2140,12 +2212,46 @@ export default function SendModal({
     const chainIconId = getChainIconId(selectedChain)
     const amtNum = parseFloat(amount || '0')
 
+    const feeRowLabel = sendMode === 'gateway' ? 'Gateway Fee' : 'Network Fee'
+    const feeRowValueText =
+      sendMode === 'gateway'
+        ? isEvmOrUcwGateway
+          ? isGatewayQuoteLoading
+            ? 'Estimating…'
+            : isGatewayQuoteUnavailable
+              ? 'Unavailable'
+              : gatewayDomainSummary.activeQuote
+                ? `≤ ${formatDynamicAmount(gatewayDomainSummary.activeQuote.maxFeeUsdc, { maxDecimals: 6 })} USDC`
+                : '—'
+          : `0.00 ${CHAIN_NATIVE_MAP[gatewayDomainSummary.activeSourceChain || selectedChain]?.symbol || 'USDC'}`
+        : estimatedFee
+          ? `${estimatedFee} ${CHAIN_NATIVE_MAP[selectedChain]?.symbol || 'USDC'}`
+          : isMainnet
+            ? 'At signing'
+            : isArcKey(selectedChain)
+              ? `~${estimatedFee || arcTransferFeeFallbackUsdc(token, false, speedTier)} USDC`
+              : `<0.001 ${CHAIN_NATIVE_MAP[selectedChain]?.symbol || 'USDC'}`
+
     const items: BreakdownItem[] = [
       {
-        label: 'Destination Network',
-        tooltip: 'The blockchain network where the recipient will receive the assets.',
+        label: 'Recipient Gets',
+        tooltip: 'The exact net amount that will be delivered to the recipient address.',
+        value: `${amount && amtNum > 0 ? amount : '0.00'} ${tokenSymbol}`,
+      },
+      {
+        label: feeRowLabel,
+        tooltip:
+          sendMode === 'gateway'
+            ? isGatewayUcwSession
+              ? 'Live Circle Gateway maxFee ceiling covering source burn gas, transfer fee, and Circle Forwarding Service destination mint. Recipient receives the full amount.'
+              : isEvmOrUcwGateway
+                ? 'Live Circle Gateway maxFee ceiling covering source burn gas and transfer fee. Circle only debits the actual fee at burn time; recipient receives the full amount.'
+                : 'Instant (<1 sec) finality powered by Circle Gateway Unified Balance.'
+            : isMainnet
+              ? 'Estimated network fee from live simulation when available. Final fee is determined at signing.'
+              : 'Dynamic pre-flight gas estimate based on real-time network base fees, priority tips, and simulation. Final gas fee is determined upon on-chain execution.',
         value: (
-          <div className="flex items-center gap-1.5 font-medium text-slate-200">
+          <div className="flex items-center justify-end gap-1.5">
             <div className="w-4 h-4 rounded-full overflow-hidden flex items-center justify-center shrink-0">
               <ChainIcon
                 chainKeyOrIconId={selectedChain}
@@ -2154,55 +2260,12 @@ export default function SendModal({
                 className="rounded-full"
               />
             </div>
-            <span>{chainDisplayName}</span>
+            <span>{feeRowValueText}</span>
           </div>
         ),
       },
-      {
-        label: 'Recipient Gets',
-        tooltip: 'The exact net amount that will be delivered to the recipient address.',
-        value: `${amount && amtNum > 0 ? amount : '0.00'} ${tokenSymbol}`,
-      },
-      {
-        label: 'Network Fee',
-        tooltip:
-          sendMode === 'gateway'
-            ? 'Zero network fee with instant (<1 sec) finality powered by Circle Gateway Unified Balance.'
-            : isMainnet
-              ? 'Estimated network fee from live simulation when available. Final fee is determined at signing.'
-              : 'Dynamic pre-flight gas estimate based on real-time network base fees, priority tips, and simulation. Final gas fee is determined upon on-chain execution.',
-        value:
-          sendMode === 'gateway' ? (
-            `0.00 ${CHAIN_NATIVE_MAP[gatewayDomainSummary.activeSourceChain || selectedChain]?.symbol || 'USDC'}`
-          ) : estimatedFee ? (
-            `${estimatedFee} ${CHAIN_NATIVE_MAP[selectedChain]?.symbol || 'USDC'}`
-          ) : isMainnet ? (
-            'At signing'
-          ) : isArcKey(selectedChain) ? (
-            `~${estimatedFee || arcTransferFeeFallbackUsdc(token, false, speedTier)} USDC`
-          ) : (
-            `<0.001 ${CHAIN_NATIVE_MAP[selectedChain]?.symbol || 'USDC'}`
-          ),
-      },
       ...(sendMode === 'gateway'
         ? [
-            ...(isEvmOrUcwGateway
-              ? [
-                  {
-                    label: 'Gateway Fee',
-                    tooltip: isGatewayUcwSession
-                      ? 'Live Circle Gateway maxFee ceiling covering source burn gas, transfer fee, and Circle Forwarding Service destination mint. Recipient receives the full amount.'
-                      : 'Live Circle Gateway maxFee ceiling covering source burn gas and transfer fee. Circle only debits the actual fee at burn time; recipient receives the full amount.',
-                    value: isGatewayQuoteLoading
-                      ? 'Estimating…'
-                      : isGatewayQuoteUnavailable
-                        ? 'Unavailable'
-                        : gatewayDomainSummary.activeQuote
-                          ? `≤ ${formatDynamicAmount(gatewayDomainSummary.activeQuote.maxFeeUsdc, { maxDecimals: 6 })} USDC`
-                          : '—',
-                  },
-                ]
-              : []),
             {
               label: 'Estimated Arrival',
               tooltip: 'The estimated time required for the transfer to achieve onchain finality.',
@@ -2395,7 +2458,7 @@ export default function SendModal({
         type="button"
         disabled={isSending || !!successReceipt}
         onClick={() => setShowChainModal(true)}
-        className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] hover:border-white/[0.16] text-xs font-medium text-slate-200 transition-all cursor-pointer select-none"
+        className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--v2-surface-solid)] hover:bg-[var(--v2-surface-subtle)] border border-[var(--v2-border)] hover:border-[var(--v2-border-strong)] text-xs font-medium text-[var(--v2-ink)] transition-[background-color,border-color,color] duration-150 cursor-pointer select-none disabled:opacity-55 disabled:cursor-not-allowed v2-focus-ring"
       >
         <div className="w-4 h-4 rounded-full overflow-hidden flex items-center justify-center shrink-0">
           <ChainIcon
@@ -2405,8 +2468,8 @@ export default function SendModal({
             className="rounded-full"
           />
         </div>
-        <span className="truncate max-w-[100px]">{selectedChain.replace(/_/g, ' ')}</span>
-        <ChevronDown className="w-3 h-3 text-slate-400" />
+        <span className="truncate max-w-[110px]">{selectedChain.replace(/_/g, ' ')}</span>
+        <ChevronDown className="w-3 h-3 shrink-0 text-[var(--v2-ink-muted)]" />
       </button>
 
       {/* Privacy Lock Toggle */}
@@ -2415,18 +2478,35 @@ export default function SendModal({
         onToggle={() => setIsPrivateSend((prev) => !prev)}
         disabled={isSending || !!successReceipt}
         size="md"
+        surface="light"
       />
 
       {/* Settings Toggle (hidden in Gateway mode where user gas priority does not apply) */}
       {sendMode !== 'gateway' && (
-        <Tooltip content="Speed & fee preferences" position="bottom" align="end">
+        <Tooltip
+          content={
+            <span className="flex items-center gap-1.5 font-medium whitespace-nowrap">
+              <Gauge
+                aria-hidden="true"
+                className="w-3.5 h-3.5 shrink-0 text-[var(--v2-accent)]"
+              />
+              <span>Speed &amp; fee preferences</span>
+            </span>
+          }
+          position="bottom"
+          align="end"
+          surface="light"
+        >
           <button
             type="button"
+            aria-label="Transaction settings"
+            aria-pressed={showSettings}
             onClick={() => setShowSettings(!showSettings)}
-            className={`w-8 h-8 rounded-full flex items-center justify-center transition-all cursor-pointer ${showSettings
-                ? 'text-white bg-indigo-500/25 border border-indigo-500/40 shadow-sm'
-                : 'text-slate-400 hover:text-white bg-white/[0.04] hover:bg-white/[0.1] border border-white/[0.06]'
-              }`}
+            className={`w-8 h-8 rounded-full flex items-center justify-center cursor-pointer transition-[background-color,border-color,color] duration-150 v2-focus-ring ${
+              showSettings
+                ? 'text-[var(--v2-accent)] bg-[var(--v2-accent-soft)] border border-[var(--v2-accent)]/35'
+                : 'text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] bg-[var(--v2-surface-solid)] hover:bg-[var(--v2-surface-subtle)] border border-[var(--v2-border)] hover:border-[var(--v2-border-strong)]'
+            }`}
           >
             <Settings className="w-4 h-4" />
           </button>
@@ -2437,8 +2517,9 @@ export default function SendModal({
       {!isInline && (
         <button
           type="button"
+          aria-label="Close send modal"
           onClick={onClose}
-          className="w-8 h-8 rounded-full flex items-center justify-center text-slate-400 hover:text-white bg-white/[0.04] hover:bg-white/[0.1] border border-white/[0.06] transition-all cursor-pointer"
+          className="w-8 h-8 rounded-full flex items-center justify-center text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] bg-[var(--v2-surface-solid)] hover:bg-[var(--v2-surface-subtle)] border border-[var(--v2-border)] hover:border-[var(--v2-border-strong)] transition-colors cursor-pointer v2-focus-ring"
         >
           <X className="w-4 h-4" />
         </button>
@@ -2448,16 +2529,18 @@ export default function SendModal({
 
   const content = (
     <FintechCard
-      title="SEND"
-      icon={<ArrowUpRight className="w-5 h-5" />}
+      title="Send"
+      icon={<ArrowUpRight className="w-4 h-4" />}
       isInline={isInline}
       maxWidth={isInline ? 640 : 540}
-      minHeight={isInline ? (successReceipt ? 'auto' : 680) : undefined}
+      minHeight={isInline ? 'auto' : undefined}
       headerActions={headerActions}
+      surface="light"
     >
       {/* Success View */}
       {successReceipt ? (
         <SendSuccessReceipt
+          surface={surface}
           amount={amount}
           tokenSymbol={tokenSymbol}
           tokenIcon={isCustom ? undefined : getTokenIcon(tokenSymbol)}
@@ -2489,6 +2572,7 @@ export default function SendModal({
         <form onSubmit={handleSend} className="flex flex-col gap-4 flex-1 justify-between">
           {/* Mode Switcher Tabs */}
           <SegmentedModeSwitch
+            surface={surface}
             options={modeOptions}
             activeId={sendMode}
             onChange={(mode) => {
@@ -2509,15 +2593,17 @@ export default function SendModal({
           {/* Error / Rejection Alert */}
           {error && (
             <div
-              className={`p-3 rounded-2xl border text-xs flex items-center gap-2.5 animate-fade-in ${isCanceledError
-                  ? 'bg-amber-500/10 border-amber-500/25 text-amber-300/90'
-                  : 'bg-rose-500/10 border-rose-500/25 text-rose-400'
-                }`}
+              role={isCanceledError ? 'status' : 'alert'}
+              className={`p-3 border text-xs flex items-center gap-2.5 animate-fade-in rounded-xl ${
+                isCanceledError
+                  ? 'bg-[var(--v2-testnet-soft)] border-[var(--v2-testnet)]/25 text-[var(--v2-testnet)]'
+                  : 'bg-[var(--v2-danger-soft)] border-[var(--v2-danger)]/25 text-[var(--v2-danger)]'
+              }`}
             >
               {isCanceledError ? (
-                <Ban className="w-4 h-4 shrink-0 text-amber-400" />
+                <Ban className="w-4 h-4 shrink-0 text-[var(--v2-testnet)]" />
               ) : (
-                <AlertTriangle className="w-4 h-4 shrink-0 text-rose-400" />
+                <AlertTriangle className="w-4 h-4 shrink-0 text-[var(--v2-danger)]" />
               )}
               <span className="flex-1 leading-relaxed">{error}</span>
             </div>
@@ -2525,7 +2611,8 @@ export default function SendModal({
 
           {/* Amount Input Panel */}
           <AssetInputPanel
-            label={sendMode === 'gateway' ? 'GATEWAY SEND AMOUNT' : 'AMOUNT TO SEND'}
+            surface="light"
+            label={sendMode === 'gateway' ? 'Gateway send amount' : 'Amount to send'}
             amount={amount}
             onAmountChange={(val) => {
               setMaxReserveNotice(null)
@@ -2551,15 +2638,18 @@ export default function SendModal({
           />
 
           {isGatewayQuoteUnavailable && (
-            <div className="text-[11px] text-amber-400/90 flex items-center justify-between gap-2 px-3 py-2 bg-amber-500/10 border border-amber-500/20 rounded-xl animate-fade-in">
+            <div
+              role="status"
+              className="flex items-center justify-between gap-2 px-3.5 py-2.5 border rounded-xl animate-fade-in text-xs text-[var(--v2-testnet)] bg-[var(--v2-testnet-soft)] border-[var(--v2-testnet)]/25"
+            >
               <div className="flex items-center gap-1.5">
-                <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-amber-400" />
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-[var(--v2-testnet)]" />
                 <span>Circle Gateway fee quote is currently unavailable.</span>
               </div>
               <button
                 type="button"
                 onClick={() => setGatewayQuoteRetryNonce((n) => n + 1)}
-                className="text-[11px] font-semibold text-amber-200 hover:text-white underline cursor-pointer shrink-0"
+                className="text-xs font-semibold text-[var(--v2-testnet)] hover:text-[var(--v2-ink)] underline cursor-pointer shrink-0 v2-focus-ring rounded-sm"
               >
                 Retry
               </button>
@@ -2567,8 +2657,11 @@ export default function SendModal({
           )}
 
           {isEvmOrUcwGateway && parseUsdcUnits(amount) > 0n && isInsufficient && gatewayDomainSummary.activeQuote && (
-            <div className="text-[11px] text-amber-400/90 flex items-center gap-1.5 px-3 py-2 bg-amber-500/10 border border-amber-500/20 rounded-xl animate-fade-in">
-              <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-amber-400" />
+            <div
+              role="alert"
+              className="flex items-center gap-1.5 px-3.5 py-2.5 border rounded-xl animate-fade-in text-xs text-[var(--v2-testnet)] bg-[var(--v2-testnet-soft)] border-[var(--v2-testnet)]/25"
+            >
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-[var(--v2-testnet)]" />
               <span>
                 {gatewayDomainSummary.bestSpendableUsdc <= 0
                   ? `No single Gateway domain balance exceeds the estimated Gateway fee (~${formatDynamicAmount(gatewayDomainSummary.activeQuote.minRequiredFeeUsdc, { maxDecimals: 6 })} USDC).`
@@ -2579,6 +2672,8 @@ export default function SendModal({
 
           {/* Recipient Address Field */}
           <RecipientAddressField
+            surface={surface}
+            label="Recipient address"
             value={recipient}
             onChange={(val) => {
               setRecipient(val)
@@ -2601,25 +2696,26 @@ export default function SendModal({
 
           {/* Arc Transaction Memo Collapsible (Arc Mainnet & Testnet) */}
           {isArcKey(selectedChain) && sendMode === 'direct' && activeToken === 'USDC' && (
-            <div className="rounded-xl bg-[#101323]/50 border border-white/[0.04] p-3 transition-all">
+            <div className="rounded-xl border p-3.5 bg-[var(--v2-surface-subtle)]/70 border-[var(--v2-border)]">
               <div className="flex items-center justify-between text-xs">
-                <div className="flex items-center gap-2 text-slate-300">
-                  <FileText className="w-3.5 h-3.5 text-indigo-400" />
-                  <span className="text-[12px] font-medium">
+                <div className="flex items-center gap-2 text-[var(--v2-ink)]">
+                  <FileText className="w-3.5 h-3.5 text-[var(--v2-accent)]" />
+                  <span className="text-xs font-medium">
                     {memoText ? `Memo: "${memoText}"` : 'Add Memo'}
                   </span>
                 </div>
                 <button
                   type="button"
+                  aria-expanded={showMemoPanel}
                   onClick={() => setShowMemoPanel((prev) => !prev)}
-                  className="text-[12px] text-indigo-400 hover:text-indigo-300 cursor-pointer"
+                  className="text-xs font-semibold text-[var(--v2-accent)] hover:text-[var(--v2-accent-hover)] cursor-pointer v2-focus-ring rounded-md px-1"
                 >
                   {showMemoPanel ? 'Hide' : memoText ? 'Edit' : '+ Add'}
                 </button>
               </div>
 
               {showMemoPanel && (
-                <div className="mt-3 pt-2.5 border-t border-white/[0.06] space-y-2.5 animate-fade-in">
+                <div className="mt-3 pt-2.5 border-t border-[var(--v2-border)] space-y-2.5 animate-fade-in">
                   {/* Preset Chips */}
                   <div className="flex flex-wrap items-center gap-1.5">
                     {MEMO_PRESETS.map((preset) => {
@@ -2630,11 +2726,12 @@ export default function SendModal({
                           type="button"
                           onClick={() => handleSelectMemoPreset(preset)}
                           title={preset.text}
-                          className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-semibold transition-all cursor-pointer ${isSelected
-                              ? 'bg-[rgba(152,150,255,0.18)] text-white border border-[rgba(152,150,255,0.45)] shadow-[0_0_12px_rgba(152,150,255,0.18)]'
-                              : 'bg-white/[0.04] text-slate-300 hover:text-white hover:bg-white/[0.08] border border-white/[0.08]'
-                            }`}
-                          style={{ fontFamily: 'var(--font-app)' }}
+                          className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-semibold cursor-pointer border transition-[background-color,border-color,color] duration-150 v2-focus-ring ${
+                            isSelected
+                              ? 'bg-[var(--v2-accent-soft)] text-[var(--v2-accent)] border-[var(--v2-accent)]/35'
+                              : 'bg-[var(--v2-surface-solid)] text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] hover:bg-[var(--v2-surface-subtle)] border-[var(--v2-border)]'
+                          }`}
+                          style={{ fontFamily: 'var(--v2-font-sans)' }}
                         >
                           <span className="text-[12px]">{preset.icon}</span>
                           <span>{preset.label}</span>
@@ -2645,8 +2742,8 @@ export default function SendModal({
                       <button
                         type="button"
                         onClick={handleClearMemo}
-                        className="px-2.5 py-1 rounded-full text-[11px] font-medium text-slate-400 hover:text-rose-300 hover:bg-rose-500/10 transition-colors ml-auto cursor-pointer"
-                        style={{ fontFamily: 'var(--font-app)' }}
+                        className="px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors ml-auto cursor-pointer text-[var(--v2-ink-muted)] hover:text-[var(--v2-danger)] hover:bg-[var(--v2-danger-soft)] v2-focus-ring"
+                        style={{ fontFamily: 'var(--v2-font-sans)' }}
                       >
                         Clear
                       </button>
@@ -2666,9 +2763,9 @@ export default function SendModal({
                           setSelectedPresetId(null)
                         }
                       }}
-                      className="w-full rounded-xl px-3 py-2 text-xs text-white bg-white/[0.04] border border-white/[0.08] focus:border-indigo-500/50 focus:outline-none placeholder:text-slate-500"
+                      className="w-full rounded-xl px-3 py-2 text-base sm:text-xs text-[var(--v2-ink)] bg-[var(--v2-surface-solid)] border border-[var(--v2-control-border)] hover:border-[var(--v2-ink-muted)] focus:border-[var(--v2-accent)] focus:ring-2 focus:ring-[var(--v2-accent)]/15 focus:outline-none placeholder:text-[var(--v2-ink-subtle)]"
                     />
-                    <div className="flex items-center justify-between text-[10px] text-slate-500 px-1">
+                    <div className="flex items-center justify-between px-1 text-[11px] text-[var(--v2-ink-muted)] v2-tabular">
                       <span>On-chain immutable transfer memo</span>
                       <span>{memoText.length}/120</span>
                     </div>
@@ -2681,6 +2778,7 @@ export default function SendModal({
           {/* Breakdown Accordion - Hidden until amount is entered */}
           {Boolean(amount && parseFloat(amount) > 0) && breakdownItems.length > 0 && (
             <TransactionBreakdown
+              surface={surface}
               summaryTitle="Transfer Breakdown"
               items={breakdownItems}
               defaultOpen={false}
@@ -2694,6 +2792,7 @@ export default function SendModal({
           {/* Primary Action Button */}
           <div className="pt-2">
             <FintechActionButton
+              surface={surface}
               disabled={ctaButtonState.disabled}
               loading={ctaButtonState.loading}
               loadingText={ctaButtonState.text}
@@ -2707,6 +2806,7 @@ export default function SendModal({
 
       {/* Token Selector Modal */}
       <TokenSelectorModal
+        surface={surface}
         isOpen={showTokenModal}
         onClose={() => setShowTokenModal(false)}
         tokens={tokenList}
@@ -2730,6 +2830,7 @@ export default function SendModal({
 
       {/* Network Selector Modal */}
       <ChainSelectorModal
+        surface={surface}
         isOpen={showChainModal}
         onClose={() => setShowChainModal(false)}
         chains={sendChainItems}
@@ -2780,39 +2881,36 @@ export default function SendModal({
     showSettings && sendMode !== 'gateway' && typeof document !== 'undefined'
       ? createPortal(
         <div
-          className="fixed inset-0 z-[250] flex items-center justify-center p-4 bg-black/70 backdrop-blur-md animate-fade-in overscroll-contain touch-none"
+          data-arcis-surface="light"
+          className="fixed inset-0 z-[250] flex items-center justify-center p-4 animate-fade-in overscroll-contain touch-none backdrop-blur-md"
+          style={{ backgroundColor: 'var(--v2-scrim)' }}
           onClick={() => setShowSettings(false)}
         >
           <div
             role="dialog"
             aria-modal="true"
             aria-label="Transaction Settings"
-            className="w-full max-w-[480px] rounded-3xl p-6 sm:p-7 shadow-2xl relative border space-y-5 animate-scale-in"
-            style={{
-              background: 'linear-gradient(180deg, rgba(16, 20, 36, 0.98) 0%, rgba(10, 12, 22, 0.99) 100%)',
-              borderColor: 'rgba(255, 255, 255, 0.1)',
-              boxShadow: '0 24px 64px -12px rgba(0, 0, 0, 0.9), 0 0 32px rgba(99, 102, 241, 0.15)',
-              fontFamily: 'var(--font-app)',
-            }}
+            className="w-full p-5 sm:p-6 relative border space-y-4 animate-scale-in max-w-[420px] modal-unzoom-100 rounded-2xl bg-[var(--v2-surface-solid)] border-[var(--v2-border)] shadow-[0_28px_64px_-16px_rgba(11,26,51,0.22)]"
+            style={{ fontFamily: 'var(--v2-font-sans)' }}
             onClick={(e) => e.stopPropagation()}
           >
             {/* Header */}
-            <div className="flex items-center justify-between pb-3.5 border-b border-white/[0.06]">
+            <div className="flex items-center justify-between pb-3.5 border-b border-[var(--v2-border)]">
               <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-xl flex items-center justify-center bg-indigo-500/10 border border-indigo-500/20 text-indigo-400">
+                <div className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 bg-[var(--v2-accent-soft)] text-[var(--v2-accent)]">
                   <Settings className="w-4 h-4" />
                 </div>
                 <div>
-                  <h3 className="text-base font-semibold text-white tracking-wide">
+                  <h3 className="text-base font-semibold text-[var(--v2-ink)] tracking-[-0.015em]">
                     Transaction Settings
                   </h3>
-                  <p className="text-[11px] text-slate-400">Execution speed and priority tiers</p>
                 </div>
               </div>
               <button
                 type="button"
+                aria-label="Close transaction settings"
                 onClick={() => setShowSettings(false)}
-                className="w-8 h-8 rounded-full flex items-center justify-center text-slate-400 hover:text-white bg-white/[0.04] hover:bg-white/[0.1] border border-white/[0.06] transition-all cursor-pointer"
+                className="w-8 h-8 rounded-full flex items-center justify-center text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] bg-[var(--v2-surface-subtle)] hover:bg-[var(--v2-accent-soft)] border border-[var(--v2-border)] transition-colors cursor-pointer v2-focus-ring"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -2821,25 +2919,22 @@ export default function SendModal({
             {/* Speed & Execution Priority Section */}
             {isPasskeySession ? (
               <div className="space-y-2 pt-1">
-                <div className="flex items-center justify-between px-3">
+                <div className="flex items-center justify-between px-1">
                   <span
-                    className="text-[12px] font-semibold tracking-wide text-[var(--secondary-colors--static-ether)]"
-                    style={{ fontFamily: 'var(--font-app)' }}
+                    className="text-xs font-semibold text-[var(--v2-ink-muted)]"
+                    style={{ fontFamily: 'var(--v2-font-sans)' }}
                   >
-                    NETWORK GAS &amp; PRIORITY
+                    Network gas &amp; priority
                   </span>
-                  <span className="text-[10px] font-mono font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full bg-[var(--purple-1)]/10 text-[var(--purple-1)] border border-[var(--purple-1)]/25">
+                  <span className="text-[10px] font-mono font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full bg-[var(--v2-accent-soft)] text-[var(--v2-accent)] border border-[var(--v2-accent)]/25">
                     SPONSORED
                   </span>
                 </div>
-                <div
-                  className="p-3.5 rounded-2xl border border-[var(--color-brand-border)] space-y-1"
-                  style={{ background: 'rgba(11, 13, 24, 0.65)' }}
-                >
-                  <div className="text-xs font-semibold text-[var(--base-colors--white)]">
+                <div className="p-4 rounded-2xl border border-[var(--v2-border)] bg-[var(--v2-accent-soft)]/60 space-y-1">
+                  <div className="text-xs font-semibold text-[var(--v2-ink)]">
                     Gas Sponsored by Circle Gas Station
                   </div>
-                  <p className="text-[11px] leading-relaxed text-[var(--fp-3)]">
+                  <p className="text-xs leading-relaxed text-[var(--v2-ink-muted)]">
                     Passkey transfers are gasless. Network fees and priority are managed automatically by the paymaster.
                   </p>
                 </div>
@@ -2847,6 +2942,7 @@ export default function SendModal({
             ) : (
               <div className="space-y-2 pt-1">
                 <SpeedFeeSelector
+                  surface="light"
                   selectedTier={speedTier}
                   onSelectTier={handleSpeedTierChange}
                   context="send"
@@ -2865,6 +2961,7 @@ export default function SendModal({
                       ? (mainnetPriorityQuery.isError ? 'unavailable' : mainnetPriorityQuery.data)
                       : undefined
                   }
+                  evmGasLimit={sendFeeMode === 'evm' ? evmSendGasLimit : undefined}
                   arcLiveFeePreview={sendFeeMode === 'arc-l1' ? arcLiveFeeQuery.data : undefined}
                 />
               </div>
@@ -2881,12 +2978,8 @@ export default function SendModal({
                 }
                 setShowSettings(false)
               }}
-              className="w-full flex items-center justify-center gap-2 py-3.5 px-6 rounded-full text-xs sm:text-sm font-semibold tracking-wide text-white transition-all duration-200 cursor-pointer shadow-lg shadow-purple-500/25 hover:scale-[1.01] hover:brightness-110 active:scale-[0.98]"
-              style={{
-                fontFamily: 'var(--font-app)',
-                background: 'linear-gradient(135deg, #9896ff 0%, #7c3aed 100%)',
-                boxShadow: '0 6px 24px rgba(152, 150, 255, 0.3)',
-              }}
+              className="meridian-cta-btn w-full flex items-center justify-center gap-2 py-3 px-6 rounded-full text-sm font-semibold text-white bg-[var(--v2-accent)] hover:bg-[var(--v2-accent-hover)] shadow-[0_14px_32px_-10px_rgba(11,83,191,0.48)] transition-[transform,background-color,box-shadow] duration-150 active:scale-[0.98] cursor-pointer v2-focus-ring"
+              style={{ fontFamily: 'var(--v2-font-sans)' }}
             >
               {isPasskeySession ? (
                 <span>Close</span>
@@ -2916,7 +3009,9 @@ export default function SendModal({
     <>
       {createPortal(
         <div
-          className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/75 backdrop-blur-md overscroll-contain touch-none"
+          data-arcis-surface="light"
+          className="fixed inset-0 z-[100] flex items-center justify-center p-4 overscroll-contain touch-none backdrop-blur-md"
+          style={{ backgroundColor: 'var(--v2-scrim)' }}
           onMouseDown={(e) => {
             if (e.target === e.currentTarget) onClose()
           }}
@@ -2927,7 +3022,7 @@ export default function SendModal({
             aria-modal="true"
             aria-label="Send tokens"
             tabIndex={-1}
-            className="w-full max-w-[540px] outline-none"
+            className="w-full max-w-[540px] outline-none modal-unzoom-100"
           >
             {content}
           </div>

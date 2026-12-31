@@ -1,6 +1,6 @@
 // src/components/marketplace/SessionBudgetModal.tsx
 // Session Budget & Enclave Manager for Arcis x402 AI Services
-// Designed strictly according to DESIGN.md (Aave Luxury + Arc Blockchain High-Fi Obsidian)
+// Styled with the USDC Liquid Meridian daylight design system (`--v2-*` tokens).
 // Creates and manages an ephemeral Session Enclave EOA in client memory.
 // Enables zero-click autonomous payments signed by the enclave key on Arc Testnet.
 import {
@@ -469,7 +469,7 @@ export default function SessionBudgetModal({
               ? () => {
                   void fetchEnclaveUsdcBalance(updated.sessionPublicKey || pubKey)
                     .then((bal) => setEnclaveBalance(bal))
-                    .catch(() => {})
+                    .catch((err) => console.warn('Failed to refresh session balance after funding:', err))
                 }
               : undefined,
         })
@@ -656,72 +656,57 @@ export default function SessionBudgetModal({
 
   return createPortal(
     <div
+      data-arcis-surface="light"
       role="dialog"
       aria-modal="true"
       aria-label="Session Key & Autonomous Enclave"
-      className="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-5 overflow-y-auto overscroll-contain touch-none"
+      className="fixed inset-0 z-[10010] flex items-center justify-center p-3 sm:p-5 overflow-y-auto overscroll-contain touch-none"
     >
-      {/* Backdrop: deep obsidian with blur */}
       <div
-        className="fixed inset-0 bg-[#07080d]/85 backdrop-blur-md transition-all duration-300 animate-fade-in"
+        className="fixed inset-0 bg-[var(--v2-scrim)] backdrop-blur-sm transition-opacity duration-200 animate-fade-in"
         onClick={onClose}
       />
 
-      {/* Modal Container: 28px superellipse, luxury obsidian surface */}
       <div
-        className="relative w-full max-w-xl rounded-[28px] overflow-hidden transition-all my-auto flex flex-col z-10"
+        className="modal-unzoom-100 relative w-full max-w-xl rounded-2xl overflow-hidden my-auto flex flex-col z-10 bg-[var(--v2-surface-solid)] border border-[var(--v2-border)] shadow-[0_28px_64px_-16px_rgba(11,26,51,0.22),0_8px_24px_-12px_rgba(11,83,191,0.14)]"
         onClick={(e) => e.stopPropagation()}
-        style={{
-          background:
-            'linear-gradient(145deg, rgba(22, 25, 42, 0.95) 0%, rgba(15, 17, 30, 0.97) 60%, rgba(9, 10, 18, 0.99) 100%)',
-          backdropFilter: 'blur(28px)',
-          WebkitBackdropFilter: 'blur(28px)',
-          border: '1px solid rgba(255, 255, 255, 0.08)',
-          boxShadow:
-            '0 32px 80px -16px rgba(0, 0, 0, 0.95), 0 0 0 1px rgba(255, 255, 255, 0.04), 0 0 48px rgba(152, 150, 255, 0.12)',
-        }}
       >
-        {/* Ambient Top Glow: Aave Purple & Cyan aura */}
-        <div className="absolute top-0 left-0 w-96 h-96 bg-[radial-gradient(ellipse_70%_50%_at_20%_0%,rgba(152,150,255,0.14)_0%,transparent_65%)] pointer-events-none" />
-        <div className="absolute top-0 right-0 w-80 h-80 bg-[radial-gradient(circle,rgba(6,182,212,0.08)_0%,transparent_70%)] pointer-events-none" />
+        <div
+          className="h-[2px] w-full"
+          style={{
+            background: 'linear-gradient(90deg, transparent 0%, #0B53BF 50%, #2775CA 100%)',
+          }}
+        />
 
         {/* Header */}
-        <div
-          className="relative px-6 py-5 border-b border-white/[0.06] flex items-center justify-between"
-          style={{ background: 'rgba(15, 18, 32, 0.45)' }}
-        >
-          <div className="flex items-center gap-3.5">
-            <div
-              className="w-10 h-10 rounded-[14px] border flex items-center justify-center text-white"
-              style={{
-                backgroundColor: 'rgba(152, 150, 255, 0.15)',
-                borderColor: 'rgba(152, 150, 255, 0.35)',
-                boxShadow: '0 0 16px rgba(152, 150, 255, 0.25)',
-              }}
-            >
-              <Zap className="w-5 h-5 text-[var(--color-brand-cyan)]" />
+        <div className="relative px-6 py-5 border-b border-[var(--v2-border)] bg-[var(--v2-canvas)] flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3.5 min-w-0">
+            <div className="w-10 h-10 rounded-xl border border-[var(--v2-border)] bg-[var(--v2-accent-soft)] flex items-center justify-center text-[var(--v2-accent)] shrink-0">
+              <Zap className="w-5 h-5" />
             </div>
-            <div>
+            <div className="min-w-0">
               <h3
-                className="text-lg font-bold text-white tracking-tight"
-                style={{ fontFamily: 'var(--font-display, Outfit, sans-serif)' }}
+                className="text-base sm:text-lg font-semibold text-[var(--v2-ink)] tracking-[-0.02em] truncate"
+                style={{ fontFamily: 'var(--v2-font-sans)' }}
               >
                 Session Key &amp; Autonomous Enclave
               </h3>
-              <div className="flex items-center gap-2">
-                <span className="arc-eyebrow text-[11px] text-[var(--secondary-colors--sky-sync)] font-semibold tracking-[0.2em]">
-                  Arcis x402 // Session Authority
-                </span>
-              </div>
+              <span
+                className="block text-[10px] font-medium uppercase tracking-[0.12em] text-[var(--v2-accent-hover)]"
+                style={{ fontFamily: 'var(--v2-font-mono)' }}
+              >
+                Arcis x402 · Session authority
+              </span>
             </div>
           </div>
 
           <button
+            type="button"
             onClick={() => {
               soundService.play('pop')
               onClose()
             }}
-            className="w-8 h-8 rounded-full bg-white/[0.04] border border-white/[0.08] hover:bg-white/[0.08] hover:border-white/20 text-slate-400 hover:text-white transition flex items-center justify-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--purple-1)]"
+            className="v2-focus-ring w-8 h-8 rounded-lg bg-[var(--v2-surface-solid)] border border-[var(--v2-border)] hover:border-[var(--v2-border-strong)] hover:bg-[var(--v2-surface-subtle)] text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] transition-colors flex items-center justify-center cursor-pointer shrink-0"
             aria-label="Close"
           >
             <X className="w-4 h-4" />
@@ -729,39 +714,27 @@ export default function SessionBudgetModal({
         </div>
 
         {/* Content */}
-        <div className="relative p-6 space-y-5 overflow-y-auto max-h-[85vh]">
+        <div className="relative p-6 space-y-5 overflow-y-auto max-h-[82vh]">
           {/* Cockpit HUD Ribbon */}
-          <div
-            className="p-5 rounded-[22px] border border-white/[0.08] relative overflow-hidden"
-            style={{
-              background: 'linear-gradient(135deg, rgba(20, 25, 46, 0.85) 0%, rgba(12, 16, 32, 0.9) 100%)',
-              boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 12px 32px -8px rgba(0, 0, 0, 0.6)',
-            }}
-          >
-            {/* Header of HUD */}
+          <div className="p-5 rounded-2xl border border-[var(--v2-border)] bg-[var(--v2-canvas)] relative overflow-hidden">
             <div
-              className={`flex items-center justify-between gap-2 min-h-[15px] ${isSessionActive ? 'pb-3.5 border-b border-white/[0.08]' : ''
-                }`}
+              className={`flex items-center justify-between gap-2 min-h-[15px] ${
+                isSessionActive ? 'pb-3.5 border-b border-[var(--v2-border)]' : ''
+              }`}
             >
               <div className="flex items-center gap-2">
                 {isSessionActive ? (
                   <div
-                    className="inline-flex items-center gap-2.5 px-3 py-1.5 rounded-full text-xs font-mono font-bold tracking-wider uppercase border leading-none select-none flex-shrink-0"
+                    className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-[11px] font-semibold tracking-wider uppercase border leading-none select-none flex-shrink-0"
                     style={{
-                      color: 'var(--status-success-fg)',
-                      backgroundColor: 'var(--status-success-bg)',
-                      borderColor: 'var(--status-success-border)',
-                      boxShadow: '0 0 12px var(--status-success-glow)',
+                      fontFamily: 'var(--v2-font-mono)',
+                      color: 'var(--v2-mainnet-text)',
+                      backgroundColor: 'var(--v2-mainnet-soft)',
+                      borderColor: 'rgba(12, 138, 97, 0.24)',
                     }}
                   >
-                    <span
-                      className="w-2 h-2 rounded-full animate-pulse flex-shrink-0"
-                      style={{
-                        backgroundColor: 'var(--earned-green)',
-                        boxShadow: '0 0 8px var(--earned-green)',
-                      }}
-                    />
-                    <span className="leading-none pt-0.5">ACTIVE SESSION</span>
+                    <span className="w-2 h-2 rounded-full bg-[var(--v2-mainnet)] flex-shrink-0" aria-hidden="true" />
+                    <span className="leading-none">ACTIVE SESSION</span>
                     <svg className="ub-ecg-svg h-3.5 w-10 flex-shrink-0" viewBox="0 0 42 14" aria-hidden="true">
                       <path
                         className="ub-ecg-path-bg"
@@ -774,76 +747,89 @@ export default function SessionBudgetModal({
                     </svg>
                   </div>
                 ) : (
-                  <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-mono font-semibold tracking-wider uppercase text-slate-400 bg-white/[0.04] border border-white/[0.08] leading-none select-none flex-shrink-0">
-                    <span className="w-2 h-2 rounded-full bg-slate-500 flex-shrink-0" />
-                    <span className="leading-none pt-0.5">INACTIVE SESSION</span>
+                  <div
+                    className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-[11px] font-semibold tracking-wider uppercase text-[var(--v2-ink-muted)] bg-[var(--v2-surface-subtle)] border border-[var(--v2-border)] leading-none select-none flex-shrink-0"
+                    style={{ fontFamily: 'var(--v2-font-mono)' }}
+                  >
+                    <span className="w-2 h-2 rounded-full bg-[var(--v2-rail-dot)] flex-shrink-0" aria-hidden="true" />
+                    <span className="leading-none">INACTIVE SESSION</span>
                   </div>
                 )}
               </div>
 
               {isSessionActive ? (
-                <div className="text-xs text-[var(--secondary-colors--sky-sync)] font-mono flex items-center gap-1.5 leading-none flex-shrink-0">
-                  <Clock className="w-3.5 h-3.5 text-[var(--secondary-colors--sky-sync)] flex-shrink-0" />
-                  <span className="tabular-nums font-semibold leading-none pt-0.5">{timeRemainingText}</span>
+                <div
+                  className="text-xs text-[var(--v2-accent-hover)] flex items-center gap-1.5 leading-none flex-shrink-0"
+                  style={{ fontFamily: 'var(--v2-font-mono)' }}
+                >
+                  <Clock className="w-3.5 h-3.5 text-[var(--v2-accent)] flex-shrink-0" />
+                  <span className="v2-tabular font-semibold leading-none">{timeRemainingText}</span>
                 </div>
               ) : (
-                <span className="text-[11px] text-slate-400 font-mono">
+                <span className="text-[11px] text-[var(--v2-ink-muted)]" style={{ fontFamily: 'var(--v2-font-mono)' }}>
                   No active policy
                 </span>
               )}
             </div>
 
-            {/* Inset Telemetry Matrix (3-Stat Strip): Only visible when an active session exists */}
             {isSessionActive && (
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-4">
-                <div className="p-3.5 rounded-2xl bg-[rgba(14,17,29,0.7)] border border-white/[0.06] space-y-1">
-                  <span className="text-[12px] font-mono uppercase tracking-wider text-slate-400 block truncate">
+                <div className="p-3.5 rounded-xl bg-[var(--v2-surface-solid)] border border-[var(--v2-border)] space-y-1">
+                  <span
+                    className="text-[10px] font-semibold uppercase tracking-wider text-[var(--v2-ink-muted)] block truncate"
+                    style={{ fontFamily: 'var(--v2-font-mono)' }}
+                  >
                     REMAINING
                   </span>
                   <div
-                    className="text-lg sm:text-xl font-bold text-[var(--secondary-colors--sky-sync)] tabular-nums flex items-baseline gap-1"
-                    style={{ fontFamily: 'var(--fonts--space-grotesk)' }}
+                    className="text-lg sm:text-xl font-semibold text-[var(--v2-ink)] v2-tabular flex items-baseline gap-1"
+                    style={{ fontFamily: 'var(--v2-font-sans)' }}
                   >
-                    <span className="text-[var(--secondary-colors--sky-sync)]">{remainingUsdc.toFixed(2)}</span>{' '}
-                    <span className="text-xs text-slate-500 font-mono font-normal">USDC</span>
+                    <span>{remainingUsdc.toFixed(2)}</span>{' '}
+                    <span className="text-xs text-[var(--v2-ink-muted)] font-medium" style={{ fontFamily: 'var(--v2-font-mono)' }}>USDC</span>
                   </div>
                 </div>
 
-                <div className="p-3.5 rounded-2xl bg-[rgba(14,17,29,0.7)] border border-white/[0.06] space-y-1">
-                  <span className="text-[12px] font-mono uppercase tracking-wider text-slate-400 block truncate">
+                <div className="p-3.5 rounded-xl bg-[var(--v2-surface-solid)] border border-[var(--v2-border)] space-y-1">
+                  <span
+                    className="text-[10px] font-semibold uppercase tracking-wider text-[var(--v2-ink-muted)] block truncate"
+                    style={{ fontFamily: 'var(--v2-font-mono)' }}
+                  >
                     TOTAL ENVELOPE
                   </span>
                   <div
-                    className="text-lg sm:text-xl font-bold text-[var(--secondary-colors--sky-sync)] tabular-nums flex items-baseline gap-1"
-                    style={{ fontFamily: 'var(--fonts--space-grotesk)' }}
+                    className="text-lg sm:text-xl font-semibold text-[var(--v2-ink)] v2-tabular flex items-baseline gap-1"
+                    style={{ fontFamily: 'var(--v2-font-sans)' }}
                   >
                     <span>{config.maxSpendUsdc.toFixed(2)}</span>{' '}
-                    <span className="text-xs text-slate-500 font-mono font-normal">USDC</span>
+                    <span className="text-xs text-[var(--v2-ink-muted)] font-medium" style={{ fontFamily: 'var(--v2-font-mono)' }}>USDC</span>
                   </div>
                 </div>
 
-                <div className="p-3.5 rounded-2xl bg-[rgba(14,17,29,0.7)] border border-white/[0.06] space-y-1">
-                  <span className="text-[12px] font-mono uppercase tracking-wider text-slate-400 block truncate">
+                <div className="p-3.5 rounded-xl bg-[var(--v2-surface-solid)] border border-[var(--v2-border)] space-y-1">
+                  <span
+                    className="text-[10px] font-semibold uppercase tracking-wider text-[var(--v2-ink-muted)] block truncate"
+                    style={{ fontFamily: 'var(--v2-font-mono)' }}
+                  >
                     SPENT VOLUME
                   </span>
                   <div
-                    className="text-lg sm:text-xl font-bold text-[var(--secondary-colors--sky-sync)] tabular-nums flex items-baseline gap-1"
-                    style={{ fontFamily: 'var(--fonts--space-grotesk)' }}
+                    className="text-lg sm:text-xl font-semibold text-[var(--v2-ink)] v2-tabular flex items-baseline gap-1"
+                    style={{ fontFamily: 'var(--v2-font-sans)' }}
                   >
                     <span>{config.spentUsdc.toFixed(4)}</span>{' '}
-                    <span className="text-xs text-slate-500 font-mono font-normal">USDC</span>
+                    <span className="text-xs text-[var(--v2-ink-muted)] font-medium" style={{ fontFamily: 'var(--v2-font-mono)' }}>USDC</span>
                   </div>
                 </div>
               </div>
             )}
 
-            {/* Glowing Budget Progress Bar: Only visible when an active session exists */}
             {isSessionActive && config.maxSpendUsdc > 0 && (
               <div className="space-y-2 pt-3.5">
-                <div className="flex items-center justify-between text-[12px] font-mono">
-                  <span className="text-slate-400 tracking-wide uppercase text-[12px]">Envelope Usage</span>
-                  <span className="text-slate-500 tabular-nums text-[12px]">
-                    <span className="text-slate-300 font-semibold">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-[var(--v2-ink-muted)] font-medium">Envelope Usage</span>
+                  <span className="text-[var(--v2-ink-muted)] v2-tabular" style={{ fontFamily: 'var(--v2-font-mono)' }}>
+                    <span className="text-[var(--v2-ink)] font-semibold">
                       {Math.max(0, 100 - spentPercent)}%
                     </span>{' '}
                     available
@@ -851,7 +837,7 @@ export default function SessionBudgetModal({
                 </div>
 
                 <div
-                  className="relative h-1.5 w-full rounded-full bg-white/[0.06] overflow-hidden"
+                  className="relative h-1.5 w-full rounded-full bg-[rgba(11,83,191,0.10)] overflow-hidden"
                   role="progressbar"
                   aria-label="Session envelope progress"
                   aria-valuemin={0}
@@ -859,11 +845,10 @@ export default function SessionBudgetModal({
                   aria-valuenow={remainingUsdc}
                 >
                   <div
-                    className="h-full rounded-full transition-all duration-700 ease-out"
+                    className="h-full rounded-full transition-[width] duration-700 ease-out"
                     style={{
                       width: `${Math.min(100, Math.max(0, remainingRatio * 100))}%`,
-                      background: 'linear-gradient(135deg, #9896ff 0%, #7c3aed 100%)',
-                      boxShadow: remainingRatio > 0 ? '0 0 12px rgba(152, 150, 255, 0.35)' : undefined,
+                      background: 'linear-gradient(90deg, #0B53BF 0%, #2775CA 100%)',
                     }}
                   />
                 </div>
@@ -871,94 +856,88 @@ export default function SessionBudgetModal({
             )}
           </div>
 
-          {/* Ephemeral Identity & Cryptographic Enclave Card - Only shown when session is active */}
+          {/* Ephemeral Identity & Cryptographic Enclave Card */}
           {isSessionActive && config.sessionPublicKey && (
-            <div
-              className="p-5 rounded-[22px] border border-white/[0.08] space-y-3.5 relative overflow-hidden"
-              style={{ background: 'rgba(11, 14, 25, 0.75)' }}
-            >
-              {/* Enclave Header */}
-              <div className="flex items-center justify-between text-xs">
-                <div className="flex items-center gap-2 font-mono text-[11px]">
-                  <span className="arc-eyebrow text-[11px] font-semibold tracking-wider text-white">
-                    SESSION ENCLAVE
+            <div className="p-5 rounded-2xl border border-[var(--v2-border)] bg-[var(--v2-canvas)] space-y-3.5">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span
+                    className="text-[11px] font-semibold uppercase tracking-wider text-[var(--v2-ink)]"
+                    style={{ fontFamily: 'var(--v2-font-mono)' }}
+                  >
+                    Session enclave
                   </span>
                   {enclaveBalance > 0 ? (
-                    <span className="px-2.5 py-0.5 rounded-full border border-[var(--earned-green)]/30 bg-[var(--earned-green)]/10 text-[10px] font-mono uppercase text-[var(--earned-green)] flex items-center gap-1.5 shadow-[0_0_10px_rgba(1,208,98,0.2)]">
-                      <span className="w-1.5 h-1.5 rounded-full bg-[var(--earned-green)] animate-pulse" />
+                    <span
+                      className="px-2.5 py-0.5 rounded-full border border-[rgba(12,138,97,0.24)] bg-[var(--v2-mainnet-soft)] text-[10px] font-semibold uppercase text-[var(--v2-mainnet-text)] flex items-center gap-1.5"
+                      style={{ fontFamily: 'var(--v2-font-mono)' }}
+                    >
+                      <span className="w-1.5 h-1.5 rounded-full bg-[var(--v2-mainnet)]" aria-hidden="true" />
                       Active &amp; Funded
                     </span>
                   ) : (
                     <span
-                      className="px-2.5 py-0.5 rounded-full border text-[10px] font-mono uppercase flex items-center gap-1.5"
+                      className="px-2.5 py-0.5 rounded-full border text-[10px] font-semibold uppercase flex items-center gap-1.5"
                       style={{
-                        borderColor: 'var(--status-cancelled-border)',
-                        backgroundColor: 'var(--status-cancelled-bg)',
-                        color: 'var(--status-cancelled-fg)',
+                        fontFamily: 'var(--v2-font-mono)',
+                        borderColor: 'rgba(163, 81, 10, 0.24)',
+                        backgroundColor: 'var(--v2-testnet-soft)',
+                        color: 'var(--v2-testnet)',
                       }}
                     >
-                      <span
-                        className="w-1.5 h-1.5 rounded-full"
-                        style={{ backgroundColor: 'var(--status-cancelled-accent)' }}
-                      />
+                      <span className="w-1.5 h-1.5 rounded-full bg-[var(--v2-testnet)]" aria-hidden="true" />
                       Active (Exhausted)
                     </span>
                   )}
                 </div>
               </div>
 
-              {/* Address Display Box */}
-              <div
-                className="flex items-center justify-between gap-2 p-3 rounded-xl border border-white/[0.08] font-mono text-xs"
-                style={{ background: 'rgba(8, 10, 18, 0.85)' }}
-              >
-                <span className="text-white truncate font-semibold tracking-wide">
+              <div className="flex items-center justify-between gap-2 p-3 rounded-xl border border-[var(--v2-border)] bg-[var(--v2-surface-solid)] text-xs" style={{ fontFamily: 'var(--v2-font-mono)' }}>
+                <span className="text-[var(--v2-ink)] truncate font-semibold tracking-wide">
                   {config.sessionPublicKey}
                 </span>
-                <div className="flex items-center gap-1.5 flex-shrink-0">
+                <div className="flex items-center gap-1 flex-shrink-0">
                   <button
+                    type="button"
                     onClick={handleCopyAddress}
-                    className="p-1.5 rounded-lg text-white/60 hover:text-white hover:bg-white/10 transition cursor-pointer"
+                    className="v2-focus-ring p-1.5 rounded-lg text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] hover:bg-[var(--v2-surface-subtle)] transition-colors cursor-pointer"
                     title="Copy enclave public address"
+                    aria-label="Copy enclave public address"
                   >
-                    {copiedKey ? <Check className="w-3.5 h-3.5 text-[var(--earned-green)]" /> : <Copy className="w-3.5 h-3.5" />}
+                    {copiedKey ? <Check className="w-3.5 h-3.5 text-[var(--v2-mainnet)]" /> : <Copy className="w-3.5 h-3.5" />}
                   </button>
                   <a
                     href={getExplorerAddressUrl(ACTIVE_ARC_KEY, config.sessionPublicKey)}
                     target="_blank"
                     rel="noreferrer"
-                    className="p-1.5 rounded-lg text-white/60 hover:text-[var(--secondary-colors--sky-sync)] hover:bg-white/10 transition"
+                    className="v2-focus-ring p-1.5 rounded-lg text-[var(--v2-ink-muted)] hover:text-[var(--v2-accent)] hover:bg-[var(--v2-surface-subtle)] transition-colors"
                     title="Inspect on ArcScan"
+                    aria-label="Inspect on ArcScan"
                   >
                     <ExternalLink className="w-3.5 h-3.5" />
                   </a>
                 </div>
               </div>
 
-              <p className="text-[11px] text-white/45 leading-relaxed font-sans">
+              <p className="text-xs text-[var(--v2-ink-muted)] leading-relaxed">
                 The ephemeral private key resides strictly in client memory. When revoked, remaining funds are automatically swept back to your wallet.
               </p>
             </div>
           )}
 
           {/* Configuration Controls & Duration Stepper */}
-          <div
-            className="p-5 rounded-[22px] border border-white/[0.08] space-y-4 text-xs"
-            style={{ background: 'rgba(11, 14, 25, 0.75)' }}
-          >
-            {/* Session Spending Ceiling */}
+          <div className="p-5 rounded-2xl border border-[var(--v2-border)] bg-[var(--v2-canvas)] space-y-4 text-xs">
             <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <label className="arc-eyebrow text-[11px] font-semibold tracking-wider text-[var(--secondary-colors--sky-sync)] uppercase">
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  className="text-[11px] font-semibold tracking-wider text-[var(--v2-ink-muted)] uppercase"
+                  style={{ fontFamily: 'var(--v2-font-mono)' }}
+                >
                   SPEND ENVELOPE
                 </label>
                 <span
-                  className="text-xs font-mono font-bold px-2.5 py-0.5 rounded-full"
-                  style={{
-                    backgroundColor: 'rgba(152, 150, 255, 0.12)',
-                    border: '1px solid rgba(152, 150, 255, 0.3)',
-                    color: 'var(--purple-1)',
-                  }}
+                  className="text-xs font-semibold px-2.5 py-0.5 rounded-full v2-tabular bg-[var(--v2-accent-soft)] border border-[var(--v2-border)] text-[var(--v2-accent-hover)]"
+                  style={{ fontFamily: 'var(--v2-font-mono)' }}
                 >
                   {customBudget} USDC
                 </span>
@@ -976,10 +955,11 @@ export default function SessionBudgetModal({
                         setIsCustomBudget(false)
                         setCustomBudget(amt.toString())
                       }}
-                      className={`py-2 px-1 rounded-xl text-xs font-semibold font-mono transition-all duration-200 cursor-pointer border text-center ${isSelected
-                        ? 'text-white border-[rgba(152,150,255,0.6)] bg-[rgba(152,150,255,0.18)] shadow-[0_0_16px_rgba(152,150,255,0.25)]'
-                        : 'bg-white/[0.03] text-slate-300 border-white/[0.06] hover:bg-white/[0.07] hover:border-white/[0.12]'
-                        }`}
+                      className={`v2-focus-ring py-2 px-1 rounded-xl text-xs font-semibold transition-[background-color,border-color,color] duration-150 cursor-pointer border text-center v2-tabular ${
+                        isSelected
+                          ? 'text-[var(--v2-accent-hover)] border-[var(--v2-accent)] bg-[var(--v2-accent-soft)]'
+                          : 'bg-[var(--v2-surface-solid)] text-[var(--v2-ink-muted)] border-[var(--v2-border)] hover:text-[var(--v2-ink)] hover:border-[var(--v2-border-strong)]'
+                      }`}
                     >
                       {amt} USDC
                     </button>
@@ -991,10 +971,11 @@ export default function SessionBudgetModal({
                     soundService.play('pop')
                     setIsCustomBudget(true)
                   }}
-                  className={`py-2 px-1 rounded-xl text-xs font-semibold font-mono transition-all duration-200 cursor-pointer border text-center ${isCustomBudget
-                    ? 'text-white border-[rgba(152,150,255,0.6)] bg-[rgba(152,150,255,0.18)] shadow-[0_0_16px_rgba(152,150,255,0.25)]'
-                    : 'bg-white/[0.03] text-slate-300 border-white/[0.06] hover:bg-white/[0.07] hover:border-white/[0.12]'
-                    }`}
+                  className={`v2-focus-ring py-2 px-1 rounded-xl text-xs font-semibold transition-[background-color,border-color,color] duration-150 cursor-pointer border text-center ${
+                    isCustomBudget
+                      ? 'text-[var(--v2-accent-hover)] border-[var(--v2-accent)] bg-[var(--v2-accent-soft)]'
+                      : 'bg-[var(--v2-surface-solid)] text-[var(--v2-ink-muted)] border-[var(--v2-border)] hover:text-[var(--v2-ink)] hover:border-[var(--v2-border-strong)]'
+                  }`}
                 >
                   Custom
                 </button>
@@ -1002,7 +983,7 @@ export default function SessionBudgetModal({
 
               {isCustomBudget && (
                 <div className="relative animate-fade-in pt-1">
-                  <div className="relative flex items-center rounded-xl bg-black/40 border border-white/[0.1] focus-within:border-[var(--purple-1)] focus-within:ring-1 focus-within:ring-[var(--purple-1)]/30 transition-all overflow-hidden">
+                  <div className="relative flex items-center rounded-xl bg-[var(--v2-surface-solid)] border border-[var(--v2-control-border)] focus-within:border-[var(--v2-accent)] focus-within:ring-2 focus-within:ring-[var(--v2-accent)]/15 transition-[border-color,box-shadow] duration-150 overflow-hidden">
                     <input
                       type="number"
                       min="0.10"
@@ -1010,9 +991,13 @@ export default function SessionBudgetModal({
                       value={customBudget}
                       onChange={(e) => setCustomBudget(e.target.value)}
                       placeholder="Enter custom budget in USDC"
-                      className="w-full bg-transparent px-3 py-2 text-xs text-white font-mono tabular-nums focus:outline-none"
+                      className="w-full bg-transparent px-3 py-2 text-base sm:text-[13px] text-[var(--v2-ink)] v2-tabular focus:outline-none"
+                      style={{ fontFamily: 'var(--v2-font-mono)' }}
                     />
-                    <span className="pr-4 text-xs text-[var(--secondary-colors--sky-sync)] font-mono font-semibold">
+                    <span
+                      className="pr-4 text-xs text-[var(--v2-ink-muted)] font-semibold"
+                      style={{ fontFamily: 'var(--v2-font-mono)' }}
+                    >
                       USDC
                     </span>
                   </div>
@@ -1020,19 +1005,17 @@ export default function SessionBudgetModal({
               )}
             </div>
 
-            {/* Session Duration Policy */}
-            <div className="space-y-2 pt-3 border-t border-white/[0.06]">
-              <div className="flex items-center justify-between">
-                <label className="arc-eyebrow text-[11px] font-semibold tracking-wider text-[var(--secondary-colors--sky-sync)] uppercase block">
-                  SESSION DURATION
+            <div className="space-y-2 pt-3 border-t border-[var(--v2-border)]">
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  className="text-[11px] font-semibold tracking-wider text-[var(--v2-ink-muted)] uppercase block"
+                  style={{ fontFamily: 'var(--v2-font-mono)' }}
+                >
+                  Session duration
                 </label>
                 <span
-                  className="text-xs font-mono font-bold px-2.5 py-0.5 rounded-full"
-                  style={{
-                    backgroundColor: 'rgba(152, 150, 255, 0.12)',
-                    border: '1px solid rgba(152, 150, 255, 0.3)',
-                    color: 'var(--purple-1)',
-                  }}
+                  className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-[var(--v2-accent-soft)] border border-[var(--v2-border)] text-[var(--v2-accent-hover)]"
+                  style={{ fontFamily: 'var(--v2-font-mono)' }}
                 >
                   {selectedDuration === 1 ? '1 Hour' : selectedDuration === 168 ? '7 Days' : `${selectedDuration} Hours`}
                 </span>
@@ -1051,10 +1034,11 @@ export default function SessionBudgetModal({
                       soundService.play('pop')
                       setSelectedDuration(dur.hours)
                     }}
-                    className={`py-2.5 px-2 rounded-xl text-xs font-mono font-semibold border transition cursor-pointer text-center ${selectedDuration === dur.hours
-                      ? 'bg-[var(--purple-1)]/20 border-[var(--purple-1)] text-white shadow-[0_0_16px_rgba(152,150,255,0.25)]'
-                      : 'bg-white/[0.02] border-white/[0.06] text-slate-400 hover:text-white hover:bg-white/[0.06]'
-                      }`}
+                    className={`v2-focus-ring py-2.5 px-2 rounded-xl text-xs font-semibold border transition-[background-color,border-color,color] duration-150 cursor-pointer text-center ${
+                      selectedDuration === dur.hours
+                        ? 'bg-[var(--v2-accent-soft)] border-[var(--v2-accent)] text-[var(--v2-accent-hover)]'
+                        : 'bg-[var(--v2-surface-solid)] border-[var(--v2-border)] text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] hover:border-[var(--v2-border-strong)]'
+                    }`}
                   >
                     {dur.label}
                   </button>
@@ -1062,7 +1046,6 @@ export default function SessionBudgetModal({
               </div>
             </div>
 
-            {/* Autonomous Zero-Popup Execution Toggle */}
             <div
               role="switch"
               aria-checked={autoExecute}
@@ -1074,34 +1057,37 @@ export default function SessionBudgetModal({
                   handleToggleAuto()
                 }
               }}
-              className="p-3 rounded-xl bg-white/[0.02] border border-white/[0.06] hover:border-white/[0.12] transition-all flex items-center justify-between gap-3 cursor-pointer select-none"
+              className="v2-focus-ring p-3.5 rounded-xl bg-[var(--v2-surface-solid)] border border-[var(--v2-border)] hover:border-[var(--v2-border-strong)] transition-colors flex items-center justify-between gap-3 cursor-pointer select-none"
             >
               <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-7 h-7 rounded-lg bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center flex-shrink-0 text-indigo-400">
-                  <ShieldCheck className="w-3.5 h-3.5 text-[var(--purple-1)]" />
+                <div className="w-8 h-8 rounded-lg bg-[var(--v2-accent-soft)] border border-[var(--v2-border)] flex items-center justify-center flex-shrink-0 text-[var(--v2-accent)]">
+                  <ShieldCheck className="w-4 h-4" />
                 </div>
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
-                    <span className="text-xs font-semibold text-white truncate">Autonomous Mode</span>
-                    <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
+                    <span className="text-xs font-semibold text-[var(--v2-ink)] truncate">Autonomous Mode</span>
+                    <span
+                      className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-[var(--v2-accent-soft)] text-[var(--v2-accent-hover)] border border-[var(--v2-border)]"
+                      style={{ fontFamily: 'var(--v2-font-mono)' }}
+                    >
                       Zero-Popup
                     </span>
                   </div>
-                  <p className="text-[10px] text-slate-400 truncate">
+                  <p className="text-[11px] text-[var(--v2-ink-muted)] truncate">
                     Execute authorized transactions within caps without pop-up prompts
                   </p>
                 </div>
               </div>
 
               <div
-                className={`w-9 h-5 rounded-full transition-colors relative flex-shrink-0 p-0.5 ${autoExecute
-                  ? 'bg-gradient-to-r from-[#9896ff] to-[#7c3aed]'
-                  : 'bg-white/[0.1]'
-                  }`}
+                className={`w-9 h-5 rounded-full transition-colors relative flex-shrink-0 p-0.5 ${
+                  autoExecute ? 'bg-[var(--v2-accent)]' : 'bg-[var(--v2-control-border)]/45'
+                }`}
               >
                 <div
-                  className={`w-4 h-4 rounded-full bg-white transition-transform ${autoExecute ? 'translate-x-4' : 'translate-x-0'
-                    }`}
+                  className={`w-4 h-4 rounded-full bg-white shadow-sm transition-transform duration-150 ${
+                    autoExecute ? 'translate-x-4' : 'translate-x-0'
+                  }`}
                 />
               </div>
             </div>
@@ -1109,56 +1095,40 @@ export default function SessionBudgetModal({
 
           {showForceReset && (
             <div
+              role="alert"
               className="p-3.5 my-3 rounded-xl border text-center space-y-2 animate-fade-in"
               style={{
-                backgroundColor: 'var(--status-error-bg)',
-                borderColor: 'var(--status-error-border)',
+                backgroundColor: 'var(--v2-danger-soft)',
+                borderColor: 'rgba(200, 30, 30, 0.24)',
               }}
             >
-              <div
-                className="flex items-center justify-center gap-1.5 text-xs font-semibold"
-                style={{ color: 'var(--status-error-fg)' }}
-              >
-                <AlertTriangle
-                  className="w-4 h-4 flex-shrink-0"
-                  style={{ color: 'var(--status-error-accent)' }}
-                />
-                <span>Signing Key Not Found in Client Storage</span>
+              <div className="flex items-center justify-center gap-1.5 text-xs font-semibold text-[var(--v2-danger)]">
+                <AlertTriangle className="w-4 h-4 flex-shrink-0 text-[var(--v2-danger)]" />
+                <span>Signing key not found in client storage</span>
               </div>
-              <p className="text-[11px] text-white/75 leading-relaxed font-sans">
+              <p className="text-[11px] text-[var(--v2-ink-muted)] leading-relaxed">
                 The ephemeral key for this session cannot be located in storage (likely created before multi-tab storage was enabled, or cleared). You can force-reset the local session policy to unlock this window and start fresh.
               </p>
               <button
                 type="button"
                 onClick={handleForceReset}
-                className="mt-1 px-4 py-1.5 rounded-full border text-xs font-semibold font-mono transition cursor-pointer hover:brightness-110"
-                style={{
-                  backgroundColor: 'rgba(244, 63, 94, 0.16)',
-                  borderColor: 'var(--status-error-border)',
-                  color: 'var(--status-error-fg)',
-                }}
+                className="v2-focus-ring mt-1 px-4 py-1.5 rounded-full border border-[rgba(200,30,30,0.28)] bg-[var(--v2-surface-solid)] text-[var(--v2-danger)] hover:bg-[var(--v2-danger-soft)] text-xs font-semibold transition-colors cursor-pointer"
               >
-                Force Reset Session Policy
+                Force reset session policy
               </button>
             </div>
           )}
 
-          {/* Action Row: Revoke (if active) & Activate/Update Session */}
           <div className="pt-2 flex items-center justify-between gap-3">
             {isSessionActive && config.sessionPublicKey ? (
               <button
                 type="button"
                 onClick={handleRevoke}
                 disabled={isSweeping || isFunding || isSaving || !config.sessionPublicKey}
-                className="flex items-center gap-1.5 text-xs transition cursor-pointer px-3.5 py-2 rounded-full border hover:brightness-110 disabled:opacity-50 disabled:cursor-not-allowed"
-                style={{
-                  backgroundColor: 'var(--status-error-bg)',
-                  borderColor: 'var(--status-error-border)',
-                  color: 'var(--status-error-fg)',
-                }}
+                className="v2-focus-ring flex items-center gap-1.5 text-xs font-semibold transition-colors cursor-pointer px-4 py-2 rounded-full border border-[rgba(200,30,30,0.26)] bg-[var(--v2-danger-soft)] text-[var(--v2-danger)] hover:bg-[var(--v2-danger)] hover:text-white disabled:opacity-50 disabled:cursor-not-allowed"
               >
-                <Trash2 className="w-3.5 h-3.5" style={{ color: 'var(--status-error-accent)' }} />
-                <span>Revoke Session</span>
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Revoke session</span>
               </button>
             ) : (
               <div />
@@ -1168,50 +1138,43 @@ export default function SessionBudgetModal({
               type="button"
               onClick={() => handleActivateAndFund(targetBudget, selectedDuration)}
               disabled={isFunding || isSweeping || isSaving}
-              className={`px-6 py-2.5 rounded-full font-semibold text-xs tracking-wide transition-all duration-200 flex items-center gap-2 select-none ${!(isFunding || isSweeping || isSaving)
-                ? 'text-white hover:scale-[1.01] hover:brightness-110 active:scale-[0.98] cursor-pointer'
-                : 'bg-white/[0.04] text-white/40 border border-white/[0.06] cursor-not-allowed opacity-80'
-                }`}
-              style={{
-                fontFamily: 'var(--font-app)',
-                ...(!(isFunding || isSweeping || isSaving)
-                  ? {
-                    background: 'linear-gradient(135deg, #9896ff 0%, #7c3aed 100%)',
-                    boxShadow: '0 6px 24px rgba(152, 150, 255, 0.3)',
-                  }
-                  : {}),
-              }}
+              className={`v2-focus-ring px-6 py-2.5 rounded-full font-semibold text-xs tracking-wide transition-[transform,background-color,box-shadow,opacity] duration-150 flex items-center gap-2 select-none ${
+                !(isFunding || isSweeping || isSaving)
+                  ? 'meridian-cta-btn bg-[var(--v2-accent)] hover:bg-[var(--v2-accent-hover)] text-white shadow-[0_12px_28px_-10px_rgba(11,83,191,0.48)] active:scale-[0.97] cursor-pointer'
+                  : 'bg-[var(--v2-surface-subtle)] text-[var(--v2-ink-muted)] border border-[var(--v2-border)] cursor-not-allowed'
+              }`}
+              style={{ fontFamily: 'var(--v2-font-sans)' }}
             >
               {savedSuccess ? (
                 <>
-                  <CheckCircle2 className="w-4 h-4" style={{ color: 'var(--earned-green)' }} />
-                  <span>{resetSuccessNotice ? 'Session Updated!' : 'Activated &amp; Funded!'}</span>
+                  <CheckCircle2 className="w-4 h-4 text-[var(--v2-mainnet)]" />
+                  <span>{resetSuccessNotice ? 'Session Updated!' : 'Activated & Funded!'}</span>
                 </>
               ) : isFunding ? (
-                  <>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin text-white" />
-                    <span>Funding ({amountToFund > 0 ? amountToFund : targetBudget} USDC)...</span>
-                  </>
-                ) : isSaving ? (
-                  <>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin text-white" />
-                    <span>Activating Policy...</span>
-                  </>
-                ) : (
-                  <>
-                    {isSessionActive ? <RefreshCw className="w-3.5 h-3.5 text-white" /> : <Lock className="w-3.5 h-3.5 text-white" />}
-                    <span>
-                      {isSessionActive
-                        ? (amountToFund > 0 ? `UPDATE SESSION (+${amountToFund.toFixed(2)} USDC)` : 'UPDATE SESSION')
-                        : `ACTIVATE SESSION & FUND (${targetBudget} USDC)`}
-                    </span>
-                  </>
-                )}
-              </button>
-            </div>
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <span>Funding ({amountToFund > 0 ? amountToFund : targetBudget} USDC)...</span>
+                </>
+              ) : isSaving ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <span>Activating Policy...</span>
+                </>
+              ) : (
+                <>
+                  {isSessionActive ? <RefreshCw className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
+                  <span>
+                    {isSessionActive
+                      ? (amountToFund > 0 ? `UPDATE SESSION (+${amountToFund.toFixed(2)} USDC)` : 'UPDATE SESSION')
+                      : `ACTIVATE SESSION & FUND (${targetBudget} USDC)`}
+                  </span>
+                </>
+              )}
+            </button>
           </div>
         </div>
-      </div>,
+      </div>
+    </div>,
     document.body
   )
 }

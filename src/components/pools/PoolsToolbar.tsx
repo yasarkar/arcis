@@ -30,42 +30,26 @@ export const PoolsToolbar: React.FC<PoolsToolbarProps> = ({
 
   return (
     <div className="w-full flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3 sm:gap-4 my-6">
-      {/* ── Left Side: Full-width / Expanded Search Bar (Matching Screenshot) ── */}
+      {/* ── Left Side: Full-width / Expanded Search Bar ── */}
       <div className="relative flex-1 min-w-0">
         <Search
           size={16}
-          className="absolute left-4 top-1/2 -translate-y-1/2 text-[var(--fp-4)] pointer-events-none transition-colors"
+          className="absolute left-4 top-1/2 -translate-y-1/2 text-[var(--v2-ink-muted)] pointer-events-none"
         />
         <input
           type="text"
           placeholder="Search for pools"
           value={searchQuery}
           onChange={(e) => onSearchChange(e.target.value)}
-          className="w-full pl-11 pr-4 py-3 sm:py-3.5 rounded-2xl text-sm text-white placeholder-[var(--fp-4)] transition-all duration-200 outline-none"
-          style={{
-            background: 'rgba(15, 18, 32, 0.8)',
-            border: '1px solid rgba(255, 255, 255, 0.08)',
-            boxShadow: 'inset 0 1px 3px rgba(0, 0, 0, 0.3)',
-            fontFamily: 'var(--font-app)',
-          }}
-          onFocus={(e) => {
-            e.currentTarget.style.borderColor = 'rgba(152, 150, 255, 0.4)'
-            e.currentTarget.style.boxShadow = '0 0 14px rgba(152, 150, 255, 0.15)'
-          }}
-          onBlur={(e) => {
-            e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.08)'
-            e.currentTarget.style.boxShadow = 'inset 0 1px 3px rgba(0, 0, 0, 0.3)'
-          }}
+          className="w-full pl-11 pr-4 py-3 sm:py-3.5 rounded-2xl text-sm text-[var(--v2-ink)] placeholder:text-[var(--v2-ink-subtle)] bg-[var(--v2-surface-solid)] border border-[var(--v2-control-border)] focus:border-[var(--v2-accent)] focus:outline-none focus:ring-2 focus:ring-[var(--v2-accent)]/15 transition-[border-color,box-shadow] duration-150"
+          style={{ fontFamily: 'var(--v2-font-sans)' }}
         />
       </div>
 
       {/* ── Right Side Controls & Action Buttons ── */}
       <div className="flex items-center gap-2 sm:gap-3 shrink-0 flex-wrap justify-between md:justify-end">
         {/* Category Filters (Pills) */}
-        <div
-          className="flex items-center p-1 rounded-2xl border border-white/[0.08]"
-          style={{ background: 'rgba(12, 15, 26, 0.75)' }}
-        >
+        <div className="meridian-glass-quiet flex items-center p-1 rounded-full">
           {categories.map((cat) => {
             const isActive = activeCategory === cat.id
             return (
@@ -73,10 +57,10 @@ export const PoolsToolbar: React.FC<PoolsToolbarProps> = ({
                 key={cat.id}
                 type="button"
                 onClick={() => onCategoryChange(cat.id)}
-                className={`px-3 py-1.5 text-xs font-semibold rounded-xl transition-all duration-200 cursor-pointer ${
+                className={`px-3.5 py-1.5 text-xs font-semibold rounded-full transition-[background-color,border-color,color,box-shadow] duration-150 cursor-pointer v2-focus-ring ${
                   isActive
-                    ? 'bg-white/[0.14] text-white border border-white/20 shadow-sm'
-                    : 'text-[var(--fp-4)] hover:text-white hover:bg-white/[0.04]'
+                    ? 'bg-[var(--v2-accent-soft)] text-[var(--v2-accent-hover)] border border-[var(--v2-accent)]/20 shadow-sm'
+                    : 'text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] border border-transparent'
                 }`}
               >
                 {cat.label}
@@ -87,11 +71,11 @@ export const PoolsToolbar: React.FC<PoolsToolbarProps> = ({
 
         {/* Quick Calculator Button */}
         {onOpenCalculator && (
-          <Tooltip content="Yield Calculator" position="bottom" align="center">
+          <Tooltip surface="light" content="Yield Calculator" position="bottom" align="center">
             <button
               type="button"
               onClick={onOpenCalculator}
-              className="p-3 rounded-2xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] hover:border-white/20 text-white/80 hover:text-white transition-all cursor-pointer active:scale-95"
+              className="meridian-glass-quiet meridian-glass-interactive p-3 rounded-xl text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] transition-[transform,background-color,border-color,color] duration-150 cursor-pointer active:scale-95 v2-focus-ring"
               aria-label="Calculator"
             >
               <Calculator size={15} />
@@ -101,12 +85,12 @@ export const PoolsToolbar: React.FC<PoolsToolbarProps> = ({
 
         {/* Refresh Balances Button */}
         {onRefresh && (
-          <Tooltip content="Refresh Balances & State" position="bottom" align="center">
+          <Tooltip surface="light" content="Refresh Balances & State" position="bottom" align="center">
             <button
               type="button"
               onClick={onRefresh}
               disabled={isRefreshing}
-              className="p-3 rounded-2xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] hover:border-white/20 text-white/80 hover:text-white transition-all cursor-pointer active:scale-95 disabled:opacity-40"
+              className="meridian-glass-quiet meridian-glass-interactive p-3 rounded-xl text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] transition-[transform,background-color,border-color,color,opacity] duration-150 cursor-pointer active:scale-95 disabled:opacity-45 v2-focus-ring"
               aria-label="Refresh Pools"
             >
               <RefreshCw size={15} className={isRefreshing ? 'arcis-spin' : ''} />

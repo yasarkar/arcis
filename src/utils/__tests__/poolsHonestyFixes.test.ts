@@ -11,13 +11,8 @@
 //       valuation is missing (`|| userStakedUsd <= 0` used to redeem/remove everything).
 
 import { readFileSync } from 'node:fs'
-import React from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it } from 'vitest'
-import PoolCard from '../../components/pools/PoolCard'
 import { measureVaultYieldApy, safeStorage } from '../../hooks/usePoolsData'
-import type { PoolConfig } from '../../config/poolsConfig'
-import type { UserPoolPosition } from '../../hooks/usePoolsData'
 
 const usePoolsSource = [
   readFileSync(new URL('../../hooks/usePoolsData.ts', import.meta.url), 'utf8'),
@@ -27,87 +22,6 @@ const usePoolsSource = [
   readFileSync(new URL('../../services/pools/poolSwapService.ts', import.meta.url), 'utf8'),
   readFileSync(new URL('../../services/pools/poolClaimService.ts', import.meta.url), 'utf8'),
 ].join('\n')
-const poolCardSource = readFileSync(new URL('../../components/pools/PoolCard.tsx', import.meta.url), 'utf8')
-
-describe('H1 — Harvest amount is strictly on-chain claimable', () => {
-  it('never mixes the ticking projection into the claimable amount', () => {
-    expect(poolCardSource).not.toMatch(/Math\.max\(earnedUsd/)
-    expect(poolCardSource).not.toMatch(/effectiveClaimableUsd/)
-    expect(poolCardSource).toMatch(/const claimableUsd = earnedUsd/)
-    expect(poolCardSource).toMatch(/const isClaimReady = claimableUsd >= 0\.01/)
-  })
-
-  const renderCard = (earnedUsd: number) => {
-    const pool = {
-      id: 'usdc-eurc-stable-pool',
-      name: 'USDC / EURC Stable Pool',
-      subtitle: 'Earn FX swap fees.',
-      description: 'Provide liquidity for USDC/EURC swaps.',
-      category: 'liquidity',
-      tokens: [
-        { symbol: 'USDC', name: 'USD Coin', iconType: 'usdc', decimals: 6 },
-        { symbol: 'EURC', name: 'Euro Coin', iconType: 'eurc', decimals: 6 },
-      ],
-      apy: 6.15,
-      apyType: 'APY',
-      apyBadge: 'badge',
-      tvlUsd: 1000,
-      volume24hUsd: 100,
-      lockPeriod: 'No Lock',
-      riskLevel: 'Safe',
-      feeShare: '0.12% Swap Fee to LPs',
-      contractAddress: '0x0000000000000000000000000000000000000001',
-      depositTokenSymbol: 'USDC + EURC',
-      rewardTokenSymbol: 'LP Fees',
-      isLiveOnChain: true,
-      executionMode: 'onchain_verified',
-      tags: [],
-      yieldOrigin: 'FX Swap Fees',
-      yieldOriginDetails: 'Swap fees accrue to LPs.',
-      isLpPool: true,
-      lpTokenName: 'Arcis USDC-EURC LP',
-      lpTokenSymbol: 'af-USDC-EURC',
-      feeTierPercent: 0.12,
-      reserves: { tokenA: 500, tokenB: 500, ratioA: 50, ratioB: 50 },
-      impermanentLossRisk: 'Zero (Stable)',
-      userPosition: {
-        poolId: 'usdc-eurc-stable-pool',
-        stakedAmount: '100.00',
-        stakedUsd: 100,
-        earnedRewards: earnedUsd.toFixed(4),
-        earnedUsd,
-        lastUpdatedTimestamp: 0,
-        isLpPosition: true,
-        lpTokenBalance: '50.00',
-        poolSharePct: 1,
-        tokenAStaked: '50.00',
-        tokenBStaked: '50.00',
-      } satisfies UserPoolPosition,
-    } as unknown as PoolConfig & { userPosition?: UserPoolPosition }
-
-    return renderToStaticMarkup(
-      React.createElement(PoolCard, {
-        pool,
-        walletConnected: true,
-        onDeposit: () => {},
-        onWithdraw: () => {},
-        onClaim: () => {},
-      })
-    )
-  }
-
-  it('shows the real on-chain amount on the Harvest button', () => {
-    const html = renderCard(5)
-    expect(html).toContain('Harvest +5.0000')
-    expect(html).not.toContain('Harvest (< 0.01)')
-  })
-
-  it('keeps Harvest disabled below the 0.01 on-chain threshold', () => {
-    const html = renderCard(0.004)
-    expect(html).toContain('Harvest (&lt; 0.01)')
-    expect(html).not.toContain('Harvest +0.0040')
-  })
-})
 
 describe('H2 — vault APY uses a measured window, never cumulative × 365', () => {
   const T0 = 1_700_000_000_000

@@ -38,7 +38,7 @@ describe('Gateway deposit success receipt', () => {
     expect(markup).toContain('125.5')
     expect(markup).not.toContain('Yield Vault')
     expect(markup).toContain('arcscan')
-    expect(markup).toContain('DEPOSIT AGAIN')
+    expect(markup).toContain('Deposit again')
   })
 
   it('prints the REAL receipt fee (and the approval fee) when they were resolved', () => {
@@ -61,15 +61,15 @@ describe('Gateway deposit success receipt', () => {
     )
 
     expect(markup).toContain('Network Fee:')
-    // UnifiedSuccessReceipt caps the displayed Network Fee to 5 decimals (UX precision rule),
-    // so the raw 0.000792866025 resolves to 0.00079 in the markup.
-    expect(markup).toContain('0.00079 USDC')
+    // UnifiedSuccessReceipt caps the displayed Network Fee to 6 decimals (UX precision rule),
+    // so the raw 0.000792866025 resolves to 0.000793 in the markup.
+    expect(markup).toContain('0.000793 USDC')
     expect(markup).toContain('Approval Fee:')
     expect(markup).toContain('0.00031 USDC')
     expect(markup).not.toContain('Sponsored')
   })
 
-  it('renders very small fees (< 0.00001) as <0.00001 instead of rounding to zero', () => {
+  it('renders very small fees (< 0.000001) as <0.000001 instead of rounding to zero', () => {
     const markup = renderToStaticMarkup(
       React.createElement(UnifiedSuccessReceipt, {
         type: 'deposit',
@@ -81,8 +81,8 @@ describe('Gateway deposit success receipt', () => {
         networkIconId: getChainIconId('Base_Sepolia'),
         txHash: TX_HASH,
         explorerUrl: getExplorerTxUrl('Base_Sepolia', TX_HASH),
-        networkFee: '0.00000312 ETH',
-        approvalFee: '0.0000014 ETH',
+        networkFee: '0.000000312 ETH',
+        approvalFee: '0.00000014 ETH',
         isInline: true,
         onActionAgain: () => {},
       })
@@ -90,10 +90,9 @@ describe('Gateway deposit success receipt', () => {
 
     expect(markup).toContain('Deposit Finalized!')
     expect(markup).toContain('Network Fee:')
-    expect(markup).toContain('&lt;0.00001 ETH')
+    expect(markup).toMatch(/Network Fee:[\s\S]*?&lt;0\.000001 ETH[\s\S]*?Approval Fee:/)
     expect(markup).not.toContain('0 ETH')
-    expect(markup).toContain('Approval Fee:')
-    expect(markup).toContain('&lt;0.00001 ETH')
+    expect(markup).toMatch(/Approval Fee:[\s\S]*?&lt;0\.000001 ETH/)
   })
 
   it('reports a sponsored deposit instead of a fake zero fee when nothing was charged', () => {
@@ -129,5 +128,32 @@ describe('Gateway deposit success receipt', () => {
 
     expect(markup).not.toContain('Network Fee:')
     expect(markup).not.toContain('Approval Fee:')
+  })
+
+  it('renders light USDC Liquid Meridian surface tokens when surface="light"', () => {
+    const markup = renderToStaticMarkup(
+      React.createElement(UnifiedSuccessReceipt, {
+        surface: 'light',
+        type: 'deposit',
+        subtitle: 'USDC deposited into your Gateway unified balance via Circle Gateway',
+        amount: '125.5',
+        tokenSymbol: 'USDC',
+        network: 'Arc_Testnet',
+        txHash: TX_HASH,
+        networkFee: '0.0005 USDC',
+        isInline: true,
+        onActionAgain: () => {},
+      })
+    )
+
+    expect(markup).toContain('var(--v2-mainnet-soft)')
+    expect(markup).toContain('var(--v2-ink)')
+    expect(markup).toContain('meridian-cta-btn')
+    expect(markup).toContain('border-t border-[var(--v2-border)]')
+    expect(markup).toContain('divide-y divide-[var(--v2-border)]')
+    expect(markup).not.toContain('alt="USDC"')
+    expect(markup).not.toContain('bg-[var(--v2-surface-solid)] border border-[var(--v2-border)] rounded-2xl')
+    expect(markup).not.toContain('bg-slate-900')
+    expect(markup).not.toContain('transition-all')
   })
 })

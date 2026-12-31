@@ -19,6 +19,9 @@ export type CopilotActionWarningCode =
   | 'large-share-of-balance-b'
   | 'high-slippage'
   | 'lp-imbalance'
+  | 'gateway-blocked'
+  | 'bridge-blocked'
+  | 'list-blocked'
 
 export interface CopilotActionWarning {
   code: CopilotActionWarningCode
@@ -98,7 +101,14 @@ export function largeShareWarning(
   if (typeof available !== 'number' || !Number.isFinite(available) || available <= 0) return null
   if (amount / available <= LARGE_SHARE_THRESHOLD) return null
 
-  const percent = Math.min(100, Math.round((amount / available) * 100))
+  if (amount > available) {
+    return {
+      code: 'large-share-of-balance',
+      message: `This is more than your ${warningTokenKey(symbol) ?? ''} balance.`,
+    }
+  }
+
+  const percent = Math.round((amount / available) * 100)
   return {
     code: 'large-share-of-balance',
     message: `This moves about ${percent}% of your ${warningTokenKey(symbol) ?? ''} balance.`,
@@ -133,6 +143,18 @@ export function sendActionWarnings(input: SendWarningInput): CopilotActionWarnin
   )
   if (large) warnings.push(large)
   return warnings
+}
+
+/** A bridge that pays someone else needs the same first-time-recipient check as a transfer. */
+export function bridgeActionWarnings(input: {
+  recipient?: string
+  savedAddresses?: readonly string[]
+  amount?: number
+  balances?: CopilotAvailableBalances | null
+}): CopilotActionWarning[] {
+  const recipient = newRecipientWarning(input.recipient, input.savedAddresses ?? [])
+  const large = largeShareWarning(input.amount, availableBalanceFor(input.balances, 'USDC'), 'USDC')
+  return [recipient, large].filter((warning): warning is CopilotActionWarning => warning !== null)
 }
 
 export interface SwapWarningInput {

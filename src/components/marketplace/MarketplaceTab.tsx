@@ -54,7 +54,7 @@ type SortByOption = 'default' | 'price_asc' | 'price_desc' | 'latency_asc' | 'na
 /** Concise popover explaining metric source, calculation, and refresh cadence. */
 function HeroStatTooltipContent({ summary }: { summary: string }) {
   return (
-    <p className="text-[11px] leading-relaxed normal-case tracking-normal text-left text-white/90">
+    <p className="text-[11px] leading-relaxed normal-case tracking-normal text-left text-[var(--v2-ink)]">
       {summary}
     </p>
   )
@@ -311,20 +311,20 @@ export default function MarketplaceTab({
         <div
           className="rounded-2xl px-4 py-3.5 sm:px-5 sm:py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border"
           style={{
-            background: 'linear-gradient(135deg, rgba(233, 161, 63, 0.1) 0%, rgba(16, 18, 30, 0.92) 60%)',
-            borderColor: 'rgba(233, 161, 63, 0.32)',
+            backgroundColor: 'var(--v2-testnet-soft)',
+            borderColor: 'rgba(163, 81, 10, 0.28)',
           }}
         >
           <div className="space-y-1 min-w-0">
             <div
-              className="text-[10px] font-bold uppercase tracking-[0.14em] flex items-center gap-2"
-              style={{ fontFamily: 'var(--fonts--space-mono)', color: 'var(--secondary-colors--blockstream-gold, #e9a13f)' }}
+              className="text-[11px] font-semibold uppercase tracking-[0.1em] flex items-center gap-2"
+              style={{ fontFamily: 'var(--v2-font-mono)', color: 'var(--v2-testnet)' }}
             >
-              <span className="w-1.5 h-1.5 rounded-full bg-[#e9a13f]" />
+              <span className="w-1.5 h-1.5 rounded-full bg-[var(--v2-testnet)] shrink-0" aria-hidden="true" />
               <span>X402 NANOPAYMENTS · ARC TESTNET ONLY</span>
             </div>
-            <p className="text-xs sm:text-[13px] text-white/80 leading-relaxed" style={{ fontFamily: 'var(--font-app)' }}>
-              x402 Gateway Nanopayments settlement (<code className="text-white/95 font-mono text-[11px]">eip155:5042002</code>) and provider listings currently run on Arc Testnet. In Mainnet mode this catalog is read-only to prevent cross-network signatures.
+            <p className="text-xs sm:text-[13px] text-[var(--v2-ink-muted)] leading-relaxed" style={{ fontFamily: 'var(--v2-font-sans)' }}>
+              x402 Gateway Nanopayments settlement (<code className="text-[var(--v2-ink)] bg-white/75 border border-[rgba(163,81,10,0.2)] rounded px-1 py-0.5 text-[11px]" style={{ fontFamily: 'var(--v2-font-mono)' }}>eip155:5042002</code>) and provider listings currently run on Arc Testnet. In Mainnet mode this catalog is read-only to prevent cross-network signatures.
             </p>
           </div>
           <button
@@ -333,44 +333,41 @@ export default function MarketplaceTab({
               soundService.play('pop')
               setMode('testnet')
             }}
-            className="shrink-0 px-4 py-2 rounded-full text-xs font-semibold tracking-wide text-black transition-all hover:brightness-110 active:scale-[0.98] cursor-pointer"
-            style={{
-              fontFamily: 'var(--font-app)',
-              background: 'var(--secondary-colors--blockstream-gold, #e9a13f)',
-            }}
+            className="v2-focus-ring shrink-0 px-4 py-2 rounded-full text-xs font-semibold tracking-wide text-white bg-[var(--v2-testnet)] hover:brightness-110 transition-[transform,filter] duration-150 active:scale-[0.98] cursor-pointer"
+            style={{ fontFamily: 'var(--v2-font-sans)' }}
           >
             Switch to Testnet
           </button>
         </div>
       )}
 
-      {/* ── HERO BANNER & STATS (DESIGN.md: .ub-hero-card) ── */}
+      {/* ── HERO BANNER & STATS (USDC Liquid Meridian Operate-mode glass) ── */}
       <div
-        className="ub-hero-card z-30 hover:z-40 focus-within:z-40"
+        className="meridian-glass rounded-2xl p-5 sm:p-7 relative z-30 hover:z-40 focus-within:z-40"
         style={{ overflow: 'visible' }}
       >
-        <div className="relative z-10 grid grid-cols-1 lg:grid-cols-12 gap-x-6 gap-y-6 items-center">
+        <div className="relative z-10 grid grid-cols-1 lg:grid-cols-12 gap-x-8 gap-y-6 items-center">
           {/* Left Wing: Narrative & Protocol Entry Points */}
           <div className="space-y-4 flex flex-col justify-center lg:col-span-6">
-            {/* Headline in Outfit */}
             <h1
-              className="text-2xl sm:text-3xl lg:text-4xl font-extrabold text-white tracking-tight leading-snug"
-              style={{ fontFamily: 'var(--font-display, Outfit, sans-serif)' }}
+              className="text-2xl sm:text-3xl lg:text-[2.5rem] font-semibold text-[var(--v2-ink)] tracking-[-0.03em] leading-[1.08] text-balance"
+              style={{ fontFamily: 'var(--v2-font-sans)' }}
             >
-              Autonomous Intelligence <br />
-              <span className="text-gradient">Pay-Per-Call Micropayments</span>
+              Autonomous intelligence <br />
+              <span className="bg-gradient-to-r from-[#0B53BF] to-[#2775CA] bg-clip-text text-transparent">
+                Pay-per-call micropayments
+              </span>
             </h1>
 
-            {/* Narrative Subtitle in Inter */}
             <p
-              className="text-xs sm:text-sm leading-relaxed max-w-xl"
-              style={{ color: 'var(--fp-3, rgba(255, 255, 255, 0.65))', fontFamily: 'var(--font-app)' }}
+              className="text-sm sm:text-[15px] leading-relaxed max-w-[48ch] text-[var(--v2-ink-muted)] text-pretty"
+              style={{ fontFamily: 'var(--v2-font-sans)' }}
             >
-              Zero monthly subscriptions, zero API key management. Direct on-chain autonomous execution settling on Arc Testnet via Circle Gateway x402 with sub-second finality.
+              Zero monthly subscriptions, zero API key management. Direct on-chain autonomous execution settling on Arc via Circle Gateway x402 with sub-second finality.
             </p>
             <p
-              className="text-[10px] sm:text-[11px] leading-relaxed max-w-xl"
-              style={{ color: 'var(--fp-4, rgba(255, 255, 255, 0.45))', fontFamily: 'var(--fonts--space-mono)' }}
+              className="text-[11px] leading-relaxed max-w-xl text-[var(--v2-ink-muted)]"
+              style={{ fontFamily: 'var(--v2-font-mono)' }}
             >
               Payer scope: external EOA or Circle Wallet (UCW EOA). Passkey wallets cannot authorize a Gateway nanopayment yet.
             </p>
@@ -378,6 +375,7 @@ export default function MarketplaceTab({
             {/* Quick Action Buttons */}
             <div className="flex flex-wrap items-center gap-3 pt-1">
               <button
+                type="button"
                 disabled={isMainnet}
                 title={isMainnet ? 'Switch to Testnet to access x402 Provider Hub' : undefined}
                 onClick={() => {
@@ -385,22 +383,19 @@ export default function MarketplaceTab({
                   soundService.play('pop')
                   setIsProviderHubOpen(true)
                 }}
-                className={`py-2.5 px-4 rounded-full font-semibold text-xs tracking-wide transition-all duration-200 flex items-center justify-center gap-2 select-none text-white ${
+                className={`v2-focus-ring py-2.5 px-5 rounded-full font-semibold text-xs sm:text-[13px] transition-[transform,background-color,box-shadow,opacity] duration-150 flex items-center justify-center gap-2 select-none ${
                   isMainnet
-                    ? 'opacity-45 cursor-not-allowed'
-                    : 'hover:scale-[1.01] hover:brightness-110 active:scale-[0.98] cursor-pointer'
+                    ? 'bg-[var(--v2-surface-subtle)] text-[var(--v2-ink-muted)] border border-[var(--v2-border)] opacity-60 cursor-not-allowed'
+                    : 'meridian-cta-btn bg-[var(--v2-accent)] hover:bg-[var(--v2-accent-hover)] text-white shadow-[0_12px_28px_-10px_rgba(11,83,191,0.5)] active:scale-[0.97] cursor-pointer'
                 }`}
-                style={{
-                  fontFamily: 'var(--font-app)',
-                  background: 'linear-gradient(135deg, #9896ff 0%, #7c3aed 100%)',
-                  boxShadow: '0 6px 24px rgba(152, 150, 255, 0.3)',
-                }}
+                style={{ fontFamily: 'var(--v2-font-sans)' }}
               >
-                <PiggyBank className="w-3.5 h-3.5 text-white" />
-                <span>Provider Hub & Earnings</span>
+                <PiggyBank className="w-3.5 h-3.5" />
+                <span>Provider Hub &amp; Earnings</span>
               </button>
 
               <button
+                type="button"
                 disabled={isMainnet}
                 title={isMainnet ? 'Switch to Testnet to register an x402 AI Service' : undefined}
                 onClick={() => {
@@ -408,18 +403,14 @@ export default function MarketplaceTab({
                   soundService.play('pop')
                   setIsRegisterModalOpen(true)
                 }}
-                className={`py-2.5 px-4 rounded-full font-semibold text-xs tracking-wide transition-all duration-200 flex items-center justify-center gap-2 select-none text-white ${
+                className={`v2-focus-ring py-2.5 px-5 rounded-full font-semibold text-xs sm:text-[13px] transition-[transform,background-color,border-color,opacity] duration-150 flex items-center justify-center gap-2 select-none ${
                   isMainnet
-                    ? 'opacity-45 cursor-not-allowed'
-                    : 'hover:scale-[1.01] hover:brightness-110 active:scale-[0.98] cursor-pointer'
+                    ? 'bg-[var(--v2-surface-subtle)] text-[var(--v2-ink-muted)] border border-[var(--v2-border)] opacity-60 cursor-not-allowed'
+                    : 'meridian-glass meridian-glass-btn text-[var(--v2-ink)] active:scale-[0.97] cursor-pointer'
                 }`}
-                style={{
-                  fontFamily: 'var(--font-app)',
-                  background: 'linear-gradient(135deg, #9896ff 0%, #7c3aed 100%)',
-                  boxShadow: '0 6px 24px rgba(152, 150, 255, 0.3)',
-                }}
+                style={{ fontFamily: 'var(--v2-font-sans)' }}
               >
-                <Plus className="w-3.5 h-3.5 text-white" />
+                <Plus className="w-3.5 h-3.5 text-[var(--v2-accent)]" />
                 <span>List Your AI Service</span>
               </button>
             </div>
@@ -427,60 +418,71 @@ export default function MarketplaceTab({
 
           {/* Right Wing: Session Envelope & Live Ecosystem Stats */}
           <div className="space-y-3 lg:col-span-6 flex flex-col justify-center">
-            {/* Compact Session Envelope (positioned directly above the 2x2 stat boxes) */}
-            <div className="p-3 sm:p-3.5 rounded-2xl bg-white/[0.03] border border-white/5 hover:border-white/10 transition-all duration-300">
+            {/* Compact Session Envelope */}
+            <div className="meridian-glass-quiet rounded-2xl p-3.5 transition-[border-color,background-color] duration-200">
               <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-3">
-                {/* Kalan Limit / Tüm Limit (Yalnızca aktif oturumda gösterilir) */}
                 <div className={`flex min-w-0 ${sessionIsActive ? 'flex-col' : 'items-center my-auto'}`}>
-                  <span className="arc-eyebrow text-[10px] text-[var(--fp-4)]">Session Envelope</span>
+                  <span
+                    className="text-[11px] font-semibold text-[var(--v2-ink-muted)]"
+                    style={{ fontFamily: 'var(--v2-font-sans)' }}
+                  >
+                    Session envelope
+                  </span>
                   {sessionIsActive && (
                     <div className="flex items-baseline gap-1.5 mt-0.5">
                       <span
-                        className="text-base sm:text-lg font-bold tabular-nums text-white"
-                        style={{ fontFamily: 'var(--fonts--space-grotesk)' }}
+                        className="text-base sm:text-lg font-semibold v2-tabular text-[var(--v2-ink)]"
+                        style={{ fontFamily: 'var(--v2-font-sans)' }}
                       >
                         {remainingUsdc.toFixed(2)}
                       </span>
-                      <span className="text-xs text-[var(--fp-4)] font-mono">
+                      <span
+                        className="text-xs text-[var(--v2-ink-muted)] v2-tabular"
+                        style={{ fontFamily: 'var(--v2-font-mono)' }}
+                      >
                         / {effectiveMaxSpend.toFixed(2)} USDC
                       </span>
                     </div>
                   )}
                 </div>
 
-                {/* Kalan Süre, Active'lik Durumu & Ayarlar Butonu */}
                 <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
-                  {/* Kalan Süre */}
                   <div
-                    className="flex items-center gap-1.5 text-[11px] font-mono text-[var(--fp-3)] bg-white/[0.02] border border-white/5 px-2.5 py-1 rounded-lg"
+                    className="flex items-center gap-1.5 text-[11px] text-[var(--v2-ink-muted)] bg-[var(--v2-surface-solid)] border border-[var(--v2-border)] px-2.5 py-1 rounded-lg v2-tabular"
+                    style={{ fontFamily: 'var(--v2-font-mono)' }}
                   >
-                    <Clock className="w-3.5 h-3.5 text-[var(--secondary-colors--sky-sync)]" />
+                    <Clock className="w-3.5 h-3.5 text-[var(--v2-accent)]" />
                     <span>{sessionIsActive && sessionTimeRemaining ? sessionTimeRemaining : '—'}</span>
                   </div>
 
-                  {/* Active'lik Durumu */}
                   <span
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[10px] font-mono uppercase tracking-wider border ${sessionIsActive
-                      ? 'border-[var(--earned-green)]/30 bg-[var(--earned-green)]/10 text-[var(--earned-green)]'
-                      : 'border-white/10 bg-white/[0.04] text-[var(--fp-4)]'
-                      }`}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium border ${
+                      sessionIsActive
+                        ? 'border-[rgba(12,138,97,0.24)] bg-[var(--v2-mainnet-soft)] text-[var(--v2-mainnet-text)]'
+                        : 'border-[var(--v2-border)] bg-[var(--v2-surface-subtle)] text-[var(--v2-ink-muted)]'
+                    }`}
+                    style={{ fontFamily: 'var(--v2-font-mono)' }}
                   >
-                    <span
-                      className={`w-1.5 h-1.5 rounded-full ${sessionIsActive
-                        ? 'bg-[var(--earned-green)] animate-pulse shadow-[0_0_6px_rgba(1,208,98,0.6)]'
-                        : 'bg-[var(--fp-4)]'
+                    <span className="relative flex h-1.5 w-1.5">
+                      {sessionIsActive && (
+                        <span className="meridian-live-ping absolute inline-flex h-full w-full rounded-full bg-[var(--v2-mainnet)]" />
+                      )}
+                      <span
+                        className={`relative inline-flex rounded-full h-1.5 w-1.5 ${
+                          sessionIsActive ? 'bg-[var(--v2-mainnet)]' : 'bg-[var(--v2-rail-dot)]'
                         }`}
-                    />
+                      />
+                    </span>
                     {sessionIsActive ? 'Active' : 'Inactive'}
                   </span>
 
-                  {/* Ayarlar Butonu */}
                   <button
+                    type="button"
                     onClick={() => {
                       soundService.play('pop')
                       setIsSessionModalOpen(true)
                     }}
-                    className="p-1.5 sm:p-2 rounded-lg bg-white/[0.04] border border-white/10 hover:border-white/20 hover:bg-white/[0.08] text-white/70 hover:text-white transition-all cursor-pointer flex items-center justify-center shrink-0"
+                    className="v2-focus-ring p-1.5 sm:p-2 rounded-lg bg-[var(--v2-surface-solid)] border border-[var(--v2-border)] hover:border-[var(--v2-border-strong)] hover:bg-[var(--v2-accent-soft)] text-[var(--v2-ink-muted)] hover:text-[var(--v2-accent)] transition-[background-color,border-color,color] duration-150 cursor-pointer flex items-center justify-center shrink-0"
                     aria-label="Open session envelope settings"
                   >
                     <Settings className="w-3.5 h-3.5" />
@@ -490,20 +492,19 @@ export default function MarketplaceTab({
             </div>
 
             {/* Live Ecosystem Stats Grid (2x2) */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-">
-              <div
-                className="relative hover:z-30 focus-within:z-30 p-2.5 rounded-2xl bg-white/[0.03] border border-white/5 hover:border-[var(--secondary-colors--sky-sync)]/30 transition-all duration-300"
-              >
-                <div className="arc-eyebrow text-[11px] flex items-center justify-between gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="meridian-glass-quiet relative hover:z-30 focus-within:z-30 p-3.5 rounded-2xl transition-[border-color] duration-200 hover:border-[var(--v2-border-strong)]">
+                <div className="text-xs font-medium text-[var(--v2-ink-muted)] flex items-center justify-between gap-2">
                   <span className="flex items-center gap-1.5">
-                    <Activity className="w-3.5 h-3.5 text-[var(--secondary-colors--sky-sync)]" />
-                    <span>Paid Calls</span>
+                    <Activity className="w-3.5 h-3.5 text-[var(--v2-accent-mid)]" />
+                    <span>Paid calls</span>
                   </span>
                   <InfoTooltip
+                    surface="light"
                     position="top"
                     align="end"
                     maxWidth={320}
-                    iconClassName="w-3.5 h-3.5 text-white/35 hover:text-[var(--secondary-colors--sky-sync)] cursor-help transition-colors"
+                    iconClassName="w-3.5 h-3.5 text-[var(--v2-ink-muted)] hover:text-[var(--v2-accent)] cursor-help transition-colors"
                     content={
                       <HeroStatTooltipContent
                         summary="Total x402 service calls whose payment was accepted by Circle Gateway and whose output passed validation. Voided or failed calls are never counted. Values come from the shared server ledger and refresh every 30 seconds."
@@ -512,33 +513,32 @@ export default function MarketplaceTab({
                   />
                 </div>
                 <div
-                  className="text-lg font-bold text-white mt-1.5 tabular-nums"
-                  style={{ fontFamily: 'var(--fonts--space-grotesk)' }}
+                  className="text-xl font-semibold text-[var(--v2-ink)] mt-1.5 v2-tabular tracking-tight"
+                  style={{ fontFamily: 'var(--v2-font-sans)' }}
                   aria-label={paidCallsValue ? `Paid calls: ${paidCallsValue}` : 'Paid calls: unavailable'}
                 >
                   {paidCallsValue ?? '—'}
                 </div>
               </div>
 
-              <div
-                className="relative hover:z-30 focus-within:z-30 p-3.5 rounded-2xl bg-white/[0.03] border border-white/5 hover:border-[var(--earned-green)]/30 transition-all duration-300"
-              >
-                <div className="arc-eyebrow text-[11px] flex items-center justify-between gap-2">
-                  <span className="flex items-center gap-1">
-                    <Clock className="w-3.5 h-3.5 text-[var(--earned-green)]" />
-                    <span>Avg Latency</span>
-                    <div className="ub-live-badge px-1 py-0.5">
+              <div className="meridian-glass-quiet relative hover:z-30 focus-within:z-30 p-3.5 rounded-2xl transition-[border-color] duration-200 hover:border-[rgba(12,138,97,0.3)]">
+                <div className="text-xs font-medium text-[var(--v2-ink-muted)] flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5">
+                    <Clock className="w-3.5 h-3.5 text-[var(--v2-mainnet)]" />
+                    <span>Avg latency</span>
+                    <span className="ub-live-badge px-1 py-0.5" aria-hidden="true">
                       <svg className="ub-ecg-svg" viewBox="0 0 35 16" fill="none" xmlns="http://www.w3.org/2000/svg">
                         <path d="M0 8h10l3-5 4 13 4-15 3 10 3-3h10" className="ub-ecg-path-bg" />
                         <path d="M0 8h10l3-5 4 13 4-15 3 10 3-3h10" className="ub-ecg-path-pulse" />
                       </svg>
-                    </div>
+                    </span>
                   </span>
                   <InfoTooltip
+                    surface="light"
                     position="top"
                     align="end"
                     maxWidth={320}
-                    iconClassName="w-3.5 h-3.5 text-white/35 hover:text-[var(--earned-green)] cursor-help transition-colors"
+                    iconClassName="w-3.5 h-3.5 text-[var(--v2-ink-muted)] hover:text-[var(--v2-mainnet-text)] cursor-help transition-colors"
                     content={
                       <HeroStatTooltipContent
                         summary="Average round-trip response time of 3 sequential eth_blockNumber pings to Arc Testnet RPC nodes. Measured server-side so every visitor sees the same reading. Re-measured every 60 seconds and refreshed every 30 seconds."
@@ -548,11 +548,8 @@ export default function MarketplaceTab({
                 </div>
                 <div className="flex items-center justify-between mt-1.5">
                   <span
-                    className="text-lg font-bold tabular-nums"
-                    style={{
-                      fontFamily: 'var(--fonts--space-grotesk)',
-                      color: 'var(--earned-green)',
-                    }}
+                    className="text-xl font-semibold v2-tabular tracking-tight text-[var(--v2-mainnet-text)]"
+                    style={{ fontFamily: 'var(--v2-font-sans)' }}
                     aria-label={latencyValue ? `Average latency: ${latencyValue}` : 'Average latency: unavailable'}
                   >
                     {latencyValue ?? '—'}
@@ -560,19 +557,18 @@ export default function MarketplaceTab({
                 </div>
               </div>
 
-              <div
-                className="relative hover:z-30 focus-within:z-30 p-3.5 rounded-2xl bg-white/[0.03] border border-white/5 hover:border-[var(--secondary-colors--blockstream-gold)]/30 transition-all duration-300"
-              >
-                <div className="arc-eyebrow text-[11px] flex items-center justify-between gap-2 text-[var(--secondary-colors--blockstream-gold)]">
+              <div className="meridian-glass-quiet relative hover:z-30 focus-within:z-30 p-3.5 rounded-2xl transition-[border-color] duration-200 hover:border-[rgba(163,81,10,0.28)]">
+                <div className="text-xs font-medium text-[var(--v2-ink-muted)] flex items-center justify-between gap-2">
                   <span className="flex items-center gap-1.5">
-                    <PiggyBank className="w-3.5 h-3.5 text-[var(--secondary-colors--blockstream-gold)]" />
-                    <span>User Savings</span>
+                    <PiggyBank className="w-3.5 h-3.5 text-[var(--v2-testnet)]" />
+                    <span>User savings</span>
                   </span>
                   <InfoTooltip
+                    surface="light"
                     position="top"
                     align="end"
                     maxWidth={320}
-                    iconClassName="w-3.5 h-3.5 text-white/35 hover:text-[var(--secondary-colors--blockstream-gold)] cursor-help transition-colors"
+                    iconClassName="w-3.5 h-3.5 text-[var(--v2-ink-muted)] hover:text-[var(--v2-testnet)] cursor-help transition-colors"
                     content={
                       <HeroStatTooltipContent
                         summary={`Estimated protocol-wide savings across all accepted calls compared to a fixed $${WEB2_CALL_BASELINE_USD.toFixed(2)} per-call Web2 API baseline. Derived from the shared settlement ledger as accepted calls × $${WEB2_CALL_BASELINE_USD.toFixed(2)} minus total USDC paid. Refreshes every 30 seconds.`}
@@ -581,27 +577,26 @@ export default function MarketplaceTab({
                   />
                 </div>
                 <div
-                  className="text-lg font-bold mt-1.5 tabular-nums text-[var(--secondary-colors--blockstream-gold)]"
-                  style={{ fontFamily: 'var(--fonts--space-grotesk)' }}
+                  className="text-xl font-semibold mt-1.5 v2-tabular tracking-tight text-[var(--v2-testnet)]"
+                  style={{ fontFamily: 'var(--v2-font-sans)' }}
                   aria-label={userSavingsValue ? `User savings: $${userSavingsValue}` : 'User savings: unavailable'}
                 >
                   {userSavingsValue ? `$${userSavingsValue}` : '—'}
                 </div>
               </div>
 
-              <div
-                className="relative hover:z-30 focus-within:z-30 p-3.5 rounded-2xl bg-white/[0.03] border border-white/5 hover:border-[var(--purple-1)]/30 transition-all duration-300"
-              >
-                <div className="arc-eyebrow text-[11px] flex items-center justify-between gap-2 text-[var(--purple-1)]">
+              <div className="meridian-glass-quiet relative hover:z-30 focus-within:z-30 p-3.5 rounded-2xl transition-[border-color] duration-200 hover:border-[var(--v2-border-strong)]">
+                <div className="text-xs font-medium text-[var(--v2-ink-muted)] flex items-center justify-between gap-2">
                   <span className="flex items-center gap-1.5">
-                    <Sparkles className="w-3.5 h-3.5 text-[var(--purple-1)]" />
-                    <span>Protocol Fee ({protocolFeeBps / 100}%)</span>
+                    <Sparkles className="w-3.5 h-3.5 text-[var(--v2-accent)]" />
+                    <span>Protocol fee ({protocolFeeBps / 100}%)</span>
                   </span>
                   <InfoTooltip
+                    surface="light"
                     position="top"
                     align="end"
                     maxWidth={320}
-                    iconClassName="w-3.5 h-3.5 text-white/35 hover:text-[var(--purple-1)] cursor-help transition-colors"
+                    iconClassName="w-3.5 h-3.5 text-[var(--v2-ink-muted)] hover:text-[var(--v2-accent)] cursor-help transition-colors"
                     content={
                       <HeroStatTooltipContent
                         summary={`Cumulative protocol fee earned across settled x402 calls, calculated as ${protocolFeeBps / 100}% of gross USDC volume. Held in the protocol treasury until service providers withdraw net earnings. Refreshes every 30 seconds from the shared ledger.`}
@@ -610,8 +605,8 @@ export default function MarketplaceTab({
                   />
                 </div>
                 <div
-                  className="text-lg font-bold mt-1.5 tabular-nums text-[var(--purple-1)]"
-                  style={{ fontFamily: 'var(--fonts--space-grotesk)' }}
+                  className="text-xl font-semibold mt-1.5 v2-tabular tracking-tight text-[var(--v2-accent-hover)]"
+                  style={{ fontFamily: 'var(--v2-font-sans)' }}
                   aria-label={protocolFeeValue ? `Protocol fee: ${protocolFeeValue}` : 'Protocol fee: unavailable'}
                 >
                   {protocolFeeValue ?? '—'}
@@ -622,28 +617,29 @@ export default function MarketplaceTab({
         </div>
       </div>
 
-      {/* ── UNIFIED FILTER & SEARCH COMMAND BAR (DESIGN.md: .glass-panel & .ub-action-btn) ── */}
-      <div className={`glass-panel rounded-2xl p-2.5 sm:p-3 flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3 shadow-xl relative transition-all duration-200 ${isSortOpen ? 'z-30' : 'z-20'}`}>
-        {/* Left Group: Search Input + Segmented Buttons */}
+      {/* ── UNIFIED FILTER & SEARCH COMMAND BAR ── */}
+      <div className={`meridian-glass rounded-2xl p-2.5 sm:p-3 flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3 relative ${isSortOpen ? 'z-30' : 'z-20'}`}>
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 flex-1 min-w-0">
           {/* Quick Search Input */}
           <div className="relative w-full sm:w-72 md:w-80 lg:w-72 xl:w-80 flex-shrink-0">
-            <Search className="w-4 h-4 text-white/40 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <Search className="w-4 h-4 text-[var(--v2-ink-subtle)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search AI services by name or tag..."
-              className="w-full h-9 pl-9 pr-9 rounded-xl border border-white/10 text-xs text-white placeholder-white/40 focus:outline-none focus:border-[var(--purple-1)] focus:ring-1 focus:ring-[var(--purple-1)]/30 transition font-medium"
-              style={{ background: 'rgba(9, 11, 20, 0.85)' }}
+              className="v2-focus-ring w-full h-9 pl-9 pr-9 rounded-xl border border-[var(--v2-control-border)] bg-[var(--v2-surface-solid)] text-base sm:text-[13px] text-[var(--v2-ink)] placeholder:text-[var(--v2-ink-subtle)] focus:border-[var(--v2-accent)] focus:ring-2 focus:ring-[var(--v2-accent)]/15 transition-[border-color,box-shadow] duration-150 font-medium"
+              style={{ fontFamily: 'var(--v2-font-sans)' }}
             />
             {searchQuery && (
               <button
+                type="button"
+                aria-label="Clear search"
                 onClick={() => {
                   soundService.play('pop')
                   setSearchQuery('')
                 }}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-md text-white/40 hover:text-white hover:bg-white/10 transition cursor-pointer"
+                className="v2-focus-ring absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-md text-[var(--v2-ink-subtle)] hover:text-[var(--v2-ink)] hover:bg-[var(--v2-surface-subtle)] transition-colors cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -652,46 +648,55 @@ export default function MarketplaceTab({
 
           {/* Source Segmented Control (All / Community) */}
           <div
-            className="flex items-center gap-1 p-1 h-9 rounded-xl border border-white/10 text-xs flex-shrink-0 overflow-x-auto"
-            style={{ background: 'rgba(9, 11, 20, 0.85)' }}
+            className="flex items-center gap-1 p-1 h-9 rounded-xl border border-[var(--v2-border)] bg-[var(--v2-surface-subtle)] text-xs flex-shrink-0 overflow-x-auto"
           >
             <button
+              type="button"
               onClick={() => {
                 soundService.play('pop')
                 setFilterCommunity('all')
               }}
-              className={`flex items-center gap-1.5 px-3 h-full rounded-lg transition font-medium text-xs cursor-pointer ${filterCommunity === 'all'
-                ? 'text-white shadow-sm font-semibold border border-white/20'
-                : 'text-white/60 hover:text-white hover:bg-white/5 border border-transparent'
-                }`}
-              style={filterCommunity === 'all' ? { background: 'linear-gradient(135deg, #9896ff 0%, #7c3aed 100%)' } : undefined}
+              className={`v2-focus-ring flex items-center gap-1.5 px-3 h-full rounded-lg transition-[background-color,color,box-shadow] duration-150 font-medium text-xs cursor-pointer ${
+                filterCommunity === 'all'
+                  ? 'bg-[var(--v2-accent)] text-white shadow-[0_4px_12px_-4px_rgba(11,83,191,0.45)] font-semibold'
+                  : 'text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] hover:bg-[var(--v2-surface-solid)]/80'
+              }`}
             >
-              <Globe className="w-3 h-3 text-[var(--secondary-colors--sky-sync)]" />
+              <Globe className={`w-3.5 h-3.5 ${filterCommunity === 'all' ? 'text-white/90' : 'text-[var(--v2-accent-mid)]'}`} />
               <span>All</span>
               <span
-                className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono ${filterCommunity === 'all' ? 'bg-white/20 text-white' : 'bg-white/5 text-white/50'
-                  }`}
+                className={`text-[10px] px-1.5 py-0.5 rounded-full v2-tabular leading-none ${
+                  filterCommunity === 'all'
+                    ? 'bg-white/20 text-white'
+                    : 'bg-[var(--v2-surface-solid)] text-[var(--v2-ink-muted)]'
+                }`}
+                style={{ fontFamily: 'var(--v2-font-mono)' }}
               >
                 {services.length}
               </span>
             </button>
 
             <button
+              type="button"
               onClick={() => {
                 soundService.play('pop')
                 setFilterCommunity('community')
               }}
-              className={`flex items-center gap-1.5 px-3 h-full rounded-lg transition font-medium text-xs cursor-pointer ${filterCommunity === 'community'
-                ? 'text-white shadow-sm font-semibold border border-white/20'
-                : 'text-white/60 hover:text-white hover:bg-white/5 border border-transparent'
-                }`}
-              style={filterCommunity === 'community' ? { background: 'linear-gradient(135deg, #9896ff 0%, #7c3aed 100%)' } : undefined}
+              className={`v2-focus-ring flex items-center gap-1.5 px-3 h-full rounded-lg transition-[background-color,color,box-shadow] duration-150 font-medium text-xs cursor-pointer ${
+                filterCommunity === 'community'
+                  ? 'bg-[var(--v2-accent)] text-white shadow-[0_4px_12px_-4px_rgba(11,83,191,0.45)] font-semibold'
+                  : 'text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] hover:bg-[var(--v2-surface-solid)]/80'
+              }`}
             >
-              <Users className="w-3 h-3 text-[var(--secondary-colors--sky-sync)]" />
+              <Users className={`w-3.5 h-3.5 ${filterCommunity === 'community' ? 'text-white/90' : 'text-[var(--v2-accent-mid)]'}`} />
               <span>Community</span>
               <span
-                className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono ${filterCommunity === 'community' ? 'bg-white/20 text-white' : 'bg-white/5 text-white/50'
-                  }`}
+                className={`text-[10px] px-1.5 py-0.5 rounded-full v2-tabular leading-none ${
+                  filterCommunity === 'community'
+                    ? 'bg-white/20 text-white'
+                    : 'bg-[var(--v2-surface-solid)] text-[var(--v2-ink-muted)]'
+                }`}
+                style={{ fontFamily: 'var(--v2-font-mono)' }}
               >
                 {communityCount}
               </span>
@@ -701,7 +706,6 @@ export default function MarketplaceTab({
 
         {/* Right Group: Sort Select + Live Sync Status */}
         <div className="flex items-center gap-2.5 flex-wrap sm:flex-nowrap justify-end flex-shrink-0">
-          {/* Theme-Tailored Custom Sort Dropdown */}
           <div className={`relative ${isSortOpen ? 'z-50' : 'z-10'}`} ref={sortDropdownRef}>
             <button
               type="button"
@@ -711,40 +715,34 @@ export default function MarketplaceTab({
               }}
               aria-haspopup="listbox"
               aria-expanded={isSortOpen}
-              className={`h-9 px-3 rounded-xl border flex items-center gap-2 text-xs transition-all duration-200 cursor-pointer select-none ${sortBy !== 'default'
-                ? 'border-[var(--purple-1)]/50 bg-[var(--purple-1)]/10 text-white shadow-[0_0_14px_rgba(152,150,255,0.18)]'
-                : 'border-white/10 text-white/80 hover:text-white hover:border-white/20'
-                }`}
-              style={{
-                background: sortBy !== 'default' ? undefined : 'rgba(9, 11, 20, 0.85)',
-                fontFamily: 'var(--fonts--space-mono)',
-              }}
+              className={`v2-focus-ring h-9 px-3 rounded-xl border flex items-center gap-2 text-xs transition-[background-color,border-color,color,box-shadow] duration-150 cursor-pointer select-none ${
+                sortBy !== 'default'
+                  ? 'border-[var(--v2-accent)]/45 bg-[var(--v2-accent-soft)] text-[var(--v2-accent-hover)] font-semibold'
+                  : 'border-[var(--v2-control-border)] bg-[var(--v2-surface-solid)] text-[var(--v2-ink)] hover:border-[var(--v2-ink-muted)]'
+              }`}
+              style={{ fontFamily: 'var(--v2-font-sans)' }}
             >
               <ActiveSortIcon
-                className={`w-3.5 h-3.5 ${sortBy !== 'default' ? 'text-[var(--purple-1)]' : 'text-white/50'
-                  }`}
+                className={`w-3.5 h-3.5 ${sortBy !== 'default' ? 'text-[var(--v2-accent)]' : 'text-[var(--v2-ink-subtle)]'}`}
               />
               <span className="font-medium whitespace-nowrap">{currentSortConfig.label}</span>
               <ChevronDown
-                className={`w-3.5 h-3.5 text-white/40 transition-transform duration-200 ${isSortOpen ? 'rotate-180 text-[var(--purple-1)]' : ''
-                  }`}
+                className={`w-3.5 h-3.5 text-[var(--v2-ink-muted)] transition-transform duration-200 ${
+                  isSortOpen ? 'rotate-180 text-[var(--v2-accent)]' : ''
+                }`}
               />
             </button>
 
             {isSortOpen && (
               <div
                 role="listbox"
-                className="absolute left-1/2 -translate-x-1/2 top-full mt-1.5 z-50 w-64 sm:w-72 max-w-[calc(100vw-2rem)] rounded-2xl p-2 shadow-2xl backdrop-blur-2xl animate-fade-in"
-                style={{
-                  background: 'rgba(12, 15, 26, 0.98)',
-                  border: '1px solid rgba(152, 150, 255, 0.25)',
-                  boxShadow: '0 20px 48px -8px rgba(0, 0, 0, 0.8), 0 0 1px 1px rgba(255, 255, 255, 0.06)',
-                  fontFamily: 'var(--fonts--space-mono)',
-                }}
+                className="absolute right-0 lg:left-1/2 lg:-translate-x-1/2 lg:right-auto top-full mt-1.5 z-50 w-64 sm:w-72 max-w-[calc(100vw-2rem)] rounded-xl p-1.5 bg-[var(--v2-surface-solid)] border border-[var(--v2-border)] shadow-lg animate-fade-in"
+                style={{ fontFamily: 'var(--v2-font-sans)' }}
               >
-                <div className="px-3 py-2 text-[10px] text-[var(--secondary-colors--sky-sync)] font-semibold uppercase tracking-wider border-b border-white/[0.06] flex items-center justify-between mb-1.5">
-                  <span>Sort Catalog</span>                </div>
-                <div className="space-y-1">
+                <div className="px-3 py-1.5 text-[11px] text-[var(--v2-ink-muted)] font-semibold border-b border-[var(--v2-border)] mb-1">
+                  Sort catalog
+                </div>
+                <div className="space-y-0.5">
                   {SORT_OPTIONS.map((opt) => {
                     const isSelected = sortBy === opt.value
                     const IconComp = opt.icon
@@ -759,23 +757,26 @@ export default function MarketplaceTab({
                           setSortBy(opt.value)
                           setIsSortOpen(false)
                         }}
-                        className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs transition-all cursor-pointer select-none text-left ${isSelected
-                          ? 'bg-[var(--purple-1)]/15 text-white border border-[var(--purple-1)]/30 shadow-[0_0_12px_rgba(152,150,255,0.15)] font-semibold'
-                          : 'text-white/70 hover:text-white hover:bg-white/[0.06] border border-transparent'
-                          }`}
+                        className={`v2-focus-ring w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs transition-[background-color,color,border-color] duration-150 cursor-pointer select-none text-left ${
+                          isSelected
+                            ? 'bg-[var(--v2-accent-soft)] text-[var(--v2-accent-hover)] border border-[var(--v2-border)] font-semibold'
+                            : 'text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] hover:bg-[var(--v2-surface-subtle)] border border-transparent'
+                        }`}
                       >
                         <div className="flex items-center gap-2.5 min-w-0">
                           <IconComp
-                            className={`w-3.5 h-3.5 flex-shrink-0 ${isSelected ? 'text-[var(--purple-1)]' : 'text-white/40'
-                              }`}
+                            className={`w-3.5 h-3.5 flex-shrink-0 ${
+                              isSelected ? 'text-[var(--v2-accent)]' : 'text-[var(--v2-ink-subtle)]'
+                            }`}
                           />
                           <span className="truncate">{opt.label}</span>
                         </div>
                         <div className="flex items-center gap-2 flex-shrink-0 ml-2">
                           {opt.badge && (
                             <span
-                              className="text-[9px] px-1.5 py-0.5 rounded font-mono border"
+                              className="text-[10px] px-1.5 py-0.5 rounded font-medium border"
                               style={{
+                                fontFamily: 'var(--v2-font-mono)',
                                 backgroundColor: STATUS_TONES.info.pillBg,
                                 color: STATUS_TONES.info.accent,
                                 borderColor: STATUS_TONES.info.pillBorder,
@@ -784,7 +785,7 @@ export default function MarketplaceTab({
                               {opt.badge}
                             </span>
                           )}
-                          {isSelected && <Check className="w-3.5 h-3.5 text-[var(--purple-1)]" />}
+                          {isSelected && <Check className="w-3.5 h-3.5 text-[var(--v2-accent)]" />}
                         </div>
                       </button>
                     )
@@ -809,28 +810,23 @@ export default function MarketplaceTab({
           >
             <span className="relative flex h-2 w-2">
               <span
-                className="animate-ping absolute inline-flex h-full w-full rounded-full opacity-75"
+                className="meridian-live-ping absolute inline-flex h-full w-full rounded-full"
                 style={{
-                  backgroundColor: isProbing
-                    ? 'var(--color-brand-accent)'
-                    : 'var(--earned-green)',
+                  backgroundColor: isProbing ? 'var(--v2-accent)' : 'var(--v2-mainnet)',
                 }}
               />
               <span
                 className="relative inline-flex rounded-full h-2 w-2"
                 style={{
-                  backgroundColor: isProbing
-                    ? 'var(--color-brand-accent)'
-                    : 'var(--earned-green)',
+                  backgroundColor: isProbing ? 'var(--v2-accent)' : 'var(--v2-mainnet)',
                 }}
               />
             </span>
             <span
-              className="font-mono text-[10px] tracking-wider"
+              className="text-[10px] font-semibold tracking-wider"
               style={{
-                color: isProbing
-                  ? 'var(--secondary-colors--sky-sync)'
-                  : 'var(--earned-green)',
+                fontFamily: 'var(--v2-font-mono)',
+                color: isProbing ? 'var(--v2-accent-hover)' : 'var(--v2-mainnet-text)',
               }}
             >
               {isProbing ? 'PROBING...' : 'LIVE'}
@@ -839,7 +835,7 @@ export default function MarketplaceTab({
         </div>
       </div>
 
-      {/* ── ACTIVE CATEGORY FILTER PILLS (only categories with live services) ── */}
+      {/* ── ACTIVE CATEGORY FILTER PILLS ── */}
       {activeCategories.length > 1 && (
         <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar" role="tablist" aria-label="Filter AI services by category">
           <button
@@ -850,12 +846,12 @@ export default function MarketplaceTab({
               soundService.play('pop')
               setSelectedCategory('All')
             }}
-            className={`px-3 py-1.5 rounded-full text-[11px] font-medium whitespace-nowrap transition-all cursor-pointer border ${
+            className={`v2-focus-ring px-3.5 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition-[background-color,border-color,color] duration-150 cursor-pointer border v2-tabular ${
               selectedCategory === 'All'
-                ? 'text-white border-[var(--purple-1)]/50 bg-[var(--purple-1)]/15 shadow-[0_0_12px_rgba(152,150,255,0.18)]'
-                : 'text-white/60 border-white/10 bg-white/[0.02] hover:text-white hover:border-white/20'
+                ? 'text-[var(--v2-accent-hover)] border-[rgba(11,83,191,0.3)] bg-[var(--v2-accent-soft)] font-semibold'
+                : 'text-[var(--v2-ink-muted)] border-[var(--v2-border)] bg-[var(--v2-surface-solid)]/80 hover:text-[var(--v2-ink)] hover:border-[var(--v2-border-strong)]'
             }`}
-            style={{ fontFamily: 'var(--fonts--space-mono)' }}
+            style={{ fontFamily: 'var(--v2-font-sans)' }}
           >
             All ({services.length})
           </button>
@@ -872,12 +868,12 @@ export default function MarketplaceTab({
                   soundService.play('pop')
                   setSelectedCategory(cat.id)
                 }}
-                className={`px-3 py-1.5 rounded-full text-[11px] font-medium whitespace-nowrap transition-all cursor-pointer border ${
+                className={`v2-focus-ring px-3.5 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition-[background-color,border-color,color] duration-150 cursor-pointer border v2-tabular ${
                   isActive
-                    ? 'text-white border-[var(--purple-1)]/50 bg-[var(--purple-1)]/15 shadow-[0_0_12px_rgba(152,150,255,0.18)]'
-                    : 'text-white/60 border-white/10 bg-white/[0.02] hover:text-white hover:border-white/20'
+                    ? 'text-[var(--v2-accent-hover)] border-[rgba(11,83,191,0.3)] bg-[var(--v2-accent-soft)] font-semibold'
+                    : 'text-[var(--v2-ink-muted)] border-[var(--v2-border)] bg-[var(--v2-surface-solid)]/80 hover:text-[var(--v2-ink)] hover:border-[var(--v2-border-strong)]'
                 }`}
-                style={{ fontFamily: 'var(--fonts--space-mono)' }}
+                style={{ fontFamily: 'var(--v2-font-sans)' }}
               >
                 {cat.label} ({count})
               </button>
@@ -886,7 +882,7 @@ export default function MarketplaceTab({
         </div>
       )}
 
-      {/* ── SERVICE CARDS GRID (DESIGN.md: Heading-First Obsidian Cards) ── */}
+      {/* ── SERVICE CARDS GRID (USDC Liquid Meridian interactive glass tiles) ── */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 relative z-0">
         {displayedServices.map((service) => {
           const telemetry = getServiceTelemetry(service)
@@ -905,9 +901,9 @@ export default function MarketplaceTab({
                 : STATUS_TONES.success
           const successColor =
             reliability.successRatePct === null
-              ? 'rgba(255, 255, 255, 0.55)'
+              ? 'var(--v2-ink-muted)'
               : reliability.successRatePct >= 95
-                ? 'var(--earned-green)'
+                ? 'var(--v2-mainnet-text)'
                 : reliability.successRatePct >= 80
                   ? STATUS_TONES.cancelled.accent
                   : STATUS_TONES.error.accent
@@ -936,222 +932,190 @@ export default function MarketplaceTab({
                   openService(service)
                 }
               }}
-              className="ai-service-card flex flex-col justify-between group cursor-pointer text-left"
+              className="meridian-tile v2-focus-ring rounded-2xl group cursor-pointer text-left h-full"
             >
-              {/* Subtle top ambient edge on hover */}
-              <div
-                className="pointer-events-none absolute top-0 left-6 right-6 h-[1px] opacity-40 group-hover:opacity-100 transition-opacity duration-300"
-                style={{
-                  background:
-                    'linear-gradient(90deg, transparent 0%, var(--purple-1) 50%, transparent 100%)',
-                }}
-              />
-
-              <div className="space-y-4">
-                {/* Top Meta Bar: Eyebrow Category + USDC Price Capsule */}
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 flex-wrap min-w-0">
-                    <span
-                      className="text-[10px] font-semibold uppercase px-2.5 py-1 rounded-full border truncate"
-                      style={{
-                        fontFamily: 'var(--fonts--space-mono)',
-                        color: STATUS_TONES.info.accent,
-                        backgroundColor: STATUS_TONES.info.bg,
-                        borderColor: STATUS_TONES.info.border,
-                        letterSpacing: '1px',
-                      }}
-                    >
-                      {getCategoryLabel(service.category)}
-                    </span>
-                    {service.listing.kind === 'community' && (
-                      <StatusBadge tone="pending" label="Community" size="xs" showIcon={false} />
-                    )}
-                  </div>
-
-                  {/* Clean Corporate USDC Price Tag */}
-                  <div
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border border-white/10 shadow-sm transition-all group-hover:border-[var(--purple-1)]/45 shrink-0"
-                    style={{ background: 'rgba(8, 10, 18, 0.88)' }}
-                  >
-                    <img
-                      src={UsdcIcon}
-                      alt="USDC"
-                      className="w-4 h-4 rounded-full flex-shrink-0 object-contain"
-                    />
-                    <div className="flex items-baseline gap-1">
+              <div className="meridian-tile-surface meridian-glass rounded-2xl p-5 sm:p-6 flex flex-col justify-between h-full">
+                <div className="space-y-4">
+                  {/* Top Meta Bar: Category Pill + USDC Price Capsule */}
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 flex-wrap min-w-0">
                       <span
-                        className="font-bold text-white tracking-tight tabular-nums text-sm"
-                        style={{ fontFamily: 'var(--fonts--space-grotesk)' }}
+                        className="text-[10px] font-semibold uppercase px-2.5 py-1 rounded-full border truncate tracking-[0.06em]"
+                        style={{
+                          fontFamily: 'var(--v2-font-mono)',
+                          color: STATUS_TONES.info.accent,
+                          backgroundColor: STATUS_TONES.info.pillBg,
+                          borderColor: STATUS_TONES.info.pillBorder,
+                        }}
                       >
-                        {service.pricing.priceUsdc}
+                        {getCategoryLabel(service.category)}
                       </span>
-                      <span
-                        className="text-[10px] font-semibold text-[var(--secondary-colors--sky-sync)] uppercase tracking-wider"
-                        style={{ fontFamily: 'var(--fonts--space-mono)' }}
-                      >
-                        USDC
-                      </span>
-                      <span className="text-[10px] text-white/40 font-normal">/call</span>
+                      {service.listing.kind === 'community' && (
+                        <StatusBadge tone="pending" label="Community" size="xs" showIcon={false} />
+                      )}
                     </div>
-                  </div>
-                </div>
 
-                {/* Prominent Heading & Narrative */}
-                <div className="space-y-1.5">
-                  <h3
-                    className="text-lg sm:text-[19px] font-bold text-white tracking-tight leading-snug group-hover:text-[var(--purple-8)] transition-colors"
-                    style={{ fontFamily: 'var(--font-display, Outfit, sans-serif)' }}
-                  >
-                    {service.name}
-                  </h3>
-                  <p
-                    className="text-xs line-clamp-2 leading-relaxed"
-                    style={{
-                      color: 'var(--fp-3, rgba(255, 255, 255, 0.65))',
-                      fontFamily: 'var(--font-app)',
-                    }}
-                  >
-                    {service.description}
-                  </p>
-                </div>
-
-                {/* Supported Coins Icon Strip */}
-                {tokenSymbols.length > 0 && (
-                  <div
-                    className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl border border-white/[0.06]"
-                    style={{ backgroundColor: 'rgba(8, 10, 18, 0.62)' }}
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <TokenPairIcons symbols={tokenSymbols} size={16} />
-                      <span
-                        className="text-[10px] font-mono text-white/75 truncate"
-                        style={{ fontFamily: 'var(--fonts--space-mono)' }}
-                      >
-                        {tokenSymbols.join(' · ')}
-                      </span>
-                    </div>
-                  </div>
-                )}
-
-                {/* Tags */}
-                <div className="flex flex-wrap gap-1.5">
-                  {service.tags.map((tag) => (
-                    <span
-                      key={tag}
-                      className="px-2 py-0.5 rounded-md text-[10px] font-mono border"
-                      style={{
-                        fontFamily: 'var(--fonts--space-mono)',
-                        backgroundColor: 'rgba(255, 255, 255, 0.025)',
-                        borderColor: 'rgba(172, 198, 233, 0.14)',
-                        color: 'var(--secondary-colors--sky-sync)',
-                      }}
-                    >
-                      #{tag}
-                    </span>
-                  ))}
-                </div>
-              </div>
-
-              {/* Card Footer: Metrics & Launch Agent Action */}
-              <div className="mt-5 space-y-3 pt-3.5 border-t border-white/[0.07]">
-                {/* Live Performance Metrics */}
-                <div className="flex items-center justify-between gap-2 text-[11px]">
-                  <div className="flex items-center gap-1.5 text-white/65">
-                    <span className="relative flex h-2 w-2">
-                      <span
-                        className="animate-ping absolute inline-flex h-full w-full rounded-full opacity-75"
-                        style={{ backgroundColor: healthTone.accent }}
+                    <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border border-[var(--v2-border)] bg-[var(--v2-surface-solid)] shrink-0">
+                      <img
+                        src={UsdcIcon}
+                        alt="USDC"
+                        className="w-4 h-4 rounded-full flex-shrink-0 object-contain"
                       />
-                      <span
-                        className="relative inline-flex rounded-full h-2 w-2"
-                        style={{ backgroundColor: healthTone.accent }}
-                      />
-                    </span>
-                    <span style={{ fontFamily: 'var(--fonts--space-mono)' }}>
-                      Ping:{' '}
-                      <strong className="text-white tabular-nums">
-                        {pingMeasured ? `${telemetry.latencyMs}ms` : '—'}
-                      </strong>
-                    </span>
-                  </div>
-
-                  <Tooltip content={reliabilityTooltip} position="top" align="end" maxWidth={260}>
-                    <div className="flex items-center gap-1.5 text-white/65 cursor-help">
-                      <TrendingUp
-                        className="w-3.5 h-3.5"
-                        style={{ color: successColor }}
-                      />
-                      <span style={{ fontFamily: 'var(--fonts--space-mono)' }}>
-                        Success:{' '}
-                        <strong
-                          className="tabular-nums"
-                          style={{ color: successColor }}
+                      <div className="flex items-baseline gap-1">
+                        <span
+                          className="font-semibold text-[var(--v2-ink)] tracking-tight v2-tabular text-sm"
+                          style={{ fontFamily: 'var(--v2-font-sans)' }}
                         >
-                          {reliability.successRatePct !== null ? `${reliability.successRatePct}%` : '—'}
+                          {service.pricing.priceUsdc}
+                        </span>
+                        <span
+                          className="text-[10px] font-semibold text-[var(--v2-accent-hover)] uppercase"
+                          style={{ fontFamily: 'var(--v2-font-mono)' }}
+                        >
+                          USDC
+                        </span>
+                        <span className="text-[10px] text-[var(--v2-ink-subtle)]">/call</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Title & Narrative */}
+                  <div className="space-y-1.5">
+                    <h3
+                      className="text-lg font-semibold text-[var(--v2-ink)] tracking-[-0.02em] leading-snug group-hover:text-[var(--v2-accent)] transition-colors duration-150"
+                      style={{ fontFamily: 'var(--v2-font-sans)' }}
+                    >
+                      {service.name}
+                    </h3>
+                    <p
+                      className="text-xs sm:text-[13px] line-clamp-2 leading-relaxed text-[var(--v2-ink-muted)]"
+                      style={{ fontFamily: 'var(--v2-font-sans)' }}
+                    >
+                      {service.description}
+                    </p>
+                  </div>
+
+                  {/* Supported Coins Icon Strip */}
+                  {tokenSymbols.length > 0 && (
+                    <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl border border-[var(--v2-border)] bg-[var(--v2-surface-subtle)]/75">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <TokenPairIcons symbols={tokenSymbols} size={16} />
+                        <span
+                          className="text-[11px] font-medium text-[var(--v2-ink-muted)] truncate"
+                          style={{ fontFamily: 'var(--v2-font-mono)' }}
+                        >
+                          {tokenSymbols.join(' · ')}
+                        </span>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Tags */}
+                  <div className="flex flex-wrap gap-1.5">
+                    {service.tags.map((tag) => (
+                      <span
+                        key={tag}
+                        className="px-2 py-0.5 rounded-md text-[10px] font-medium border border-[var(--v2-border)] bg-[var(--v2-surface-solid)]/80 text-[var(--v2-ink-muted)]"
+                        style={{ fontFamily: 'var(--v2-font-mono)' }}
+                      >
+                        #{tag}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Card Footer: Metrics & Launch Action */}
+                <div className="mt-5 space-y-3 pt-3.5 border-t border-[var(--v2-border)]">
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <div className="flex items-center gap-1.5 text-[var(--v2-ink-muted)]">
+                      <span className="relative flex h-2 w-2">
+                        <span
+                          className="meridian-live-ping absolute inline-flex h-full w-full rounded-full"
+                          style={{ backgroundColor: healthTone.dot }}
+                        />
+                        <span
+                          className="relative inline-flex rounded-full h-2 w-2"
+                          style={{ backgroundColor: healthTone.dot }}
+                        />
+                      </span>
+                      <span style={{ fontFamily: 'var(--v2-font-mono)' }}>
+                        Ping:{' '}
+                        <strong className="text-[var(--v2-ink)] font-semibold v2-tabular">
+                          {pingMeasured ? `${telemetry.latencyMs}ms` : '—'}
+                        </strong>
+                      </span>
+                    </div>
+
+                    <Tooltip surface="light" content={reliabilityTooltip} position="top" align="end" maxWidth={260}>
+                      <div className="flex items-center gap-1.5 text-[var(--v2-ink-muted)] cursor-help">
+                        <TrendingUp
+                          className="w-3.5 h-3.5"
+                          style={{ color: successColor }}
+                        />
+                        <span style={{ fontFamily: 'var(--v2-font-mono)' }}>
+                          Success:{' '}
+                          <strong className="v2-tabular font-semibold" style={{ color: successColor }}>
+                            {reliability.successRatePct !== null ? `${reliability.successRatePct}%` : '—'}
+                          </strong>
+                        </span>
+                      </div>
+                    </Tooltip>
+                  </div>
+
+                  <Tooltip surface="light" content={reliabilityTooltip} position="top" align="center" maxWidth={280}>
+                    <div
+                      className="flex items-center justify-between gap-2 text-[11px] text-[var(--v2-ink-muted)] v2-tabular cursor-help"
+                      style={{ fontFamily: 'var(--v2-font-mono)' }}
+                    >
+                      <span>
+                        p95:{' '}
+                        <strong className="text-[var(--v2-ink)] font-medium">
+                          {reliability.p95LatencyMs !== null ? `${reliability.p95LatencyMs}ms` : '—'}
+                        </strong>
+                      </span>
+                      <span>
+                        Uptime:{' '}
+                        <strong className="text-[var(--v2-ink)] font-medium">
+                          {reliability.uptimePct !== null ? `${reliability.uptimePct}%` : '—'}
+                        </strong>
+                      </span>
+                      <span>
+                        Score:{' '}
+                        <strong className="text-[var(--v2-ink)] font-medium">
+                          {reliability.reputationScore !== null ? `${reliability.reputationScore}/100` : '—'}
                         </strong>
                       </span>
                     </div>
                   </Tooltip>
-                </div>
 
-                {/* Live Server SLA & Provider Score Row (null -> — until measured) */}
-                <Tooltip content={reliabilityTooltip} position="top" align="center" maxWidth={280}>
-                  <div
-                    className="flex items-center justify-between gap-2 text-[10px] text-white/50 tabular-nums cursor-help"
-                    style={{ fontFamily: 'var(--fonts--space-mono)' }}
-                  >
-                    <span>
-                      p95:{' '}
-                      <strong className="text-white/80">
-                        {reliability.p95LatencyMs !== null ? `${reliability.p95LatencyMs}ms` : '—'}
-                      </strong>
-                    </span>
-                    <span>
-                      Uptime:{' '}
-                      <strong className="text-white/80">
-                        {reliability.uptimePct !== null ? `${reliability.uptimePct}%` : '—'}
-                      </strong>
-                    </span>
-                    <span>
-                      Score:{' '}
-                      <strong className="text-white/80">
-                        {reliability.reputationScore !== null ? `${reliability.reputationScore}/100` : '—'}
-                      </strong>
-                    </span>
-                  </div>
-                </Tooltip>
+                  {telemetry.lastFailure && (
+                    <div
+                      className="px-2.5 py-1.5 rounded-lg border text-[11px] leading-snug truncate"
+                      style={{
+                        fontFamily: 'var(--v2-font-mono)',
+                        color: STATUS_TONES.error.fg,
+                        backgroundColor: STATUS_TONES.error.bg,
+                        borderColor: STATUS_TONES.error.border,
+                      }}
+                      title={telemetry.lastFailure.detail || telemetry.lastFailure.label}
+                    >
+                      Last call voided: {telemetry.lastFailure.label}
+                    </div>
+                  )}
 
-                {telemetry.lastFailure && (
-                  <div
-                    className="px-2.5 py-1.5 rounded-lg border text-[10px] leading-snug truncate"
-                    style={{
-                      fontFamily: 'var(--fonts--space-mono)',
-                      color: STATUS_TONES.error.fg,
-                      backgroundColor: STATUS_TONES.error.bg,
-                      borderColor: STATUS_TONES.error.border,
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      openService(service)
                     }}
-                    title={telemetry.lastFailure.detail || telemetry.lastFailure.label}
+                    className="meridian-cta-btn v2-focus-ring w-full py-2.5 px-4 rounded-full font-semibold text-xs sm:text-[13px] transition-[transform,background-color,box-shadow] duration-150 flex items-center justify-center gap-2 select-none text-white bg-[var(--v2-accent)] hover:bg-[var(--v2-accent-hover)] shadow-[0_10px_24px_-10px_rgba(11,83,191,0.48)] active:scale-[0.98] cursor-pointer"
+                    style={{ fontFamily: 'var(--v2-font-sans)' }}
                   >
-                    Last call voided: {telemetry.lastFailure.label}
-                  </div>
-                )}
-
-                {/* Card Action Button */}
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    openService(service)
-                  }}
-                  className="ai-focus-ring w-full py-3 px-4 rounded-full font-semibold text-xs tracking-wide transition-all duration-200 flex items-center justify-center gap-2 select-none text-white hover:scale-[1.01] hover:brightness-110 active:scale-[0.98] cursor-pointer"
-                  style={{
-                    fontFamily: 'var(--font-app)',
-                    background: 'linear-gradient(135deg, #9896ff 0%, #7c3aed 100%)',
-                    boxShadow: '0 6px 24px rgba(152, 150, 255, 0.28)',
-                  }}
-                >
-                  <Zap className="w-3.5 h-3.5 text-white" />
-                  <span>LAUNCH AGENT</span>
-                </button>
+                    <Zap className="w-3.5 h-3.5" />
+                    <span>Launch agent</span>
+                  </button>
+                </div>
               </div>
             </div>
           )
@@ -1159,11 +1123,12 @@ export default function MarketplaceTab({
       </div>
 
       {displayedServices.length === 0 && (
-        <div className="glass-panel py-16 text-center space-y-2 p-8 rounded-2xl">
-          <Search className="w-10 h-10 mx-auto text-white/20" />
-          <p className="text-sm font-semibold text-white">No x402 AI services match your search or filters.</p>
-          <p className="text-xs text-white/50">Try adjusting keywords, selecting another category, or resetting all filters.</p>
+        <div className="meridian-glass py-16 text-center space-y-2 p-8 rounded-2xl">
+          <Search className="w-10 h-10 mx-auto text-[var(--v2-ink-muted)] opacity-45" />
+          <p className="text-sm font-semibold text-[var(--v2-ink)]">No x402 AI services match your search or filters.</p>
+          <p className="text-xs text-[var(--v2-ink-muted)]">Try adjusting keywords, selecting another category, or resetting all filters.</p>
           <button
+            type="button"
             onClick={() => {
               soundService.play('pop')
               setSelectedCategory('All')
@@ -1171,15 +1136,11 @@ export default function MarketplaceTab({
               setFilterCommunity('all')
               setSortBy('default')
             }}
-            className="inline-flex items-center gap-2 px-6 py-3 rounded-full text-xs font-semibold tracking-wide transition-all duration-200 text-white hover:scale-[1.01] hover:brightness-110 active:scale-[0.98] cursor-pointer mt-5"
-            style={{
-              fontFamily: 'var(--font-app)',
-              background: 'linear-gradient(135deg, #9896ff 0%, #7c3aed 100%)',
-              boxShadow: '0 6px 24px rgba(152, 150, 255, 0.3)',
-            }}
+            className="meridian-cta-btn v2-focus-ring inline-flex items-center gap-2 px-5 py-2.5 rounded-full text-xs font-semibold transition-[transform,background-color,box-shadow] duration-150 text-white bg-[var(--v2-accent)] hover:bg-[var(--v2-accent-hover)] shadow-[0_12px_28px_-10px_rgba(11,83,191,0.48)] active:scale-[0.97] cursor-pointer mt-5"
+            style={{ fontFamily: 'var(--v2-font-sans)' }}
           >
-            <RefreshCw className="w-3.5 h-3.5 text-white" />
-            <span>RESET ALL FILTERS</span>
+            <RefreshCw className="w-3.5 h-3.5" />
+            <span>Reset all filters</span>
           </button>
         </div>
       )}

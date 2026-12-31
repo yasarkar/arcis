@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { parseUnits } from 'viem'
-import { parseCopilotAmount, parseCopilotPromptAmount, numberToExactDecimal } from '../copilotAmount'
+import { parseCopilotAmount, parseCopilotPromptAmount, groupedAmountNote, numberToExactDecimal } from '../copilotAmount'
 import { validateSendAmount } from '../../config/copilotTokens'
 
 const RECIPIENT = '0x2222222222222222222222222222222222222222'
@@ -22,8 +22,36 @@ describe('Ask Arco exact TR/EN amounts (A01)', () => {
     expect(numberToExactDecimal(result.amount)).toBe(decimal)
   })
 
-  it.each(['1.000', '1,000', '1.500', '1,500', '12.345', '123,456'])('asks for clarification for %s', raw => {
-    expect(parseCopilotAmount(raw).status).toBe('ambiguous')
+  it.each([
+    ['1.000', '1000'], ['1,000', '1000'], ['1.200', '1200'], ['1,200', '1200'], ['1.250', '1250'], ['12.500', '12500'], ['123,450', '123450'],
+  ])('reads %s as thousands, because a fraction is not written with a zero at its end', (raw, decimal) => {
+    expect(parseCopilotAmount(raw)).toMatchObject({ status: 'valid', decimal })
+  })
+
+  it.each(['1.234', '1,234', '1,575', '12.345', '123,456'])('asks for clarification for %s', raw => {
+    const result = parseCopilotAmount(raw)
+    expect(result.status).toBe('ambiguous')
+    const digits = raw.replace(/[.,]/, '')
+    expect('message' in result && result.message).toContain(`Write ${digits}, or ${raw}0`)
+    // Both spellings the question offers are read as it says.
+    expect(parseCopilotAmount(digits)).toMatchObject({ status: 'valid', amount: Number(digits) })
+    expect(parseCopilotAmount(`${raw}0`)).toMatchObject({ status: 'valid', amount: Number(raw.replace(',', '.')) })
+  })
+
+  it.each([['0.100', '0.1'], ['0,500', '0.5'], ['1.20', '1.2'], ['1.2000', '1.2'], ['1000.500', '1000.5'], ['1.200,50', '1200.5'], ['1,200.50', '1200.5']])('still reads %s as %s', (raw, decimal) => {
+    expect(parseCopilotAmount(raw)).toMatchObject({ status: 'valid', decimal })
+  })
+
+  it.each(['1.500 bin', '1.500k', '1,200 milyon'])('does not guess how large "%s" is', words => {
+    expect(parseCopilotPromptAmount(`${RECIPIENT} adresine ${words} USDC gönder`).status).toBe('ambiguous')
+  })
+
+  it('says how a grouped amount was read, and only then', () => {
+    expect(groupedAmountNote(`${RECIPIENT} adresine 1.200 USDC gönder`)).toBe('"1.200" was read as 1200. If you meant 1.2, write "1.2".')
+    expect(groupedAmountNote(`send 1,000 USDC to ${RECIPIENT}`)).toBe('"1,000" was read as 1000. If you meant 1, write "1".')
+    for (const words of ['1200 USDC', '1.2 USDC', '0.100 USDC', '1.200.000 USDC', '1.200,50 USDC', '5 USDC not: fatura 1.200']) {
+      expect(groupedAmountNote(`${RECIPIENT} adresine gönder ${words}`), words).toBeUndefined()
+    }
   })
 
   it.each(['1.2.3', '1,2,3', '1.23,45', '1,23.45', '-1', '+1', '1e3', '1e-3',

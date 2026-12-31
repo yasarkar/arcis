@@ -95,7 +95,7 @@ describe('ARC-016: no silent catch in app code', () => {
   it('scans the app sources it claims to scan', () => {
     const files = ROOTS.flatMap((root) => collectFiles(root))
     expect(files.length).toBeGreaterThan(100)
-    expect(files.some((file) => file.endsWith(`api${sep}health.ts`))).toBe(true)
+    expect(files.some((file) => file.endsWith(`api${sep}_routes${sep}health.ts`))).toBe(true)
     expect(files.some((file) => file.endsWith(`hooks${sep}usePoolsData.ts`))).toBe(true)
   })
 
@@ -111,8 +111,8 @@ describe('ARC-016: no silent catch in app code', () => {
 
   const auditedPaths: Array<{ file: string; minLogs: number }> = [
     { file: 'api/_utils/redisStorage.ts', minLogs: 7 },
-    { file: 'api/x402.ts', minLogs: 4 },
-    { file: 'api/health.ts', minLogs: 2 },
+    { file: 'api/_routes/x402.ts', minLogs: 4 },
+    { file: 'api/_routes/health.ts', minLogs: 2 },
     { file: 'src/hooks/usePoolsData.ts', minLogs: 21 },
   ]
 

@@ -113,49 +113,35 @@ export const PoolsOverviewCard: React.FC<PoolsOverviewCardProps> = ({
 
   return (
     <div
-      className="relative flex flex-col justify-between p-5 sm:p-6 rounded-[28px] overflow-hidden transition-all duration-300 w-full h-full"
-      style={{
-        background: 'linear-gradient(145deg, rgba(20, 24, 40, 0.92) 0%, rgba(15, 18, 32, 0.95) 60%, rgba(10, 12, 22, 0.98) 100%)',
-        backdropFilter: 'blur(28px)',
-        WebkitBackdropFilter: 'blur(28px)',
-        border: '1px solid rgba(255, 255, 255, 0.08)',
-        boxShadow: '0 0 0 1px rgba(255, 255, 255, 0.04), 0 24px 50px -12px rgba(0, 0, 0, 0.6)',
-        fontFamily: 'var(--font-app)',
-      }}
+      className="meridian-glass relative flex flex-col justify-between p-5 sm:p-6 rounded-2xl overflow-hidden w-full h-full"
+      style={{ fontFamily: 'var(--v2-font-sans)' }}
     >
-      {/* Top Ambient Light Accent */}
-      <div
-        className="pointer-events-none absolute -top-20 -left-16 w-56 h-56 rounded-full blur-3xl opacity-20"
-        style={{
-          background: 'radial-gradient(circle, rgba(152, 150, 255, 0.4) 0%, rgba(99, 102, 241, 0.15) 60%, transparent 80%)',
-        }}
-      />
-
       {/* ── Top Section: Title & Big TVL ── */}
       <div className="relative z-10 flex flex-col">
         {/* Title */}
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-xl flex items-center justify-center bg-white/[0.04] border border-white/[0.08] text-[var(--purple-1)] shadow-inner shrink-0">
+            <div className="w-9 h-9 rounded-xl flex items-center justify-center bg-[var(--v2-accent-soft)] text-[var(--v2-accent)] shrink-0">
               <Layers className="w-5 h-5" aria-hidden="true" />
             </div>
-            <h2
-              className="text-xl sm:text-2xl font-semibold text-white tracking-tight"
-              style={{ fontFamily: 'var(--font-display)' }}
-            >
-              Pools &amp; Vaults
-            </h2>
+            <div>
+              <h2 className="text-xl sm:text-2xl font-semibold text-[var(--v2-ink)] tracking-[-0.025em] leading-tight">
+                Pools &amp; Vaults
+              </h2>
+              <span
+                className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--v2-testnet)]"
+                style={{ fontFamily: 'var(--v2-font-mono)' }}
+              >
+                <span className="w-1.5 h-1.5 rounded-full bg-[var(--v2-testnet)]" aria-hidden="true" />
+                <span>Arc Testnet</span>
+              </span>
+            </div>
           </div>
           {priceSourceBadge && (
-            <Tooltip content={priceSourceBadge.tooltip} position="top" align="end">
+            <Tooltip surface="light" content={priceSourceBadge.tooltip} position="top" align="end">
               <span
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium tracking-wide cursor-help shrink-0"
-                style={{
-                  fontFamily: 'var(--fonts--space-mono, monospace)',
-                  color: 'var(--purple-1)',
-                  background: 'rgba(152, 150, 255, 0.10)',
-                  border: '1px solid rgba(152, 150, 255, 0.25)',
-                }}
+                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-semibold tracking-wide cursor-help shrink-0 bg-[var(--v2-accent-soft)] text-[var(--v2-accent-hover)] border border-[var(--v2-accent)]/20"
+                style={{ fontFamily: 'var(--v2-font-mono)' }}
               >
                 <Info size={11} />
                 <span>{priceSourceBadge.label}</span>
@@ -165,43 +151,40 @@ export const PoolsOverviewCard: React.FC<PoolsOverviewCardProps> = ({
         </div>
 
         {/* Subtitle / Label */}
-        <span className="text-[11px] sm:text-xs font-medium text-[var(--fp-4)] uppercase tracking-wider mt-3.5">
+        <span className="text-xs font-medium text-[var(--v2-ink-muted)] mt-5">
           Total Value Locked
         </span>
 
         {/* Main TVL Value */}
-        <div className="mt-2 flex items-baseline gap-2">
-          <span
-            className="text-3xl sm:text-4xl font-bold text-white tracking-tight tabular-nums"
-            style={{ fontFamily: 'var(--fonts--space-grotesk, var(--font-app))' }}
-          >
+        <div className="mt-1.5 flex items-baseline gap-2">
+          <span className="text-3xl sm:text-4xl font-semibold text-[var(--v2-ink)] tracking-[-0.03em] v2-tabular">
             {formatTvlString(effectiveTvl)}
           </span>
         </div>
       </div>
 
       {/* ── Middle / Bottom: 2x2 Sub-Stats Grid ── */}
-      <div className="relative z-10 grid grid-cols-2 gap-3.5 sm:gap-4 pt-5 mt-5 border-t border-white/[0.06]">
+      <div className="relative z-10 grid grid-cols-2 gap-3.5 sm:gap-4 pt-5 mt-5 border-t border-[var(--v2-border)]">
         {/* 24h Volume */}
         <div className="flex flex-col">
-          <span className="text-xs text-[var(--fp-4)] font-medium">24h Volume</span>
-          <span className="text-base sm:text-lg font-bold text-white mt-1 tabular-nums">
+          <span className="text-xs text-[var(--v2-ink-muted)] font-medium">24h Volume</span>
+          <span className="text-base sm:text-lg font-semibold text-[var(--v2-ink)] mt-1 v2-tabular">
             {formatCompactUsd(displayVolume24h)}
           </span>
         </div>
 
         {/* 24h Fees */}
         <div className="flex flex-col">
-          <span className="text-xs text-[var(--fp-4)] font-medium">24h Fees</span>
-          <span className="text-base sm:text-lg font-bold text-white mt-1 tabular-nums">
+          <span className="text-xs text-[var(--v2-ink-muted)] font-medium">24h Fees</span>
+          <span className="text-base sm:text-lg font-semibold text-[var(--v2-ink)] mt-1 v2-tabular">
             {formatCompactUsd(displayFees24h)}
           </span>
         </div>
 
         {/* Pools */}
         <div className="flex flex-col">
-          <span className="text-xs text-[var(--fp-4)] font-medium">Pools</span>
-          <span className="text-base sm:text-lg font-bold text-white mt-1 tabular-nums">
+          <span className="text-xs text-[var(--v2-ink-muted)] font-medium">Pools</span>
+          <span className="text-base sm:text-lg font-semibold text-[var(--v2-ink)] mt-1 v2-tabular">
             {poolCount}
           </span>
         </div>
@@ -209,18 +192,19 @@ export const PoolsOverviewCard: React.FC<PoolsOverviewCardProps> = ({
         {/* Transactions (Verified On-Chain Total) */}
         <div className="flex flex-col">
           <div className="flex items-center gap-1">
-            <span className="text-xs text-[var(--fp-4)] font-medium">Total Txns</span>
+            <span className="text-xs text-[var(--v2-ink-muted)] font-medium">Total Txns</span>
             <Tooltip
+              surface="light"
               content="Total verified on-chain transactions across all Arc liquidity pools & vaults (Swaps, Deposits, Withdrawals, Harvests)"
               position="top"
               align="center"
             >
-              <span className="cursor-help text-[11px] text-[var(--fp-4)]/70 hover:text-white transition-colors">
+              <span className="cursor-help text-[11px] text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] transition-colors">
                 ⓘ
               </span>
             </Tooltip>
           </div>
-          <span className="text-base sm:text-lg font-bold text-white mt-1 tabular-nums">
+          <span className="text-base sm:text-lg font-semibold text-[var(--v2-ink)] mt-1 v2-tabular">
             {txCount}
           </span>
         </div>

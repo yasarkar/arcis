@@ -28,7 +28,9 @@ interface BridgeSettingsModalProps {
   sourceChain?: string
   authSource?: 'passkey' | 'ucw' | 'evm' | null
   isCctpxRoute?: boolean
+  estimatedGasLabel?: string
   disabled?: boolean
+  surface?: 'light' | 'dark'
 }
 
 export const BridgeSettingsModal: React.FC<BridgeSettingsModalProps> = ({
@@ -40,6 +42,7 @@ export const BridgeSettingsModal: React.FC<BridgeSettingsModalProps> = ({
   sourceChain = 'Arc',
   authSource,
   isCctpxRoute = false,
+  estimatedGasLabel,
   disabled = false,
 }) => {
   if (!isOpen || typeof document === 'undefined') return null
@@ -69,7 +72,7 @@ export const BridgeSettingsModal: React.FC<BridgeSettingsModalProps> = ({
       badge: isFastFinalitySource ? 'Best Value' : isCctpxRoute ? 'Lower Fee' : '0 bps Fee',
       eta: standardEta,
       protocolTag: isCctpxRoute ? 'SLOW · Full finality' : 'SLOW · 0 bps CCTP fee',
-      gasTag: isUcw ? 'Circle MEDIUM gas' : 'Wallet gas at signing',
+      gasTag: estimatedGasLabel ?? (isUcw ? 'Circle MEDIUM gas' : 'Wallet gas at signing'),
       description: isCctpxRoute
         ? isFastFinalitySource
           ? `${sourceName} already reaches hard finality in seconds — pays only the destination forwarding leg in source native gas (1:1 received).`
@@ -85,7 +88,7 @@ export const BridgeSettingsModal: React.FC<BridgeSettingsModalProps> = ({
       badge: isFastFinalitySource ? undefined : 'Recommended',
       eta: fastEta,
       protocolTag: isCctpxRoute ? 'FAST · Pre-finality' : 'FAST · Soft finality',
-      gasTag: isUcw ? 'Circle HIGH gas' : 'Wallet gas at signing',
+      gasTag: estimatedGasLabel ?? (isUcw ? 'Circle HIGH gas' : 'Wallet gas at signing'),
       description: isCctpxRoute
         ? isUcw
           ? `Circle pre-finality CCTP-X transfer with HIGH source gas priority from ${sourceName} (pre-finality + forwarding paid in native gas; 1:1 received).`
@@ -101,42 +104,36 @@ export const BridgeSettingsModal: React.FC<BridgeSettingsModalProps> = ({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[250] flex items-center justify-center p-4 bg-black/70 backdrop-blur-md animate-fade-in overscroll-contain touch-none"
+      data-arcis-surface="light"
+      className="fixed inset-0 z-[250] flex items-center justify-center p-4 backdrop-blur-md animate-fade-in overscroll-contain"
+      style={{ backgroundColor: 'var(--v2-scrim)' }}
       onClick={onClose}
     >
       <div
         role="dialog"
         aria-modal="true"
         aria-label="Bridge Settings"
-        className="w-full max-w-[480px] rounded-3xl p-6 sm:p-7 shadow-2xl relative border space-y-5 animate-scale-in"
-        style={{
-          background: 'linear-gradient(180deg, rgba(16, 20, 36, 0.98) 0%, rgba(10, 12, 22, 0.99) 100%)',
-          borderColor: 'rgba(255, 255, 255, 0.1)',
-          boxShadow: '0 24px 64px -12px rgba(0, 0, 0, 0.9), 0 0 32px rgba(99, 102, 241, 0.15)',
-          fontFamily: 'var(--font-app)',
-        }}
+        className="w-full max-h-full overflow-y-auto touch-pan-y relative border animate-scale-in max-w-[440px] modal-unzoom-100 rounded-2xl p-5 sm:p-6 space-y-4 bg-[var(--v2-surface-solid)] border-[var(--v2-border)] shadow-[0_28px_64px_-16px_rgba(11,26,51,0.22)]"
+        style={{ fontFamily: 'var(--v2-font-sans)' }}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-center justify-between pb-3.5 border-b border-white/[0.06]">
+        <div className="flex items-center justify-between pb-3.5 border-b border-[var(--v2-border)]">
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-xl flex items-center justify-center bg-indigo-500/10 border border-indigo-500/20 text-indigo-400">
+            <div className="rounded-xl flex items-center justify-center shrink-0 w-9 h-9 bg-[var(--v2-accent-soft)] text-[var(--v2-accent)]">
               <Settings className="w-4 h-4" />
             </div>
             <div>
-              <h3 className="text-base font-semibold text-white tracking-wide">
+              <h3 className="text-base font-semibold text-[var(--v2-ink)] tracking-[-0.015em]">
                 Bridge Settings
               </h3>
-              <p className="text-[11px] text-slate-400">
-                Circle CCTP finality speed{isUcw ? ' and Circle gas priority' : ''}
-              </p>
             </div>
           </div>
           <button
             type="button"
             aria-label="Close bridge settings"
             onClick={onClose}
-            className="w-8 h-8 rounded-full flex items-center justify-center text-slate-400 hover:text-white bg-white/[0.04] hover:bg-white/[0.1] border border-white/[0.06] transition-all cursor-pointer"
+            className="w-8 h-8 rounded-full flex items-center justify-center text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] bg-[var(--v2-surface-subtle)] hover:bg-[var(--v2-accent-soft)] border border-[var(--v2-border)] transition-colors cursor-pointer v2-focus-ring"
           >
             <X className="w-4 h-4" />
           </button>
@@ -144,11 +141,11 @@ export const BridgeSettingsModal: React.FC<BridgeSettingsModalProps> = ({
 
         {/* Direct CCTP Transfer Speed Selector */}
         <div className="space-y-3 pt-1">
-          <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-3">
-            <div className="flex items-center gap-1.5 text-[12px] font-semibold tracking-wide text-slate-300">
-              <span style={{ fontFamily: 'var(--font-app)' }}>CCTP TRANSFER SPEED</span>
-            </div>
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--color-brand-border)] px-2 py-0.5 text-[11px] font-mono text-[var(--secondary-colors--sky-sync)]">
+          <div className="flex items-center justify-between gap-2 px-0.5">
+            <span className="text-xs font-semibold text-[var(--v2-ink-muted)]">
+              CCTP transfer speed
+            </span>
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--v2-border)] bg-[var(--v2-surface-subtle)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--v2-ink-muted)]">
               <span aria-hidden="true" className="inline-flex shrink-0">
                 <ChainIcon chainKeyOrIconId={sourceChain} name={sourceName} size={14} />
               </span>
@@ -156,48 +153,58 @@ export const BridgeSettingsModal: React.FC<BridgeSettingsModalProps> = ({
             </span>
           </div>
 
-          <div className="grid grid-cols-2 gap-2.5">
+          <div className="space-y-2">
             {options.map((opt) => {
               const isSelected = activeTier === opt.id
+              const rightLabel = isSelected && estimatedGasLabel
+                ? estimatedGasLabel
+                : opt.id === 'standard'
+                  ? (isUcw ? 'MEDIUM gas' : isCctpxRoute ? 'Lower fee' : '0 bps fee')
+                  : (isUcw ? 'HIGH gas' : isCctpxRoute ? 'Pre-finality' : 'At signing')
+
               return (
                 <button
                   key={opt.id}
                   type="button"
+                  aria-pressed={isSelected}
                   disabled={disabled}
                   onClick={() => onSelectTier(opt.id)}
-                  className={`text-left rounded-2xl p-3.5 border transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+                  className={`w-full flex items-center justify-between gap-3 px-4 py-3.5 rounded-xl border text-left cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 transition-[background-color,border-color,box-shadow,color] duration-150 v2-focus-ring ${
                     isSelected
-                      ? 'bg-indigo-500/15 border-indigo-400/50 shadow-[0_0_20px_rgba(99,102,241,0.18)]'
-                      : 'bg-white/[0.03] border-white/[0.07] hover:bg-white/[0.06] hover:border-white/[0.14]'
+                      ? 'bg-[var(--v2-accent-soft)] border-[var(--v2-accent)]/40 text-[var(--v2-ink)] shadow-[0_6px_18px_-12px_rgba(11,83,191,0.3)]'
+                      : 'bg-[var(--v2-surface-solid)] hover:bg-[var(--v2-surface-subtle)]/70 border-[var(--v2-border)] hover:border-[var(--v2-border-strong)] text-[var(--v2-ink-muted)]'
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-1.5 mb-2">
-                    <div className="flex items-center gap-1.5">
-                      <span className={isSelected ? 'text-indigo-300' : 'text-slate-400'}>
-                        {opt.icon}
-                      </span>
-                      <span className="text-sm font-semibold text-white">{opt.label}</span>
+                  <div className="flex items-center gap-3 min-w-0">
+                    <span
+                      className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+                        isSelected
+                          ? 'bg-[var(--v2-surface-solid)] text-[var(--v2-accent)] shadow-[0_1px_4px_rgba(11,83,191,0.12)]'
+                          : 'bg-[var(--v2-surface-subtle)] text-[var(--v2-ink-muted)]'
+                      }`}
+                    >
+                      {opt.icon}
+                    </span>
+                    <div className="min-w-0">
+                      <div className="text-sm font-semibold leading-tight text-[var(--v2-ink)]">
+                        {opt.label}
+                      </div>
+                      <div className="text-xs text-[var(--v2-ink-muted)] leading-tight mt-0.5 v2-tabular">
+                        {opt.eta} · {opt.protocolTag}
+                      </div>
                     </div>
-                    {opt.badge && (
-                      <span className="text-[9px] font-mono uppercase tracking-wider px-1.5 py-0.5 rounded-full bg-indigo-500/20 text-indigo-200 border border-indigo-400/30">
-                        {opt.badge}
-                      </span>
-                    )}
                   </div>
-                  <div className="text-xs font-mono text-slate-200 tabular-nums">{opt.eta}</div>
-                  <div className="text-[10px] font-mono text-slate-400 mt-1">{opt.protocolTag}</div>
+
+                  <span
+                    className={`text-xs font-semibold whitespace-nowrap shrink-0 v2-tabular ${
+                      isSelected ? 'text-[var(--v2-accent)]' : 'text-[var(--v2-ink-muted)]'
+                    }`}
+                  >
+                    {rightLabel}
+                  </span>
                 </button>
               )
             })}
-          </div>
-
-          {/* Active option details */}
-          <div className="rounded-2xl p-3.5 bg-white/[0.025] border border-white/[0.06] space-y-2">
-            <div className="flex items-center justify-between gap-2 text-[11px] font-mono">
-              <span className="text-indigo-300">{activeOption.protocolTag}</span>
-              <span className="text-slate-300">{activeOption.gasTag}</span>
-            </div>
-            <p className="text-xs text-slate-400 leading-relaxed">{activeOption.description}</p>
           </div>
         </div>
 
@@ -205,12 +212,8 @@ export const BridgeSettingsModal: React.FC<BridgeSettingsModalProps> = ({
         <button
           type="button"
           onClick={onSave}
-          className="w-full flex items-center justify-center gap-2 py-3.5 px-6 rounded-full text-xs sm:text-sm font-semibold tracking-wide text-white transition-all duration-200 cursor-pointer shadow-lg shadow-purple-500/25 hover:scale-[1.01] hover:brightness-110 active:scale-[0.98]"
-          style={{
-            fontFamily: 'var(--font-app)',
-            background: 'linear-gradient(135deg, #9896ff 0%, #7c3aed 100%)',
-            boxShadow: '0 6px 24px rgba(152, 150, 255, 0.3)',
-          }}
+          className="meridian-cta-btn w-full flex items-center justify-center gap-2 py-3 px-6 rounded-full text-sm font-semibold text-white bg-[var(--v2-accent)] hover:bg-[var(--v2-accent-hover)] shadow-[0_12px_28px_-10px_rgba(11,83,191,0.48)] transition-[transform,background-color,box-shadow] duration-150 active:scale-[0.97] cursor-pointer v2-focus-ring"
+          style={{ fontFamily: 'var(--v2-font-sans)' }}
         >
           <Save className="w-4 h-4 text-white" />
           <span>Save Settings</span>

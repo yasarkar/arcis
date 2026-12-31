@@ -21,7 +21,7 @@ vi.mock('../../config/walletConfigStore', () => ({
   requestFullWalletConnect: vi.fn(),
 }))
 
-import Header from '../Header'
+import Header, { WalletNetworkModeOption } from '../Header'
 import { NetworkModeProvider } from '../../context/NetworkModeContext'
 import {
   arcMainnet,
@@ -35,13 +35,14 @@ import {
 
 function renderHeader(
   initialMode: 'testnet' | 'mainnet',
-  overrides: { isPasskeyConnected?: boolean; activeAuthSource?: 'passkey' | 'ucw' | 'evm' | null } = {}
+  overrides: { isPasskeyConnected?: boolean; activeAuthSource?: 'passkey' | 'ucw' | 'evm' | null; surface?: 'light' | 'dark' } = {}
 ) {
   return renderToStaticMarkup(
     React.createElement(
       NetworkModeProvider,
       { initialMode },
       React.createElement(Header, {
+        surface: overrides.surface,
         activeTab: 'home',
         setActiveTab: vi.fn(),
         walletConnected: Boolean(overrides.isPasskeyConnected),
@@ -56,27 +57,63 @@ function renderHeader(
 }
 
 describe('Header NetworkMode Switcher', () => {
-  it('shows Testnet active, Faucet button, and testnet ArcScan in testnet mode', () => {
+  it('omits top-bar Testnet/Mainnet switcher while showing Faucet and testnet ArcScan in testnet mode', () => {
     const html = renderHeader('testnet')
-    expect(html).toContain('aria-label="Network environment"')
-    expect(html).toContain('Testnet')
-    expect(html).toContain('Mainnet')
-    expect(html).toContain('aria-label="Arc Testnet Faucet"')
+    expect(html).not.toContain('aria-label="Network environment"')
+    expect(html).not.toContain('>Testnet<')
+    expect(html).not.toContain('>Mainnet<')
+    expect(html).toContain('aria-label="Faucet — Arc Testnet"')
     expect(html).toContain('https://testnet.arcscan.app')
   })
 
-  it('hides the Testnet / Mainnet switcher while a Passkey session is active', () => {
+  it('keeps Testnet/Mainnet switcher hidden while a Passkey session is active', () => {
     const html = renderHeader('testnet', { isPasskeyConnected: true, activeAuthSource: 'passkey' })
     expect(html).not.toContain('aria-label="Network environment"')
     expect(html).not.toContain('>Mainnet<')
   })
 
-  it('shows Mainnet active, hides Faucet button, and points Explorer to mainnet Arc Explorer in mainnet mode', () => {
+  it('hides Faucet button and points Explorer to mainnet Arc Explorer in mainnet mode without top-bar mode labels', () => {
     const html = renderHeader('mainnet')
-    expect(html).toContain('aria-label="Network environment"')
-    expect(html).not.toContain('aria-label="Arc Testnet Faucet"')
+    expect(html).not.toContain('aria-label="Network environment"')
+    expect(html).not.toContain('>Mainnet<')
+    expect(html).not.toContain('aria-label="Faucet — Arc Testnet"')
     expect(html).toContain('https://explorer.arc.io')
     expect(html).not.toContain('https://testnet.arcscan.app')
+  })
+
+  it('renders WalletNetworkModeOption action label without toggle switch for Testnet and Mainnet states', () => {
+    const testnetHtml = renderToStaticMarkup(
+      React.createElement(WalletNetworkModeOption, { isTestnet: true, onToggle: vi.fn() })
+    )
+    expect(testnetHtml).not.toContain('role="switch"')
+    expect(testnetHtml).not.toContain('aria-checked')
+    expect(testnetHtml).toContain('Switch to Mainnet')
+    expect(testnetHtml).not.toContain('Testnet Mode')
+
+    const mainnetHtml = renderToStaticMarkup(
+      React.createElement(WalletNetworkModeOption, { isTestnet: false, onToggle: vi.fn() })
+    )
+    expect(mainnetHtml).not.toContain('role="switch"')
+    expect(mainnetHtml).not.toContain('aria-checked')
+    expect(mainnetHtml).toContain('Switch to Testnet')
+    expect(mainnetHtml).not.toContain('Testnet Mode')
+  })
+
+  it('uses a non-overlapping 3-column grid, symmetric icon-only quick links, and safe mobile nav centering on light surface', () => {
+    const testnetHtml = renderHeader('testnet', { surface: 'light' })
+    expect(testnetHtml).toContain('grid-cols-[auto_1fr_auto]')
+    expect(testnetHtml).toContain('col-start-3 justify-self-end')
+    expect(testnetHtml).not.toContain('left-1/2')
+    expect(testnetHtml).toContain('title="Faucet — Arc Testnet"')
+    expect(testnetHtml).toContain('title="Explorer — ArcScan"')
+    expect(testnetHtml).not.toContain('>Faucet<')
+    expect(testnetHtml).not.toContain('>Explorer<')
+    expect(testnetHtml).toContain('w-max mx-auto items-center gap-1')
+    expect(testnetHtml).not.toContain('sm:justify-center')
+
+    const mainnetHtml = renderHeader('mainnet', { surface: 'light' })
+    expect(mainnetHtml).toContain('title="Explorer — Arc Explorer"')
+    expect(mainnetHtml).not.toContain('title="Faucet — Arc Testnet"')
   })
 
   it('resolves mode-specific Arc chain, key, explorer, and EVM chain IDs', () => {

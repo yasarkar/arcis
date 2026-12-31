@@ -312,8 +312,8 @@ describe('VisualDataDashboard institutional report', () => {
     expect(html).toContain('0.0048 USDC')
     expect(html).toContain('2026-11-25 19:30:09 UTC')
     expect(html).toContain('Execution rating: 4.5 out of 5 stars')
-    expect(html).toContain('#9896ff')
-    expect(html).toContain('#7c3aed')
+    expect(html).toContain('#0B53BF')
+    expect(html).toContain('#2775CA')
     expect(html).not.toContain('Optimal Path Ready')
     expect(html).not.toContain('Do Not Execute')
     expect(html).not.toContain('$0.0048')
@@ -420,9 +420,8 @@ describe('VisualDataDashboard institutional report', () => {
     expect(html).toContain('Split into 6 swaps to stay within 5% pool depth')
     expect(html).toContain('Full-order baseline (1× route gas)')
     expect(html).toContain('-2.00%')
-    expect(html).toContain('#c9b896')
-    expect(html).toContain('#dcd9f8')
-    expect(html).toContain('color:#c9b896')
+    expect(html).toContain('#A3510A')
+    expect(html).toContain('color:var(--v2-testnet, #A3510A)')
     expect(html).toContain('2.31%')
 
     const severeHtml = render({
@@ -458,9 +457,8 @@ describe('VisualDataDashboard institutional report', () => {
     expect(severeHtml).toContain('Split Cap Exceeded')
     expect(severeHtml).toContain('Order exceeds 10-batch pool depth cap · Reduce trade size')
     expect(severeHtml).not.toContain('stay within 5% pool depth')
-    expect(severeHtml).toContain('#e88c8c')
-    expect(severeHtml).toContain('#e8ced3')
-    expect(severeHtml).toContain('color:#e88c8c')
+    expect(severeHtml).toContain('#C81E1E')
+    expect(severeHtml).toContain('color:var(--v2-danger, #C81E1E)')
     expect(severeHtml).toContain('7.40%')
 
     const lowImpactSplitHtml = render({
@@ -482,7 +480,7 @@ describe('VisualDataDashboard institutional report', () => {
         singleSwapAmmPriceImpactPct: 2.5,
       },
     })
-    expect(lowImpactSplitHtml).toContain('color:#c4c2ff')
+    expect(lowImpactSplitHtml).toContain('color:var(--v2-mainnet-text, #087351)')
     expect(lowImpactSplitHtml).toContain('0.75%')
   })
 
@@ -595,7 +593,7 @@ describe('VisualDataDashboard institutional report', () => {
       ],
     })
     expect(severityOrder).toContain('2 advisories · Severe Bottleneck Alert')
-    expect(severityOrder).toContain('background-color:#e88c8c')
+    expect(severityOrder).toContain('background-color:#C81E1E')
 
     // #19 & #21: Unified Block 2 typography (text-[17px]), center-zero oracle micro-gauge, clean gas alignment, and slippageClampedFromPct
     const clampedTicket = render({
@@ -825,8 +823,8 @@ describe('VisualDataDashboard institutional report', () => {
     expect(html).not.toContain('Target Met')
     expect(html).toContain('-7.00 USDC')
     expect(html).toContain('AMM curve impact and LP fees exceed the spread')
-    // #3: Audit bar reflects severe top-pool / HIGH slippage with crimson dot (#e88c8c), never green
-    expect(html).toContain('background-color:#e88c8c')
+    // #3: Audit bar reflects severe top-pool / HIGH slippage with Meridian danger dot (#C81E1E), never green
+    expect(html).toContain('background-color:#C81E1E')
   })
 
   it('uses global riskRegister severity and partial coverage for SpreadScanner Audit Bar tone (#3)', () => {
@@ -885,9 +883,9 @@ describe('VisualDataDashboard institutional report', () => {
       ],
     })
 
-    // Partial coverage (1/6 measured, MEDIUM finding) renders amber audit dot (#c9b896), not green
+    // Partial coverage (1/6 measured, MEDIUM finding) renders Meridian testnet/amber audit dot (#A3510A), not green
     expect(partialHtml).toContain('1/6 Arc pools measured')
-    expect(partialHtml).toContain('background-color:#c9b896')
+    expect(partialHtml).toContain('background-color:#A3510A')
   })
 
   it('labels unquoted spot estimates clearly, floors 18-decimal minReceived, and renders parity copy cleanly (#6, #8)', () => {
@@ -993,9 +991,9 @@ describe('VisualDataDashboard institutional report', () => {
     })
     expect(flooredHtml).toContain('Min. guaranteed: 0.034626 WETH (0.5%)')
     expect(flooredHtml).not.toContain('0.034627')
-    // #17: Unquoted Open in Swap button includes micro-interaction & Scanned Arc Pools has sky-sync color
-    expect(html).toContain('hover:scale-[1.01]')
-    expect(html).toContain('color:var(--secondary-colors--sky-sync)')
+    // #17: Unquoted Open in Swap button includes active press feedback & Scanned Arc Pools uses Meridian accent-hover ink
+    expect(html).toContain('active:scale-[0.98]')
+    expect(html).toContain('text-[var(--v2-accent-hover)]')
   })
 
   it('validates Spread Scanner form bounds client-side and aligns default hurdle to 0.35% (#15)', () => {
@@ -1115,19 +1113,20 @@ describe('VisualDataDashboard institutional report', () => {
       ],
     })
 
-    // #16: Honest non-promotional headline + warning CTA (no bright purple #7c3aed on a net-loss swap)
+    // #16: Honest non-promotional headline + warning CTA (no cobalt primary or legacy purple on a net-loss swap)
     expect(html).toContain('Net Loss After AMM Impact (-7% vs. Oracle)')
     expect(html).not.toContain('Buy WETH at 2.5% discount vs oracle')
     expect(html).toContain('Proceed Anyway: Swap 100 USDC → WETH')
-    expect(html).toContain('rgba(232, 140, 140, 0.14)')
+    expect(html).toContain('bg-[var(--v2-danger-soft)]')
+    expect(html).not.toContain('bg-[var(--v2-accent)]')
     expect(html).not.toContain('linear-gradient(135deg, #9896ff 0%, #7c3aed 100%)')
 
-    // #17: Keyboard accessibility on selectable pool rows + crimson/sand contrast for severe/mild losses
+    // #17: Keyboard accessibility on selectable pool rows + danger/testnet AA contrast for severe/mild losses
     expect(html).toContain('tabindex="0"')
     expect(html).toContain('aria-selected="true"')
     expect(html).toContain('aria-selected="false"')
-    expect(html).toContain('color:#e88c8c')
-    expect(html).toContain('color:#c9b896')
+    expect(html).toContain('color:var(--v2-danger, #C81E1E)')
+    expect(html).toContain('color:var(--v2-testnet, #A3510A)')
     expect(html).not.toContain('color:#dcd9f8')
   })
 
@@ -1191,7 +1190,7 @@ describe('VisualDataDashboard institutional report', () => {
     expect(unavailableHtml).not.toContain('Arb Spread')
   })
 
-  it('replaces native star title tooltip with accessible Obsidian popover and parses score breakdowns', () => {
+  it('replaces native star title tooltip with accessible Meridian popover and parses score breakdowns', () => {
     expect(parseRatingTooltip('5.0/5 — WETH trades below external oracle')).toEqual({
       deductions: [],
       body: 'WETH trades below external oracle',
@@ -1204,9 +1203,9 @@ describe('VisualDataDashboard institutional report', () => {
     })
 
     const html = render(arbitrageSentinelManifest.examples.response as Record<string, unknown>)
-    // Star rating trigger uses keyboard-focusable Obsidian popover instead of native OS `title` chrome
+    // Star rating trigger uses keyboard-focusable Meridian popover instead of native OS `title` chrome
     expect(html).toContain('Opportunity rating: 4.0 out of 5 stars')
-    expect(html).toContain('cursor-help ai-focus-ring')
+    expect(html).toContain('cursor-help v2-focus-ring')
     expect(html).not.toContain('title="4.0/5')
   })
 
@@ -1246,9 +1245,9 @@ describe('VisualDataDashboard institutional report', () => {
       },
     })
 
-    // #1: concentrationPct === 75 uses error crimson dot (#e88c8c), stablecoinSharePct < 25 uses cancelled amber dot (#c9b896)
-    expect(html).toContain('background-color:#e88c8c')
-    expect(html).toContain('background-color:#c9b896')
+    // #1: concentrationPct === 75 uses danger dot (#C81E1E), stablecoinSharePct < 25 uses testnet amber dot (#A3510A)
+    expect(html).toContain('background-color:#C81E1E')
+    expect(html).toContain('background-color:#A3510A')
 
     // #2: USDC dominance cites single-stablecoin peg/issuer risk, never USDC volatility or Circle Gateway/USDC vault diversification
     expect(html).toContain('peg slip or issuer issue')
@@ -1285,7 +1284,7 @@ describe('VisualDataDashboard institutional report', () => {
         riskSummary: { highestSeverity: 'HIGH', counts: { CRITICAL: 0, HIGH: 1, MEDIUM: 0, LOW: 0, INFO: 0 } },
       },
     })
-    expect(partialHighHtml).toContain('border-color:rgba(232, 140, 140, 0.24)')
+    expect(partialHighHtml).toContain('border-color:rgba(200, 30, 30, 0.22)')
 
     const partialMediumHtml = render({
       status: 'PARTIAL',
@@ -1306,8 +1305,8 @@ describe('VisualDataDashboard institutional report', () => {
         riskSummary: { highestSeverity: 'MEDIUM', counts: { CRITICAL: 0, HIGH: 0, MEDIUM: 1, LOW: 0, INFO: 0 } },
       },
     })
-    expect(partialMediumHtml).toContain('border-color:rgba(152, 150, 255, 0.22)')
-    expect(partialMediumHtml).not.toContain('border-color:rgba(232, 140, 140, 0.24)')
+    expect(partialMediumHtml).toContain('border-color:rgba(163, 81, 10, 0.24)')
+    expect(partialMediumHtml).not.toContain('border-color:rgba(200, 30, 30, 0.22)')
   })
 
   it('renders allocation breakdown, unified holdings eyebrow, 4 DeFi risk diagnoses, and safe null/small-balance/en-US formatting (#6, #7, #8)', () => {
@@ -1432,8 +1431,8 @@ describe('VisualDataDashboard institutional report', () => {
 
     // #8: null balance renders em-dash, 0.00004 cirBTC keeps 6-decimal precision, unpriced WETH sorts ahead of null USDC,
     // tiny pool share/pending yield avoid 0.00% / +0.0000, and en-US formatting is consistent across all cards.
-    expect(html).toContain('— <span class="text-[11px] font-mono text-white/45">USDC</span>')
-    expect(html).toContain('0.00004 <span class="text-[11px] font-mono text-white/45">cirBTC</span>')
+    expect(html).toContain('— <span class="text-[11px] font-medium text-[var(--v2-ink-muted)]" style="font-family:var(--v2-font-mono)">USDC</span>')
+    expect(html).toContain('0.00004 <span class="text-[11px] font-medium text-[var(--v2-ink-muted)]" style="font-family:var(--v2-font-mono)">cirBTC</span>')
     expect(html.indexOf('>WETH<')).toBeLessThan(html.indexOf('>USDC<'))
     expect(html).toContain('Pending Yield: +&lt;0.0001 USDC')
     expect(html).toContain('1,234.56 USDC')
@@ -1469,7 +1468,7 @@ describe('VisualDataDashboard institutional report', () => {
     expect(portfolioHtml).toContain('aria-expanded="false"')
     expect(portfolioHtml).toContain('HIGH 1')
     expect(portfolioHtml).toContain('MEDIUM 1')
-    expect(portfolioHtml).toContain('hover:scale-[1.01]')
+    expect(portfolioHtml).toContain('hover:border-[var(--v2-border-strong)]')
     expect(portfolioHtml).not.toContain('text-emerald-400')
     expect(portfolioHtml).not.toContain('text-amber-400')
 

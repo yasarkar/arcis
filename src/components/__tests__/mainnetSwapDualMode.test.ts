@@ -26,7 +26,7 @@ import {
   getMainnetSwapTokensForChain,
 } from '../../services/mainnetSwapService'
 import { MAINNET_NETWORKS } from '../../config/networks/networkRegistry'
-import { ALLOWED_MAINNET_CHAIN_IDS, GET as swapQuoteGet } from '../../../api/swap-quote'
+import { ALLOWED_MAINNET_CHAIN_IDS, GET as swapQuoteGet } from '../../../api/_routes/swap-quote'
 import { LIFI_SAME_CHAIN_ROUTERS } from '../../config/networks/mainnetSwapRoutes'
 
 vi.mock('../../../api/_utils/rateLimiter.js', () => ({ checkRateLimit: vi.fn(async () => ({ allowed: true })) }))
@@ -79,8 +79,8 @@ describe('Mainnet DeFi Step 3: Non-Custodial Mainnet Swap', () => {
     }))
 
     expect(markup).toContain(USER_CANCELED_MESSAGE)
-    expect(markup).toContain('bg-amber-500/10 border-amber-500/25')
-    expect(markup).not.toContain('bg-rose-500/10')
+    expect(markup).toContain('bg-[var(--v2-testnet-soft)] border-[var(--v2-testnet)]/25')
+    expect(markup).not.toContain('bg-[var(--v2-danger-soft)]')
   })
 
   it('renders the same swap confirmation layout with the correct Mainnet or Testnet explorer', () => {
@@ -127,12 +127,12 @@ describe('Mainnet DeFi Step 3: Non-Custodial Mainnet Swap', () => {
     }))
     const circle = renderToStaticMarkup(React.createElement(SpeedFeeSelector, { ...props, mainnetPriority: 'circle' }))
     for (const markup of [browser, circle]) {
-      expect(markup).toContain('SPEED &amp; NETWORK PRIORITY')
-      expect(markup).toContain('NETWORK GAS &amp; PRIORITY (GWEI)')
+      expect(markup).toContain('Speed &amp; priority')
     }
     expect(browser).toContain('Ethereum')
-    expect(browser).toContain('21 Gwei cap')
-    expect(browser).toContain('22 Gwei cap')
+    expect(browser).toContain('~0.00252 ETH')
+    expect(browser).toContain('~0.00264 ETH')
+    expect(browser).not.toContain('Gwei cap')
     expect(browser).toContain('+3 Gwei tip')
     expect(circle).toContain('MEDIUM')
     expect(circle).toContain('HIGH')
@@ -154,7 +154,8 @@ describe('Mainnet DeFi Step 3: Non-Custodial Mainnet Swap', () => {
     }))
 
     expect(markup).toMatch(/aria-hidden="true" class="inline-flex shrink-0">.*?width="14".*?<\/span>Base<\/span>/)
-    expect(markup).toContain('0.03 Gwei cap')
+    expect(markup).toContain('~0.000004 ETH')
+    expect(markup).not.toContain('Gwei cap')
     expect(markup.match(/Unavailable/g)).toHaveLength(2)
     expect(markup.match(/disabled=""/g)).toHaveLength(2)
   })
@@ -256,6 +257,9 @@ describe('Mainnet DeFi Step 3: Non-Custodial Mainnet Swap', () => {
           { name: 'Integrator fee', amount: '1', token: { symbol: 'USDC', decimals: 6 } },
           { name: 'Invalid fee', amount: '10', token: { symbol: 'USDC', decimals: null } },
         ],
+        gasCosts: [
+          { amount: '120000000000000', amountUSD: '0.30', token: { symbol: 'ETH', decimals: 18 } },
+        ],
       },
       transactionRequest: { chainId: 8453, from: TEST_WALLET, to: LIFI_SAME_CHAIN_ROUTERS.get(8453), data: '0xabcdef12', value: '0x0' },
     }))
@@ -266,7 +270,7 @@ describe('Mainnet DeFi Step 3: Non-Custodial Mainnet Swap', () => {
       ))
       expect(fetch.mock.calls[0][0]).toContain('slippage=0.05')
       const body = await response.json()
-      expect(body).toMatchObject({ appliedSlippage: 0.05, executionDurationSec: 15 })
+      expect(body).toMatchObject({ appliedSlippage: 0.05, executionDurationSec: 15, gasCostUsd: 0.3, gasLabel: '0.000120 ETH' })
       expect(body).not.toHaveProperty('estimatedDurationSec')
       expect(body.routeFees).toEqual([
         { name: 'Bridge fee', amount: '0.00002 USDC', included: false },
@@ -350,7 +354,7 @@ describe('Mainnet DeFi Step 3: Non-Custodial Mainnet Swap', () => {
       expect(withAmount).toContain('flex-row flex-wrap')
       expect(withAmount).toContain('swap-routes-reveal')
       expect(withAmount.indexOf('</form>')).toBeLessThan(withAmount.indexOf('<aside'))
-      expect(withAmount.match(/padding:32px 36px 36px 36px;border-radius:32px/g)).toHaveLength(2)
+      expect(withAmount.match(/meridian-glass/g)?.length).toBeGreaterThanOrEqual(2)
       expect(render('0')).not.toContain('SWAP ROUTES')
       for (const chainKey of MAINNET_SWAP_CHAIN_KEYS) {
         const markup = render('5', chainKey)
@@ -362,7 +366,7 @@ describe('Mainnet DeFi Step 3: Non-Custodial Mainnet Swap', () => {
           expect(sizingLabels).toEqual(expect.arrayContaining(MAINNET_SWAP_CHAIN_KEYS.map(key => MAINNET_NETWORKS[key].name)))
           expect(sizingLabels).toContain('Avalanche')
         }
-        expect(markup).toContain('SWAP ROUTES')
+        expect(markup).toContain('Swap routes')
       }
     } finally {
       vi.unstubAllEnvs()
@@ -397,7 +401,7 @@ describe('Mainnet DeFi Step 3: Non-Custodial Mainnet Swap', () => {
       )
     )
 
-    expect(html).toContain('SWAP')
+    expect(html).toContain('>Swap<')
     expect(html).toContain('aria-label="Swap Settings"')
     expect(html).not.toContain('LIVE DEX ROUTER')
     expect(html).not.toContain('Select Network. Current:')

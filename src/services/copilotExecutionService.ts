@@ -4,8 +4,7 @@ import { type Hex, parseUnits, decodeEventLog } from 'viem'
 import {
   COPILOT_SEND_DECIMALS,
 } from '../config/copilotTokens'
-import { ARC_TOKENS, IS_TESTNET } from '../config/arcChain'
-import type { NetworkMode } from '../config/networks/networkRegistry'
+import { findNetworkKey, getActiveArcKey, IS_TESTNET, type NetworkMode } from '../config/networks/networkRegistry'
 import { numberToExactDecimal } from '../utils/copilotAmount'
 import type { CopilotActionPayload } from '../types/marketplace'
 import type { InlineExecutionReceipt, ExecutionProgressState } from '../types/sessionKey'
@@ -29,7 +28,9 @@ import {
 } from '../config/poolsConfig'
 import { resolveCanonicalChainKey } from '../config/chainMeta'
 import { isUserCanceled } from '../utils/errorUtils'
+import { getExplorerTxUrl } from '../config/sendConfig'
 
+import { ARC_TOKENS } from '../config/arcChain'
 import {
   type CopilotUcwHandlers,
   type CopilotActionContext,
@@ -40,12 +41,15 @@ import {
   verifyArcTokenTransferReceipt,
   failedActionReceipt,
   budgetActionType,
+  isCopilotActionAllowedInMode,
 } from './copilot/copilotCommon'
 import { verifyArcSwapReceipt } from './copilot/copilotReceiptVerifier'
+import { settleMainnetPendingReceipt } from './copilot/copilotMainnetStatus'
 import { executeCopilotSwapAction } from './copilot/copilotSwapAction'
 import { executeCopilotDepositAction } from './copilot/copilotDepositAction'
 import { executeCopilotLpDepositAction, decodeLiquidityAddedFromReceipt } from './copilot/copilotLpDepositAction'
 import { executeCopilotLpRemoveAction } from './copilot/copilotLpRemoveAction'
+import { executeCopilotVaultWithdrawAction } from './copilot/copilotVaultWithdrawAction'
 import { executeCopilotClaimFeesAction } from './copilot/copilotClaimAction'
 import { executeCopilotBridgeAction } from './copilot/copilotBridgeAction'
 import { executeCopilotSendAction } from './copilot/copilotSendAction'
@@ -94,23 +98,39 @@ export async function reconcileCopilotReservation(wallet: string, id: string): P
   let confirmed = false
   let reverted = false
   let destinationHash: string | undefined
+  const activeArcKey = getActiveArcKey(
+    record.action.data?.networkMode === 'mainnet' ? 'mainnet' : IS_TESTNET ? 'testnet' : 'mainnet'
+  )
   if (record.actionType === 'bridge' && record.phase !== 'approval') {
-    const result = await pollCctpDestinationTx({ sourceChain: resolveCanonicalChainKey(data.fromChain || 'Arc_Testnet'), destChain: resolveCanonicalChainKey(data.toChain || 'Ethereum_Sepolia'), burnTxHash: hash, recipientAddress: String(data.recipient || wallet), amount: numberToExactDecimal(Number(data.amount))!, maxAttempts: 1, intervalMs: 0 })
+    const destDefault = activeArcKey === 'Arc' ? 'Base' : 'Ethereum_Sepolia'
+    const result = await pollCctpDestinationTx({ sourceChain: resolveCanonicalChainKey(data.fromChain || activeArcKey), destChain: resolveCanonicalChainKey(data.toChain || destDefault), burnTxHash: hash, recipientAddress: String(data.recipient || wallet), amount: numberToExactDecimal(Number(data.amount))!, maxAttempts: 1, intervalMs: 0 })
     confirmed = result.status === 'confirmed' && isTransactionHash(result.destTxHash)
     destinationHash = result.destTxHash
+  } else if (activeArcKey === 'Arc') {
+    // Mainnet tokens and routers differ from Testnet, so its own verifier decides.
+    const settled = record.phase === 'approval' ? undefined : await settleMainnetPendingReceipt(record.action, {
+      ...record.receipt, id: record.receipt?.id || `rcpt_${id}`, actionType: record.actionType, title: record.receipt?.title || '',
+      status: 'PENDING', txHash: hash, gasUsdc: 0, settlementLatencyMs: 0, timestamp: Date.now(),
+    }, wallet)
+    confirmed = settled?.status === 'SUCCESS'
+    reverted = settled?.status === 'FAILED'
   } else {
-    const chainReceipt = await getVerifiedArcReceipt(hash, 'Session budget reconciliation')
+    const chainReceipt = await getVerifiedArcReceipt(hash, 'Session budget reconciliation', activeArcKey)
     if (!chainReceipt) return record.receipt
     reverted = chainReceipt.status === 'reverted'
+    // A session-key action is paid by the session account, so its events name that account, not the wallet.
+    const signers = [...new Set([wallet.toLowerCase(), String(chainReceipt.from || wallet).toLowerCase()])]
     if (chainReceipt.status === 'success' && record.phase !== 'approval') {
       if (record.actionType === 'send') {
         const token = resolveCopilotToken(data.tokenSymbol || data.token, 'USDC')
-        if (token) confirmed = verifyArcTokenTransferReceipt(chainReceipt, ARC_TOKENS[token as keyof typeof ARC_TOKENS], String(data.recipient || data.recipientAddress), Number(data.amount), COPILOT_SEND_DECIMALS[token], wallet)
+        if (token) confirmed = signers.some((signer) => verifyArcTokenTransferReceipt(chainReceipt, ARC_TOKENS[token as keyof typeof ARC_TOKENS], String(data.recipient || data.recipientAddress), Number(data.amount), COPILOT_SEND_DECIMALS[token], signer))
       } else if (record.actionType === 'swap') {
-        confirmed = (await verifyArcSwapReceipt(hash, wallet, String(data.fromToken), String(data.toToken), Number(data.amount))).status === 'success'
+        for (const signer of signers) {
+          if (!confirmed) confirmed = (await verifyArcSwapReceipt(hash, signer, String(data.fromToken), String(data.toToken), Number(data.amount))).status === 'success'
+        }
       } else if (record.actionType === 'deposit') {
         if (record.action.type === 'interactive_lp_deposit' && data.poolAddress) {
-          confirmed = decodeLiquidityAddedFromReceipt(chainReceipt, String(data.poolAddress), wallet) !== null
+          confirmed = signers.some((signer) => decodeLiquidityAddedFromReceipt(chainReceipt, String(data.poolAddress), signer) !== null)
         } else {
           confirmed = chainReceipt.logs.some((logItem: any) => {
             if (logItem.address.toLowerCase() !== POOL_CONTRACTS.YIELD_VAULT.toLowerCase()) return false
@@ -131,9 +151,114 @@ export async function reconcileCopilotReservation(wallet: string, id: string): P
   }
   // A confirmed approval alone is not proof that the following spend was never submitted.
   if (!confirmed && !reverted) return record.receipt
-  const receipt: InlineExecutionReceipt = { ...record.receipt, id: record.receipt?.id || `rcpt_${id}`, actionType: record.actionType, status: confirmed ? 'SUCCESS' : 'FAILED', title: confirmed ? 'Transaction Evidence Confirmed' : 'Transaction Reverted', txHash: destinationHash || hash, reservationId: id, reservationWallet: wallet, gasUsdc: record.receipt?.gasUsdc || 0, timestamp: Date.now(), settlementLatencyMs: 0 }
+  const receipt: InlineExecutionReceipt = { ...record.receipt, id: record.receipt?.id || `rcpt_${id}`, actionType: record.actionType, status: confirmed ? 'SUCCESS' : 'FAILED', title: confirmed ? 'Transaction Evidence Confirmed' : 'Transaction Reverted', txHash: destinationHash || hash, reservationId: id, reservationWallet: wallet, gasUsdc: record.receipt?.gasUsdc || 0, timestamp: Date.now(), settlementLatencyMs: 0,
+    // The pending wording no longer applies, and a reverted transaction left no output anywhere.
+    errorMessage: confirmed ? undefined : 'The transaction reverted on-chain, so the payment did not happen.',
+    ...(confirmed ? {} : { sessionCustody: undefined }) }
   const settled = await updateSessionSpend(wallet, id, { state: confirmed ? 'committed' : 'released', receipt })
   return settled.receipt
+}
+
+/** approve and increaseAllowance (App Kit bridges use the latter); neither one moves funds. */
+const ALLOWANCE_SELECTORS = ['0x095ea7b3', '0x39509351']
+
+/** Errors a wallet or node returns only when it refused the transaction before broadcasting it. */
+function isRefusedBeforeBroadcast(error: any): boolean {
+  return (
+    isUserCanceled(error) ||
+    [4001, 4100, 4200, 4902, -32601, -32602].includes(Number(error?.code)) ||
+    /insufficient funds|not supported|unsupported|unauthori[sz]ed/i.test(String(error?.message || ''))
+  )
+}
+
+/**
+ * Mainnet actions are approved one by one in the connected wallet and never touch the Testnet session
+ * budget. The signer is still observed: once a spend may have reached the network, an unverified
+ * failure is reported as pending, because "Failed" offers a retry and a retry could pay twice.
+ */
+async function executeMainnetWalletAction(
+  actionPayload: CopilotActionPayload,
+  wallet: string,
+  provider: any,
+  onProgress: ((state: ExecutionProgressState) => void) | undefined,
+  ucwHandlers: CopilotUcwHandlers | undefined
+): Promise<InlineExecutionReceipt> {
+  const started = Date.now()
+  let spendMayBeSubmitted = false
+  let spendHash = ''
+  const noteSpend = (hash?: string) => {
+    spendMayBeSubmitted = true
+    if (isTransactionHash(hash)) spendHash = hash
+  }
+  const observe = async <T>(isApproval: boolean, submit: () => Promise<T>, hashOf: (result: T) => string | undefined): Promise<T> => {
+    try {
+      const result = await submit()
+      if (!isApproval) noteSpend(hashOf(result))
+      return result
+    } catch (error) {
+      if (!isApproval && !isRefusedBeforeBroadcast(error)) noteSpend()
+      throw error
+    }
+  }
+  const observeUcw = async <T extends { success?: boolean; txHash?: string; error?: string }>(isApproval: boolean, submit: () => Promise<T>): Promise<T> => {
+    const result = await submit().catch((error) => {
+      if (!isApproval && !isRefusedBeforeBroadcast(error)) noteSpend()
+      throw error
+    })
+    const refused = result.success === false && !result.txHash && isRefusedBeforeBroadcast({ message: result.error })
+    if (!isApproval && !refused) noteSpend(result.txHash)
+    return result
+  }
+
+  const actualProvider = provider || (typeof window !== 'undefined' ? (window as any).ethereum : undefined)
+  const observedProvider = actualProvider && {
+    on: actualProvider.on?.bind(actualProvider),
+    removeListener: actualProvider.removeListener?.bind(actualProvider),
+    request: (params: any) => {
+      if (!['eth_sendTransaction', 'eth_sendRawTransaction', 'eth_signTransaction', 'wallet_sendCalls'].includes(params?.method)) {
+        return actualProvider.request(params)
+      }
+      const calldata = String(params.params?.[0]?.data || params.params?.[0]?.input || '')
+      return observe<any>(ALLOWANCE_SELECTORS.includes(calldata.slice(0, 10).toLowerCase()), () => actualProvider.request(params), String)
+    },
+  }
+  const observedUcw: CopilotUcwHandlers | undefined = ucwHandlers && {
+    ...ucwHandlers,
+    executeUcwTransfer: ucwHandlers.executeUcwTransfer && ((params) => observeUcw(false, () => ucwHandlers.executeUcwTransfer!(params))),
+    executeUcwContract: ucwHandlers.executeUcwContract && ((params) =>
+      observeUcw(/^(?:approve|increaseAllowance)\b/.test(params.abiFunctionSignature || ''), () => ucwHandlers.executeUcwContract!(params))),
+  }
+
+  let result: InlineExecutionReceipt
+  try {
+    result = await executeCopilotActionUnreserved(actionPayload, wallet, observedProvider, onProgress, observedUcw, false,
+      (evidence) => { if (evidence.phase === 'spend') noteSpend(evidence.txHash) }, 'mainnet')
+  } catch (error) {
+    result = failedActionReceipt(budgetActionType(actionPayload) || 'send', 'Transaction Failed', (error as Error).message, started)
+    if (isUserCanceled(error)) result = { ...result, status: 'CANCELED', title: 'Transaction Canceled' }
+  }
+  if (!spendMayBeSubmitted || (result.status !== 'FAILED' && result.status !== 'CANCELED')) return result
+
+  const chainKey = findNetworkKey(String(actionPayload.data?.chain || actionPayload.data?.fromChain || 'Arc'), 'mainnet')
+  if (spendHash && chainKey) {
+    const chainReceipt = await getVerifiedArcReceipt(spendHash as Hex, 'Mainnet copilot outcome check', chainKey).catch((error) => {
+      log.warn('Could not read the Mainnet receipt; the transaction stays pending.', error)
+      return undefined
+    })
+    if (chainReceipt?.status === 'reverted') return { ...result, txHash: spendHash }
+  }
+  onProgress?.('pending')
+  return {
+    ...result,
+    status: 'PENDING',
+    title: 'Transaction Submitted — Status Unconfirmed',
+    txHash: spendHash,
+    ...(spendHash && chainKey ? { explorerUrl: getExplorerTxUrl(chainKey, spendHash, 'mainnet') } : {}),
+    networkMode: 'mainnet',
+    userAddress: wallet,
+    ...(chainKey ? { fromChain: chainKey } : {}),
+    errorMessage: `The transaction may have been sent, but its result could not be confirmed. Check your wallet activity${spendHash ? ' or the explorer' : ''} before preparing it again, so it is not paid twice.`,
+  }
 }
 
 /** Every hook/card/auto-execute caller passes through this gate before any signer. */
@@ -147,9 +272,11 @@ export async function executeDirectCopilotAction(
 ): Promise<InlineExecutionReceipt> {
   const wallet = walletAddress || getStoredMscaAddress()
   const actionType = budgetActionType(actionPayload)
-  if (!wallet || !actionType || (!IS_TESTNET && actionType !== 'bridge')) {
+  const effectiveMode: NetworkMode = networkMode ?? (IS_TESTNET ? 'testnet' : 'mainnet')
+  if (!wallet || !actionType || !isCopilotActionAllowedInMode(actionPayload.type, effectiveMode)) {
     return executeCopilotActionUnreserved(actionPayload, walletAddress, provider, onProgress, ucwHandlers, false, undefined, networkMode)
   }
+  if (effectiveMode === 'mainnet') return executeMainnetWalletAction(actionPayload, wallet, provider, onProgress, ucwHandlers)
   const started = Date.now()
   let id: string | undefined
   let claimed = false
@@ -226,10 +353,10 @@ export async function executeDirectCopilotAction(
     const canceled = !txHash && !userOpHash && (isUserCanceled({ message: result.errorMessage || '' }) || result.status === 'CANCELED')
     const reverted = /confirmed.*reverted|swap reverted on arc|confirmed.*receipt.*revert|price moved beyond slippage|slippage tolerance|liquidity may be insufficient|approved minimum|execution reverted/i.test(result.errorMessage || '')
     const safePreflight = !signerEntered || (!txHash && !userOpHash && /slippage|price moved|insufficient|approved minimum|not submitted|no transaction|quote moved/i.test(result.errorMessage || '')) || (phase === 'approval' && /no swap|not submitted|no transaction|approved minimum/i.test(result.errorMessage || ''))
-    if ((result.status === 'FAILED' || result.status === 'CANCELED') && !canceled && !reverted && !safePreflight) {
+    if ((result.status === 'FAILED' || result.status === 'CANCELED') && !canceled && !reverted && !safePreflight && !result.fundsMoved) {
       result = { ...result, status: 'PENDING', title: 'Transaction Status Pending — Budget Reserved', txHash: result.txHash || txHash || '', userOpHash, errorMessage: result.errorMessage || 'The transaction status could not be confirmed yet. Please check its status before retrying so it is not sent twice.' }
     }
-    await updateSessionSpend(wallet, id, { state: result.status === 'SUCCESS' ? 'committed' : result.status === 'PENDING' ? 'pending' : 'released', receipt: result, txHash: result.txHash || txHash, userOpHash: result.userOpHash || userOpHash, phase })
+    await updateSessionSpend(wallet, id, { state: result.status === 'SUCCESS' || result.fundsMoved ? 'committed' : result.status === 'PENDING' ? 'pending' : 'released', receipt: result, txHash: result.txHash || txHash, userOpHash: result.userOpHash || userOpHash, phase })
     return result
   } catch (error) {
     const failed = failedActionReceipt(actionType, 'Session Budget Blocked', (error as Error).message, started)
@@ -276,14 +403,15 @@ async function executeCopilotActionUnreserved(
     }
   }
 
-  if (!IS_TESTNET && actType !== 'interactive_bridge' && actType !== 'bridge') {
+  const effectiveMode: NetworkMode = networkMode ?? (IS_TESTNET ? 'testnet' : 'mainnet')
+  if (!isCopilotActionAllowedInMode(actType, effectiveMode)) {
     if (onProgress) onProgress('failed')
     const actionTypeMapped: InlineExecutionReceipt['actionType'] =
       actType === 'interactive_swap' || actType === 'trade'
         ? 'swap'
         : actType === 'interactive_deposit' || actType === 'interactive_lp_deposit'
         ? 'deposit'
-        : actType === 'interactive_lp_remove'
+        : actType === 'interactive_lp_remove' || actType === 'interactive_vault_withdraw'
         ? 'withdraw'
         : actType === 'interactive_claim_fees'
         ? 'claim'
@@ -331,6 +459,11 @@ async function executeCopilotActionUnreserved(
     return executeCopilotLpRemoveAction(context)
   }
 
+  // 2c-2. YIELD VAULT WITHDRAWAL EXECUTION (redeemWithMinAssets)
+  if (actType === 'interactive_vault_withdraw') {
+    return executeCopilotVaultWithdrawAction(context)
+  }
+
   // 2d. CLAIM ALL FEES / POOL HARVEST EXECUTION
   if (actType === 'interactive_claim_fees') {
     return executeCopilotClaimFeesAction(context)
@@ -341,8 +474,8 @@ async function executeCopilotActionUnreserved(
     return executeCopilotBridgeAction(context, sessionConfig)
   }
 
-  // 4. REAL ON-CHAIN TOKEN SEND / BATCH TRANSFER EXECUTION
-  if (actType === 'interactive_send' || actType === 'send' || actType === 'interactive_batch_send') {
+  // 4. REAL ON-CHAIN TOKEN SEND EXECUTION
+  if (actType === 'interactive_send' || actType === 'send') {
     return executeCopilotSendAction(context, sessionConfig)
   }
 

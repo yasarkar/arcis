@@ -1,9 +1,15 @@
 // Hook for managing Arcis AI Copilot (Autonomous Agent Orchestrator & Knowledge Hub)
 import { useState, useCallback, useEffect, useRef } from 'react'
-import { arcTestnet, ARC_METADATA } from '../config/arcChain'
+import { arcTestnet } from '../config/arcChain'
 import { ARC_SERVICES_REGISTRY } from '../config/servicesRegistry'
+import { PAID_REPORT_SERVICE, type CopilotTopicId } from '../config/copilotTopicAnswers'
+import { networkDetailsAnswer, topicAnswer } from '../config/copilotTopicAnswersTr'
+import { toTurkishReply } from '../config/copilotRepliesTr'
+import { conversationLanguage, type CopilotLanguage } from '../utils/copilotLanguage'
 import { executeX402Call, hasVerifiedX402Settlement, isServiceDataAvailable, isSuccessfulX402ServiceResult } from '../services/x402Client'
 import { getLivePortfolioSnapshot } from '../services/portfolioContextService'
+import { asksAboutOwnPortfolio } from '../utils/portfolioPrompt'
+import { resolveSlashCommand } from '../config/copilotSlashCommands'
 import {
   getSessionKeyConfig,
   activateSessionKey as activateSessionKeyService,
@@ -15,6 +21,7 @@ import {
   SESSION_KEY_UPDATED_EVENT,
 } from '../services/sessionKeyService'
 import type { CopilotUcwHandlers } from '../services/copilotExecutionService'
+import { isCopilotActionAllowedInMode } from '../services/copilot/copilotCommon'
 import { resolveX402Payer } from '../services/x402/ucwPaymentSigner'
 import { getEphemeralSessionAccount } from '../services/sessionEnclaveService'
 import { getGatewayTotalBalance } from '../services/gatewayService'
@@ -28,11 +35,14 @@ import {
   formatInstitutionalReportHeader,
   formatRiskRegisterLines,
 } from '../services/x402/institutionalReport'
-import type { CopilotMessage, CopilotStepLog, CopilotActionPayload, CopilotActionType } from '../types/marketplace'
+import type { CopilotMessage, CopilotStepLog, CopilotActionPayload, CopilotActionType, NextStepOffer, PaidReportOffer, PaidReportRequest, TabNavigationOptions } from '../types/marketplace'
 import type { SessionKeyConfig, SessionActionType, InlineExecutionReceipt } from '../types/sessionKey'
 import { formatCopilotError, canceledActionTitle } from '../utils/errorUtils'
 import { formatX402FailureNote } from '../utils/x402FailureDiagnosis'
-import { classifyCopilotIntent, copilotActionIntent, invalidateCopilotDrafts } from '../utils/copilotIntent'
+import { readCopilotSteps, type CopilotStep } from '../utils/copilotSteps'
+import { classifyCopilotIntent, copilotActionIntent, invalidateCopilotDrafts, isOpenPaidReport, refuseMemoForCircleWallet } from '../utils/copilotIntent'
+import { readRecipientNames } from '../utils/copilotRecipients'
+import { completeSendCommand } from '../utils/copilotSendAnswer'
 import {
   WALLET_SETTINGS_CHANGED_EVENT,
   normalizeWalletAddressKey,
@@ -42,6 +52,12 @@ import {
   isSettingsSyncableDraft,
   syncDraftWithExecutionSettings,
 } from '../services/copilot/copilotDraftSync'
+
+const FLOW_PERIOD_LABEL = {
+  '1h': 'Period: the last hour / Dönem: son 1 saat.',
+  '24h': 'Period: the last 24 hours / Dönem: son 24 saat.',
+  '7d': 'Period: the last 7 days / Dönem: son 7 gün.',
+} as const
 
 function normalizeActionType(type?: CopilotActionType | string): SessionActionType {
   if (!type) return 'send'
@@ -90,7 +106,8 @@ const isPaidOrSettled = (result: any): boolean =>
 export function isTransactionalAction(type?: CopilotActionType | string): boolean {
   if (!type) return false
   const t = type.toLowerCase()
-  if (t === 'unsupported_bridge' || t === 'interactive_claim_fees' || t === 'interactive_lp_remove') return false
+  // Claims and withdrawals return the user's own funds to the same wallet, so they spend no session budget.
+  if (['unsupported_bridge', 'bridge_preview', 'interactive_claim_fees', 'interactive_lp_remove', 'interactive_vault_withdraw'].includes(t)) return false
   return (
     t === 'trade' ||
     t === 'zap' ||
@@ -105,6 +122,7 @@ export function isTransactionalAction(type?: CopilotActionType | string): boolea
 }
 
 import {
+  isArbitrageScanQuery,
   type TopicQuestion,
   type TopicCategory,
   EXPLORE_TOPIC_CATEGORIES,
@@ -136,13 +154,14 @@ export function useArcCopilot(
   provider?: any,
   ucwHandlers?: CopilotUcwHandlers,
   initialOpen = false,
-  networkMode: 'testnet' | 'mainnet' = 'testnet'
+  networkMode: 'testnet' | 'mainnet' = 'testnet',
+  onOpenTab?: (tab: string, options?: TabNavigationOptions) => void
 ) {
   const isMainnet = networkMode === 'mainnet'
   const [isOpen, setIsOpen] = useState<boolean>(initialOpen)
   const [isAnalyzing, setIsAnalyzing] = useState<boolean>(false)
   const [currentSteps, setCurrentSteps] = useState<CopilotStepLog[]>([])
-  const [messages, setMessages] = useState<CopilotMessage[]>([createArcisWelcomeMessage()])
+  const [messages, setMessages] = useState<CopilotMessage[]>(() => [createArcisWelcomeMessage(networkMode)])
 
   // Paid x402 calls: an injected EOA signs its own EIP-3009 authorization; a Circle Wallet
   // (created as an EOA) signs through Circle's typed-data challenge. Passkey/MSCA smart
@@ -173,7 +192,20 @@ export function useArcCopilot(
   // (or when no primary EOA/UCW payer exists, e.g. Passkey/MSCA); otherwise fall back
   // to the connected primary EOA / Circle UCW payer so a native-USDC-only Copilot
   // enclave never blocks paid x402 queries.
+  /** x402 settles on Arc Testnet only: on Mainnet no paid request may leave, not even a priced probe. */
+  const refusePaidCallOnMainnet = (): boolean => {
+    if (!isMainnet) return false
+    addMessage({
+      id: 'assistant-paid-mainnet-' + Date.now(),
+      role: 'assistant',
+      content: '<strong>Paid analysis is Testnet-only / Ücretli analiz yalnızca Testnet\'te.</strong>\n\nNothing was charged. Switch to Testnet in the header to run it. / Ücret alınmadı. Çalıştırmak için üst menüden Testnet\'e geçin.',
+      timestamp: Date.now(),
+    })
+    setCurrentSteps([])
+    return true
+  }
   const resolveEffectivePaidCallPayer = async (requiredUsdc: number) => {
+    if (isMainnet) return null
     if (sessionEnclaveAccount) {
       if (!paidCallPayer) {
         return { kind: 'session_eoa' as const, signer: undefined }
@@ -189,14 +221,23 @@ export function useArcCopilot(
     }
     return paidCallPayer
   }
+  type PaidCallPayer = NonNullable<Awaited<ReturnType<typeof resolveEffectivePaidCallPayer>>>
+  const payerAddressOf = (payer: PaidCallPayer): string =>
+    (payer.kind === 'session_eoa' ? sessionEnclaveAccount?.address : walletAddress) || ''
   const pendingActionRef = useRef<CopilotActionPayload | null>(null)
   const queryBusyRef = useRef<boolean>(false)
+  /** The last message when it was a send command; the next one may only fill in what it lacks. */
+  const askedSendRef = useRef<string | undefined>(undefined)
+  /** Follows what the user writes; a chip, a slash command or a bare amount keeps the last language. */
+  const replyLanguageRef = useRef<CopilotLanguage>('en')
   const queryGenerationRef = useRef<number>(0)
   const queryAbortRef = useRef<AbortController | null>(null)
   // Separate from network generations: protects cards that are still being streamed.
   const draftGenerationRef = useRef(0)
   const settingsSyncSeqRef = useRef(0)
   const currentDraftRef = useRef<CopilotActionPayload | null>(null)
+  /** A message with several steps: `current` is the step whose card (`draftId`) is open; `next` waits for its button. */
+  const stepPlanRef = useRef<{ steps: CopilotStep[]; current: number; draftId?: string; next?: { messageId: string; prompt: string } } | null>(null)
   const messagesRef = useRef<CopilotMessage[]>(messages)
   messagesRef.current = messages
   const activeStreamRef = useRef<{
@@ -236,33 +277,45 @@ export function useArcCopilot(
     settingsSyncSeqRef.current += 1
     currentDraftRef.current = null
     pendingActionRef.current = null
+    stepPlanRef.current = null
     flushActiveStream({ discardActionPayload: true })
     messagesRef.current = invalidateCopilotDrafts(messagesRef.current)
     setMessages(invalidateCopilotDrafts)
+  }
+
+  /** Drops open drafts and any answer still on its way: both were prepared for the previous wallet or network. */
+  const abandonPreviousContext = () => {
+    invalidateDrafts()
+    askedSendRef.current = undefined
+    queryGenerationRef.current += 1
+    queryAbortRef.current?.abort()
+    queryAbortRef.current = null
+    queryBusyRef.current = false
+    setIsAnalyzing(false)
+    setCurrentSteps([])
   }
 
   // Invalidate in-flight query tasks and pending actions when the connected wallet changes
   const prevWalletRef = useRef<string | undefined>(walletAddress)
   useEffect(() => {
     if (prevWalletRef.current !== walletAddress) {
-      invalidateDrafts()
       prevWalletRef.current = walletAddress
-      queryGenerationRef.current += 1
-      queryAbortRef.current?.abort()
-      queryAbortRef.current = null
-      queryBusyRef.current = false
-      setIsAnalyzing(false)
-      pendingActionRef.current = null
+      abandonPreviousContext()
       setSessionConfig(getSessionKeyConfig(walletAddress, 'copilot'))
     }
   }, [walletAddress])
 
-  // Invalidate any pending testnet draft cards when switching network mode
+  // A draft, or an answer still being prepared, belongs to the network it was asked on.
   const prevModeRef = useRef(networkMode)
   useEffect(() => {
     if (prevModeRef.current !== networkMode) {
       prevModeRef.current = networkMode
-      invalidateDrafts()
+      abandonPreviousContext()
+      const updatedWelcome = createArcisWelcomeMessage(networkMode)
+      const refreshWelcome = (prev: CopilotMessage[]) =>
+        prev.map((m) => (m.id.startsWith('welcome-') ? { ...updatedWelcome, id: m.id } : m))
+      messagesRef.current = refreshWelcome(messagesRef.current)
+      setMessages(refreshWelcome)
     }
   }, [networkMode])
 
@@ -375,9 +428,15 @@ export function useArcCopilot(
     setMessages(finalize)
   }
 
+  /** Our own replies are written in English and shown in the user's language; the card title follows `language`. */
+  const localized = (msg: CopilotMessage): CopilotMessage =>
+    msg.role === 'assistant' && replyLanguageRef.current === 'tr'
+      ? { ...msg, language: 'tr', content: toTurkishReply(msg.content) }
+      : msg
+
   const addMessage = (msg: CopilotMessage) => {
     if (msg.role === 'assistant' && msg.content) {
-      streamAssistantMessage(msg)
+      streamAssistantMessage(localized(msg))
     } else {
       setMessages((prev) => [...prev, msg])
     }
@@ -535,7 +594,8 @@ export function useArcCopilot(
       void syncDraftWithExecutionSettings(
         activeDraft,
         { copilotSlippage, copilotSpeedTier },
-        walletAddress
+        walletAddress,
+        networkMode
       ).then((updatedDraft) => {
         if (!updatedDraft) return
         if (seq !== settingsSyncSeqRef.current) return
@@ -581,7 +641,7 @@ export function useArcCopilot(
     return () => {
       window.removeEventListener(WALLET_SETTINGS_CHANGED_EVENT, handleWalletSettingsChanged)
     }
-  }, [walletAddress])
+  }, [walletAddress, networkMode])
 
   const activateSession = async (params: {
     /** Explicit user consent for this session; without it the session stays inactive. */
@@ -622,15 +682,17 @@ export function useArcCopilot(
   const inFlightExecutionsRef = useRef<Set<string>>(new Set())
 
   const executeInlineAction = async (msgId: string, actionPayload: CopilotActionPayload) => {
-    if (isMainnet && isTransactionalAction(actionPayload?.type)) {
+    if (actionPayload?.type === 'paid_report') return answerPaidReport(msgId, actionPayload.data?.choice)
+    if (actionPayload?.type === 'next_step') return prepareNextStep(msgId)
+    if (isMainnet && isTransactionalAction(actionPayload?.type) && !isCopilotActionAllowedInMode(actionPayload?.type, networkMode)) {
       const blockedMainnetMsg: CopilotMessage = {
         id: 'assistant-mainnet-guard-' + Date.now(),
         role: 'assistant',
         content:
-          '<strong>Mainnet Advisory Mode</strong><br/><br/>Autonomous Copilot execution is disabled on Mainnet to prevent unintended cross-network signatures. Please execute Mainnet transactions directly from the <strong>Swap</strong>, <strong>Bridge</strong>, <strong>Send</strong>, or <strong>Pools (Earn / Borrow)</strong> tabs, or switch to Testnet in the header.',
+          '<strong>Mainnet Mode</strong><br/><br/>Ask Arco supports <strong>Bridge</strong>, <strong>Send</strong>, and <strong>Swap</strong> on Mainnet with explicit wallet confirmation. Execute Earn/Borrow directly from the <strong>Pools (Earn / Borrow)</strong> tab, or switch to Testnet in the header.',
         timestamp: Date.now(),
       }
-      setMessages((prev) => [...prev, blockedMainnetMsg])
+      setMessages((prev) => [...prev, localized(blockedMainnetMsg)])
       return
     }
     if (inFlightExecutionsRef.current.has(msgId)) return
@@ -645,14 +707,19 @@ export function useArcCopilot(
     const existingMsg = messagesRef.current.find((m) => m.id === msgId)
     const isRetryAfterFailure =
       existingMsg?.receipt?.status === 'FAILED' || existingMsg?.receipt?.status === 'CANCELED'
-    const effectiveActionPayload: CopilotActionPayload =
-      isRetryAfterFailure && copilotActionIntent(actionPayload)
+    const effectiveActionPayload: CopilotActionPayload = {
+      ...(isRetryAfterFailure && copilotActionIntent(actionPayload)
         ? {
             ...actionPayload,
             draftId: actionPayload.draftId || crypto.randomUUID(),
             revision: (actionPayload.revision || 1) + 1,
           }
-        : actionPayload
+        : actionPayload),
+      data: {
+        ...actionPayload.data,
+        networkMode,
+      },
+    }
 
     if (isRetryAfterFailure && copilotActionIntent(effectiveActionPayload)) {
       currentDraftRef.current = effectiveActionPayload
@@ -661,7 +728,9 @@ export function useArcCopilot(
     const liveConfig = getSessionKeyConfig(walletAddress, 'copilot')
     const isSessionActive = liveConfig.isActive && Date.now() <= liveConfig.expiresAt
 
-    if (isTransactionalAction(effectiveActionPayload?.type)) {
+    // Session keys and their limits are Testnet-only. On Mainnet the connected wallet approves every
+    // transaction itself, so a missing, expired or small Testnet session must not block it.
+    if (!isMainnet && isTransactionalAction(effectiveActionPayload?.type)) {
       if (!isSessionActive) {
         pendingActionRef.current = effectiveActionPayload
         if (isRetryAfterFailure) {
@@ -771,6 +840,7 @@ export function useArcCopilot(
 
       if (receipt.status === 'SUCCESS' || receipt.status === 'PENDING') {
         currentDraftRef.current = null
+        await offerNextStep(effectiveActionPayload, receipt)
       }
       setSessionConfig(getSessionKeyConfig(walletAddress, 'copilot'))
     } catch (err: any) {
@@ -778,7 +848,7 @@ export function useArcCopilot(
       const dynamicActionType: InlineExecutionReceipt['actionType'] =
         effectiveActionPayload?.type === 'interactive_claim_fees'
           ? 'claim'
-          : effectiveActionPayload?.type === 'interactive_lp_remove'
+          : effectiveActionPayload?.type === 'interactive_lp_remove' || effectiveActionPayload?.type === 'interactive_vault_withdraw'
             ? 'withdraw'
             : normalizeActionType(effectiveActionPayload?.type)
       setMessages((prev) =>
@@ -813,11 +883,11 @@ export function useArcCopilot(
     portfolioSnapshot?: any,
     signal?: AbortSignal,
     historySnapshot?: CopilotMessage[]
-  ): Promise<void> => {
+  ): Promise<CopilotActionPayload | undefined> => {
     const generation = queryGenerationRef.current
     try {
       const { queryArcisLLM } = await import('../services/llmService')
-      const llmResult = await queryArcisLLM(
+      let llmResult = await queryArcisLLM(
         queryText,
         walletAddress,
         historySnapshot ?? messagesRef.current,
@@ -825,22 +895,65 @@ export function useArcCopilot(
         signal,
         networkMode
       )
+      if (llmResult.actionPayload?.type === 'interactive_bridge' || llmResult.actionPayload?.type === 'bridge') {
+        const { checkBridgeDraft } = await import('../services/copilot/copilotSpendCheck')
+        llmResult = await checkBridgeDraft(llmResult, walletAddress, networkMode, ucwHandlers?.authSource)
+        if (llmResult.actionPayload) {
+          const { attachBridgeFeePreview } = await import('../services/copilot/copilotBridgeFeePreview')
+          llmResult = {
+            ...llmResult,
+            actionPayload: await attachBridgeFeePreview(llmResult.actionPayload, networkMode, walletAddress),
+          }
+        }
+      }
+      llmResult = refuseMemoForCircleWallet(llmResult, ucwHandlers?.authSource)
       if (signal?.aborted || generation !== queryGenerationRef.current) return
       const assistantMsgId = 'assistant-' + Date.now()
-      const action = llmResult.actionPayload
+      let action = llmResult.actionPayload
+      if (isMainnet && action && (action.type === 'interactive_swap' || action.type === 'trade')) {
+        const { attachMainnetSwapPreviewQuote } = await import('../services/copilot/copilotSwapAction')
+        const quoted = await attachMainnetSwapPreviewQuote(action, walletAddress, signal)
+        if (!quoted.ok) {
+          addMessage({
+            id: assistantMsgId,
+            role: 'assistant',
+            content: `<strong>Live Mainnet swap quote unavailable.</strong><br/><br/>${quoted.error}`,
+            timestamp: Date.now(),
+          })
+          return
+        }
+        action = quoted.actionPayload
+      }
+      if (isMainnet && action && (action.type === 'interactive_earn_preview' || action.type === 'interactive_borrow_preview')) {
+        const { attachMainnetPoolsPreview } = await import('../services/copilot/copilotMainnetPoolsPreview')
+        const preview = await attachMainnetPoolsPreview(action, walletAddress, queryText)
+        if (!preview.ok) {
+          addMessage({
+            id: assistantMsgId,
+            role: 'assistant',
+            content: preview.message ?? `<strong>Live Mainnet Pools preview unavailable.</strong><br/><br/>${preview.error}`,
+            timestamp: Date.now(),
+          })
+          return
+        }
+        action = preview.actionPayload
+      }
       // Any newly prepared transaction supersedes unsubmitted cards, never receipts/in-flight work.
       if (action && copilotActionIntent(action)) {
+        const plan = stepPlanRef.current
         invalidateDrafts()
         currentDraftRef.current = action
+        // A corrected card is still the same step, so the steps after it stay.
+        if (plan?.draftId && plan.draftId === action.draftId) stepPlanRef.current = plan
       }
 
       const liveConfig = getSessionKeyConfig(walletAddress, 'copilot')
-      const isSessionActive = liveConfig.isActive && Date.now() <= liveConfig.expiresAt
+      const isSessionActive = !isMainnet && liveConfig.isActive && Date.now() <= liveConfig.expiresAt
       const intent = classifyCopilotIntent(queryText)
       const isExplicitCommand = intent.kind === 'command' || intent.kind === 'correction'
 
       if (action && isTransactionalAction(action.type)) {
-        if (!isSessionActive && isExplicitCommand) {
+        if (!isMainnet && !isSessionActive && isExplicitCommand) {
           pendingActionRef.current = action
           const actionName =
             action.type.includes('swap') || action.type === 'trade'
@@ -869,7 +982,7 @@ export function useArcCopilot(
             },
           }
           addMessage(assistantMsg)
-          return
+          return action
         }
 
         const actionType = normalizeActionType(action.type)
@@ -899,7 +1012,7 @@ export function useArcCopilot(
               },
             }
             addMessage(assistantMsg)
-            return
+            return action
           }
         }
 
@@ -919,12 +1032,17 @@ export function useArcCopilot(
           content: llmResult.message,
           timestamp: Date.now(),
           actionPayload: action,
-          ...(intent.kind === 'correction' && !action && Boolean(currentDraftRef.current)
+          ...((intent.kind === 'correction' || llmResult.keepsDraft) && (!action || action.type === 'switch_network') && Boolean(currentDraftRef.current)
             ? { preservesActiveDraft: true }
             : {}),
         }
         addMessage(assistantMsg)
+        if (llmResult.openTab && onOpenTab) {
+          onOpenTab(llmResult.openTab.tab, llmResult.openTab.options)
+          setIsOpen(false)
+        }
       }
+      return action
     } catch (err: any) {
       if (signal?.aborted || err?.name === 'AbortError' || generation !== queryGenerationRef.current) {
         return
@@ -940,59 +1058,96 @@ export function useArcCopilot(
     }
   }
 
+  /** Live balances of the connected wallet on the active network. */
+  const readPortfolio = async () => {
+    const snapshot = await getLivePortfolioSnapshot(walletAddress, networkMode)
+    if (!isMainnet || !walletAddress) return snapshot
+    return import('../services/copilot/copilotMainnetPoolsPreview')
+      .then((m) => m.enrichMainnetPortfolioSummary(snapshot, walletAddress))
+      .catch(() => snapshot)
+  }
+
+  /** Opens the card of the first step only. A step that cannot be read stops the whole message before that. */
+  const startSteps = async (steps: CopilotStep[], signal: AbortSignal, history: CopilotMessage[]): Promise<void> => {
+    const generation = queryGenerationRef.current
+    const { checkCopilotSteps, quoteStep } = await import('../services/copilot/copilotStepPlan')
+    if (generation !== queryGenerationRef.current) return
+    const reply = (content: string) =>
+      addMessage({ id: 'assistant-steps-' + Date.now(), role: 'assistant', content, timestamp: Date.now() })
+    const check = checkCopilotSteps(steps, walletAddress, networkMode, ucwHandlers?.authSource)
+    if (!check.ok) return reply(check.message)
+    const portfolio = await readPortfolio()
+    if (generation !== queryGenerationRef.current) return
+    const list = steps.map((step, index) => `${index + 1}. ${quoteStep(step.text)}`).join('\n')
+    reply(`<strong>Your request has ${steps.length} steps.</strong>\n\n${list}\n\nEach step gets its own card, and you confirm each one yourself. The next step is offered here after the one before it is confirmed on-chain.`)
+    const action = await handleLLMIntent(steps[0].text, portfolio, signal, history)
+    if (action) stepPlanRef.current = { steps, current: 0, draftId: action.draftId }
+  }
+
+  /** After a step of a longer message: offers the next one as a button. It prepares nothing by itself. */
+  const offerNextStep = async (payload: CopilotActionPayload, receipt: InlineExecutionReceipt): Promise<void> => {
+    const plan = stepPlanRef.current
+    if (!plan?.draftId || plan.next || plan.draftId !== payload.draftId) return
+    const index = plan.current + 1
+    const step = plan.steps[index]
+    const { nextCopilotStep, quoteStep } = await import('../services/copilot/copilotStepPlan')
+    // Another command, a cancellation or a network change may have replaced the plan meanwhile.
+    if (stepPlanRef.current !== plan) return
+    const next = nextCopilotStep(step, index + 1, payload, receipt, walletAddress, networkMode)
+    const messageId = 'assistant-next-step-' + Date.now()
+    if (!next.ok) {
+      stepPlanRef.current = null
+      addMessage({ id: messageId, role: 'assistant', content: next.message, timestamp: Date.now() })
+      return
+    }
+    const offer: NextStepOffer = { number: index + 1, total: plan.steps.length, text: quoteStep(step.text), ...(next.received ? { received: next.received } : {}) }
+    stepPlanRef.current = { ...plan, next: { messageId, prompt: next.prompt } }
+    addMessage({
+      id: messageId,
+      role: 'assistant',
+      content: `Step ${index} is confirmed. Step ${index + 1} is waiting: the button prepares its card, and nothing is sent until you confirm that card too.`,
+      timestamp: Date.now(),
+      actionPayload: { type: 'next_step', title: 'Next Step', data: offer },
+    })
+  }
+
+  /** The button of a `next_step` card. If the card cannot be prepared, the button stays, so it can be tried again. */
+  const prepareNextStep = async (msgId: string): Promise<void> => {
+    const plan = stepPlanRef.current
+    if (!plan?.next || plan.next.messageId !== msgId || queryBusyRef.current) return
+    const { steps, current, next } = plan
+    queryBusyRef.current = true
+    setIsAnalyzing(true)
+    const generation = queryGenerationRef.current
+    const abortController = new AbortController()
+    queryAbortRef.current = abortController
+    try {
+      flushActiveStream()
+      const portfolio = await readPortfolio()
+      if (generation !== queryGenerationRef.current) return
+      const action = await handleLLMIntent(next.prompt, portfolio, abortController.signal, messagesRef.current)
+      if (!action) return
+      const index = current + 1
+      stepPlanRef.current = index + 1 < steps.length ? { steps, current: index, draftId: action.draftId } : null
+      const close = (list: CopilotMessage[]) => list.map((m) => (m.id === msgId ? { ...m, actionPayload: undefined } : m))
+      messagesRef.current = close(messagesRef.current)
+      setMessages(close)
+    } catch (err) {
+      console.error('[useArcCopilot] next step error:', err)
+    } finally {
+      queryBusyRef.current = false
+      setIsAnalyzing(false)
+    }
+  }
+
   // Paid analysis/reporting agents: a portfolio query buys a measured risk report and, when
   // that measurement exists, a narrative around it. A vault query buys the vault position
   // report. Both flows show each paid step, its cost and the running total.
-  const runPaidPortfolioAnalysis = async (
-    targetAddressInput?: string,
-    includeGatewayBalance: boolean = true
-  ): Promise<void> => {
+  const runPaidPortfolioAnalysis = async (targetAddress: string, payer: PaidCallPayer): Promise<void> => {
     const steps: CopilotStepLog[] = []
     let totalCost = 0
-    const targetAddress = targetAddressInput || walletAddress
-
-    if (!walletAddress) {
-      addMessage({
-        id: 'assistant-' + Date.now(),
-        role: 'assistant',
-        content: 'Connect a wallet first: these paid analysis agents charge the connected EOA (an injected wallet or a Circle Wallet) per call.',
-        timestamp: Date.now(),
-      })
-      setCurrentSteps([])
-      return
-    }
-    if (!targetAddress) {
-      addMessage({
-        id: 'assistant-' + Date.now(),
-        role: 'assistant',
-        content: 'Give me a 20-byte Arc address to analyse, or connect a wallet so I can read your own portfolio.',
-        timestamp: Date.now(),
-      })
-      setCurrentSteps([])
-      return
-    }
-    if (!hasPaidCallPayer) {
-      addMessage({
-        id: 'assistant-' + Date.now(),
-        role: 'assistant',
-        content: 'Circle Gateway paid calls require an external EOA or an active Circle Wallet signing session (or a funded Session Enclave); passkey/MSCA wallets alone are unsupported.',
-        timestamp: Date.now(),
-      })
-      setCurrentSteps([])
-      return
-    }
-
-    const riskService = ARC_SERVICES_REGISTRY.find((s) => s.id === 'arc-portfolio-risk-exposure')
-    if (!riskService) {
-      addMessage({
-        id: 'assistant-' + Date.now(),
-        role: 'assistant',
-        content: 'The portfolio risk service is not listed in the catalog, so no paid call was made.',
-        timestamp: Date.now(),
-      })
-      setCurrentSteps([])
-      return
-    }
+    const riskService = ARC_SERVICES_REGISTRY.find((s) => s.id === PAID_REPORT_SERVICE.portfolio)
+    if (!riskService) return
 
     steps.push({
       stepNumber: 1,
@@ -1007,17 +1162,13 @@ export function useArcCopilot(
 
     let risk: any
     try {
-      const resolvedPayer = await resolveEffectivePaidCallPayer(riskService.pricing.priceUsdc)
-      if (!resolvedPayer) {
-        throw new Error('No eligible Circle Gateway payer is available.')
-      }
       risk = await executeX402Call(
         riskService,
-        { address: targetAddress, includeGatewayBalance },
+        { address: targetAddress, includeGatewayBalance: true },
         walletAddress,
         provider,
-        resolvedPayer.kind,
-        resolvedPayer.signer
+        payer.kind,
+        payer.signer
       )
     } catch (err: any) {
       steps[0].status = 'failed'
@@ -1115,22 +1266,280 @@ export function useArcCopilot(
     })
   }
 
+  const runPaidArbitrageScan = async (payer: PaidCallPayer): Promise<void> => {
+    const steps: CopilotStepLog[] = []
+    let totalCost = 0
+    // Single-step Arc Pool Spread Scanner (no wasted pre-call)
+    const scannerService = ARC_SERVICES_REGISTRY.find((s) => s.id === PAID_REPORT_SERVICE.arbitrage)
+    if (!scannerService) return
+    steps.push({
+      stepNumber: 1,
+      serviceId: scannerService.id,
+      serviceName: scannerService.name,
+      status: 'executing',
+      costUsdc: 0,
+      durationMs: 0,
+      detail: 'Scanning all 6 Arc pools against live external oracles and Arc gas...',
+    })
+    setCurrentSteps([...steps])
+
+    const r2 = await executeX402Call(
+      scannerService,
+      { pair: 'ALL_POOLS', tradeSizeUsdc: 25000, minNetProfitPct: 0.35 },
+      walletAddress,
+      provider,
+      payer.kind,
+      payer.signer
+    )
+    if (!isSuccessfulX402ServiceResult(r2)) {
+      const verifiedSettlement = hasVerifiedX402Settlement(r2)
+      const acceptedPayment = r2.payment?.status === 'settlement_pending' && r2.success
+      const failureNote = acceptedPayment ? null : formatX402FailureNote(r2)
+      steps[0].status = 'failed'
+      steps[0].costUsdc = acceptedPayment || verifiedSettlement ? r2.costUsdc : 0
+      steps[0].durationMs = r2.executionTimeMs
+      steps[0].resultSummary = acceptedPayment
+        ? `Gateway accepted ${r2.costUsdc} USDC; provider settlement remains pending reconciliation.`
+        : isServiceDataAvailable(r2)
+          ? `No verified settlement: ${r2.error || 'paid service response could not be verified'}`
+          : `Service data unavailable: ${r2.error || 'no usable service result was returned'}`
+      if (verifiedSettlement || acceptedPayment) totalCost += r2.costUsdc
+      setCurrentSteps([...steps])
+      addMessage({
+        id: 'assistant-' + Date.now(),
+        role: 'assistant',
+        content: `Pool spread scan could not be completed. ${r2.error || 'A usable service response and Gateway payment acceptance were not both confirmed.'} No trade action was created.${failureNote ? `\n\n${failureNote}` : ''}`,
+        timestamp: Date.now(),
+        steps: [...steps],
+        ...(totalCost > 0 ? { totalCostUsdc: totalCost } : {}),
+      })
+      return
+    }
+    totalCost += r2.costUsdc
+    steps[0].costUsdc = r2.costUsdc
+    const r2Data = r2.data as any
+    steps[0].status = 'completed'
+    steps[0].durationMs = r2.executionTimeMs
+    steps[0].resultSummary = r2.payment?.status === 'settlement_pending' ? `Gateway accepted payment; provider settlement pending. Result: ${r2Data?.status || 'analysis returned'}.` : `Verified paid response: ${r2Data?.status || 'analysis returned'}.`
+    setCurrentSteps([...steps])
+
+    const best = r2Data?.bestRoute
+    const unitSuffix = typeof best?.quoteUnit === 'string' && best.quoteUnit ? ` ${best.quoteUnit}` : ''
+    const buyVal = best?.buyPrice ?? best?.buyPriceUsdc ?? 'Unavailable'
+    const sellVal = best?.sellPrice ?? best?.sellPriceUsdc ?? 'Unavailable'
+    const hasQuotedEdge =
+      typeof best?.quotedNetEdgeUsdc === 'number' && Number.isFinite(best.quotedNetEdgeUsdc)
+    const netEdgeLine = hasQuotedEdge
+      ? `• <strong>Live quoted net edge (after AMM slippage & gas):</strong> ${best.quotedNetEdgeUsdc > 0 ? '+' : ''}${best.quotedNetEdgeUsdc} USDC (${best.quotedNetEdgePct > 0 ? '+' : ''}${best.quotedNetEdgePct ?? 0}%)`
+      : `• <strong>Estimated spot net difference (pre-slippage):</strong> ${best?.netProfitUsdc ?? 'Unavailable'} USDC (${best?.netProfitPct ?? 'Unavailable'}%)`
+    const ratingSuffix =
+      typeof r2Data?.opportunityVerdict?.rating === 'number'
+        ? `\n• <strong>Suitability rating:</strong> ${r2Data.opportunityVerdict.rating.toFixed(1)}/5`
+        : ''
+    const slippageBlocked =
+      Array.isArray(r2Data?.riskRegister) &&
+      r2Data.riskRegister.some((entry: any) => entry?.id === 'SLIPPAGE_ABSORBS_SPREAD')
+
+    const assistantMsg: CopilotMessage = {
+      id: 'assistant-' + Date.now(),
+      role: 'assistant',
+      content: r2Data?.status === 'OPPORTUNITY_DETECTED'
+        ? `Pool spread analysis completed (estimates only; no trade was executed):
+
+• <strong>Buy side / rate:</strong> ${best?.buyDex ?? 'Unavailable'} @ ${buyVal}${unitSuffix}
+• <strong>Sell side / rate:</strong> ${best?.sellDex ?? 'Unavailable'} @ ${sellVal}${unitSuffix}
+• <strong>Estimated gross spot spread:</strong> ${best?.grossSpreadPct ?? 'Unavailable'}%
+• <strong>Estimated gas:</strong> ${best?.estimatedGasCostUsdc ?? 'Unavailable'} USDC
+${netEdgeLine}${ratingSuffix}
+
+This is advisory analysis only; no trade or relayer protection was executed.`
+        : slippageBlocked && best
+          ? `Spot spread was detected on ${best.pair ?? 'Arc pools'} (${best.grossSpreadPct ?? 'Unavailable'}%), but live AMM slippage, LP fees, and Arc gas absorbed the spread (${best.quotedNetEdgeUsdc ?? 'Unavailable'} USDC / ${best.quotedNetEdgePct ?? 'Unavailable'}%). No trade was executed.`
+          : `No pool spread above the requested threshold was reported. The services returned analysis only; no trade was executed.`,
+      timestamp: Date.now(),
+      steps: [...steps],
+      totalCostUsdc: totalCost,
+    }
+    addMessage(assistantMsg)
+  }
+
+  const runPaidFlowReport = async (flowWindow: '1h' | '24h' | '7d', payer: PaidCallPayer): Promise<void> => {
+    const steps: CopilotStepLog[] = []
+    let totalCost = 0
+    const s = ARC_SERVICES_REGISTRY.find((service) => service.id === PAID_REPORT_SERVICE['gateway-flow'])!
+    steps.push({
+      stepNumber: 1,
+      serviceId: s.id,
+      serviceName: s.name,
+      status: 'executing',
+      costUsdc: 0,
+      durationMs: 0,
+      detail: 'Reading Circle Gateway AttestationUsed / GatewayBurned logs on Arc L1...',
+    })
+    setCurrentSteps([...steps])
+
+    const r = await executeX402Call(s, { timeWindow: flowWindow }, walletAddress, provider, payer.kind, payer.signer)
+    const settlementVerified = hasVerifiedX402Settlement(r)
+    const paymentAccepted = r.payment?.status === 'settlement_pending' && r.success
+    const serviceAvailable = isSuccessfulX402ServiceResult(r)
+    const rData = serviceAvailable ? (r.data as any) : null
+    if (settlementVerified || paymentAccepted) {
+      totalCost += r.costUsdc
+      steps[0].costUsdc = r.costUsdc
+    }
+
+    // The report is rendered only from a usable result accompanied by verified settlement.
+    // Otherwise state that it is unavailable; never present unverified data or catalog pricing.
+    const flowReport = serviceAvailable
+      ? `${paymentAccepted ? 'Circle Gateway accepted this testnet payment; provider settlement is pending reconciliation.\n\n' : ''}${formatGatewayFlowReport(rData)}`
+      : formatGatewayFlowReport({
+          status: 'UNAVAILABLE',
+          timeWindow: flowWindow,
+          readAt: new Date().toISOString(),
+          source: GATEWAY_FLOW_SOURCE,
+          error: r.error || 'paid service data or trusted settlement could not be verified',
+        })
+
+    const flowNote = serviceAvailable ? null : formatX402FailureNote(r)
+    steps[0].status = serviceAvailable ? 'completed' : 'failed'
+    steps[0].durationMs = r.executionTimeMs
+    steps[0].resultSummary = serviceAvailable
+      ? `${paymentAccepted ? 'Gateway accepted; settlement pending. ' : ''}Gateway net flow: ${formatUsdcOrUnavailable(rData?.netUsdcInflowUsdc)}`
+      : `Unavailable: ${r.error || 'paid service data or trusted settlement could not be verified'}`
+    setCurrentSteps([...steps])
+
+    const assistantMsg: CopilotMessage = {
+      id: 'assistant-' + Date.now(),
+      role: 'assistant',
+      content: flowNote ? `${flowReport}\n\n${flowNote}` : flowReport,
+      timestamp: Date.now(),
+      steps: [...steps],
+      totalCostUsdc: totalCost,
+    }
+    addMessage(assistantMsg)
+  }
+
+  /** Shows what a report costs and who would pay. No request leaves and nothing is signed until "Buy". */
+  const offerPaidReport = async (request: PaidReportRequest, question: string, note = ''): Promise<void> => {
+    if (refusePaidCallOnMainnet()) return
+    const reply = (content: string, actionPayload?: CopilotActionPayload) =>
+      addMessage({ id: 'assistant-paid-' + Date.now(), role: 'assistant', content, timestamp: Date.now(), actionPayload })
+    const service = ARC_SERVICES_REGISTRY.find((entry) => entry.id === PAID_REPORT_SERVICE[request.kind])
+    if (!service) return reply('This paid report is not listed in the catalog, so no paid call was made.')
+    const priceUsdc = service.pricing.priceUsdc
+    if (!walletAddress) {
+      return reply(`Connect a wallet first: <strong>${service.name}</strong> costs ${priceUsdc} USDC per call, paid by an injected wallet or a Circle Wallet. Nothing was charged.`)
+    }
+    const generation = queryGenerationRef.current
+    const payer = hasPaidCallPayer ? await resolveEffectivePaidCallPayer(priceUsdc) : null
+    if (generation !== queryGenerationRef.current) return
+    if (!payer) {
+      return reply('Circle Gateway paid calls require an external EOA or an active Circle Wallet signing session (or a funded Session Enclave); passkey/MSCA wallets alone are unsupported. Nothing was charged.')
+    }
+    const offer: PaidReportOffer = {
+      request,
+      serviceName: service.name,
+      priceUsdc,
+      payerKind: payer.kind,
+      payerAddress: payerAddressOf(payer),
+      question,
+      // The free summary reads the connected wallet, so it cannot stand in for a report on another address.
+      freeSummary: request.kind === 'portfolio' && request.address.toLowerCase() === walletAddress.toLowerCase(),
+    }
+    // The period is part of what is bought, and an unsupported one ("son 3 gün") falls back to an hour.
+    const period = request.kind === 'gateway-flow' ? FLOW_PERIOD_LABEL[request.timeWindow] : ''
+    reply(
+      `${note}<strong>This report costs ${priceUsdc} USDC / Bu rapor ${priceUsdc} USDC.</strong>${period ? `\n\n${period}` : ''}\n\nNothing is charged until you press Buy. / Satın al düğmesine basmadan ücret alınmaz.`,
+      { type: 'paid_report', title: service.name, data: offer }
+    )
+  }
+
+  /** Runs the choice made on a paid report card. The stored card decides, never the caller's copy of it. */
+  const answerPaidReport = async (msgId: string, choice: PaidReportOffer['choice']): Promise<void> => {
+    const card = messagesRef.current.find((message) => message.id === msgId)?.actionPayload
+    if (!choice || !card || !isOpenPaidReport(card) || queryBusyRef.current) return
+    const offer = card.data as PaidReportOffer
+    const closeCard = (messages: CopilotMessage[]) =>
+      messages.map((message) =>
+        message.id === msgId ? { ...message, actionPayload: { ...card, data: { ...offer, choice } } } : message
+      )
+    messagesRef.current = closeCard(messagesRef.current)
+    setMessages(closeCard)
+    if (choice === 'dismiss') return
+
+    queryBusyRef.current = true
+    setIsAnalyzing(true)
+    const generation = queryGenerationRef.current
+    const abortController = new AbortController()
+    queryAbortRef.current = abortController
+    try {
+      if (choice === 'free') {
+        const snapshot = await getLivePortfolioSnapshot(walletAddress, networkMode)
+        if (generation === queryGenerationRef.current) await handleLLMIntent(offer.question, snapshot, abortController.signal)
+        return
+      }
+      if (refusePaidCallOnMainnet()) return
+      const payer = hasPaidCallPayer ? await resolveEffectivePaidCallPayer(offer.priceUsdc) : null
+      if (generation !== queryGenerationRef.current) return
+      if (!payer || payer.kind !== offer.payerKind || payerAddressOf(payer).toLowerCase() !== offer.payerAddress.toLowerCase()) {
+        // Approval covered one paying account; another one needs its own.
+        await offerPaidReport(offer.request, offer.question, 'The paying account changed, so nothing was charged. / Ödeyen hesap değişti, ücret alınmadı.\n\n')
+        return
+      }
+      const { request } = offer
+      if (request.kind === 'portfolio') await runPaidPortfolioAnalysis(request.address, payer)
+      else if (request.kind === 'arbitrage') await runPaidArbitrageScan(payer)
+      else await runPaidFlowReport(request.timeWindow, payer)
+    } catch (err) {
+      console.error('[useArcCopilot] Paid report error:', err)
+      addMessage({
+        id: 'assistant-' + Date.now(),
+        role: 'assistant',
+        content: 'The report could not be completed. Check your payment history before buying it again. / Rapor tamamlanamadı. Yeniden satın almadan önce ödeme geçmişinizi kontrol edin.',
+        timestamp: Date.now(),
+      })
+    } finally {
+      queryBusyRef.current = false
+      setIsAnalyzing(false)
+      setCurrentSteps([])
+    }
+  }
+
   // Orchestrate execution of natural language query or quick prompt
-  const executeQuery = async (queryText: string) => {
-    if (!queryText.trim()) return
+  const executeQuery = async (typedText: string) => {
+    if (!typedText.trim()) return
+    replyLanguageRef.current = conversationLanguage(typedText, messagesRef.current) ?? replyLanguageRef.current
+    const slash = resolveSlashCommand(typedText, networkMode)
+    if (slash && 'message' in slash) {
+      if (queryBusyRef.current) return
+      flushActiveStream()
+      addMessage({ id: 'user-' + Date.now(), role: 'user', content: typedText, timestamp: Date.now() })
+      addMessage({
+        id: 'assistant-slash-' + Date.now(), role: 'assistant', content: slash.message, timestamp: Date.now(),
+        ...(currentDraftRef.current ? { preservesActiveDraft: true } : {}),
+      })
+      return
+    }
+    const writtenText = slash && 'prompt' in slash ? slash.prompt : typedText
+    // A saved name becomes its address before anything else reads it; the chat keeps the user's own words.
+    // An address or an amount that answers "to whom?" or "how much?" completes the command it was asked about.
+    const askedText = completeSendCommand(askedSendRef.current, writtenText) ?? writtenText
+    const queryText = readRecipientNames(askedText).text
     const intent = classifyCopilotIntent(queryText)
     // Cancellation must work while a provider response is still in flight.
     if (intent.kind === 'cancel') {
       queryGenerationRef.current += 1
       queryAbortRef.current?.abort()
+      askedSendRef.current = undefined
       invalidateDrafts()
-      addMessage({ id: 'user-' + Date.now(), role: 'user', content: queryText, timestamp: Date.now() })
+      addMessage({ id: 'user-' + Date.now(), role: 'user', content: writtenText, timestamp: Date.now() })
       addMessage({ id: 'assistant-cancel-' + Date.now(), role: 'assistant', content: intent.message, timestamp: Date.now() })
       setCurrentSteps([])
       return
     }
     if (queryBusyRef.current) return
     queryBusyRef.current = true
+    askedSendRef.current = intent.kind === 'command' && intent.action === 'send' ? askedText : undefined
     setIsAnalyzing(true)
 
     const currentGeneration = queryGenerationRef.current
@@ -1146,43 +1555,70 @@ export function useArcCopilot(
       const userMsg: CopilotMessage = {
         id: userMsgId,
         role: 'user',
-        content: queryText,
+        content: writtenText,
         timestamp: Date.now(),
       }
       addMessage(userMsg)
       // Only a fresh transaction command immediately supersedes existing drafts;
       // a correction invalidates the prior draft only once a valid revised action is prepared.
-      if (intent.kind === 'command') invalidateDrafts()
-      // Paid analysis/report intents are answered before the generic read-only-reply gate:
-      // they are measurements bought per call, not transaction drafts.
-      if (isPortfolioAnalysisQuery(queryText)) {
-        const paidTargetAddress = queryText.match(/0x[a-fA-F0-9]{40}/)?.[0]
-        await runPaidPortfolioAnalysis(paidTargetAddress)
+      const steps = readCopilotSteps(askedText)
+      if (intent.kind === 'command' || steps) invalidateDrafts()
+      if (steps) {
+        await startSteps(steps, abortController.signal, historyBeforeTurn)
         setCurrentSteps([])
         return
       }
-      if (intent.kind === 'ambiguous' || (intent.kind === 'read-only' && !isTopicPrompt(queryText) && !isPureEducationalQuery(queryText))) {
-        addMessage({ id: 'assistant-' + Date.now(), role: 'assistant', content: intent.message, timestamp: Date.now() })
+      if (intent.kind === 'app' && intent.command.kind !== 'balance') {
+        await handleLLMIntent(queryText, undefined, abortController.signal, historyBeforeTurn)
+        setCurrentSteps([])
+        return
+      }
+      // A request for a portfolio report is offered with its price before the generic read-only gate.
+      // A question about the portfolio ("portföyümün riski nedir?") is answered for free below.
+      const isPortfolioTopic = isPortfolioAnalysisQuery(queryText) && intent.kind === 'other'
+      const isPortfolioQuestion = isPortfolioTopic && Boolean(intent.question)
+      // Mainnet sells no report, so the connected wallet gets the free summary; another address still needs the paid agent.
+      const isFreeMainnetSummary = isMainnet && isPortfolioTopic && asksAboutOwnPortfolio(queryText)
+      if (isPortfolioTopic && !isPortfolioQuestion && !isFreeMainnetSummary) {
+        const reportAddress = queryText.match(/0x[a-fA-F0-9]{40}/)?.[0] || walletAddress || ''
+        await offerPaidReport({ kind: 'portfolio', address: reportAddress }, queryText)
+        setCurrentSteps([])
+        return
+      }
+      if (intent.kind === 'ambiguous' || (intent.kind === 'read-only' && !intent.question && !isTopicPrompt(queryText) && !isPureEducationalQuery(queryText))) {
+        addMessage({
+          id: 'assistant-' + Date.now(), role: 'assistant', content: intent.message, timestamp: Date.now(),
+          // The reply only asks what was meant, so the open card stays editable.
+          ...(intent.kind === 'ambiguous' && currentDraftRef.current ? { preservesActiveDraft: true } : {}),
+        })
         setCurrentSteps([])
         return
       }
 
-      // Fetch live on-chain portfolio snapshot directly (no artificial 1.8s wait)
-      const portfolioSnapshot = await getLivePortfolioSnapshot(walletAddress)
+      // Fetch live on-chain portfolio snapshot scoped to the active networkMode
+      const portfolioSnapshot = await readPortfolio()
       if (currentGeneration !== queryGenerationRef.current) return
 
       // 0. PRIORITY ACTION & STRATEGY ROUTING
       // If the query is an action, swap, bridge, deposit, faucet,
       // or multi-turn correction, directly dispatch to the LLM / Local NLP Engine.
-      if (isActionOrStrategyIntent(queryText)) {
+      // Free questions go to the assistant, never through the keyword routes below, some of which buy a report.
+      const isOpenQuestion = intent.kind === 'read-only' && intent.question
+      const isTransaction = intent.kind === 'command' || intent.kind === 'correction'
+      const isKnownTopic = isTopicPrompt(queryText) || isPureEducationalQuery(queryText)
+      if (intent.kind === 'app' || isPortfolioQuestion || isFreeMainnetSummary || isActionOrStrategyIntent(queryText) || ((isOpenQuestion || isTransaction) && !isKnownTopic)) {
         await handleLLMIntent(queryText, portfolioSnapshot, abortController.signal, historyBeforeTurn)
         setCurrentSteps([])
         return
       }
 
     const q = queryText.toLowerCase()
-    const steps: CopilotStepLog[] = []
-    let totalCost = 0
+    const answerTopic = (topic: CopilotTopicId) => addMessage({
+      id: 'assistant-' + Date.now(),
+      role: 'assistant',
+      content: topicAnswer(topic, networkMode, replyLanguageRef.current),
+      timestamp: Date.now(),
+    })
 
     // ─────────────────────────────────────────────────────────────
     // 1. GETTING STARTED HANDLERS
@@ -1192,190 +1628,47 @@ export function useArcCopilot(
       q.includes('what makes it unique on arc l1') ||
       q.includes('what is arcis')
     ) {
-      const assistantMsg: CopilotMessage = {
-        id: 'assistant-' + Date.now(),
-        role: 'assistant',
-        content: `Arcis Protocol is a next-generation decentralized capital and DeFi operating system built natively on Arc L1.
-
-It combines ultra-low latency execution, unified cross-chain liquidity, and an autonomous AI agent marketplace into a single frictionless ecosystem.
-
-<strong>Key Highlights:</strong>
-
-• <strong>Native USDC Gas Token:</strong>
-All transaction fees on Arc L1 are paid directly in USDC (~$0.005 per tx). There is no need to hold or manage volatile gas tokens like ETH.
-
-• <strong>Sub-Second Finality (&lt;500ms):</strong>
-Transactions settle and finalize in under 500 milliseconds on Arc L1, reducing execution latency and exposure window.
-
-• <strong>Circle Gateway Liquidity:</strong>
-Access your unified USDC balance across 13+ blockchains with instant spendability and streamlined cross-chain movement.
-
-• <strong>Real-Yield Vault (af-USDC):</strong>
-Deposit USDC into ERC-4626 tokenized vaults earning sustainable ~8.42% APY powered by organic protocol trading volume (zero token inflation).
-
-• <strong>x402 AI Services:</strong>
-Autonomous marketplace connecting AI agents and users with pay-per-call HTTP 402 services with instant micropayments via Circle User-Controlled Wallets.`,
-        timestamp: Date.now(),
-      }
-      addMessage(assistantMsg)
+      answerTopic('whatIsArcis')
     } else if (
       q.includes('connect my wallet and get started') ||
       q.includes('get testnet usdc') ||
       q.includes('start without paying eth gas') ||
       q.includes('connect my wallet')
     ) {
-      const assistantMsg: CopilotMessage = {
-        id: 'assistant-' + Date.now(),
-        role: 'assistant',
-        content: `Getting started on Arcis is instant, non-custodial, and 100% gas-abstracted. You do not need any ETH or external native tokens.
-
-<strong>Quick Start in 4 Steps:</strong>
-
-1. <strong>Connect Your Web3 Wallet:</strong>
-Click <strong>Connect Wallet</strong> in the top navigation. Supported wallets include browser injected EOAs (MetaMask, Rabby, Coinbase Wallet, Rainbow) as well as <strong>Circle User-Controlled Wallets (UCW)</strong> using email OTP or social passkey.
-
-2. <strong>Switch to Arc Testnet:</strong>
-Your wallet will automatically prompt you to connect to <strong>${arcTestnet.name}</strong> (Chain ID: <code>${arcTestnet.id}</code>, RPC: <code>${ARC_METADATA.rpcHttpUrl}</code>).
-
-3. <strong>Get Testnet USDC:</strong>
-Click <strong>Faucet</strong> in the top header to claim free testnet USDC. Because Arc L1 uses USDC as its native gas currency, your testnet USDC serves as both your trading capital and your transaction gas fee token (~$0.005 per swap).
-
-4. <strong>Execute Your First Action:</strong>
-You're all set! Try a quick swap with <code>/swap 10 USDC to EURC</code>, deposit into the <code>/vault</code>, or ask me for an optimal portfolio strategy.`,
-        timestamp: Date.now(),
-      }
-      addMessage(assistantMsg)
+      answerTopic('gettingStarted')
     } else if (
       q.includes('bring usdc from ethereum') ||
       q.includes('bring usdc from') ||
       q.includes('bring usdc to arc') ||
       q.includes('transfer usdc from')
     ) {
-      const assistantMsg: CopilotMessage = {
-        id: 'assistant-' + Date.now(),
-        role: 'assistant',
-        content: `Arcis provides two high-performance rails to bring USDC and other assets to Arc L1:
-
-<strong>1. Circle Gateway (Instant Unified Balance):</strong>
-• <strong>Zero Bridge Wait Time:</strong> Hold a unified USDC balance across Ethereum, Base, Arbitrum, Polygon, and Solana.
-• <strong>Burn &amp; Mint:</strong> Deposit on your source chain, and spend or mint instantly (&lt;500ms) on Arc L1 with cryptographic attestations.
-• Navigate to the <strong>Gateway</strong> tab to inspect and manage your unified cross-chain balance.
-
-<strong>2. Circle CCTP &amp; CCTP-X (Native Cross-Chain Transfers):</strong>
-• Move native USDC with 1:1 capital efficiency and zero slippage.
-• Also bridge <strong>EURC</strong>, <strong>wETH</strong>, and <strong>cirBTC</strong> natively between Arc Testnet and supported EVM testnets without wrapping risk.
-• Open the <strong>Bridge</strong> tab or type <code>/bridge</code> to initiate a cross-chain transfer.`,
-        timestamp: Date.now(),
-      }
-      addMessage(assistantMsg)
+      answerTopic('bringUsdc')
     } else if (
       q.includes('core defi modules') ||
       q.includes('core features i can use on arcis') ||
       q.includes('core features') ||
       q.includes('main modules')
     ) {
-      const assistantMsg: CopilotMessage = {
-        id: 'assistant-' + Date.now(),
-        role: 'assistant',
-        content: `Arcis delivers a comprehensive suite of high-performance DeFi modules designed for speed, capital efficiency, and autonomous intelligence:
-
-<strong>Core Ecosystem Modules:</strong>
-
-1. <strong>Smart DEX Router (Swap):</strong>
-Execute trades across ArcSwap V3 with multi-hop split routing, dynamic slippage protection, and sub-cent USDC gas fees.
-
-2. <strong>Real-Yield Vaults (Pools &amp; af-USDC):</strong>
-Deposit USDC into tokenized ERC-4626 vaults earning sustainable ~8.42% APY backed by protocol volume, not inflationary token printing.
-
-3. <strong>Bridge &amp; Gateway:</strong>
-Teleport USDC across 13+ ecosystems instantly via Circle Gateway, or bridge native EURC, cirBTC, and wETH via CCTP.
-
-4. <strong>x402 AI Services:</strong>
-Autonomous marketplace connecting AI agents and users with pay-per-call HTTP 402 services (portfolio risk scoring, DEX arbitrage scanners, and automated reporting).
-
-5. <strong>Send &amp; Payments:</strong>
-Gasless USDC transfers with custom transaction memos and real-time confirmation tracking.`,
-        timestamp: Date.now(),
-      }
-      addMessage(assistantMsg)
+      answerTopic('modules')
     } else if (
       q.includes('what can i do directly through ask arco') ||
       q.includes('what can i do directly through arco') ||
       q.includes('what can ask arco do') ||
       q.includes('ask arco copilot')
     ) {
-      const assistantMsg: CopilotMessage = {
-        id: 'assistant-' + Date.now(),
-        role: 'assistant',
-        content: `I'm <strong>Arco</strong>, your autonomous DeFi copilot! Unlike ordinary informational chatbots, I can analyze live on-chain state and prepare executable transactions directly in this drawer.
-
-<strong>What You Can Do With Me:</strong>
-
-• <strong>Execute Transactions:</strong>
-Type natural commands like <em>"Swap 50 USDC for EURC"</em>, <em>"Deposit 100 USDC to af-USDC vault"</em>, or <em>"Send 10 USDC to 0x..."</em>. I calculate optimal routes and display interactive confirmation cards right here.
-
-• <strong>Slash Commands:</strong>
-Quickly trigger protocol actions with <code>/swap</code>, <code>/send</code>, <code>/vault</code>, <code>/add-lp</code>, <code>/remove-lp</code>, <code>/claim</code>, <code>/bridge</code>, <code>/strategy</code>, <code>/arbitrage</code>, <code>/session</code>, <code>/clear</code>, or <code>/help</code>.
-
-• <strong>DeFi Intelligence &amp; Strategy:</strong>
-Ask <em>"Analyze my portfolio"</em> or <em>"Scan Arc DEX for arbitrage opportunities"</em> to get real-time exposure reports and pool analytics.
-
-• <strong>x402 Autonomous Micro-Services:</strong>
-Run verified on-chain analytics reports (like Circle Gateway flow or portfolio exposure) settling instantly via HTTP 402 micropayments.
-
-• <strong>Execution Settings:</strong>
-Adjust your slippage tolerance (0.1% to 1.0%) and gas speed right from the top settings icon in this chat!`,
-        timestamp: Date.now(),
-      }
-      addMessage(assistantMsg)
+      answerTopic('askArco')
     } else if (
       q.includes('why does arc l1 use usdc') ||
       q.includes('native gas token instead of eth') ||
       q.includes('native gas token')
     ) {
-      const assistantMsg: CopilotMessage = {
-        id: 'assistant-' + Date.now(),
-        role: 'assistant',
-        content: `Arc L1 is purpose-built to use USDC as its native gas currency instead of ETH. This architectural design eliminates critical friction points in decentralized finance:
-
-<strong>Key Advantages:</strong>
-
-1. <strong>Predictable and Stable Costs:</strong>
-Gas prices remain constant in dollar terms regardless of crypto market volatility. A standard swap consistently costs under $0.005 USDC.
-
-2. <strong>Single-Token Simplicity:</strong>
-Users and autonomous agents never have to maintain dual balances (one for gas and one for trading). A single USDC balance powers all swaps, liquidity provision, and gas payments.
-
-3. <strong>Seamless Agent Micro-Transactions:</strong>
-Autonomous AI agents can execute micro-tasks and pay x402 HTTP 402 fees without complex multi-token bridging or gas wrapping.`,
-        timestamp: Date.now(),
-      }
-      addMessage(assistantMsg)
+      answerTopic('usdcGas')
     } else if (
       q.includes('how does <500ms finality protect') ||
       q.includes('500ms finality') ||
       q.includes('sub-second finality')
     ) {
-      const assistantMsg: CopilotMessage = {
-        id: 'assistant-' + Date.now(),
-        role: 'assistant',
-        content: `On traditional networks, transactions wait in a public mempool for 2 to 12 seconds, allowing predatory MEV bots to front-run, sandwich, or extract value from user trades.
-
-Arc L1 solves this with sub-second deterministic finality:
-
-<strong>Key Protections:</strong>
-
-• <strong>Instant State Inclusion:</strong>
-Transactions are included in blocks and finalized in under 500 milliseconds, which leaves a far smaller window for front-running than a multi-second public mempool.
-
-• <strong>No Private Relayer:</strong>
-Arcis does not operate a private relayer or bundle pipeline — swaps are submitted as ordinary Arc transactions. The Smart Trade & Execution Advisor measures pool depth and price impact before you swap; it provides advisory metrics, not transaction protection.
-
-• <strong>Price Transparency:</strong>
-The quote is read from live pool reserves, and slippage tolerance is yours to set; pool depth can still move the execution price, which is why that limit exists.`,
-        timestamp: Date.now(),
-      }
-      addMessage(assistantMsg)
+      answerTopic('finality')
     }
 
     // ─────────────────────────────────────────────────────────────
@@ -1385,146 +1678,40 @@ The quote is read from live pool reserves, and slippage tolerance is yours to se
       q.includes('how do token swaps work') ||
       (q.includes('token swaps work') && (q.includes('arcis')))
     ) {
-      const assistantMsg: CopilotMessage = {
-        id: 'assistant-' + Date.now(),
-        role: 'assistant',
-        content: `Swapping tokens on Arcis is designed to be frictionless, instant, and gas-predictable.
-
-<strong>Step-by-Step Swap Process:</strong>
-
-1. <strong>Select Token Pair:</strong>
-Choose your input asset (e.g. USDC) and your target output asset (e.g. EURC or cirBTC — the pairs the Arc pools actually list).
-
-2. <strong>Automated Route Calculation:</strong>
-The Arcis Smart Router queries all Arc L1 liquidity pools in parallel (<50ms) to compute the route with the highest output and lowest price impact.
-
-3. <strong>One-Click Confirmation:</strong>
-Sign the transaction with your connected wallet. With Arc L1 sub-second finality (<500ms), your swap completes and balances update in real time.
-
-4. <strong>Direct USDC Gas Settlement:</strong>
-All network fees (~$0.005 USDC) are paid directly in USDC with no need to maintain a separate ETH balance.`,
-        timestamp: Date.now(),
-      }
-      addMessage(assistantMsg)
+      answerTopic('swapHow')
     } else if (
       q.includes('trading fees and gas costs for swaps') ||
       q.includes('trading fees and gas costs') ||
       q.includes('trading fees')
     ) {
-      const assistantMsg: CopilotMessage = {
-        id: 'assistant-' + Date.now(),
-        role: 'assistant',
-        content: `Arcis features transparent, institutional-grade low-cost fee structures:
-
-<strong>Fee Architecture:</strong>
-
-• <strong>Liquidity Provider (LP) Fee:</strong>
-0.12% for StableSwap pairs (USDC/EURC), 0.25% for BTC pairs (USDC/cirBTC, EURC/cirBTC), and 0.30% for WETH pairs (USDC/WETH, EURC/WETH, cirBTC/WETH).
-
-• <strong>Arc L1 Gas Fee:</strong>
-A flat fee of approximately $0.005 USDC per transaction, deducted directly from your USDC balance.
-
-• <strong>Zero Hidden Spreads:</strong>
-No opaque relayer markups or predatory MEV slippage tolerances are applied.`,
-        timestamp: Date.now(),
-      }
-      addMessage(assistantMsg)
+      answerTopic('swapFees')
     } else if (
       q.includes('split-routing protect large trades') ||
       q.includes('split-routing eliminate price impact') ||
       q.includes('split-routing eliminate slippage') ||
       q.includes('how does split-routing')
     ) {
-      const assistantMsg: CopilotMessage = {
-        id: 'assistant-' + Date.now(),
-        role: 'assistant',
-        content: `When executing large trades, routing 100% of an order through a single liquidity pool can cause severe price slippage.
-
-<strong>How Arcis Split-Routing Solves Slippage:</strong>
-
-1. <strong>Multi-Pool Liquidity Scanning:</strong>
-The router analyzes concentrated liquidity ticks on Arc L1 pools simultaneously.
-
-2. <strong>Dynamic Volume Splitting:</strong>
-For an order of 50,000 USDC, the engine might route 65% ($32,500) through Pool A and 35% ($17,500) through Pool B to keep execution within optimal price ticks.
-
-3. <strong>Compressed Slippage:</strong>
-By preventing liquidity exhaustion in any single pool, price impact is compressed from over 0.85% down to under 0.04%, saving capital per swap.`,
-        timestamp: Date.now(),
-      }
-      addMessage(assistantMsg)
+      answerTopic('splitRouting')
     } else if (
       q.includes('which tokens can i swap on arc l1') ||
       q.includes('which tokens are supported') ||
       q.includes('which token pairs are supported') ||
       q.includes('token pairs are supported')
     ) {
-      const assistantMsg: CopilotMessage = {
-        id: 'assistant-' + Date.now(),
-        role: 'assistant',
-        content: `Arcis supports primary decentralized liquidity pairs on Arc L1:
-
-<strong>Supported Assets:</strong>
-
-• <strong>USDC:</strong>
-Native gas token and primary settlement base currency (Circle standard).
-
-• <strong>EURC:</strong>
-Circle 100% Euro-backed stablecoin for FX settlement and zero-spread euro swaps.
-
-• <strong>WETH:</strong>
-Wrapped Ether on Arc Testnet across USDC/WETH, EURC/WETH, and cirBTC/WETH liquidity pools.
-
-• <strong>cirBTC:</strong>
-Circle Wrapped Bitcoin for premier digital store of value trading (there is no WBTC on Arc).
-
-• <strong>af-USDC:</strong>
-Arcis Real-Yield Vault interest-bearing share token earning ~8.42% APY.`,
-        timestamp: Date.now(),
-      }
-      addMessage(assistantMsg)
+      answerTopic('swapTokens')
     } else if (
       q.includes('customize slippage tolerance') ||
       q.includes('execute fast swaps') ||
       q.includes('how do i customize slippage') ||
       q.includes('fast swaps via ask arco')
     ) {
-      const assistantMsg: CopilotMessage = {
-        id: 'assistant-' + Date.now(),
-        role: 'assistant',
-        content: `Ask Arco is an autonomous execution copilot designed to give you complete control over trade speed and slippage protection:
-
-<strong>How to Customize Slippage &amp; Execute Fast Swaps:</strong>
-
-1. <strong>Set Slippage Tolerance:</strong>
-Click the <strong>Settings (gear icon)</strong> in the top header of this drawer to choose your preferred slippage tolerance (<strong>0.1%</strong>, <strong>0.5%</strong>, or <strong>1.0%</strong>). You can also set your gas speed preset (Standard, Fast, Turbo).
-
-2. <strong>Natural Language Execution:</strong>
-Simply type your trade in chat:
-• <em>"Swap 25 USDC for EURC"</em>
-• <em>"Convert 100 USDC to cirBTC"</em>
-• <em>"Buy 50 EURC with USDC"</em>
-
-3. <strong>Instant Slash Command:</strong>
-Type <code>/swap</code> or <code>/swap 50 USDC to EURC</code> to launch an interactive trade confirmation card directly in this drawer.
-
-4. <strong>Review &amp; One-Click Confirm:</strong>
-Arco calculates the live pool quote, verifies minimum received tokens based on your slippage setting, and presents a confirmation card. Click <strong>Confirm Swap</strong> to settle in &lt;500ms!`,
-        timestamp: Date.now(),
-      }
-      addMessage(assistantMsg)
+      answerTopic('slippage')
     } else if (
       q.includes('gasless eip-3009 swaps') ||
       q.includes('eip-3009 authorization') ||
       q.includes('0 gas in wallet')
     ) {
-      const assistantMsg: CopilotMessage = {
-        id: 'assistant-' + Date.now(),
-        role: 'assistant',
-        content: `EIP-3009 is a USDC authorization standard that can support relayed transfers when a compatible, configured relayer path is available. This FAQ does not verify that a gasless swap/relayer deployment is currently active. Check the transaction form and wallet confirmation for the actual route and fee; do not assume a sponsor, zero gas, or output-deducted fee.`,
-        timestamp: Date.now(),
-      }
-      addMessage(assistantMsg)
+      answerTopic('noRelayer')
     }
 
     // ─────────────────────────────────────────────────────────────
@@ -1537,124 +1724,33 @@ Arco calculates the live pool quote, verifies minimum received tokens based on y
       q.includes('real-yield vault (af-usdc)') ||
       q.includes('real-yield vault')
     ) {
-      const assistantMsg: CopilotMessage = {
-        id: 'assistant-' + Date.now(),
-        role: 'assistant',
-        content: `The Arcis YieldVault (af-USDC) generates sustainable real yield compliant with ERC-4626 standards:
-
-<strong>Revenue Pillars &amp; Yield Composition (~8.42% APY):</strong>
-
-• <strong>Institutional Credit Demand (7.42% APY):</strong>
-Over-collateralized borrowing facilities provided to algorithmic market makers and liquidity routers on Arc L1.
-
-• <strong>x402 AI Marketplace Protocol Surcharge (1.00% APY):</strong>
-A 1% protocol fee share collected from thousands of automated daily x402 AI agent queries.
-
-• <strong>Streaming Auto-Compounding:</strong>
-Interest accrues on-chain every single second. As the pool expands, each af-USDC share token redeems for an increasing amount of underlying USDC.`,
-        timestamp: Date.now(),
-      }
-      addMessage(assistantMsg)
+      answerTopic('vaultYield')
     } else if (
       q.includes('where does the protocol yield come from') ||
       q.includes('zero token inflation') ||
       q.includes('protocol yield come from')
     ) {
-      const assistantMsg: CopilotMessage = {
-        id: 'assistant-' + Date.now(),
-        role: 'assistant',
-        content: `Arcis generates pure Real Yield without inflationary token emissions:
-
-<strong>Revenue Pillars:</strong>
-
-1. <strong>100% Real Economic Activity:</strong>
-Returns originate exclusively from institutional borrower interest and x402 AI micro-service fees.
-
-2. <strong>No Governance Token Dilution:</strong>
-You are never paid in temporary farm tokens that lose value over time. All returns are 100% backed and denominated in native USDC.
-
-3. <strong>Fully Transparent On-Chain Proof:</strong>
-Vault reserves, utilization rates, and streaming earnings are verifiable in real time directly on the ArcScan block explorer.`,
-        timestamp: Date.now(),
-      }
-      addMessage(assistantMsg)
+      answerTopic('yieldSource')
     } else if (
       q.includes('deposit usdc to start earning') ||
       q.includes('deposit usdc to start earning streaming') ||
       q.includes('how do i deposit usdc')
     ) {
-      const assistantMsg: CopilotMessage = {
-        id: 'assistant-' + Date.now(),
-        role: 'assistant',
-        content: `Depositing USDC into the YieldVault:
-
-<strong>How to Deposit (Step-by-Step Guide):</strong>
-
-1. <strong>Open Pools & Yield Tab:</strong>
-Navigate to the Pools & Yield tab in the top navigation.
-
-2. <strong>Enter Allocation Amount:</strong>
-Specify the amount of USDC you want to deposit (e.g. 1,000 USDC).
-
-3. <strong>Approve & Deposit:</strong>
-Click Deposit & Earn. Your wallet signs the transaction with sub-second finality.
-
-4. <strong>Receive af-USDC Shares:</strong>
-Your wallet instantly receives af-USDC interest-bearing tokens. Real-yield rewards begin streaming second by second immediately.`,
-        timestamp: Date.now(),
-      }
-      addMessage(assistantMsg)
+      answerTopic('vaultDeposit')
     } else if (
       q.includes('lockup periods or withdrawal fees') ||
       q.includes('what is af-usdc and how do i redeem') ||
       q.includes('what is af-usdc') ||
       q.includes('af-usdc')
     ) {
-      const assistantMsg: CopilotMessage = {
-        id: 'assistant-' + Date.now(),
-        role: 'assistant',
-        content: `Understanding the af-USDC Yield-Bearing Share:
-
-<strong>Token Mechanics:</strong>
-
-• <strong>ERC-4626 Standard:</strong>
-af-USDC represents your exact proportional ownership of the total liquidity pool plus all accumulated interest.
-
-• <strong>Continuous Price Growth:</strong>
-The exchange rate (USDC per af-USDC) moves only upward as interest flows into the vault ($1.0000 ➔ $1.0842).
-
-• <strong>Zero Lockup Periods:</strong>
-Your capital is never locked. You can redeem af-USDC for the underlying principal and all earned yield at any time with zero withdrawal penalties.`,
-        timestamp: Date.now(),
-      }
-      addMessage(assistantMsg)
+      answerTopic('vaultShare')
     }
       else if (
         q.includes('yield options compare') ||
         q.includes('vaults compare') ||
         q.includes('single-sided vault vs lp pools')
       ) {
-        const assistantMsg: CopilotMessage = {
-          id: 'assistant-' + Date.now(),
-          role: 'assistant',
-          content: `Comparing Arcis's Yield & Pools:
-
-• <strong>USDC Real-Yield Vault (8.42% APY):</strong>
-Single-asset USDC deposit earning institutional borrower interest + protocol fees. <strong>Zero Impermanent Loss</strong> — the flagship 'set & forget' option.
-
-• <strong>Gateway Cross-Chain Settlement Pool (7.25% APR):</strong>
-USDC routed through Circle Gateway earns routing yield while staying instantly spendable across 13 chains.
-
-• <strong>USDC / EURC Stable Pool (6.15% APR):</strong>
-Stablecoin LP pair with near-zero impermanent loss, earning FX fees from euro (EURC) swaps.
-
-• <strong>USDC / cirBTC Liquidity Pool (12.8% APR):</strong>
-Volatile BTC pair with the highest yield but Medium impermanent-loss risk.
-
-Use the Yield Calculator in the Pools tab to simulate compounding before you deposit.`,
-          timestamp: Date.now(),
-        }
-        addMessage(assistantMsg)
+        answerTopic('yieldCompare')
       }
 
 
@@ -1665,181 +1761,30 @@ Use the Yield Calculator in the Pools tab to simulate compounding before you dep
       q.includes('x402 nanopayments protocol work') ||
       q.includes('http 402')
     ) {
-      const assistantMsg: CopilotMessage = {
-        id: 'assistant-' + Date.now(),
-        role: 'assistant',
-        content: `x402 is an HTTP payment protocol that can return payment requirements (HTTP 402) before a paid service response. Circle Gateway nanopayments require an EOA key holder — an external EOA or a Circle Wallet created as an EOA — plus pre-funded Gateway USDC; this app does not deposit or withdraw funds automatically. Circle Wallet payments are authorized with its PIN/biometric typed-data challenge. Supported testnet calls require an explicit wallet signature. Circle accepts each call for later batch settlement, so provider accounting remains pending until nonce-based reconciliation reports confirmed. Passkey/MSCA smart accounts and autonomous session payments remain unsupported.`,
-        timestamp: Date.now(),
-      }
-      addMessage(assistantMsg)
+      answerTopic('paidCalls')
     } else if (
       q.includes('scan live arc dex pools') ||
       q.includes('highest arbitrage spread') ||
-      q.includes('arbitrage')
+      q.includes('arbitrage') ||
+      isArbitrageScanQuery(q)
     ) {
-      // Single-step Arc Pool Spread Scanner (no wasted pre-call)
-      const scannerService = ARC_SERVICES_REGISTRY.find((s) => s.id === 'arc-cross-dex-arbitrage-sentinel')
-      if (!scannerService) {
-        addMessage({
-          id: 'assistant-' + Date.now(),
-          role: 'assistant',
-          content: 'Pool spread analysis service is currently unavailable in the catalog.',
-          timestamp: Date.now(),
-        })
-        setIsAnalyzing(false)
-        setCurrentSteps([])
-        return
-      }
-      steps.push({
-        stepNumber: 1,
-        serviceId: scannerService.id,
-        serviceName: scannerService.name,
-        status: 'executing',
-        costUsdc: 0,
-        durationMs: 0,
-        detail: 'Scanning all 6 Arc pools against live external oracles and Arc gas...',
-      })
-      setCurrentSteps([...steps])
-
-      const resolvedScannerPayer = hasPaidCallPayer
-        ? await resolveEffectivePaidCallPayer(scannerService.pricing.priceUsdc)
-        : null
-      const r2 = resolvedScannerPayer
-        ? await executeX402Call(
-            scannerService,
-            { pair: 'ALL_POOLS', tradeSizeUsdc: 25000, minNetProfitPct: 0.35 },
-            walletAddress,
-            provider,
-            resolvedScannerPayer.kind,
-            resolvedScannerPayer.signer
-          )
-        : { statusCode: 503, success: false, error: 'Circle Gateway payments require an external EOA or an active Circle Wallet signing session (or a funded Session Enclave); passkey/MSCA wallets alone are unsupported.', executionTimeMs: 0, costUsdc: 0 } as Awaited<ReturnType<typeof executeX402Call>>
-      if (!isSuccessfulX402ServiceResult(r2)) {
-        const verifiedSettlement = hasVerifiedX402Settlement(r2)
-        const acceptedPayment = r2.payment?.status === 'settlement_pending' && r2.success
-        const failureNote = acceptedPayment ? null : formatX402FailureNote(r2)
-        steps[0].status = 'failed'
-        steps[0].costUsdc = acceptedPayment || verifiedSettlement ? r2.costUsdc : 0
-        steps[0].durationMs = r2.executionTimeMs
-        steps[0].resultSummary = acceptedPayment
-          ? `Gateway accepted ${r2.costUsdc} USDC; provider settlement remains pending reconciliation.`
-          : isServiceDataAvailable(r2)
-            ? `No verified settlement: ${r2.error || 'paid service response could not be verified'}`
-            : `Service data unavailable: ${r2.error || 'no usable service result was returned'}`
-        if (verifiedSettlement || acceptedPayment) totalCost += r2.costUsdc
-        setCurrentSteps([...steps])
-        addMessage({
-          id: 'assistant-' + Date.now(),
-          role: 'assistant',
-          content: `Pool spread scan could not be completed. ${r2.error || 'A usable service response and Gateway payment acceptance were not both confirmed.'} No trade action was created.${failureNote ? `\n\n${failureNote}` : ''}`,
-          timestamp: Date.now(),
-          steps: [...steps],
-          ...(totalCost > 0 ? { totalCostUsdc: totalCost } : {}),
-        })
-        setIsAnalyzing(false)
-        setCurrentSteps([])
-        return
-      }
-      totalCost += r2.costUsdc
-      steps[0].costUsdc = r2.costUsdc
-      const r2Data = r2.data as any
-      steps[0].status = 'completed'
-      steps[0].durationMs = r2.executionTimeMs
-      steps[0].resultSummary = r2.payment?.status === 'settlement_pending' ? `Gateway accepted payment; provider settlement pending. Result: ${r2Data?.status || 'analysis returned'}.` : `Verified paid response: ${r2Data?.status || 'analysis returned'}.`
-      setCurrentSteps([...steps])
-
-      const best = r2Data?.bestRoute
-      const unitSuffix = typeof best?.quoteUnit === 'string' && best.quoteUnit ? ` ${best.quoteUnit}` : ''
-      const buyVal = best?.buyPrice ?? best?.buyPriceUsdc ?? 'Unavailable'
-      const sellVal = best?.sellPrice ?? best?.sellPriceUsdc ?? 'Unavailable'
-      const hasQuotedEdge =
-        typeof best?.quotedNetEdgeUsdc === 'number' && Number.isFinite(best.quotedNetEdgeUsdc)
-      const netEdgeLine = hasQuotedEdge
-        ? `• <strong>Live quoted net edge (after AMM slippage & gas):</strong> ${best.quotedNetEdgeUsdc > 0 ? '+' : ''}${best.quotedNetEdgeUsdc} USDC (${best.quotedNetEdgePct > 0 ? '+' : ''}${best.quotedNetEdgePct ?? 0}%)`
-        : `• <strong>Estimated spot net difference (pre-slippage):</strong> ${best?.netProfitUsdc ?? 'Unavailable'} USDC (${best?.netProfitPct ?? 'Unavailable'}%)`
-      const ratingSuffix =
-        typeof r2Data?.opportunityVerdict?.rating === 'number'
-          ? `\n• <strong>Suitability rating:</strong> ${r2Data.opportunityVerdict.rating.toFixed(1)}/5`
-          : ''
-      const slippageBlocked =
-        Array.isArray(r2Data?.riskRegister) &&
-        r2Data.riskRegister.some((entry: any) => entry?.id === 'SLIPPAGE_ABSORBS_SPREAD')
-
-      const assistantMsg: CopilotMessage = {
-        id: 'assistant-' + Date.now(),
-        role: 'assistant',
-        content: r2Data?.status === 'OPPORTUNITY_DETECTED'
-          ? `Pool spread analysis completed (estimates only; no trade was executed):
-
-• <strong>Buy side / rate:</strong> ${best?.buyDex ?? 'Unavailable'} @ ${buyVal}${unitSuffix}
-• <strong>Sell side / rate:</strong> ${best?.sellDex ?? 'Unavailable'} @ ${sellVal}${unitSuffix}
-• <strong>Estimated gross spot spread:</strong> ${best?.grossSpreadPct ?? 'Unavailable'}%
-• <strong>Estimated gas:</strong> ${best?.estimatedGasCostUsdc ?? 'Unavailable'} USDC
-${netEdgeLine}${ratingSuffix}
-
-This is advisory analysis only; no trade or relayer protection was executed.`
-          : slippageBlocked && best
-            ? `Spot spread was detected on ${best.pair ?? 'Arc pools'} (${best.grossSpreadPct ?? 'Unavailable'}%), but live AMM slippage, LP fees, and Arc gas absorbed the spread (${best.quotedNetEdgeUsdc ?? 'Unavailable'} USDC / ${best.quotedNetEdgePct ?? 'Unavailable'}%). No trade was executed.`
-            : `No pool spread above the requested threshold was reported. The services returned analysis only; no trade was executed.`,
-        timestamp: Date.now(),
-        steps: [...steps],
-        totalCostUsdc: totalCost,
-      }
-      addMessage(assistantMsg)
+      await offerPaidReport({ kind: 'arbitrage' }, queryText)
     } else if (
       q.includes('micro-pricing rates for x402') ||
       q.includes('micro-pricing rates')
     ) {
-      const assistantMsg: CopilotMessage = {
-        id: 'assistant-' + Date.now(),
-        role: 'assistant',
-        content: `x402 AI Services Catalog Pricing (configured pay-per-call rates on Arc Testnet):
-
-<strong>Listed Official Services (5 Active):</strong>
-
-1. <strong>Smart Trade & Execution Advisor:</strong> $0.003 USDC/call — direct vs 2-hop routing, pool reserve exposure, and batch sizing before a swap.
-2. <strong>Arc Pool Spread Scanner:</strong> $0.005 USDC/call — scans all 6 Arc pools against live market oracles after USDC gas.
-3. <strong>Bridge & Gateway Cost Optimizer:</strong> $0.003 USDC/call — live Circle Gateway, CCTP v2 and CCTP-X fee comparison for USDC, EURC, wETH and cirBTC.
-4. <strong>Full Portfolio & DeFi Health Auditor:</strong> $0.004 USDC/call — audits wallet tokens, ERC-4626 vault shares, all 6 Arc LP pools, multi-chain gas, and Gateway USDC.
-5. <strong>Cross-Chain Gateway Flow Monitor:</strong> $0.003 USDC/call — live on-chain Gateway USDC inflows and outflows on Arc L1.
-
-These are catalog rates, not successful calls. Paid calls require an external EOA or a Circle Wallet EOA, Arc Testnet and a previously funded Circle Gateway balance. Circle facilitator acceptance serves the result, while provider earnings remain pending until nonce reconciliation confirms settlement. Passkey/MSCA and autonomous session payments are unsupported; this app never deposits automatically.`,
-        timestamp: Date.now(),
-      }
-      addMessage(assistantMsg)
+      answerTopic('paidPricing')
     } else if (
       q.includes('monetize their own ai models') ||
       q.includes('monetize their own ai services') ||
       q.includes('list & monetize')
     ) {
-      const assistantMsg: CopilotMessage = {
-        id: 'assistant-' + Date.now(),
-        role: 'assistant',
-        content: `x402 Developer Integration (Arc Testnet):
-
-A provider can register a service manifest signed by an external EOA or Circle Wallet EOA and serve HTTP 402 payment challenges. Paid testnet calls settle through Circle Gateway (EIP-3009 authorizations from an external EOA, Circle Wallet EOA, or a funded Session Enclave) into the protocol treasury for fee-bearing listings (0.50% protocol fee on official manifests; net earnings credited after nonce reconciliation), and providers withdraw net USDC earnings directly from the treasury with an EIP-712 withdrawal authorization.`,
-        timestamp: Date.now(),
-      }
-      addMessage(assistantMsg)
+      answerTopic('sellServices')
     }
       else if (
         q.includes('which x402 ai service')
       ) {
-        const assistantMsg: CopilotMessage = {
-          id: 'assistant-' + Date.now(),
-          role: 'assistant',
-          content: `Choosing an x402 AI service (5 active official services on Arc Testnet):
-
-• <strong>Before a swap (routes, impact & sizing):</strong> Smart Trade & Execution Advisor ($0.003/call).
-• <strong>All 6 pools vs oracle price spread:</strong> Arc Pool Spread Scanner ($0.005/call).
-• <strong>Before bridging (USDC, EURC, wETH, cirBTC fees):</strong> Bridge & Gateway Cost Optimizer ($0.003/call).
-• <strong>Full wallet, LP & Vault risk audit:</strong> Full Portfolio & DeFi Health Auditor ($0.004/call).
-• <strong>On-chain Arc USDC inflow/outflow tracking:</strong> Cross-Chain Gateway Flow Monitor ($0.003/call).
-
-These are catalog entries. Paid testnet calls require an external EOA or Circle Wallet EOA with a funded Circle Gateway balance. Open the AI Services tab to launch any service.`,
-          timestamp: Date.now(),
-        }
-        addMessage(assistantMsg)
+        answerTopic('chooseService')
       }
 
       // ─────────────── 4B. SEND & PAYMENTS HANDLERS ───────────────
@@ -1848,113 +1793,19 @@ These are catalog entries. Paid testnet calls require an external EOA or Circle 
         q.includes('how do i send tokens') ||
         (q.includes('sub-second finality') && q.includes('send'))
       ) {
-        const assistantMsg: CopilotMessage = {
-          id: 'assistant-' + Date.now(),
-          role: 'assistant',
-          content: `Sending Tokens on Arc L1:
-
-<strong>Instant, Predictable Token Transfers:</strong>
-
-• <strong>Sub-Second Finality (&lt;500ms):</strong>
-Transactions settle deterministically in under 500 milliseconds on Arc L1, giving you instant confirmation with zero waiting.
-
-• <strong>Multi-Token Support:</strong>
-Send native <strong>USDC</strong>, <strong>EURC</strong>, <strong>WETH</strong>, or <strong>cirBTC</strong> directly to any Arc L1 address.
-
-• <strong>Native USDC Gas (~$0.005):</strong>
-All transaction fees are deducted directly in USDC. You never need to acquire or hold volatile ETH just to send tokens.
-
-• <strong>Custom Transaction Memos:</strong>
-Attach categorized on-chain metadata (Invoice, Freelance, Payroll, AI Agent, Tip, Split Bill) via Arc Memo smart contracts.
-
-• <strong>Speed Tiers:</strong>
-Choose between Standard (Eco, 0 platform fee), Fast (0.005 USDC), and Turbo (0.010 USDC) priority queues.`,
-          timestamp: Date.now(),
-        }
-        addMessage(assistantMsg)
+        answerTopic('sendTokens')
       } else if (q.includes('transaction memos')) {
-        const assistantMsg: CopilotMessage = {
-          id: 'assistant-' + Date.now(),
-          role: 'assistant',
-          content: `Arc Testnet Transaction Memos:
-
-• <strong>What is a memo?</strong>
-A memo is an on-chain structured note (invoice #, milestone, or reference ID) attached to your USDC transfer via the Arc Memo contract.
-
-• <strong>Why attach one?</strong>
-It turns a plain transfer into an auditable, categorized record — ideal for freelance invoicing, rent, AI-agent settlements, gifts, and e-commerce orders.
-
-• <strong>Preserved Sender Identity:</strong>
-The memo wraps your transfer using CallFrom so the recipient sees your real wallet address (msg.sender) together with the metadata.
-
-Use the Send tab and pick a preset (Invoice, Freelance, Payroll, AI Agent, API Fee, Order, Subscription, Split Bill, Tip) to attach a memo.`,
-          timestamp: Date.now(),
-        }
-        addMessage(assistantMsg)
+        answerTopic('memos')
       } else if (q.includes('fees does arcis charge')) {
-        const assistantMsg: CopilotMessage = {
-          id: 'assistant-' + Date.now(),
-          role: 'assistant',
-          content: `Arcis Send Fees (Speed & Priority Tiers):
-
-• <strong>Standard (Eco):</strong> 0 USDC platform fee — only the ~$0.00042 L1 USDC gas cost, settling in 1-2 seconds.
-
-• <strong>Fast (Recommended):</strong> 0.005 USDC platform fee — priority queue routing + fast memo processing, < 1 second.
-
-• <strong>Turbo (Instant):</strong> 0.010 USDC platform fee — highest-priority execution with sub-second settlement.
-
-All network gas is paid directly in USDC — no ETH wallet balance is ever required. 90% of protocol fees go to the Arcis Treasury and 10% supports the Arc ecosystem.`,
-          timestamp: Date.now(),
-        }
-        addMessage(assistantMsg)
-      } else if (q.includes('gasless sending')) {
-        const assistantMsg: CopilotMessage = {
-          id: 'assistant-' + Date.now(),
-          role: 'assistant',
-          content: `Gasless Sending on Arc:
-
-• <strong>EIP-3009 TransferWithAuthorization:</strong>
-This standard can authorize a relayed USDC transfer when an active, funded relayer is configured. This app cannot guarantee that the relayer is available or sponsored in a given environment.
-
-• <strong>Fee confirmation:</strong>
-Do not assume zero gas or sponsorship based on the quota display. Confirm the current Send flow and review the wallet prompt/receipt before relying on it.
-
-• <strong>Relayer availability:</strong>
-Sponsorship depends on server configuration and a valid confirmed transaction; a quota display alone does not guarantee it.
-
-Check whether the Send form explicitly enables a relayer path before signing. Otherwise use a standard wallet transfer and review its fee.`,
-          timestamp: Date.now(),
-        }
-        addMessage(assistantMsg)
+        answerTopic('sendFees')
+      } else if (q.includes('gasless sending') || q.includes('need eth to send')) {
+        answerTopic('sendGas')
       } else if (
         q.includes('send usdc cross-chain') ||
         q.includes('sepolia or base via the gateway') ||
         (q.includes('cross-chain') && q.includes('gateway') && q.includes('send'))
       ) {
-        const assistantMsg: CopilotMessage = {
-          id: 'assistant-' + Date.now(),
-          role: 'assistant',
-          content: `Cross-Chain Transfers via Circle Gateway:
-
-<strong>Unified Cross-Chain Sending:</strong>
-
-• <strong>Instant Spendability (&lt;500ms):</strong>
-Circle Gateway abstracts multi-chain bridging into atomic deposit, burn, and mint operations with sub-second finality.
-
-• <strong>Supported Destination Chains:</strong>
-Send USDC directly to Ethereum Sepolia, Base Sepolia, Arbitrum Sepolia, Polygon Amoy, Avalanche Fuji, Optimism Sepolia, and Solana Devnet.
-
-• <strong>1:1 Capital Efficiency:</strong>
-Transfers use authentic native Circle USDC without wrapped tokens (wUSDC) or bridge slippage.
-
-• <strong>How to Execute:</strong>
-1. Open the <strong>Send</strong> tab.
-2. Toggle the destination chain selector to your desired network (e.g. Base or Sepolia).
-3. Enter recipient address and USDC amount.
-4. Confirm to execute instant cross-chain settlement!`,
-          timestamp: Date.now(),
-        }
-        addMessage(assistantMsg)
+        answerTopic('crossChainSend')
       }
 
 
@@ -1965,194 +1816,29 @@ Transfers use authentic native Circle USDC without wrapped tokens (wUSDC) or bri
       q.includes('what is circle gateway and unified') ||
       q.includes('circle gateway and unified cross-chain balance')
     ) {
-      const assistantMsg: CopilotMessage = {
-        id: 'assistant-' + Date.now(),
-        role: 'assistant',
-        content: `Circle Gateway is an omnichain liquidity protocol that unites USDC balances:
-
-<strong>Key Advantages:</strong>
-
-• <strong>Unified Balance:</strong>
-Consolidates USDC balances held across Ethereum, Base, Arbitrum, Polygon, and Solana into a single balance.
-
-• <strong>Zero Bridge Waiting Time (<500ms):</strong>
-Replaces traditional 15-to-30 minute bridge delays with instant cryptographic deposit-and-mint attestations.
-
-• <strong>Maximized Capital Efficiency:</strong>
-Deposit USDC on Base or Ethereum and spend it immediately on Arc L1 in the very next block.`,
-        timestamp: Date.now(),
-      }
-      addMessage(assistantMsg)
+      answerTopic('gatewayWhat')
     } else if (
       q.includes('how are cross-chain usdc inflows tracked') ||
       q.includes('inflows tracked on arc l1')
     ) {
-      const assistantMsg: CopilotMessage = {
-        id: 'assistant-' + Date.now(),
-        role: 'assistant',
-        content: `Tracking Cross-Chain Inflows on Arc L1:
-
-<strong>On-Chain Flow Verification:</strong>
-
-• <strong>Circle Gateway Event Indexing:</strong>
-Arcis monitors real-time <code>AttestationUsed</code> and <code>GatewayBurned</code> smart contract events emitted on Arc L1.
-
-• <strong>Net Inflow Velocity:</strong>
-Calculates institutional deposit velocity, burn volumes, and cross-chain net liquidity migration into Arc L1 across 1-hour and 24-hour windows.
-
-• <strong>Real-Time Transparency:</strong>
-Every cross-chain transfer generates cryptographic attestations verifiable on the ArcScan block explorer.
-
-• <strong>Automated Flow Reports:</strong>
-You can trigger the <strong>Cross-Chain Gateway Flow Monitor</strong> agent directly through Ask Arco to generate an institutional flow report with your connected wallet.`,
-        timestamp: Date.now(),
-      }
-      addMessage(assistantMsg)
+      answerTopic('inflows')
     } else if (isGatewayFlowReportQuery(q)) {
-      if (!hasPaidCallPayer) {
-        addMessage({
-          id: 'assistant-' + Date.now(),
-          role: 'assistant',
-          content: `The <strong>Cross-Chain Gateway Flow Monitor</strong> is an institutional on-chain intelligence service ($0.003 USDC per query).
-
-To run this query live against the Arc L1 RPC:
-• <strong>Connect an EOA Wallet:</strong> Connect MetaMask, Rabby, or a Circle User-Controlled Wallet (UCW).
-• <strong>Fund Gateway Balance:</strong> Ensure your Circle Gateway account holds at least 0.003 USDC on Arc Testnet.
-
-Once connected, ask me again or open the AI Services tab to run the live report!`,
-          timestamp: Date.now(),
-        })
-        setIsAnalyzing(false)
-        setCurrentSteps([])
-        return
-      }
-
-      const s = ARC_SERVICES_REGISTRY.find((s) => s.id === 'arc-cross-chain-gateway-flow-indexer')!
-      steps.push({
-        stepNumber: 1,
-        serviceId: s.id,
-        serviceName: s.name,
-        status: 'executing',
-        costUsdc: 0,
-        durationMs: 0,
-        detail: 'Reading Circle Gateway AttestationUsed / GatewayBurned logs on Arc L1...',
-      })
-      setCurrentSteps([...steps])
-
-      const flowWindow = resolveGatewayFlowTimeWindow(q)
-      const resolvedFlowPayer = await resolveEffectivePaidCallPayer(s.pricing.priceUsdc)
-      const r = resolvedFlowPayer
-        ? await executeX402Call(s, { timeWindow: flowWindow }, walletAddress, provider, resolvedFlowPayer.kind, resolvedFlowPayer.signer)
-        : { statusCode: 503, success: false, error: 'Circle Gateway payments require an external EOA, an active Circle Wallet signing session, or a funded Session Enclave.', executionTimeMs: 0, costUsdc: 0 } as Awaited<ReturnType<typeof executeX402Call>>
-      const settlementVerified = hasVerifiedX402Settlement(r)
-      const paymentAccepted = r.payment?.status === 'settlement_pending' && r.success
-      const serviceAvailable = isSuccessfulX402ServiceResult(r)
-      const rData = serviceAvailable ? (r.data as any) : null
-      if (settlementVerified || paymentAccepted) {
-        totalCost += r.costUsdc
-        steps[0].costUsdc = r.costUsdc
-      }
-
-      // The report is rendered only from a usable result accompanied by verified settlement.
-      // Otherwise state that it is unavailable; never present unverified data or catalog pricing.
-      const flowReport = serviceAvailable
-        ? `${paymentAccepted ? 'Circle Gateway accepted this testnet payment; provider settlement is pending reconciliation.\n\n' : ''}${formatGatewayFlowReport(rData)}`
-        : formatGatewayFlowReport({
-            status: 'UNAVAILABLE',
-            timeWindow: flowWindow,
-            readAt: new Date().toISOString(),
-            source: GATEWAY_FLOW_SOURCE,
-            error: r.error || 'paid service data or trusted settlement could not be verified',
-          })
-
-      const flowNote = serviceAvailable ? null : formatX402FailureNote(r)
-      steps[0].status = serviceAvailable ? 'completed' : 'failed'
-      steps[0].durationMs = r.executionTimeMs
-      steps[0].resultSummary = serviceAvailable
-        ? `${paymentAccepted ? 'Gateway accepted; settlement pending. ' : ''}Gateway net flow: ${formatUsdcOrUnavailable(rData?.netUsdcInflowUsdc)}`
-        : `Unavailable: ${r.error || 'paid service data or trusted settlement could not be verified'}`
-      setCurrentSteps([...steps])
-
-      const assistantMsg: CopilotMessage = {
-        id: 'assistant-' + Date.now(),
-        role: 'assistant',
-        content: flowNote ? `${flowReport}\n\n${flowNote}` : flowReport,
-        timestamp: Date.now(),
-        steps: [...steps],
-        totalCostUsdc: totalCost,
-      }
-      addMessage(assistantMsg)
+      await offerPaidReport({ kind: 'gateway-flow', timeWindow: resolveGatewayFlowTimeWindow(q) }, queryText)
     } else if (
       q.includes('instant cross-chain transfer work') ||
       q.includes('0 bridge waiting')
     ) {
-      const assistantMsg: CopilotMessage = {
-        id: 'assistant-' + Date.now(),
-        role: 'assistant',
-        content: `How Instant Cross-Chain Transfer Works in Circle Gateway:
-
-<strong>Execution Lifecycle:</strong>
-
-1. <strong>Deposit Attestation:</strong>
-When you deposit USDC on Ethereum or Base, Circle Gateway minters produce a signed attestation in milliseconds.
-
-2. <strong>Instant Mint on Arc L1:</strong>
-The attestation is submitted to Arc L1, minting genuine native USDC into your recipient address in <500ms.
-
-3. <strong>Zero Liquidity Risk:</strong>
-No wrapped tokens (wUSDC) or risky lock-and-mint pools are involved. You always hold authentic Circle USDC.`,
-        timestamp: Date.now(),
-      }
-      addMessage(assistantMsg)
+      answerTopic('gatewayInstant')
     } else if (
       q.includes('deposit funds into gateway from sepolia') ||
       q.includes('deposit funds into gateway')
     ) {
-      const assistantMsg: CopilotMessage = {
-        id: 'assistant-' + Date.now(),
-        role: 'assistant',
-        content: `Depositing into Circle Gateway:
-
-<strong>Step-by-Step Instructions:</strong>
-
-1. <strong>Open Bridge Tab:</strong>
-Navigate to the Bridge tab in the top navigation.
-
-2. <strong>Select Origin Network:</strong>
-Choose Ethereum Sepolia, Base, or Arbitrum as your source chain.
-
-3. <strong>Enter USDC Amount:</strong>
-Specify the amount of USDC you want to bridge into Arc L1.
-
-4. <strong>Confirm Deposit:</strong>
-Approve and confirm. Your unified USDC balance becomes available on Arc L1 in under 500 milliseconds.`,
-        timestamp: Date.now(),
-      }
-      addMessage(assistantMsg)
+      answerTopic('gatewayDeposit')
     }
       else if (
         q.includes('unified gateway balance')
       ) {
-        const assistantMsg: CopilotMessage = {
-          id: 'assistant-' + Date.now(),
-          role: 'assistant',
-          content: `Circle Gateway Supported Chains:
-
-<strong>13+ Testnet Chains:</strong>
-Your unified USDC balance works across Arc Testnet, Ethereum Sepolia, Base, Arbitrum, Optimism, Polygon Amoy, Avalanche Fuji, HyperEVM, Sei, Solana Devnet, Sonic, Unichain, and World Chain.
-
-<strong>How It Works:</strong>
-
-• <strong>Single Deposit, Everywhere:</strong>
-Deposit USDC once into the Gateway and the smart-contract vault tracks your liquidity across every chain.
-
-• <strong>Instant Movement:</strong>
-Move or spend liquidity across any network in under 500 ms with zero bridge confirmation waiting.
-
-Use the Send or Bridge tab to move your unified balance between chains.`,
-          timestamp: Date.now(),
-        }
-        addMessage(assistantMsg)
+        answerTopic('gatewayChains')
       }
 
 
@@ -2161,113 +1847,50 @@ Use the Send or Bridge tab to move your unified balance between chains.`,
     // ─────────────────────────────────────────────────────────────
     else if (
       q.includes('non-custodial and secure') ||
+      q.includes('audits arcis') ||
       q.includes('secure')
     ) {
-      const assistantMsg: CopilotMessage = {
-        id: 'assistant-' + Date.now(),
-        role: 'assistant',
-        content: `Arcis Security & Custody Architecture:
-
-<strong>Security Pillars:</strong>
-
-• <strong>Non-Custodial Smart Contracts:</strong>
-You maintain 100% control of your private keys and assets at all times. Neither Arcis nor relayers have access to user funds.
-
-• <strong>Audited ERC Standards:</strong>
-Vaults comply strictly with ERC-4626 tokenized vault standards with built-in emergency recovery logic.
-
-• <strong>Scoped Session Keys &amp; x402 Payments:</strong>
-Session budgets and per-transaction caps are enforced client-side for Ask Arco and AI Services before signing (with optional ephemeral Session Enclaves you control and can revoke or sweep anytime). Paid x402 calls settle via Circle Gateway EIP-3009 authorizations signed by your external EOA, Circle Wallet EOA, or a funded Session Enclave.`,
-        timestamp: Date.now(),
-      }
-      addMessage(assistantMsg)
+      answerTopic('security')
     } else if (
-      q.includes('network details for arc testnet') ||
+      q.includes('network details for arc') ||
       q.includes('rpc & chain id') ||
       q.includes(arcTestnet.id.toString())
     ) {
-      const assistantMsg: CopilotMessage = {
+      addMessage({
         id: 'assistant-' + Date.now(),
         role: 'assistant',
-        content: `${arcTestnet.name} Network Configuration:
-
-<strong>Network Details:</strong>
-
-• <strong>Network Name:</strong> ${arcTestnet.name}
-• <strong>Chain ID:</strong> ${arcTestnet.id}
-• <strong>RPC URL:</strong> ${ARC_METADATA.rpcHttpUrl}
-• <strong>Native Gas Token:</strong> ${arcTestnet.nativeCurrency.name} (${arcTestnet.nativeCurrency.decimals} decimals)
-• <strong>Block Explorer:</strong> ${arcTestnet.blockExplorers.default.url}`,
+        // A question that names a network is answered for that network, whatever the mode is.
+        content: networkDetailsAnswer(
+          q.includes('testnet') || q.includes(arcTestnet.id.toString()) ? 'testnet' : q.includes('mainnet') ? 'mainnet' : networkMode,
+          replyLanguageRef.current
+        ),
         timestamp: Date.now(),
-      }
-      addMessage(assistantMsg)
+      })
     } else if (
       q.includes('session budget and how does it protect') ||
       q.includes('session budget')
     ) {
-      const assistantMsg: CopilotMessage = {
-        id: 'assistant-' + Date.now(),
-        role: 'assistant',
-        content: `Session Settings and Paid AI Calls:
-
-• The session budget shown in this UI is local metadata, not an on-chain spending cap.
-• Automated signing/delegation is disabled because SessionKeyModule is not integrated with this frontend.
-• Paid x402 testnet calls require an external EOA or a Circle Wallet EOA and pre-funded Circle Gateway USDC; this app never auto-deposits. Passkey/MSCA and autonomous session payments are unsupported.
-• Facilitator acceptance is not final settlement; provider earnings remain pending until nonce reconciliation reports a matching Circle transfer.
-• Catalog prices are not evidence that a paid call can currently be completed.`,
-        timestamp: Date.now(),
-      }
-      addMessage(assistantMsg)
+      answerTopic('session')
     }
       else if (
-        q.includes('privacy encryption')
+        q.includes('privacy encryption') ||
+        q.includes('aps privacy lock')
       ) {
-        const assistantMsg: CopilotMessage = {
-          id: 'assistant-' + Date.now(),
-          role: 'assistant',
-          content: `Arcis APS Privacy Encryption:
-
-<strong>APS (Arc Privacy Shield):</strong>
-An optional post-quantum privacy layer that encrypts your transaction metadata on-chain when enabled.
-
-<strong>Two Modes:</strong>
-
-• <strong>EVM-Transparent:</strong>
-Default state where transfer metadata is publicly readable on the explorer.
-
-• <strong>APS-Locked (Encrypted):</strong>
-On-chain metadata is encrypted so outsiders cannot read message details.
-
-<strong>Always Your Choice:</strong>
-APS is fully optional and never removes custody of your funds — it only controls who can read the attached metadata.
-
-Look for the privacy lock badge (APS) in the app to lock or unlock encryption on any transaction.`,
-          timestamp: Date.now(),
-        }
-        addMessage(assistantMsg)
+        answerTopic('aps')
       } else if (
         q.includes('revenue share')
       ) {
-        const assistantMsg: CopilotMessage = {
-          id: 'assistant-' + Date.now(),
-          role: 'assistant',
-          content: `Arcis 90/10 Revenue Share:
-
-• <strong>90% to Protocol Developers:</strong>
-The majority of every protocol fee (from Send, Swap, and Bridge) flows into the Arcis Treasury to fund the roadmap and contributors.
-
-• <strong>10% to the Arc Ecosystem:</strong>
-A fixed share supports the Arc Network ecosystem per the Circle AppKit revenue-sharing model.
-
-• <strong>Transparent Treasury:</strong>
-The treasury address is public and verifiable on ArcScan, so you can inspect every inbound fee in real time.
-
-This model keeps Arcis sustainable while rewarding builders on Arc L1.`,
-          timestamp: Date.now(),
-        }
-        addMessage(assistantMsg)
+        answerTopic('revenueShare')
       }
 
+
+    else if (isMainnet && (q.includes('how does borrow work') || q.includes('health factor'))) {
+      answerTopic('borrow')
+    } else if (isMainnet && q.includes('how do earn vaults work')) {
+      answerTopic('vaultYield')
+    } else if (isMainnet && q.includes('ai services available on mainnet')) {
+      answerTopic('paidCalls')
+    }
 
     // ─────────────────────────────────────────────────────────────
     // FALLBACK: AI COPILOT LLM & SMART LOCAL NLP INTENT PARSER
@@ -2293,7 +1916,9 @@ This model keeps Arcis sustainable while rewarding builders on Arc L1.`,
     queryBusyRef.current = false
     setIsAnalyzing(false)
     pendingActionRef.current = null
-    setMessages([createArcisWelcomeMessage()])
+    const initial = [createArcisWelcomeMessage(networkMode)]
+    messagesRef.current = initial
+    setMessages(initial)
   }
 
   return {

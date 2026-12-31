@@ -59,7 +59,7 @@ export const ERROR_DEFINITIONS: Record<string, ErrorDefinition> = {
   INSUFFICIENT_NATIVE_GAS: {
     category: 'INSUFFICIENT_GAS',
     title: 'Insufficient Native Gas (ETH)',
-    message: 'Insufficient native gas tokens (ETH). Please fund your wallet with testnet ETH or use Arc Testnet.',
+    message: 'Insufficient native gas tokens (ETH). Please fund your wallet with ETH or use Arc.',
     isCanceled: false,
     isRetryable: false,
   },

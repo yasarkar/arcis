@@ -5,7 +5,7 @@ import {
   isPlausibleBridgeDurationSec,
   recordBridgeDeliveryDuration,
 } from '../_utils/bridgeEta.js'
-import { GET } from '../bridge.js'
+import { GET } from '../_routes/bridge.js'
 
 vi.mock('workflow/api', () => ({
   start: vi.fn(async () => ({ runId: 'wrun_eta_test' })),

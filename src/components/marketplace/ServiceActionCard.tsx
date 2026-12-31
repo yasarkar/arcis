@@ -482,7 +482,7 @@ export default function ServiceActionCard({
       setReceipt(null)
       soundService.play('error')
       setErrorKind(isCanceled ? 'cancelled' : 'error')
-      setErrorMsg(err.message || 'Execution failed on Arc Testnet.')
+      setErrorMsg(err.message || 'Execution failed on Arc.')
     } finally {
       setIsExecuting(false)
     }
@@ -522,18 +522,11 @@ export default function ServiceActionCard({
 
   const ctaDisabled = isExecuting || (requiresTradeAmount && !hasValidTradeAmount)
   const isErrorCtaTone = activePayload.details.buttonTone === 'error'
-  const ctaButtonStyle = !ctaDisabled
+  const ctaButtonClass = !ctaDisabled
     ? isErrorCtaTone
-      ? {
-          background: 'rgba(232, 140, 140, 0.14)',
-          border: '1px solid rgba(232, 140, 140, 0.36)',
-          color: '#f3d5da',
-        }
-      : {
-          background: 'linear-gradient(135deg, #9896ff 0%, #7c3aed 100%)',
-          boxShadow: '0 6px 22px rgba(152, 150, 255, 0.28)',
-        }
-    : {}
+      ? 'v2-focus-ring border bg-[var(--v2-danger-soft)] border-[rgba(200,30,30,0.34)] text-[var(--v2-danger)] hover:brightness-95 active:scale-[0.98] cursor-pointer'
+      : 'meridian-cta-btn v2-focus-ring bg-[var(--v2-accent)] hover:bg-[var(--v2-accent-hover)] text-white shadow-[0_10px_24px_-10px_rgba(11,83,191,0.48)] active:scale-[0.98] cursor-pointer'
+    : 'v2-focus-ring bg-[var(--v2-surface-subtle)] text-[var(--v2-ink-muted)] border border-[var(--v2-border)] cursor-not-allowed'
   const ctaLabelText = activePayload.details.buttonLabel
     ? activePayload.details.buttonLabel
     : activePayload.type === 'arbitrage'
@@ -545,18 +538,18 @@ export default function ServiceActionCard({
   if (variant === 'inline') {
     return (
       <div className="space-y-2.5">
-        {/* Compact Step 1 Confirmation Strip while executing Step 2 of a 2-hop route */}
         {completedStep1Receipt && (
           <div
-            className="px-3 py-2 rounded-xl border flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono"
+            className="px-3 py-2 rounded-xl border flex flex-wrap items-center justify-between gap-2 text-[11px]"
             style={{
+              fontFamily: 'var(--v2-font-mono)',
               backgroundColor: STATUS_TONES.success.bg,
               borderColor: STATUS_TONES.success.border,
             }}
           >
             <div className="flex items-center gap-2 min-w-0">
               <CheckCircle2 className="w-3.5 h-3.5 shrink-0" style={{ color: STATUS_TONES.success.accent }} />
-              <span className="text-white/90 truncate">
+              <span className="text-[var(--v2-ink)] truncate">
                 Step 1/2 Confirmed: {completedStep1Receipt.amountIn} {completedStep1Receipt.fromToken} →{' '}
                 <strong style={{ color: STATUS_TONES.success.fg }}>
                   {formatConfirmedOutput(completedStep1Receipt.amountOut)} {completedStep1Receipt.toToken}
@@ -568,7 +561,7 @@ export default function ServiceActionCard({
                 href={completedStep1Receipt.explorerUrl || getExplorerTxUrl(ACTIVE_ARC_KEY, completedStep1Receipt.txHash)}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex items-center gap-1 hover:underline shrink-0"
+                className="v2-focus-ring rounded inline-flex items-center gap-1 hover:underline shrink-0"
                 style={{ color: STATUS_TONES.info.accent }}
               >
                 <span>
@@ -580,38 +573,29 @@ export default function ServiceActionCard({
           </div>
         )}
 
-        {/* Primary Inline Execution Bar */}
         {!receipt && (
           <button
             type="button"
             onClick={handleExecute}
             disabled={ctaDisabled}
-            className={`ai-focus-ring w-full px-5 py-3 rounded-full font-semibold text-xs sm:text-[13px] tracking-wide transition-all duration-200 flex items-center justify-center gap-2 select-none ${
-              !ctaDisabled
-                ? 'text-white hover:scale-[1.01] hover:brightness-110 active:scale-[0.98] cursor-pointer'
-                : 'bg-white/[0.04] text-white/40 border border-white/[0.08] cursor-not-allowed opacity-80'
-            }`}
-            style={{
-              fontFamily: 'var(--font-app)',
-              ...ctaButtonStyle,
-            }}
+            className={`w-full px-5 py-3 rounded-full font-semibold text-xs sm:text-[13px] transition-[transform,background-color,box-shadow,filter] duration-150 flex items-center justify-center gap-2 select-none ${ctaButtonClass}`}
+            style={{ fontFamily: 'var(--v2-font-sans)' }}
           >
             {isExecuting ? (
               <>
-                <Clock className="w-3.5 h-3.5 animate-spin text-white" />
+                <Clock className="w-3.5 h-3.5 animate-spin" />
                 <span className="capitalize">{progressState}...</span>
               </>
             ) : (
               <>
-                <Zap className="w-3.5 h-3.5 text-white shrink-0" />
+                <Zap className="w-3.5 h-3.5 shrink-0" />
                 <span className="truncate">{ctaLabelText}</span>
-                <ArrowRight className="w-3.5 h-3.5 text-white shrink-0" />
+                <ArrowRight className="w-3.5 h-3.5 shrink-0" />
               </>
             )}
           </button>
         )}
 
-        {/* Insufficient balance helper (inline) */}
         {!receipt && hasInsufficientArcBalance && availableArcBalance !== null && tradeAmount !== undefined && (
           <div
             className="px-3 py-2 rounded-xl border text-[11px] flex flex-wrap items-center justify-between gap-2"
@@ -632,9 +616,9 @@ export default function ServiceActionCard({
                 href={ARC_METADATA.faucetUrl}
                 target="_blank"
                 rel="noreferrer"
-                className="px-2.5 py-0.5 rounded-full border text-[10px] font-semibold inline-flex items-center gap-1 hover:brightness-110 transition"
+                className="v2-focus-ring px-2.5 py-0.5 rounded-full border text-[10px] font-semibold inline-flex items-center gap-1 hover:brightness-95 transition"
                 style={{
-                  backgroundColor: STATUS_TONES.cancelled.pillBg,
+                  backgroundColor: 'var(--v2-surface-solid)',
                   borderColor: STATUS_TONES.cancelled.pillBorder,
                   color: STATUS_TONES.cancelled.fg,
                 }}
@@ -646,9 +630,9 @@ export default function ServiceActionCard({
               <button
                 type="button"
                 onClick={() => onNavigateTab('swap', swapNavOptions)}
-                className="px-2.5 py-0.5 rounded-full border text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer hover:brightness-110 transition"
+                className="v2-focus-ring px-2.5 py-0.5 rounded-full border text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer hover:brightness-95 transition"
                 style={{
-                  backgroundColor: STATUS_TONES.cancelled.pillBg,
+                  backgroundColor: 'var(--v2-surface-solid)',
                   borderColor: STATUS_TONES.cancelled.pillBorder,
                   color: STATUS_TONES.cancelled.fg,
                 }}
@@ -660,9 +644,9 @@ export default function ServiceActionCard({
           </div>
         )}
 
-        {/* Cancelled / Failed feedback (inline) */}
         {errorMsg && (
           <div
+            role={errorKind === 'cancelled' ? 'status' : 'alert'}
             className="p-3 rounded-xl border text-xs flex items-start gap-2 animate-fade-in"
             style={{
               backgroundColor: feedbackTone.bg,
@@ -681,7 +665,6 @@ export default function ServiceActionCard({
           </div>
         )}
 
-        {/* Pending receipt (inline) */}
         {receipt && receipt.status === 'PENDING' && (
           <div
             className="p-3.5 rounded-xl border flex flex-wrap items-center justify-between gap-2 text-xs animate-fade-in"
@@ -690,7 +673,7 @@ export default function ServiceActionCard({
               borderColor: STATUS_TONES.pending.border,
             }}
           >
-            <div className="flex items-center gap-2 font-semibold text-white">
+            <div className="flex items-center gap-2 font-semibold text-[var(--v2-ink)]">
               <Clock className="w-3.5 h-3.5 animate-spin" style={{ color: STATUS_TONES.pending.accent }} />
               <span>Transaction Broadcast: Awaiting Confirmation</span>
             </div>
@@ -699,8 +682,8 @@ export default function ServiceActionCard({
                 href={receipt.explorerUrl || getExplorerTxUrl(ACTIVE_ARC_KEY, receipt.txHash)}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex items-center gap-1 font-mono text-[11px] hover:underline"
-                style={{ color: STATUS_TONES.info.accent }}
+                className="v2-focus-ring rounded inline-flex items-center gap-1 text-[11px] hover:underline"
+                style={{ fontFamily: 'var(--v2-font-mono)', color: STATUS_TONES.info.accent }}
               >
                 <span>{receipt.txHash.substring(0, 8)}...{receipt.txHash.substring(receipt.txHash.length - 6)}</span>
                 <ExternalLink className="w-3 h-3" />
@@ -709,7 +692,6 @@ export default function ServiceActionCard({
           </div>
         )}
 
-        {/* Confirmed receipt + Step 2 continuation (inline) */}
         {receipt && receipt.status === 'SUCCESS' && (
           <div
             className="p-3.5 rounded-xl border space-y-2.5 animate-fade-in"
@@ -719,7 +701,7 @@ export default function ServiceActionCard({
             }}
           >
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-              <div className="flex items-center gap-2 font-bold text-white">
+              <div className="flex items-center gap-2 font-semibold text-[var(--v2-ink)]">
                 <CheckCircle2 className="w-4 h-4 shrink-0" style={{ color: STATUS_TONES.success.accent }} />
                 <span>
                   {completedStep1Receipt
@@ -729,8 +711,8 @@ export default function ServiceActionCard({
                       : 'Swap Confirmed on Arc!'}
                 </span>
               </div>
-              <div className="flex items-center gap-2 font-mono text-[11px] tabular-nums">
-                <span className="text-white/80">
+              <div className="flex items-center gap-2 text-[11px] v2-tabular" style={{ fontFamily: 'var(--v2-font-mono)' }}>
+                <span className="text-[var(--v2-ink-muted)]">
                   {receipt.amountIn ?? '—'} {receipt.fromToken || fromTok} →{' '}
                   <strong style={{ color: STATUS_TONES.success.fg }}>
                     {formatConfirmedOutput(receipt.amountOut)} {receipt.toToken || toTok}
@@ -741,7 +723,7 @@ export default function ServiceActionCard({
                     href={receipt.explorerUrl || getExplorerTxUrl(ACTIVE_ARC_KEY, receipt.txHash)}
                     target="_blank"
                     rel="noreferrer"
-                    className="inline-flex items-center gap-1 hover:underline"
+                    className="v2-focus-ring rounded inline-flex items-center gap-1 hover:underline"
                     style={{ color: STATUS_TONES.info.accent }}
                   >
                     <span>Tx</span>
@@ -755,18 +737,18 @@ export default function ServiceActionCard({
               <div
                 className="p-3 rounded-xl border flex flex-wrap items-center justify-between gap-2"
                 style={{
-                  backgroundColor: STATUS_TONES.pending.bg,
+                  backgroundColor: 'var(--v2-surface-solid)',
                   borderColor: STATUS_TONES.pending.border,
                 }}
               >
                 <div className="space-y-0.5 min-w-0">
                   <span
-                    className="text-[10px] font-mono uppercase tracking-wider block font-bold"
-                    style={{ color: STATUS_TONES.pending.accent }}
+                    className="text-[10px] uppercase tracking-wider block font-semibold"
+                    style={{ fontFamily: 'var(--v2-font-mono)', color: STATUS_TONES.pending.accent }}
                   >
                     Step {activeNextStep.step}/{activeNextStep.totalSteps} Live Quote
                   </span>
-                  <p className="text-xs text-white/90 font-mono tabular-nums">
+                  <p className="text-xs text-[var(--v2-ink)] v2-tabular" style={{ fontFamily: 'var(--v2-font-mono)' }}>
                     {step2QuoteLoading
                       ? `Quoting ${activeNextStep.fromToken} → ${activeNextStep.toToken}…`
                       : preparedStep2Payload
@@ -780,7 +762,7 @@ export default function ServiceActionCard({
                       type="button"
                       disabled={step2QuoteLoading}
                       onClick={() => void prepareStep2Quote(activeNextStep, receipt.amountOut!)}
-                      className="ai-focus-ring p-1.5 rounded-full border border-white/15 hover:border-white/30 bg-white/[0.05] text-white/80 hover:text-white transition cursor-pointer disabled:opacity-50"
+                      className="v2-focus-ring p-1.5 rounded-full border border-[var(--v2-border)] hover:border-[var(--v2-border-strong)] bg-[var(--v2-surface-subtle)] text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] transition-colors cursor-pointer disabled:opacity-50"
                       title="Refresh live Step 2 quote"
                       aria-label="Refresh live Step 2 quote"
                     >
@@ -791,11 +773,7 @@ export default function ServiceActionCard({
                     <button
                       type="button"
                       onClick={handleAdvanceToStep2}
-                      className="ai-focus-ring px-3.5 py-1.5 rounded-full font-semibold text-xs text-white inline-flex items-center gap-1.5 cursor-pointer hover:brightness-110 transition"
-                      style={{
-                        background: 'linear-gradient(135deg, #9896ff 0%, #7c3aed 100%)',
-                        boxShadow: '0 4px 16px rgba(152, 150, 255, 0.28)',
-                      }}
+                      className="meridian-cta-btn v2-focus-ring px-3.5 py-1.5 rounded-full font-semibold text-xs text-white bg-[var(--v2-accent)] hover:bg-[var(--v2-accent-hover)] inline-flex items-center gap-1.5 cursor-pointer transition-[transform,background-color,box-shadow] duration-150"
                     >
                       <span>Continue to Step 2/2</span>
                       <ArrowRight className="w-3.5 h-3.5" />
@@ -811,26 +789,19 @@ export default function ServiceActionCard({
   }
 
   return (
-    <div
-      className="arc-card glow-card mt-4 rounded-2xl p-4 md:p-5 overflow-hidden relative"
-      style={{
-        background: 'linear-gradient(145deg, rgba(20, 24, 42, 0.94) 0%, rgba(11, 14, 26, 0.97) 100%)',
-        border: '1px solid rgba(47, 87, 140, 0.42)',
-        boxShadow: '0 14px 36px -10px rgba(0, 0, 0, 0.65), 0 0 24px rgba(152, 150, 255, 0.08)',
-      }}
-    >
-      {/* Compact Step 1 Confirmation Strip while executing Step 2 of a 2-hop route */}
+    <div className="meridian-glass mt-4 rounded-2xl p-4 md:p-5 overflow-hidden relative">
       {completedStep1Receipt && (
         <div
-          className="mb-3.5 px-3.5 py-2.5 rounded-xl border flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono"
+          className="mb-3.5 px-3.5 py-2.5 rounded-xl border flex flex-wrap items-center justify-between gap-2 text-[11px]"
           style={{
+            fontFamily: 'var(--v2-font-mono)',
             backgroundColor: STATUS_TONES.success.bg,
             borderColor: STATUS_TONES.success.border,
           }}
         >
           <div className="flex items-center gap-2 min-w-0">
             <CheckCircle2 className="w-3.5 h-3.5 shrink-0" style={{ color: STATUS_TONES.success.accent }} />
-            <span className="text-white/90 truncate">
+            <span className="text-[var(--v2-ink)] truncate">
               Step 1/2 Confirmed: {completedStep1Receipt.amountIn} {completedStep1Receipt.fromToken} →{' '}
               <strong style={{ color: STATUS_TONES.success.fg }}>
                 {formatConfirmedOutput(completedStep1Receipt.amountOut)} {completedStep1Receipt.toToken}
@@ -842,7 +813,7 @@ export default function ServiceActionCard({
               href={completedStep1Receipt.explorerUrl || getExplorerTxUrl(ACTIVE_ARC_KEY, completedStep1Receipt.txHash)}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1 hover:underline shrink-0"
+              className="v2-focus-ring rounded inline-flex items-center gap-1 hover:underline shrink-0"
               style={{ color: STATUS_TONES.info.accent }}
             >
               <span>
@@ -854,7 +825,7 @@ export default function ServiceActionCard({
         </div>
       )}
 
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3.5 border-b border-white/[0.08]">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3.5 border-b border-[var(--v2-border)]">
         <div className="flex items-center gap-3 min-w-0">
           <div
             className="w-9 h-9 rounded-xl border flex items-center justify-center shrink-0"
@@ -874,69 +845,59 @@ export default function ServiceActionCard({
           </div>
           <div className="min-w-0">
             <h5
-              className="text-sm md:text-base font-bold text-white tracking-tight truncate"
-              style={{ fontFamily: 'var(--font-display, Outfit, sans-serif)' }}
+              className="text-sm md:text-base font-semibold text-[var(--v2-ink)] tracking-tight truncate"
+              style={{ fontFamily: 'var(--v2-font-sans)' }}
             >
               {activePayload.title}
             </h5>
           </div>
         </div>
 
-        {/* Action Button */}
         {!receipt && (
           <button
+            type="button"
             onClick={handleExecute}
             disabled={ctaDisabled}
-            className={`ai-focus-ring px-5 py-2.5 rounded-full font-semibold text-xs tracking-wide transition-all duration-200 flex items-center justify-center gap-2 select-none shrink-0 ${
-              !ctaDisabled
-                ? 'text-white hover:scale-[1.01] hover:brightness-110 active:scale-[0.98] cursor-pointer'
-                : 'bg-white/[0.04] text-white/40 border border-white/[0.08] cursor-not-allowed opacity-80'
-            }`}
-            style={{
-              fontFamily: 'var(--font-app)',
-              ...ctaButtonStyle,
-            }}
+            className={`px-5 py-2.5 rounded-full font-semibold text-xs transition-[transform,background-color,box-shadow,filter] duration-150 flex items-center justify-center gap-2 select-none shrink-0 ${ctaButtonClass}`}
+            style={{ fontFamily: 'var(--v2-font-sans)' }}
           >
             {isExecuting ? (
               <>
-                <Clock className="w-3.5 h-3.5 animate-spin text-white" />
+                <Clock className="w-3.5 h-3.5 animate-spin" />
                 <span className="capitalize">{progressState}...</span>
               </>
             ) : (
               <>
                 <span>{ctaLabelText}</span>
-                <ArrowRight className="w-3.5 h-3.5 text-white" />
+                <ArrowRight className="w-3.5 h-3.5" />
               </>
             )}
           </button>
         )}
       </div>
 
-      {/* Signal Execution Details Grid */}
       {!receipt ? (
-        <div
-          className="grid grid-cols-2 sm:grid-cols-4 gap-4 my-3.5 px-4 py-4 rounded-xl border border-white/[0.06] text-xs"
-          style={{ background: 'rgba(8, 10, 18, 0.72)' }}
-        >
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 my-3.5 px-4 py-4 rounded-xl border border-[var(--v2-border)] bg-[var(--v2-canvas)] text-xs">
           <div>
             <span
-              className="text-[10px] font-mono uppercase tracking-wider block"
-              style={{ color: 'var(--secondary-colors--sky-sync)' }}
+              className="text-[10px] font-medium uppercase tracking-wider block text-[var(--v2-ink-muted)]"
+              style={{ fontFamily: 'var(--v2-font-mono)' }}
             >
               Input Amount
             </span>
             <span
-              className="font-bold text-white tabular-nums inline-flex items-center gap-1.5 mt-1.5 text-sm"
-              style={{ fontFamily: 'var(--fonts--space-grotesk)' }}
+              className="font-semibold text-[var(--v2-ink)] v2-tabular inline-flex items-center gap-1.5 mt-1.5 text-sm"
+              style={{ fontFamily: 'var(--v2-font-sans)' }}
             >
               <PinnedTokenIcon symbol={fromTok} size={16} className="shrink-0" />
               <span>{tradeAmount ?? 'Not provided'} {fromTok}</span>
             </span>
             {availableArcBalance !== null && (
               <span
-                className="block text-[10px] font-mono mt-1 tabular-nums"
+                className="block text-[10px] mt-1 v2-tabular"
                 style={{
-                  color: hasInsufficientArcBalance ? STATUS_TONES.cancelled.fg : 'var(--fp-4)',
+                  fontFamily: 'var(--v2-font-mono)',
+                  color: hasInsufficientArcBalance ? STATUS_TONES.cancelled.fg : 'var(--v2-ink-muted)',
                 }}
               >
                 Wallet: {formatCardTokenAmount(availableArcBalance)} {fromTok}
@@ -978,14 +939,14 @@ export default function ServiceActionCard({
           ) : null}
           <div>
             <span
-              className="text-[10px] font-mono uppercase tracking-wider block"
-              style={{ color: 'var(--secondary-colors--sky-sync)' }}
+              className="text-[10px] font-medium uppercase tracking-wider block text-[var(--v2-ink-muted)]"
+              style={{ fontFamily: 'var(--v2-font-mono)' }}
             >
               Estimated Output
             </span>
             <span
-              className="font-bold text-white tabular-nums inline-flex items-center gap-1.5 mt-1.5 text-sm"
-              style={{ fontFamily: 'var(--fonts--space-grotesk)' }}
+              className="font-semibold text-[var(--v2-ink)] v2-tabular inline-flex items-center gap-1.5 mt-1.5 text-sm"
+              style={{ fontFamily: 'var(--v2-font-sans)' }}
             >
               <PinnedTokenIcon symbol={toTok} size={16} className="shrink-0" />
               <span>
@@ -996,22 +957,25 @@ export default function ServiceActionCard({
               </span>
             </span>
             {previewMinReceived && (
-              <span className="block text-[10px] font-mono mt-1 tabular-nums" style={{ color: 'var(--fp-4)' }}>
+              <span
+                className="block text-[10px] mt-1 v2-tabular text-[var(--v2-ink-muted)]"
+                style={{ fontFamily: 'var(--v2-font-mono)' }}
+              >
                 Min ({actionSlippagePct}%): {formatFloorCardTokenAmount(previewMinReceived)} {toTok}
               </span>
             )}
           </div>
           <div>
             <span
-              className="text-[10px] font-mono uppercase tracking-wider block"
-              style={{ color: 'var(--secondary-colors--sky-sync)' }}
+              className="text-[10px] font-medium uppercase tracking-wider block text-[var(--v2-ink-muted)]"
+              style={{ fontFamily: 'var(--v2-font-mono)' }}
             >
               Net Advantage / Route
             </span>
             <span
-              className="text-white font-bold tabular-nums inline-flex items-center gap-1 mt-1.5"
+              className="text-[var(--v2-ink)] font-semibold v2-tabular inline-flex items-center gap-1 mt-1.5"
               title={routeTokens.length >= 2 ? routeTokens.join(' → ') : undefined}
-              style={{ fontFamily: 'var(--fonts--space-grotesk)' }}
+              style={{ fontFamily: 'var(--v2-font-sans)' }}
             >
               {typeof activePayload.details.quotedNetEdgeUsdc === 'number' &&
               Number.isFinite(activePayload.details.quotedNetEdgeUsdc) ? (
@@ -1022,8 +986,8 @@ export default function ServiceActionCard({
                         ? STATUS_TONES.success.fg
                         : typeof activePayload.details.quotedNetEdgePct === 'number' &&
                             activePayload.details.quotedNetEdgePct <= -5
-                          ? STATUS_TONES.error.dot
-                          : STATUS_TONES.cancelled.dot,
+                          ? STATUS_TONES.error.fg
+                          : STATUS_TONES.cancelled.fg,
                   }}
                 >
                   {activePayload.details.quotedNetEdgeUsdc > 0
@@ -1044,7 +1008,7 @@ export default function ServiceActionCard({
               ) : typeof activePayload.details.estimatedProfitUsdc === 'number' &&
                 Number.isFinite(activePayload.details.estimatedProfitUsdc) &&
                 activePayload.details.estimatedProfitUsdc <= 0 ? (
-                <span style={{ color: STATUS_TONES.cancelled.dot }}>
+                <span style={{ color: STATUS_TONES.cancelled.fg }}>
                   {activePayload.details.estimatedProfitUsdc < 0 ? '-' : ''}
                   {Math.abs(activePayload.details.estimatedProfitUsdc).toLocaleString('en-US', {
                     minimumFractionDigits: 2,
@@ -1066,7 +1030,7 @@ export default function ServiceActionCard({
                     {idx > 0 && (
                       <ArrowRight
                         className="w-3 h-3 shrink-0"
-                        style={{ color: 'var(--secondary-colors--sky-sync)' }}
+                        style={{ color: 'var(--v2-accent-mid)' }}
                       />
                     )}
                     <PinnedTokenIcon symbol={tok} size={24} className="shrink-0" />
@@ -1079,13 +1043,13 @@ export default function ServiceActionCard({
           </div>
           <div>
             <span
-              className="text-[10px] font-mono uppercase tracking-wider block"
-              style={{ color: 'var(--secondary-colors--sky-sync)' }}
+              className="text-[10px] font-medium uppercase tracking-wider block text-[var(--v2-ink-muted)]"
+              style={{ fontFamily: 'var(--v2-font-mono)' }}
             >
               Target Route / Pool
             </span>
             <span
-              className="font-bold text-xs text-white tabular-nums block mt-1.5"
+              className="font-semibold text-xs text-[var(--v2-ink)] v2-tabular block mt-1.5"
               title={activePayload.details.optimalPool || activePayload.details.poolAddress || 'Arcis Curve StableSwap'}
             >
               {activePayload.details.optimalPool
@@ -1115,9 +1079,9 @@ export default function ServiceActionCard({
                     href={ARC_METADATA.faucetUrl}
                     target="_blank"
                     rel="noreferrer"
-                    className="px-2.5 py-1 rounded-full border text-[10px] font-semibold inline-flex items-center gap-1 hover:brightness-110 transition"
+                    className="v2-focus-ring px-2.5 py-1 rounded-full border text-[10px] font-semibold inline-flex items-center gap-1 hover:brightness-95 transition"
                     style={{
-                      backgroundColor: STATUS_TONES.cancelled.pillBg,
+                      backgroundColor: 'var(--v2-surface-solid)',
                       borderColor: STATUS_TONES.cancelled.pillBorder,
                       color: STATUS_TONES.cancelled.fg,
                     }}
@@ -1129,9 +1093,9 @@ export default function ServiceActionCard({
                   <button
                     type="button"
                     onClick={() => onNavigateTab('swap', swapNavOptions)}
-                    className="px-2.5 py-1 rounded-full border text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer hover:brightness-110 transition"
+                    className="v2-focus-ring px-2.5 py-1 rounded-full border text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer hover:brightness-95 transition"
                     style={{
-                      backgroundColor: STATUS_TONES.cancelled.pillBg,
+                      backgroundColor: 'var(--v2-surface-solid)',
                       borderColor: STATUS_TONES.cancelled.pillBorder,
                       color: STATUS_TONES.cancelled.fg,
                     }}
@@ -1146,9 +1110,9 @@ export default function ServiceActionCard({
         </div>
       ) : null}
 
-      {/* Cancelled (Gold) vs Failed (Crimson) feedback state */}
       {errorMsg && (
         <div
+          role={errorKind === 'cancelled' ? 'status' : 'alert'}
           className="mt-3 p-3.5 rounded-xl border text-xs space-y-2 animate-fade-in"
           style={{
             backgroundColor: feedbackTone.bg,
@@ -1178,9 +1142,8 @@ export default function ServiceActionCard({
                 href={ARC_METADATA.faucetUrl}
                 target="_blank"
                 rel="noreferrer"
-                className="px-3 py-1.5 rounded-full border text-[11px] font-semibold inline-flex items-center gap-1.5 transition hover:brightness-110"
+                className="v2-focus-ring px-3 py-1.5 rounded-full border text-[11px] font-semibold inline-flex items-center gap-1.5 transition hover:brightness-95 bg-[var(--v2-surface-solid)]"
                 style={{
-                  backgroundColor: STATUS_TONES.pending.pillBg,
                   borderColor: STATUS_TONES.pending.pillBorder,
                   color: STATUS_TONES.pending.fg,
                 }}
@@ -1194,7 +1157,6 @@ export default function ServiceActionCard({
         </div>
       )}
 
-      {/* Pending Receipt Card */}
       {receipt && receipt.status === 'PENDING' && (
         <div
           className="mt-3 p-4 rounded-xl border space-y-2 animate-fade-in"
@@ -1205,7 +1167,7 @@ export default function ServiceActionCard({
             borderLeftColor: STATUS_TONES.pending.accent,
           }}
         >
-          <div className="flex items-center gap-2 text-xs font-bold text-white">
+          <div className="flex items-center gap-2 text-xs font-semibold text-[var(--v2-ink)]">
             <Clock className="w-4 h-4 animate-spin" style={{ color: STATUS_TONES.pending.accent }} />
             <span>Transaction Broadcast: Awaiting Confirmation</span>
           </div>
@@ -1214,8 +1176,8 @@ export default function ServiceActionCard({
               href={receipt.explorerUrl || getExplorerTxUrl(ACTIVE_ARC_KEY, receipt.txHash)}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1 font-mono text-[11px] hover:underline"
-              style={{ color: STATUS_TONES.info.accent }}
+              className="v2-focus-ring rounded inline-flex items-center gap-1 text-[11px] hover:underline"
+              style={{ fontFamily: 'var(--v2-font-mono)', color: STATUS_TONES.info.accent }}
             >
               <span>{receipt.txHash.substring(0, 10)}...{receipt.txHash.substring(receipt.txHash.length - 8)}</span>
               <ExternalLink className="w-3 h-3" />
@@ -1224,7 +1186,6 @@ export default function ServiceActionCard({
         </div>
       )}
 
-      {/* Success Receipt Card */}
       {receipt && receipt.status === 'SUCCESS' && (
         <div
           className="mt-3 p-4 rounded-xl border space-y-3 animate-fade-in"
@@ -1236,37 +1197,37 @@ export default function ServiceActionCard({
           }}
         >
           <div className="flex items-center justify-between gap-2 text-xs flex-wrap">
-            <div className="flex items-center gap-2 font-bold" style={{ color: STATUS_TONES.success.fg }}>
+            <div className="flex items-center gap-2 font-semibold" style={{ color: STATUS_TONES.success.fg }}>
               <CheckCircle2 className="w-4 h-4" style={{ color: STATUS_TONES.success.accent }} />
               <span
-                className="text-sm text-white"
-                style={{ fontFamily: 'var(--font-display, Outfit, sans-serif)' }}
+                className="text-sm text-[var(--v2-ink)]"
+                style={{ fontFamily: 'var(--v2-font-sans)' }}
               >
                 {completedStep1Receipt
-                  ? '2-Hop Route Completed on Arc Testnet!'
+                  ? '2-Hop Route Completed on Arc!'
                   : activeNextStep
-                    ? 'Step 1 of 2 Confirmed on Arc Testnet!'
-                    : 'Successfully Confirmed on Arc Testnet!'}
+                    ? 'Step 1 of 2 Confirmed on Arc!'
+                    : 'Successfully Confirmed on Arc!'}
               </span>
             </div>
             {receipt.settlementLatencyMs ? (
-              <span className="text-[10px] font-mono tabular-nums" style={{ color: 'var(--fp-3)' }}>
+              <span className="text-[10px] v2-tabular text-[var(--v2-ink-muted)]" style={{ fontFamily: 'var(--v2-font-mono)' }}>
                 {receipt.settlementLatencyMs}ms
               </span>
             ) : null}
           </div>
 
           <div
-            className="grid grid-cols-1 sm:grid-cols-3 gap-3 py-2.5 border-y text-xs font-mono"
-            style={{ borderColor: STATUS_TONES.success.border }}
+            className="grid grid-cols-1 sm:grid-cols-3 gap-3 py-2.5 border-y text-xs"
+            style={{ fontFamily: 'var(--v2-font-mono)', borderColor: STATUS_TONES.success.border }}
           >
             <div>
-              <span className="text-[10px] block uppercase tracking-wider" style={{ color: 'var(--fp-4)' }}>
+              <span className="text-[10px] block uppercase tracking-wider text-[var(--v2-ink-muted)]">
                 Swapped
               </span>
               <span
-                className="font-bold text-white inline-flex items-center gap-1.5 mt-1 tabular-nums"
-                style={{ fontFamily: 'var(--fonts--space-grotesk)' }}
+                className="font-semibold text-[var(--v2-ink)] inline-flex items-center gap-1.5 mt-1 v2-tabular"
+                style={{ fontFamily: 'var(--v2-font-sans)' }}
               >
                 <PinnedTokenIcon symbol={receipt.fromToken || fromTok} size={15} className="shrink-0" />
                 <span>
@@ -1278,14 +1239,14 @@ export default function ServiceActionCard({
               </span>
             </div>
             <div>
-              <span className="text-[10px] block uppercase tracking-wider" style={{ color: 'var(--fp-4)' }}>
+              <span className="text-[10px] block uppercase tracking-wider text-[var(--v2-ink-muted)]">
                 Received
               </span>
               <span
-                className="font-bold inline-flex items-center gap-1.5 mt-1 tabular-nums"
+                className="font-semibold inline-flex items-center gap-1.5 mt-1 v2-tabular"
                 style={{
                   color: STATUS_TONES.success.fg,
-                  fontFamily: 'var(--fonts--space-grotesk)',
+                  fontFamily: 'var(--v2-font-sans)',
                 }}
               >
                 <PinnedTokenIcon symbol={receipt.toToken || toTok} size={15} className="shrink-0" />
@@ -1295,14 +1256,14 @@ export default function ServiceActionCard({
               </span>
             </div>
             <div>
-              <span className="text-[10px] block uppercase tracking-wider" style={{ color: 'var(--fp-4)' }}>
+              <span className="text-[10px] block uppercase tracking-wider text-[var(--v2-ink-muted)]">
                 Actual Gas Fee
               </span>
               <span
-                className="font-bold inline-flex items-center gap-1.5 mt-1 tabular-nums"
+                className="font-semibold inline-flex items-center gap-1.5 mt-1 v2-tabular"
                 style={{
                   color: STATUS_TONES.info.accent,
-                  fontFamily: 'var(--fonts--space-grotesk)',
+                  fontFamily: 'var(--v2-font-sans)',
                 }}
               >
                 <PinnedTokenIcon symbol="USDC" size={14} className="shrink-0" />
@@ -1311,24 +1272,20 @@ export default function ServiceActionCard({
             </div>
           </div>
 
-          {/* 2-Hop Step 2 Continuation Panel — live-quoted from confirmed Step 1 output */}
           {activeNextStep && (
             <div
-              className="p-3.5 rounded-xl border space-y-2.5"
-              style={{
-                backgroundColor: STATUS_TONES.pending.bg,
-                borderColor: STATUS_TONES.pending.border,
-              }}
+              className="p-3.5 rounded-xl border space-y-2.5 bg-[var(--v2-surface-solid)]"
+              style={{ borderColor: STATUS_TONES.pending.border }}
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="space-y-0.5 min-w-0">
                   <span
-                    className="text-[10px] font-mono uppercase tracking-wider block font-bold"
-                    style={{ color: STATUS_TONES.pending.accent }}
+                    className="text-[10px] uppercase tracking-wider block font-semibold"
+                    style={{ fontFamily: 'var(--v2-font-mono)', color: STATUS_TONES.pending.accent }}
                   >
                     Next Hop Ready · Step {activeNextStep.step}/{activeNextStep.totalSteps}
                   </span>
-                  <p className="text-xs text-white/90 font-sans">
+                  <p className="text-xs text-[var(--v2-ink)]">
                     {step2QuoteLoading
                       ? `Quoting live ${activeNextStep.fromToken} → ${activeNextStep.toToken} rate for confirmed ${formatConfirmedOutput(receipt.amountOut)} ${activeNextStep.fromToken}…`
                       : preparedStep2Payload
@@ -1343,7 +1300,7 @@ export default function ServiceActionCard({
                       type="button"
                       disabled={step2QuoteLoading}
                       onClick={() => void prepareStep2Quote(activeNextStep, receipt.amountOut!)}
-                      className="ai-focus-ring p-2 rounded-full border border-white/15 hover:border-white/30 bg-white/[0.05] text-white/80 hover:text-white transition cursor-pointer disabled:opacity-50"
+                      className="v2-focus-ring p-2 rounded-full border border-[var(--v2-border)] hover:border-[var(--v2-border-strong)] bg-[var(--v2-surface-subtle)] text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] transition-colors cursor-pointer disabled:opacity-50"
                       title="Refresh live Step 2 quote"
                       aria-label="Refresh live Step 2 quote"
                     >
@@ -1354,11 +1311,7 @@ export default function ServiceActionCard({
                     <button
                       type="button"
                       onClick={handleAdvanceToStep2}
-                      className="ai-focus-ring px-4 py-2 rounded-full font-semibold text-xs text-white inline-flex items-center gap-1.5 cursor-pointer hover:brightness-110 transition"
-                      style={{
-                        background: 'linear-gradient(135deg, #9896ff 0%, #7c3aed 100%)',
-                        boxShadow: '0 4px 18px rgba(152, 150, 255, 0.3)',
-                      }}
+                      className="meridian-cta-btn v2-focus-ring px-4 py-2 rounded-full font-semibold text-xs text-white bg-[var(--v2-accent)] hover:bg-[var(--v2-accent-hover)] inline-flex items-center gap-1.5 cursor-pointer transition-[transform,background-color,box-shadow] duration-150"
                     >
                       <span>Continue to Step 2/2</span>
                       <ArrowRight className="w-3.5 h-3.5" />
@@ -1375,8 +1328,8 @@ export default function ServiceActionCard({
                 href={receipt.explorerUrl || getExplorerTxUrl(ACTIVE_ARC_KEY, receipt.txHash)}
                 target="_blank"
                 rel="noreferrer"
-                className="flex items-center gap-1 font-mono hover:underline"
-                style={{ color: STATUS_TONES.info.accent }}
+                className="v2-focus-ring rounded flex items-center gap-1 hover:underline"
+                style={{ fontFamily: 'var(--v2-font-mono)', color: STATUS_TONES.info.accent }}
               >
                 <span>{receipt.txHash.substring(0, 10)}...{receipt.txHash.substring(receipt.txHash.length - 8)}</span>
                 <ExternalLink className="w-3 h-3" />
@@ -1385,10 +1338,10 @@ export default function ServiceActionCard({
 
             {onNavigateTab && (
               <button
+                type="button"
                 onClick={() => onNavigateTab('swap', swapNavOptions)}
-                className="ai-focus-ring px-3 py-1 rounded-full border text-[10px] font-bold flex items-center gap-1 transition cursor-pointer hover:brightness-110"
+                className="v2-focus-ring px-3 py-1 rounded-full border text-[10px] font-semibold flex items-center gap-1 transition cursor-pointer hover:brightness-95 bg-[var(--v2-surface-solid)]"
                 style={{
-                  backgroundColor: STATUS_TONES.success.pillBg,
                   borderColor: STATUS_TONES.success.pillBorder,
                   color: STATUS_TONES.success.fg,
                 }}

@@ -35,11 +35,14 @@ import UsdcIcon from '../../assets/Token-Icon/USDC Token.svg'
 import EurcIcon from '../../assets/Token-Icon/EURC Token.svg'
 import CirBtcIcon from '../../assets/Token-Icon/cirBTC Token.svg'
 
+import type { PoolsPrefillIntent } from '../../types/marketplace'
+
 interface PoolsTabProps {
   walletAddress: string
   walletConnected: boolean
   provider?: unknown
   authSource?: 'passkey' | 'ucw' | 'evm' | null
+  initialPoolsPrefill?: (PoolsPrefillIntent & { nonce: number }) | null
   executeUcwContract?: (params: any) => Promise<{ success: boolean; txHash?: string; hashPending?: boolean; challengeId?: string; error?: string }>
   pollUcwChallengeTx?: (challengeId?: string, blockchain?: string) => Promise<string | undefined>
 }
@@ -53,6 +56,7 @@ export default function PoolsTab(props: PoolsTabProps) {
         walletConnected={props.walletConnected}
         provider={props.provider}
         authSource={props.authSource}
+        initialPoolsPrefill={props.initialPoolsPrefill}
       />
     )
   }
@@ -184,7 +188,7 @@ function TestnetPoolsTab({
       })
   }, [pools, activeCategory, searchQuery, sortBy])
 
-  // Handlers for PoolCard actions
+  // Handlers for pool deposit/withdraw modal actions
   const handleOpenDeposit = (pool: PoolConfig) => {
     setSelectedPoolForAction(pool)
     setActionModalMode('deposit')
@@ -269,7 +273,7 @@ function TestnetPoolsTab({
     const title = isCanceled ? (defaultTitle.includes('Withdraw') ? 'Withdrawal Canceled' : 'Transaction Canceled') : defaultTitle
     const message = isCanceled
       ? 'You canceled the confirmation request in your wallet. No balance was deducted.'
-      : (formatWalletError(err) || err?.shortMessage || err?.message || 'Transaction failed on Arc Testnet')
+      : (formatWalletError(err) || err?.shortMessage || err?.message || 'Transaction failed on Arc')
 
     updateBroadcast(ids.broadcastId, {
       type: ids.type || 'pool',
@@ -533,8 +537,8 @@ function TestnetPoolsTab({
       : (mode === 'deposit' ? 'Depositing to Vault...' : 'Redeeming from Vault...')
 
     const pendingMsg = isPool
-      ? `${mode === 'deposit' ? 'Adding' : 'Removing'} ${amount} ${tokenSymbol} liquidity on Arc Testnet`
-      : `${mode === 'deposit' ? 'Depositing' : 'Redeeming'} ${amount} ${tokenSymbol} on Arc Testnet`
+      ? `${mode === 'deposit' ? 'Adding' : 'Removing'} ${amount} ${tokenSymbol} liquidity on Arc`
+      : `${mode === 'deposit' ? 'Depositing' : 'Redeeming'} ${amount} ${tokenSymbol} on Arc`
 
     const notif = notifyPending(
       pendingTitle,
@@ -641,7 +645,7 @@ function TestnetPoolsTab({
 
     const notif = notifyPending(
       'Adding Liquidity...',
-      `Auto-swapping and minting LP tokens for ${poolName} on Arc Testnet`,
+      `Auto-swapping and minting LP tokens for ${poolName} on Arc`,
       {
         poolId,
         poolName,
@@ -935,7 +939,7 @@ function TestnetPoolsTab({
       notifySuccess(
         notif,
         'Swap Completed!',
-        `Successfully swapped ${amountIn} ${tokenIn} for ${result.amountOut || ''} ${tokenOut} on Arc Testnet`,
+        `Successfully swapped ${amountIn} ${tokenIn} for ${result.amountOut || ''} ${tokenOut} on Arc`,
         result.txHash,
         {
           fromAmount: amountIn,
@@ -1124,7 +1128,7 @@ function TestnetPoolsTab({
   const [chartTimeframe, setChartTimeframe] = useState<'24H' | '7D' | '30D'>('30D')
 
   return (
-    <div className="arc-animate-reveal w-full max-w-[1400px] mx-auto pt-1 pb-12">
+    <div className="arc-animate-reveal w-full max-w-[1380px] mx-auto pt-1 pb-12" style={{ fontFamily: 'var(--v2-font-sans)' }}>
       {/* ── 1. Top Section: Hero Analytics Grid (Left: Overview, Right: TVL Chart) ── */}
       <div className="flex flex-col lg:flex-row gap-5 sm:gap-6 items-stretch">
         {/* Left Hero: Liquidity Pools Overview Card (Expanded Width) */}

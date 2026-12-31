@@ -22,7 +22,7 @@ export function usePairChartData(
       liveAnchorPrice = 1.0
     } else if (livePrices[activeFocus] && livePrices[activeFocus] > 0) {
       liveAnchorPrice = livePrices[activeFocus]
-    } else if (activeFocus === 'CIRBTC' && livePrices['BTC']) {
+    } else if ((activeFocus === 'CIRBTC' || activeFocus === 'CBBTC') && livePrices['BTC']) {
       liveAnchorPrice = livePrices['BTC']
     } else if (activeFocus === 'BTC' && livePrices['CIRBTC']) {
       liveAnchorPrice = livePrices['CIRBTC']

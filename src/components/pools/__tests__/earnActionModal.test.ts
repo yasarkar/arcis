@@ -21,6 +21,9 @@ const mockArcBalance = vi.hoisted(() => ({
   exactTokenBalances: undefined as Partial<Record<string, string>> | undefined,
 }))
 
+vi.mock('../../../hooks/usePoolBalance', () => ({
+  usePoolBalance: () => ({ data: { balance: 59000n, spendable: 9000n, gasShort: false, reserve: 50000000000000000n } }),
+}))
 vi.mock('../../../hooks/useWalletTestnetBalances', () => ({
   useWalletTestnetBalances: () => ({
     walletBalances: { Arc: mockArcBalance },
@@ -210,7 +213,7 @@ describe('EarnActionModal minimal 2-column Morpho layout', () => {
     expect(html).toContain('$105.16M')
     expect(html).toContain('Available Liquidity')
     expect(html).toContain('$42.50M')
-    expect(html).toContain('Net APY')
+    expect(html).toContain('Variable APY · Current')
     expect(html).toContain('4.20%')
     expect(html).toContain('Your Position')
     expect(html).toContain('1.00K USDC')
@@ -302,7 +305,7 @@ describe('EarnActionModal minimal 2-column Morpho layout', () => {
     expect(html).toContain('$900.00K')
     expect(html).toContain('$540.00K')
     expect(html).toContain('2.50%')
-    expect(html).toContain('0.5000 cirBTC')
+    expect(html).toContain('0.5 cirBTC')
     expect(html).toContain('≈ $45.00K')
     expect(html).toContain('Liquidity Fee')
     expect(html).not.toContain('Performance Fee')
@@ -335,7 +338,7 @@ describe('EarnActionModal minimal 2-column Morpho layout', () => {
     expect(html).toContain('disabled=""')
   })
 
-  it('uses exactTokenBalances.USDC for Morpho/Veda gas reserve math and case-insensitive USDC hint', () => {
+  it('shows the raw-unit spendable cap from the selected ERC-20 and gas balance', () => {
     const prev = { ...mockArcBalance }
     mockArcBalance.usdc = '0.05'
     mockArcBalance.exactTokenBalances = { USDC: '0.059' }
@@ -352,7 +355,7 @@ describe('EarnActionModal minimal 2-column Morpho layout', () => {
         })
       )
 
-      expect(html).toContain('0.0090 usdc')
+      expect(html).toContain('0.009 usdc')
       expect(html).not.toContain('0.05 USDC reserved automatically for gas')
     } finally {
       mockArcBalance.usdc = prev.usdc

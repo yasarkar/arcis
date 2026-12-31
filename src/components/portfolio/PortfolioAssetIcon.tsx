@@ -26,16 +26,16 @@ export function PortfolioAssetIcon({ symbol, size = 24, className = 'w-full h-fu
     return <PinnedTokenIcon symbol="sei" variant="branded" size={size} className={className} />
   }
   if (s === 's' || s === 'sonic') {
-    return <PinnedNetworkIcon name="sonic" variant="mono" size={size} className="text-white" />
+    return <PinnedNetworkIcon name="sonic" variant="mono" size={size} className="text-[var(--v2-ink)]" />
   }
   if (s === 'phrs' || s === 'pharos') {
     return <img src={PhrsIcon} alt="PHRS" className={className} />
   }
   if (s === 'xpl' || s === 'plasma') {
-    return <PinnedTokenIcon symbol="xpl" variant="mono" size={size} className="text-white" />
+    return <PinnedTokenIcon symbol="xpl" variant="mono" size={size} className="text-[var(--v2-ink)]" />
   }
   if (s === 'okb' || s === 'xlayer' || s === 'x-layer') {
-    return <PinnedTokenIcon symbol="okb" variant="mono" size={size} className="text-white" />
+    return <PinnedTokenIcon symbol="okb" variant="mono" size={size} className="text-[var(--v2-ink)]" />
   }
   return <PinnedTokenIcon symbol={s} variant="branded" size={size} className={className} />
 }

@@ -1,4 +1,6 @@
 // Slash Commands Configuration for Ask Arcis Copilot
+import type { NetworkMode } from './networks/networkRegistry.js'
+
 export interface SlashCommandItem {
   id: string
   command: string // e.g. '/strategy'
@@ -27,7 +29,7 @@ export const COPILOT_SLASH_COMMANDS: SlashCommandItem[] = [
     id: 'slash-send',
     command: '/send',
     title: 'Send Payments',
-    description: 'Send USDC/EURC to any recipient address with optional memo on Arc Testnet.',
+    description: 'Send USDC/EURC to any recipient address with optional memo on Arc.',
     syntax: '/send [amount] [token] to [0x...]',
     category: 'Tools',
     icon: '📤',
@@ -38,7 +40,7 @@ export const COPILOT_SLASH_COMMANDS: SlashCommandItem[] = [
     command: '/swap',
     title: 'Instant DEX Swap',
     description: 'Instantly swap tokens on Arc DEX with USDC gas optimization.',
-    syntax: '/swap [amount] [token]',
+    syntax: '/swap [amount] [from] to [to]',
     category: 'Trading',
     icon: '🔄',
     templatePrompt: 'Swap 10 USDC to EURC',
@@ -47,7 +49,7 @@ export const COPILOT_SLASH_COMMANDS: SlashCommandItem[] = [
     id: 'slash-bridge',
     command: '/bridge',
     title: 'Circle CCTP Bridge',
-    description: 'Bridge USDC between Arc Testnet and supported EVM testnets (Ethereum, Base, Arbitrum, Optimism, Polygon, Avalanche)',
+    description: 'Bridge USDC between Arc and supported EVM chains (Ethereum, Base, Arbitrum, Optimism, Polygon, Avalanche)',
     syntax: '/bridge [amount] [destination]',
     category: 'Bridge',
     icon: '🌉',
@@ -57,7 +59,7 @@ export const COPILOT_SLASH_COMMANDS: SlashCommandItem[] = [
     id: 'slash-vault',
     command: '/vault',
     title: 'Real-Yield Vault Deposit',
-    description: 'Compound real yield (8.42% APY) with automatic rebalancing.',
+    description: 'Deposit USDC into the Arcis vault on Arc. The yield varies.',
     syntax: '/vault [amount]',
     category: 'Yield',
     icon: '🏦',
@@ -136,3 +138,115 @@ export const COPILOT_SLASH_COMMANDS: SlashCommandItem[] = [
     templatePrompt: 'What is Arcis and what makes it unique on Arc L1?',
   },
 ]
+
+const TESTNET_ONLY_SLASH_COMMANDS = new Set([
+  'slash-vault',
+  'slash-add-lp',
+  'slash-remove-lp',
+  'slash-claim',
+  'slash-arbitrage',
+  'slash-session',
+])
+
+const MAINNET_ONLY_SLASH_COMMANDS: SlashCommandItem[] = [
+  {
+    id: 'slash-earn',
+    command: '/earn',
+    title: 'Earn Vaults',
+    description: 'Preview live Arc Earn vaults (Morpho / Aave / Veda) and open in Pools.',
+    syntax: '/earn [amount] [asset]',
+    category: 'Yield',
+    icon: '📈',
+    templatePrompt: 'Find the best USDC earn vault on Arc',
+  },
+  {
+    id: 'slash-borrow',
+    command: '/borrow',
+    title: 'Borrow Markets',
+    description: 'Preview live Arc borrow markets and open in Pools.',
+    syntax: '/borrow [amount] [asset]',
+    category: 'Yield',
+    icon: '🏦',
+    templatePrompt: 'Preview USDC borrow markets on Arc',
+  },
+]
+
+/** Returns slash commands scoped to the active networkMode (Mainnet keeps advisory + supported flows). */
+export function getCopilotSlashCommands(mode: NetworkMode = 'testnet'): SlashCommandItem[] {
+  if (mode !== 'mainnet') return COPILOT_SLASH_COMMANDS
+  const base = COPILOT_SLASH_COMMANDS
+    .filter((cmd) => !TESTNET_ONLY_SLASH_COMMANDS.has(cmd.id))
+    .map((cmd) => {
+      if (cmd.id === 'slash-send') {
+        return { ...cmd, description: 'Guidance for sending USDC/EURC on Arc and supported EVM chains.' }
+      }
+      if (cmd.id === 'slash-swap') {
+        return {
+          ...cmd,
+          description: 'Swap tokens across 13 supported EVM chains with explicit browser wallet confirmation.',
+          templatePrompt: 'Swap 100 USDC to ETH on Base',
+        }
+      }
+      if (cmd.id === 'slash-bridge') {
+        return {
+          ...cmd,
+          description: 'Bridge USDC between Arc and supported EVM chains (Ethereum, Base, Arbitrum, Optimism, Polygon, Avalanche).',
+          templatePrompt: 'Bridge 50 USDC to Base',
+        }
+      }
+      return cmd
+    })
+  return [...base, ...MAINNET_ONLY_SLASH_COMMANDS]
+}
+
+export type SlashResolution =
+  | { directActionKey: NonNullable<SlashCommandItem['directActionKey']> }
+  | { prompt: string }
+  | { message: string }
+
+/**
+ * Turns a typed or selected slash command into what Ask Arco should do. The menu, the Send button and
+ * the chat hook all use this, so "/claim" means the same however it is sent. Null when the text is not one.
+ */
+export function resolveSlashCommand(text: string, mode: NetworkMode = 'testnet'): SlashResolution | null {
+  const match = text.trim().match(/^\/([a-z][a-z-]*)(?:\s+([\s\S]+))?$/i)
+  if (!match) return null
+  // Mainnet has no Arcis vault; a deposit there means an Earn vault.
+  const typed = `/${match[1].toLowerCase()}`
+  const name = mode === 'mainnet' && typed === '/vault' ? '/earn' : typed
+  const args = (match[2] || '').trim()
+  const available = getCopilotSlashCommands(mode)
+  const command = available.find((item) => item.command === name)
+
+  if (!command) {
+    const otherMode = mode === 'mainnet' ? 'testnet' : 'mainnet'
+    if (getCopilotSlashCommands(otherMode).some((item) => item.command === name)) {
+      const label = otherMode === 'mainnet' ? 'Mainnet' : 'Testnet'
+      return {
+        message: `<strong>${name} works only on ${label} / ${name} yalnızca ${label} modunda çalışır.</strong>\n\nSwitch networks in the header to use it. Nothing was prepared. / Kullanmak için üst menüden ağı değiştirin. İşlem hazırlanmadı.`,
+      }
+    }
+    return {
+      message: `<strong>Unknown command / Bilinmeyen komut.</strong>\n\nAvailable / Kullanılabilir: ${available
+        .map((item) => `<code>${item.command}</code>`)
+        .join(', ')}`,
+    }
+  }
+
+  if (command.directActionKey) return { directActionKey: command.directActionKey }
+  const template = command.templatePrompt || command.command
+  if (name === '/earn') {
+    // Without an amount this lists vaults; with one it previews a deposit.
+    return { prompt: !args ? template : /\d/.test(args) ? `Deposit ${args} into an earn vault` : `Find the best ${args} earn vault on Arc` }
+  }
+  if (name === '/borrow') return { prompt: args ? `Borrow ${args}` : template }
+  // Naming a pool must never widen into claiming from every pool.
+  if (name === '/claim') return { prompt: args ? `Claim fees from ${args}` : template }
+  if (!command.syntax.includes('[')) return { prompt: template }
+  if (!args) {
+    return {
+      message: `<strong>Add the details / Ayrıntıları ekleyin.</strong>\n\nWrite it like this / Şöyle yazın: <code>${command.syntax}</code>\n\nExample / Örnek: ${template}`,
+    }
+  }
+  return { prompt: `${name} ${args}` }
+}

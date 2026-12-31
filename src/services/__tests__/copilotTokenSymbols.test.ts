@@ -101,7 +101,7 @@ describe('WBTC is refused, never silently routed to another asset', () => {
     for (const prompt of [`send 1 wbtc to ${RECIPIENT}`, `send 0.5 btc to ${RECIPIENT}`]) {
       const result = parseLocalIntentFallback(prompt)
       expect(result.actionPayload).toBeUndefined()
-      expect(result.message).toContain('WBTC is not available on Arc Testnet')
+      expect(result.message).toContain('WBTC is not available on Arc.')
       expect(result.message).toContain('cirBTC')
     }
   })
@@ -109,6 +109,6 @@ describe('WBTC is refused, never silently routed to another asset', () => {
   it('answers a WBTC swap with guidance too', () => {
     const result = parseLocalIntentFallback('swap 100 usdc to btc')
     expect(result.actionPayload).toBeUndefined()
-    expect(result.message).toContain('WBTC is not available on Arc Testnet')
+    expect(result.message).toContain('WBTC is not available on Arc.')
   })
 })

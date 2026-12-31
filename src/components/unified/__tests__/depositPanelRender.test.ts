@@ -57,9 +57,9 @@ describe('DepositPanel render', () => {
   it('renders the deposit form with an accessible chain selector and decimal amount input', () => {
     const markup = renderPanel()
 
-    expect(markup).toContain('NETWORK')
-    expect(markup).toContain('AMOUNT')
-    expect(markup).toContain('DEPOSIT USDC TO GATEWAY')
+    expect(markup).toContain('Network')
+    expect(markup).toContain('Amount')
+    expect(markup).toContain('Deposit USDC to Gateway')
     expect(markup).toContain('ub-select-trigger')
     expect(markup).toContain('aria-haspopup="listbox"')
     expect(markup).toContain('aria-expanded="false"')
@@ -74,8 +74,8 @@ describe('DepositPanel render', () => {
 
   it('does not attempt a network switch label when the wallet already sits on the deposit chain', () => {
     const markup = renderPanel()
-    expect(markup).not.toContain('&amp; DEPOSIT')
-    expect(markup).not.toContain('SWITCH TO')
+    expect(markup).not.toContain('&amp; deposit')
+    expect(markup).not.toContain('Switch to ')
   })
 
   it('blocks Passkey deposits on Mainnet with a Testnet-only alert and disabled submit button', () => {
@@ -125,5 +125,23 @@ describe('DepositPanel render', () => {
       activeAuthSource: 'evm',
     })
     expect(markup).not.toContain('currently supported on Testnet only')
+  })
+
+  it('meets minimum hit-target classes on MAX and Close controls', () => {
+    const markup = renderPanel()
+    expect(markup).toContain('min-h-[28px]')
+    expect(markup).toContain('text-xs font-semibold')
+    expect(markup).toContain('w-10 h-10 sm:w-9 sm:h-9')
+  })
+
+  it('renders quick percentage chips and 2-step settlement indicator', () => {
+    const markup = renderPanel()
+    expect(markup).toContain('25%')
+    expect(markup).toContain('50%')
+    expect(markup).toContain('75%')
+    expect(markup.indexOf('id="ub-deposit-amount"')).toBeLessThan(markup.indexOf('Quick deposit amounts'))
+    expect(markup).toContain('On-chain deposit · instant')
+    expect(markup).toContain('Gateway indexing · ~30–60s')
+    expect(markup).not.toContain('New unified balance')
   })
 })

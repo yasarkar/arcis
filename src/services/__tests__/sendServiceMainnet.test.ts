@@ -1,18 +1,51 @@
 import { describe, expect, it, vi, afterEach } from 'vitest'
 import { numberToHex, parseGwei } from 'viem'
-import { arcMainnet, arcTestnet, MAINNET_NETWORKS } from '../../config/networks/networkRegistry'
+import { getNetworkRpcUrls, arcMainnet, arcTestnet, MAINNET_NETWORKS } from '../../config/networks/networkRegistry'
 import * as rpcModule from '../rpc'
 import {
+  patchViemAdapterAllowanceCeiling,
   resolveSendTokenIdentifier,
   resolveViemChainAndRpc,
   wrapProviderWithMainnetPriority,
 } from '../sendService'
 
+describe('Earn USDC top-ups', () => {
+  it.each([0n, 20000000n, 100000000n, null])('preserves the SDK delta and authorization with allowance %s', async current => {
+    const prepare = vi.fn()
+    const adapter = patchViemAdapterAllowanceCeiling({ prepareAction: prepare }, 'earn')
+    const context = { chain: 'Arc', address: '0x1111111111111111111111111111111111111111' }
+    const extra = { authorization: { id: 'test' } }
+    const required = 100000000n
+    const read = async () => {
+      if (current === null) throw new Error('RPC unavailable')
+      return current
+    }
+    const allowance = await read().catch(() => null)
+    if (allowance !== null && allowance < required) {
+      const amount = required - allowance + 1n
+      await adapter.prepareAction('usdc.increaseAllowance', { amount }, context, extra)
+      expect(prepare).toHaveBeenCalledWith('usdc.increaseAllowance', { amount }, context, extra)
+      expect(allowance + prepare.mock.calls[0][1].amount).toBe(required + 1n)
+    } else {
+      expect(prepare).not.toHaveBeenCalled()
+    }
+    await expect(adapter.prepareAction('usdc.increaseAllowance', { amount: 2n ** 256n - 1n }, context, extra))
+      .rejects.toThrow('unlimited approval')
+  })
+})
+
 describe('sendService Mainnet routing and token resolution', () => {
   it('routes Arc Mainnet to chain 5042 without hijacking to Arc Testnet', () => {
+    for (const value of ['Arc', '5042', '0x13b2', 5042]) {
+      expect(resolveViemChainAndRpc(value).viemChain.id).toBe(5042)
+    }
+    for (const value of [undefined, 'unknown', 999999999, { chain: 'Arc', chainId: 5042002 }]) {
+      expect(() => resolveViemChainAndRpc(value)).toThrow()
+    }
     const byChain = resolveViemChainAndRpc({ chain: 'Arc', name: 'Arc', chainId: arcMainnet.id })
     expect(byChain.viemChain.id).toBe(5042)
-    expect(byChain.rpcUrl).toContain('mainnet.arc.io')
+    expect(byChain.rpcUrl === getNetworkRpcUrls('Arc')[0]).toBe(true)
+    expect(new URL(byChain.rpcUrl).protocol).toBe('https:')
 
     const byNameOnly = resolveViemChainAndRpc({ name: 'Arc' })
     expect(byNameOnly.viemChain.id).toBe(5042)

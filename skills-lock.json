@@ -61,11 +61,23 @@
       "skillPath": "plugins/circle/skills/buy-crypto/SKILL.md",
       "computedHash": "98e7459c6508a9cceecc1f49ca7b74675b5e604021e5c335bbbe965502270c11"
     },
+    "frontend-design": {
+      "source": "anthropics/skills",
+      "sourceType": "github",
+      "skillPath": "skills/frontend-design/SKILL.md",
+      "computedHash": "106acf230014cbb43ca34e6410371321b56ca742f9ee0442e8ec05bf02eb0384"
+    },
     "fund-agent-wallet": {
       "source": "circlefin/skills",
       "sourceType": "github",
       "skillPath": "plugins/circle/skills/fund-agent-wallet/SKILL.md",
       "computedHash": "b21b4e887a8610c01683d893c53ce43d49543414039ee9a5c3a131edd5f5f81c"
+    },
+    "impeccable": {
+      "source": "pbakaus/impeccable",
+      "sourceType": "github",
+      "skillPath": ".agents/skills/impeccable/SKILL.md",
+      "computedHash": "7587443d1756b9393dea0809036225d5a724c30efa206c9985979f716871c419"
     },
     "migrate-graphql-to-rest": {
       "source": "morpho-org/morpho-skills",

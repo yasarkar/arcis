@@ -1,4 +1,4 @@
-import { type Hex, parseUnits, encodeFunctionData, decodeEventLog, createWalletClient, http, type Address } from 'viem'
+import { type Hex, formatUnits, parseUnits, encodeFunctionData, decodeEventLog, type Address } from 'viem'
 import {
   POOL_CONTRACTS,
   ERC20_ABI,
@@ -7,7 +7,6 @@ import {
   POOL_DEFAULT_SLIPPAGE_BPS,
   poolMinOut,
 } from '../../config/poolsConfig'
-import { arcTestnet, ARC_METADATA } from '../../config/arcChain'
 import { numberToExactDecimal } from '../../utils/copilotAmount'
 import { resolveArcActualFeeUsdc } from '../arcGasService'
 import { getResilientPublicClient } from '../rpc'
@@ -35,6 +34,8 @@ import {
   isTransactionHash,
   getVerifiedArcReceipt,
 } from './copilotCommon'
+import { createSessionSigner, unconfirmedSessionSpend } from './sessionSpend'
+import { VAULT_SHARE_DECIMALS } from './copilotVaultWithdrawQuote'
 
 const log = logger.createScope('copilotDepositAction')
 
@@ -80,6 +81,7 @@ export async function executeCopilotDepositAction(
       if (onProgress) onProgress('signing')
       if (onProgress) onProgress('broadcasting')
 
+      const session = createSessionSigner(ephemeralAccount)
       try {
         let enclaveGuardedDepositArgs: readonly [bigint, Hex, bigint] | null = null
         if (POOL_VERSION_V4) {
@@ -98,12 +100,6 @@ export async function executeCopilotDepositAction(
           }
         }
 
-        const walletClient = createWalletClient({
-          account: ephemeralAccount,
-          chain: arcTestnet,
-          transport: http(ARC_METADATA.rpcHttpUrl),
-        })
-
         const allowance = (await resilientClient.readContract({
           address: POOL_CONTRACTS.USDC,
           abi: ERC20_ABI,
@@ -112,7 +108,7 @@ export async function executeCopilotDepositAction(
         })) as bigint
 
         if (allowance < amountUnits) {
-          const approveHash = await walletClient.sendTransaction({
+          const approveHash = await session.send({
             to: POOL_CONTRACTS.USDC as Hex,
             data: encodeFunctionData({
               abi: ERC20_ABI,
@@ -124,7 +120,7 @@ export async function executeCopilotDepositAction(
           await resilientClient.waitForTransactionReceipt({ hash: approveHash, timeout: 20000 })
         }
 
-        const depositHash = await walletClient.sendTransaction({
+        const depositHash = await session.spend({
           to: POOL_CONTRACTS.YIELD_VAULT as Hex,
           data: enclaveGuardedDepositArgs
             ? encodeFunctionData({
@@ -205,6 +201,11 @@ export async function executeCopilotDepositAction(
           timestamp: Date.now(),
         }
       } catch (enclaveDepErr: any) {
+        if (session.spendHash) {
+          log.error('Autonomous deposit failed after it was submitted; not falling back to the wallet:', enclaveDepErr)
+          onProgress?.('pending')
+          return unconfirmedSessionSpend({ actionType: 'deposit', txHash: session.spendHash, amountIn: amount }, startTime)
+        }
         log.warn('Autonomous enclave deposit error, falling back to connected provider:', enclaveDepErr)
       }
     }
@@ -569,7 +570,7 @@ export async function executeCopilotDepositAction(
     fromToken: 'USDC',
     toToken: 'af-USDC',
     amountIn: amount,
-    ...(sharesReceived !== null && { amountOut: Number(sharesReceived) / 1e6 }),
+    ...(sharesReceived !== null && { amountOut: Number(formatUnits(sharesReceived, VAULT_SHARE_DECIMALS)) }),
     apy,
     gasUsdc: fee.feeUsdc ?? 0,
     actualGasUsdc: fee.feeUsdc,

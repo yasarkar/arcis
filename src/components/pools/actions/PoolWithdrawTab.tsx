@@ -73,29 +73,18 @@ export const PoolWithdrawTab: React.FC<PoolWithdrawTabProps> = ({
     <div>
       {/* LP Withdraw Payout Switcher */}
       {isLp && (
-        <div style={{ display: 'flex', gap: 8, marginBottom: 18 }}>
+        <div className="flex gap-2 mb-4">
           {hasUsdc && (
             <button
               type="button"
               onClick={() => setLpPayoutMode('usdc')}
-              style={{
-                flex: 1,
-                padding: '8px 12px',
-                borderRadius: 10,
-                background: lpPayoutMode === 'usdc' ? 'rgba(152, 150, 255, 0.18)' : 'rgba(255, 255, 255, 0.03)',
-                border: lpPayoutMode === 'usdc' ? '1px solid rgba(152, 150, 255, 0.4)' : '1px solid rgba(255, 255, 255, 0.06)',
-                color: lpPayoutMode === 'usdc' ? '#fff' : 'var(--fp-3)',
-                fontSize: 12,
-                fontFamily: 'var(--font-app)',
-                fontWeight: 600,
-                cursor: 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: 6,
-              }}
+              className={`flex-1 py-2 px-3 rounded-xl text-xs font-semibold cursor-pointer flex items-center justify-center gap-1.5 transition-[background-color,border-color,color] duration-150 v2-focus-ring border ${
+                lpPayoutMode === 'usdc'
+                  ? 'bg-[var(--v2-accent-soft)] border-[var(--v2-accent)]/30 text-[var(--v2-accent-hover)]'
+                  : 'bg-[var(--v2-surface-subtle)] border-[var(--v2-border)] text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)]'
+              }`}
             >
-              <Plus size={13} style={{ color: 'var(--purple-1)' }} />
+              <Plus size={13} className="text-[var(--v2-accent)]" />
               <span>Single Token</span>
             </button>
           )}
@@ -103,22 +92,13 @@ export const PoolWithdrawTab: React.FC<PoolWithdrawTabProps> = ({
           <button
             type="button"
             onClick={() => setLpPayoutMode('dual')}
-            style={{
-              flex: 1,
-              padding: '8px 12px',
-              borderRadius: 10,
-              background: (!hasUsdc || lpPayoutMode === 'dual') ? 'rgba(152, 150, 255, 0.18)' : 'rgba(255, 255, 255, 0.03)',
-              border: (!hasUsdc || lpPayoutMode === 'dual') ? '1px solid rgba(152, 150, 255, 0.4)' : '1px solid rgba(255, 255, 255, 0.06)',
-              color: (!hasUsdc || lpPayoutMode === 'dual') ? '#fff' : 'var(--fp-3)',
-              fontSize: 12,
-              fontFamily: 'var(--font-app)',
-              fontWeight: 600,
-              cursor: hasUsdc ? 'pointer' : 'default',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 6,
-            }}
+            className={`flex-1 py-2 px-3 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-[background-color,border-color,color] duration-150 v2-focus-ring border ${
+              hasUsdc ? 'cursor-pointer' : 'cursor-default'
+            } ${
+              !hasUsdc || lpPayoutMode === 'dual'
+                ? 'bg-[var(--v2-accent-soft)] border-[var(--v2-accent)]/30 text-[var(--v2-accent-hover)]'
+                : 'bg-[var(--v2-surface-subtle)] border-[var(--v2-border)] text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)]'
+            }`}
           >
             <Layers size={13} />
             <span>{hasUsdc ? 'Both Tokens' : `Dual Payout (${tokenASymbol} + ${counterTokenSymbol})`}</span>
@@ -129,6 +109,7 @@ export const PoolWithdrawTab: React.FC<PoolWithdrawTabProps> = ({
       {/* Single Token / Zap Withdraw input */}
       <div className="mb-4">
         <AssetInputPanel
+          surface="light"
           label={depositLabel}
           amount={amount}
           onAmountChange={handleAmountInputChange}
@@ -153,24 +134,12 @@ export const PoolWithdrawTab: React.FC<PoolWithdrawTabProps> = ({
 
       {/* Proportional Withdrawal Breakdown (LP Pools) */}
       {isLp && inputAmountNum > 0 && withdrawAssetReturns && (
-        <div
-          style={{
-            background: 'rgba(15, 18, 35, 0.85)',
-            border: '1px solid rgba(152, 150, 255, 0.2)',
-            borderRadius: 12,
-            padding: '10px 14px',
-            marginBottom: 16,
-            fontSize: 11,
-            fontFamily: 'var(--font-app)',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 6,
-          }}
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: 'var(--fp-3)' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+        <div className="rounded-xl p-3 mb-4 bg-[#F7FAFF] border border-[var(--v2-border)] text-[11px] flex flex-col gap-1.5">
+          <div className="flex justify-between items-center text-[var(--v2-ink-muted)]">
+            <div className="flex items-center gap-1">
               <span>Estimated Return ({lpPayoutMode === 'usdc' ? '100% USDC' : 'Dual Assets'}):</span>
               <InfoTooltip
+                surface="light"
                 content={
                   lpPayoutMode === 'usdc'
                     ? `Proportional pool assets redeemed and automatically swapped to USDC with ${slippage}% slippage tolerance.`
@@ -179,73 +148,62 @@ export const PoolWithdrawTab: React.FC<PoolWithdrawTabProps> = ({
                 position="top"
                 align="start"
                 size={11}
-                iconClassName="w-3 h-3 text-slate-400 hover:text-indigo-300 cursor-help transition-colors"
+                iconClassName="w-3 h-3 text-[var(--v2-ink-muted)] hover:text-[var(--v2-accent)] cursor-help transition-colors"
               />
             </div>
-            <span style={{ color: '#fff', fontWeight: 600 }}>
+            <span className="text-[var(--v2-ink)] font-semibold v2-tabular">
               {lpPayoutMode === 'usdc'
                 ? `~${(parseFloat(withdrawAssetReturns.amountA) + (parseFloat(withdrawAssetReturns.amountB) * exchangeRate)).toFixed(2)} ${tokenASymbol}`
                 : `~${withdrawAssetReturns.amountA} ${tokenASymbol} + ~${withdrawAssetReturns.amountB} ${counterTokenSymbol}`}
             </span>
           </div>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: 'var(--fp-3)' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+          <div className="flex justify-between items-center text-[var(--v2-ink-muted)]">
+            <div className="flex items-center gap-1">
               <span>Underlying Proportional Assets:</span>
               <InfoTooltip
+                surface="light"
                 content="Underlying assets corresponding to your LP token share before any conversions."
                 position="top"
                 align="start"
                 size={11}
-                iconClassName="w-3 h-3 text-slate-400 hover:text-indigo-300 cursor-help transition-colors"
+                iconClassName="w-3 h-3 text-[var(--v2-ink-muted)] hover:text-[var(--v2-accent)] cursor-help transition-colors"
               />
             </div>
-            <span style={{ color: 'var(--fp-2)' }}>
-              {withdrawAssetReturns.amountA} ${tokenASymbol} / {withdrawAssetReturns.amountB} {counterTokenSymbol}
+            <span className="text-[var(--v2-ink)] v2-tabular">
+              {withdrawAssetReturns.amountA} {tokenASymbol} / {withdrawAssetReturns.amountB} {counterTokenSymbol}
             </span>
           </div>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: 'var(--fp-3)' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+          <div className="flex justify-between items-center text-[var(--v2-ink-muted)]">
+            <div className="flex items-center gap-1">
               <span>Slippage Protection:</span>
               <InfoTooltip
+                surface="light"
                 content="Maximum slippage tolerance applied during the withdrawal and any auto-swap."
                 position="top"
                 align="start"
                 size={11}
-                iconClassName="w-3 h-3 text-slate-400 hover:text-indigo-300 cursor-help transition-colors"
+                iconClassName="w-3 h-3 text-[var(--v2-ink-muted)] hover:text-[var(--v2-accent)] cursor-help transition-colors"
               />
             </div>
-            <span style={{ color: 'var(--fp-2)' }}>{slippage}%</span>
+            <span className="text-[var(--v2-ink)] v2-tabular">{slippage}%</span>
           </div>
         </div>
       )}
 
       {/* Vault Redeem Breakdown */}
       {isVault && inputAmountNum > 0 && (
-        <div
-          style={{
-            background: 'rgba(15, 18, 35, 0.85)',
-            border: '1px solid rgba(152, 150, 255, 0.2)',
-            borderRadius: 12,
-            padding: '10px 14px',
-            marginBottom: 16,
-            fontSize: 11,
-            fontFamily: 'var(--font-app)',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 6,
-          }}
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--fp-3)' }}>
+        <div className="rounded-xl p-3 mb-4 bg-[#F7FAFF] border border-[var(--v2-border)] text-[11px] flex flex-col gap-1.5">
+          <div className="flex justify-between text-[var(--v2-ink-muted)]">
             <span>Redeeming Asset:</span>
-            <span style={{ color: '#fff', fontWeight: 600 }}>Pure USDC (Direct to Wallet)</span>
+            <span className="text-[var(--v2-ink)] font-semibold">Pure USDC (Direct to Wallet)</span>
           </div>
-          <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--fp-3)' }}>
+          <div className="flex justify-between text-[var(--v2-ink-muted)]">
             <span>Vault Shares Burned:</span>
-            <span style={{ color: 'var(--purple-1)', fontWeight: 600 }}>~{inputAmountNum.toFixed(2)} af-USDC</span>
+            <span className="text-[var(--v2-accent-hover)] font-semibold v2-tabular">~{inputAmountNum.toFixed(2)} af-USDC</span>
           </div>
-          <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--fp-3)' }}>
+          <div className="flex justify-between text-[var(--v2-ink-muted)]">
             <span>Protocol Lockup / Penalty:</span>
-            <span style={{ color: '#34d399', fontWeight: 600 }}>0% (Flexible / No Penalty)</span>
+            <span className="text-[var(--v2-mainnet-text)] font-semibold">0% (Flexible / No Penalty)</span>
           </div>
         </div>
       )}

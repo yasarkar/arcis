@@ -697,7 +697,7 @@ export default function PoolActionModal({
           reserveUnits,
           nativeDecimals: nativeDec,
           nativeSymbol: 'USDC',
-          chainLabel: 'Arc Testnet',
+          chainLabel: 'Arc',
         })
       : null
 
@@ -1026,7 +1026,7 @@ export default function PoolActionModal({
 
     if (activeMode === 'swap') {
       if (isPoolEmpty) {
-        setErrorMsg('Cannot swap: This AMM pool currently has 0 reserves on Arc Testnet. Please supply liquidity first via Dual-Asset Deposit.')
+        setErrorMsg('Cannot swap: This AMM pool currently has 0 reserves on Arc. Please supply liquidity first via Dual-Asset Deposit.')
         return
       }
       if (swapAmountInNum <= 0) {
@@ -1046,7 +1046,7 @@ export default function PoolActionModal({
         onClose()
       } catch (err: any) {
         console.error('[PoolActionModal] Swap Error:', err)
-        handleActionError(err, 'Swap transaction failed on Arc Testnet.')
+        handleActionError(err, 'Swap transaction failed on Arc.')
       } finally {
         setIsProcessing(false)
       }
@@ -1057,7 +1057,7 @@ export default function PoolActionModal({
       if (depositSource === 'crosschain') {
         if (isLp && isPoolEmpty) {
           setErrorMsg(
-            `Single-token liquidity is unavailable: This pool currently has 0 reserves on Arc Testnet. Adding liquidity with a single token requires existing reserves to auto-balance into ${counterTokenSymbol}. Please supply both assets via Dual-Asset Deposit.`
+            `Single-token liquidity is unavailable: This pool currently has 0 reserves on Arc. Adding liquidity with a single token requires existing reserves to auto-balance into ${counterTokenSymbol}. Please supply both assets via Dual-Asset Deposit.`
           )
           return
         }
@@ -1113,7 +1113,7 @@ export default function PoolActionModal({
           onClose()
         } catch (err: any) {
           console.error('[PoolActionModal] Dual Deposit Error:', err)
-          handleActionError(err, 'Transaction failed on Arc Testnet.')
+          handleActionError(err, 'Transaction failed on Arc.')
         } finally {
           setIsProcessing(false)
         }
@@ -1131,7 +1131,7 @@ export default function PoolActionModal({
 
       if (isLp && lpDepositMethod === 'zap' && isPoolEmpty) {
         setErrorMsg(
-          `Single-token liquidity is unavailable: This pool currently has 0 reserves on Arc Testnet. Please supply both assets via Dual-Asset Deposit or deposit single-sided USDC into the USDC Yield Vault.`
+          `Single-token liquidity is unavailable: This pool currently has 0 reserves on Arc. Please supply both assets via Dual-Asset Deposit or deposit single-sided USDC into the USDC Yield Vault.`
         )
         return
       }
@@ -1172,7 +1172,7 @@ export default function PoolActionModal({
         onClose()
       } catch (err: any) {
         console.error('[PoolActionModal] Withdraw Error:', err)
-        handleActionError(err, 'Withdrawal failed on Arc Testnet.')
+        handleActionError(err, 'Withdrawal failed on Arc.')
       } finally {
         setIsProcessing(false)
       }
@@ -1201,27 +1201,26 @@ export default function PoolActionModal({
   return createPortal(
     <>
       <div
-        className="fixed inset-0 z-[999] flex items-center justify-center p-4 sm:p-6 overflow-y-auto bg-black/75 backdrop-blur-md overscroll-contain touch-none animate-in fade-in duration-200"
+        data-arcis-surface="light"
+        className="modal-unzoom-100 fixed inset-0 z-[999] flex items-center justify-center p-4 sm:p-6 overflow-y-auto backdrop-blur-sm overscroll-contain touch-none animate-in fade-in duration-200"
+        style={{ backgroundColor: 'var(--v2-scrim)' }}
         onClick={(e) => {
           if (e.target === e.currentTarget && !isProcessing) onClose()
         }}
       >
         <div
-          className="relative w-full max-w-[580px] my-auto rounded-3xl overflow-hidden shadow-2xl transition-all border animate-in fade-in zoom-in-95 duration-200"
+          className="relative w-full max-w-[580px] my-auto rounded-[28px] overflow-hidden border border-[var(--v2-border)] bg-[var(--v2-surface-solid)] shadow-[0_28px_64px_-16px_rgba(11,26,51,0.22)] animate-in fade-in zoom-in-95 duration-200"
           style={{
             maxHeight: 'min(90vh, 880px)',
             overflowY: 'auto',
-            background: 'linear-gradient(180deg, rgba(20, 24, 44, 0.96) 0%, rgba(12, 14, 26, 0.98) 100%)',
-            borderColor: 'rgba(152, 150, 255, 0.35)',
-            boxShadow: '0 25px 60px -15px rgba(0, 0, 0, 0.8), 0 0 40px rgba(99, 102, 241, 0.15)',
-            borderRadius: 24,
             padding: '28px',
             position: 'relative',
+            fontFamily: 'var(--v2-font-sans)',
           }}
           onClick={(e) => e.stopPropagation()}
         >
-          {/* Glow ambient header accent */}
-          <div className="absolute top-0 left-1/2 -translate-x-1/2 w-3/4 h-24 bg-gradient-to-r from-blue-500/20 via-indigo-500/30 to-purple-500/20 blur-3xl pointer-events-none" />
+          {/* Subtle top ambient accent */}
+          <div className="absolute top-0 left-1/2 -translate-x-1/2 w-3/4 h-24 bg-gradient-to-r from-[#0B53BF]/10 via-[#2775CA]/12 to-[#0EA5E9]/10 blur-3xl pointer-events-none" />
 
           {/* Top-Right Controls */}
           <div
@@ -1235,20 +1234,16 @@ export default function PoolActionModal({
               zIndex: 10,
             }}
           >
-            <Tooltip content="Slippage Settings" position="bottom" align="end">
+            <Tooltip surface="light" content="Slippage Settings" position="bottom" align="end">
               <button
                 onClick={() => setShowSettings((prev) => !prev)}
                 disabled={isProcessing}
                 type="button"
-                className="ub-action-btn"
-                style={{
-                  padding: 8,
-                  borderRadius: '50%',
-                  background: showSettings ? 'rgba(152, 150, 255, 0.25)' : undefined,
-                  borderColor: showSettings ? 'rgba(152, 150, 255, 0.5)' : undefined,
-                  color: showSettings ? '#fff' : 'var(--fp-3)',
-                  transition: 'all 0.15s ease',
-                }}
+                className={`v2-focus-ring w-9 h-9 rounded-full inline-flex items-center justify-center border transition-colors cursor-pointer disabled:opacity-50 ${
+                  showSettings
+                    ? 'bg-[var(--v2-accent-soft)] border-[rgba(11,83,191,0.34)] text-[var(--v2-accent-hover)]'
+                    : 'bg-[var(--v2-surface-solid)] border-[var(--v2-border)] text-[var(--v2-ink-muted)] hover:bg-[var(--v2-accent-soft)] hover:text-[var(--v2-ink)]'
+                }`}
               >
                 <Settings size={15} />
               </button>
@@ -1258,49 +1253,32 @@ export default function PoolActionModal({
               onClick={onClose}
               disabled={isProcessing}
               type="button"
-              className="ub-action-btn"
-              style={{
-                padding: 8,
-                borderRadius: '50%',
-              }}
+              className="v2-focus-ring w-9 h-9 rounded-full inline-flex items-center justify-center border bg-[var(--v2-surface-solid)] border-[var(--v2-border)] text-[var(--v2-ink-muted)] hover:bg-[var(--v2-accent-soft)] hover:text-[var(--v2-ink)] transition-colors cursor-pointer disabled:opacity-50"
             >
               <X size={16} />
             </button>
           </div>
 
           {/* Modal Header */}
-          <div style={{ marginBottom: 16, paddingRight: 40 }}>
+          <div style={{ marginBottom: 16, paddingRight: 80 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
               <span
-                className="arc-eyebrow"
-                style={{ fontSize: 12, color: 'var(--purple-1)', fontWeight: 600, letterSpacing: '1.5px' }}
+                className="uppercase tracking-[0.12em] font-semibold text-[11px] text-[var(--v2-accent-hover)]"
+                style={{ fontFamily: 'var(--v2-font-mono)' }}
               >
                 {pool.name.toUpperCase()}
               </span>
               <span
-                style={{
-                  fontSize: 11,
-                  fontFamily: 'var(--fonts--space-grotesk)',
-                  fontWeight: 700,
-                  color: 'var(--earned-green)',
-                  background: 'rgba(1, 208, 98, 0.15)',
-                  border: '1px solid rgba(1, 208, 98, 0.3)',
-                  padding: '1px 8px',
-                  borderRadius: 99,
-                }}
+                className="v2-tabular px-2 py-0.5 rounded-full text-[11px] font-semibold text-[var(--v2-mainnet-text)] bg-[var(--v2-mainnet-soft)] border border-[rgba(8,115,81,0.24)]"
+                style={{ fontFamily: 'var(--v2-font-sans)' }}
               >
                 {pool.apy}% {pool.apyType}
               </span>
             </div>
 
             <h2
-              style={{
-                margin: 0,
-                fontSize: 22,
-                fontFamily: 'var(--fonts--space-grotesk)',
-                fontWeight: 600,
-                color: '#fff',
-              }}
+              className="m-0 text-[22px] font-semibold text-[var(--v2-ink)] tracking-tight"
+              style={{ fontFamily: 'var(--v2-font-sans)' }}
             >
               {activeMode === 'deposit'
                 ? depositSource === 'crosschain'
@@ -1348,17 +1326,7 @@ export default function PoolActionModal({
           />
 
           {/* Main Mode Switcher */}
-          <div
-            style={{
-              display: 'flex',
-              background: 'rgba(11, 13, 24, 0.8)',
-              border: '1px solid rgba(255, 255, 255, 0.08)',
-              borderRadius: 14,
-              padding: 4,
-              marginBottom: 16,
-              gap: 4,
-            }}
-          >
+          <div className="flex bg-[#F1F6FD] border border-[var(--v2-border)] rounded-2xl p-1 mb-4 gap-1">
             <button
               type="button"
               onClick={() => {
@@ -1370,30 +1338,12 @@ export default function PoolActionModal({
                 setErrorMsg(null)
               }}
               disabled={isProcessing}
-              style={{
-                flex: 1,
-                padding: '9px 0',
-                borderRadius: 10,
-                border: 'none',
-                fontSize: 13,
-                fontFamily: 'var(--font-app)',
-                fontWeight: activeMode === 'deposit' ? 600 : 500,
-                color: activeMode === 'deposit' ? '#fff' : 'var(--fp-3)',
-                background:
-                  activeMode === 'deposit'
-                    ? 'linear-gradient(135deg, rgba(152, 150, 255, 0.25) 0%, rgba(99, 102, 241, 0.3) 100%)'
-                    : 'transparent',
-                boxShadow:
-                  activeMode === 'deposit'
-                    ? '0 2px 8px rgba(152, 150, 255, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.15)'
-                    : 'none',
-                cursor: 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: 6,
-                transition: 'all 0.2s ease',
-              }}
+              className={`v2-focus-ring flex-1 py-2.5 rounded-xl text-[13px] flex items-center justify-center gap-1.5 transition-[background-color,color,border-color] duration-150 cursor-pointer border ${
+                activeMode === 'deposit'
+                  ? 'bg-[var(--v2-surface-solid)] text-[var(--v2-accent-hover)] border-[rgba(11,83,191,0.22)] font-semibold shadow-[0_2px_8px_-2px_rgba(11,26,51,0.08)]'
+                  : 'bg-transparent border-transparent text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] font-medium'
+              }`}
+              style={{ fontFamily: 'var(--v2-font-sans)' }}
             >
               <Plus size={14} />
               <span>{isPool ? 'Add Liquidity' : 'Deposit'}</span>
@@ -1407,30 +1357,12 @@ export default function PoolActionModal({
                   setErrorMsg(null)
                 }}
                 disabled={isProcessing}
-                style={{
-                  flex: 1,
-                  padding: '9px 0',
-                  borderRadius: 10,
-                  border: 'none',
-                  fontSize: 13,
-                  fontFamily: 'var(--font-app)',
-                  fontWeight: activeMode === 'swap' ? 600 : 500,
-                  color: activeMode === 'swap' ? '#fff' : 'var(--fp-3)',
-                  background:
-                    activeMode === 'swap'
-                      ? 'linear-gradient(135deg, rgba(99, 102, 241, 0.3) 0%, rgba(139, 92, 246, 0.35) 100%)'
-                      : 'transparent',
-                  boxShadow:
-                    activeMode === 'swap'
-                      ? '0 2px 8px rgba(99, 102, 241, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.15)'
-                      : 'none',
-                  cursor: 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: 6,
-                  transition: 'all 0.2s ease',
-                }}
+                className={`v2-focus-ring flex-1 py-2.5 rounded-xl text-[13px] flex items-center justify-center gap-1.5 transition-[background-color,color,border-color] duration-150 cursor-pointer border ${
+                  activeMode === 'swap'
+                    ? 'bg-[var(--v2-surface-solid)] text-[var(--v2-accent-hover)] border-[rgba(11,83,191,0.22)] font-semibold shadow-[0_2px_8px_-2px_rgba(11,26,51,0.08)]'
+                    : 'bg-transparent border-transparent text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] font-medium'
+                }`}
+                style={{ fontFamily: 'var(--v2-font-sans)' }}
               >
                 <ArrowRightLeft size={14} />
                 <span>Swap</span>
@@ -1448,30 +1380,14 @@ export default function PoolActionModal({
                 setErrorMsg(null)
               }}
               disabled={isProcessing || userStaked <= 0}
-              style={{
-                flex: 1,
-                padding: '9px 0',
-                borderRadius: 10,
-                border: 'none',
-                fontSize: 13,
-                fontFamily: 'var(--font-app)',
-                fontWeight: activeMode === 'withdraw' ? 600 : 500,
-                color: userStaked <= 0 ? 'var(--fp-4)' : activeMode === 'withdraw' ? '#fff' : 'var(--fp-3)',
-                background:
-                  activeMode === 'withdraw'
-                    ? 'linear-gradient(135deg, rgba(239, 68, 68, 0.2) 0%, rgba(220, 38, 38, 0.25) 100%)'
-                    : 'transparent',
-                boxShadow:
-                  activeMode === 'withdraw'
-                    ? '0 2px 8px rgba(239, 68, 68, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.15)'
-                    : 'none',
-                cursor: userStaked <= 0 ? 'not-allowed' : 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: 6,
-                transition: 'all 0.2s ease',
-              }}
+              className={`v2-focus-ring flex-1 py-2.5 rounded-xl text-[13px] flex items-center justify-center gap-1.5 transition-[background-color,color,border-color] duration-150 border ${
+                userStaked <= 0
+                  ? 'bg-transparent border-transparent text-[var(--v2-ink-subtle)] opacity-60 cursor-not-allowed font-medium'
+                  : activeMode === 'withdraw'
+                    ? 'bg-[var(--v2-danger-soft)] text-[var(--v2-danger)] border-[rgba(200,30,30,0.24)] font-semibold cursor-pointer'
+                    : 'bg-transparent border-transparent text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] font-medium cursor-pointer'
+              }`}
+              style={{ fontFamily: 'var(--v2-font-sans)' }}
             >
               <Minus size={14} />
               <span>{isPool ? 'Remove' : isVault ? 'Redeem' : 'Withdraw'}</span>
@@ -1592,11 +1508,11 @@ export default function PoolActionModal({
               <div
                 style={{
                   padding: '10px 14px',
-                  background: isCanceled ? 'rgba(245, 158, 11, 0.12)' : 'rgba(239, 68, 68, 0.1)',
-                  border: isCanceled ? '1px solid rgba(245, 158, 11, 0.35)' : '1px solid rgba(239, 68, 68, 0.3)',
+                  background: isCanceled ? 'var(--v2-testnet-soft)' : 'var(--v2-danger-soft)',
+                  border: isCanceled ? '1px solid rgba(163, 81, 10, 0.26)' : '1px solid rgba(200, 30, 30, 0.24)',
                   borderRadius: 12,
                   fontSize: 12,
-                  color: isCanceled ? '#fbbf24' : '#f87171',
+                  color: isCanceled ? 'var(--v2-testnet)' : 'var(--v2-danger)',
                   marginBottom: 16,
                   display: 'flex',
                   alignItems: 'center',
@@ -1607,7 +1523,7 @@ export default function PoolActionModal({
                 <AlertTriangle
                   size={14}
                   style={{
-                    color: isCanceled ? '#fbbf24' : '#f87171',
+                    color: isCanceled ? 'var(--v2-testnet)' : 'var(--v2-danger)',
                     flexShrink: 0,
                   }}
                 />
@@ -1618,22 +1534,14 @@ export default function PoolActionModal({
             <button
               type="submit"
               disabled={isSubmitDisabled}
-              className={`w-full py-4 px-6 rounded-full font-semibold text-sm sm:text-base tracking-wide transition-all duration-200 flex items-center justify-center gap-2 select-none ${
+              className={`v2-focus-ring w-full py-4 px-6 rounded-full font-semibold text-sm sm:text-base tracking-wide transition-[transform,background-color] duration-200 flex items-center justify-center gap-2 select-none ${
                 !isSubmitDisabled
                   ? activeMode === 'withdraw'
-                    ? 'bg-gradient-to-r from-rose-500 via-rose-600 to-red-600 hover:from-rose-400 hover:via-rose-500 hover:to-red-500 text-white shadow-lg shadow-rose-500/25 hover:scale-[1.01] active:scale-[0.98] cursor-pointer'
-                    : 'text-white shadow-lg shadow-purple-500/25 hover:shadow-purple-500/35 hover:scale-[1.01] hover:brightness-110 active:scale-[0.98] cursor-pointer'
-                  : 'bg-white/[0.04] text-slate-500 border border-white/[0.06] cursor-not-allowed opacity-80'
+                    ? 'bg-[var(--v2-danger)] hover:bg-[#A91919] text-white shadow-[0_14px_32px_-10px_rgba(200,30,30,0.40)] active:scale-[0.98] cursor-pointer'
+                    : 'meridian-cta-btn bg-[var(--v2-accent)] hover:bg-[var(--v2-accent-hover)] text-white shadow-[0_14px_32px_-10px_rgba(11,83,191,0.48)] active:scale-[0.98] cursor-pointer'
+                  : 'bg-[rgba(11,26,51,0.06)] text-[var(--v2-ink-muted)] border border-[var(--v2-border)] cursor-not-allowed opacity-70'
               }`}
-              style={{
-                fontFamily: 'var(--font-app)',
-                ...(!isSubmitDisabled && activeMode !== 'withdraw'
-                  ? {
-                      background: 'linear-gradient(135deg, #9896ff 0%, #7c3aed 100%)',
-                      boxShadow: '0 6px 24px rgba(152, 150, 255, 0.3)',
-                    }
-                  : {}),
-              }}
+              style={{ fontFamily: 'var(--v2-font-sans)' }}
             >
               {isSwitchingNetwork ? (
                 <>
@@ -1739,6 +1647,7 @@ export default function PoolActionModal({
 
       {/* Source Network Selector Modal */}
       <ChainSelectorModal
+        surface="light"
         isOpen={showChainDropdown}
         onClose={() => setShowChainDropdown(false)}
         chains={sourceChainsList}

@@ -1,16 +1,21 @@
 // src/components/pools/mainnet/BorrowPositionsTable.tsx
-// Collapsible Morpho Portfolio-inspired active borrow positions table styled with Arcis obsidian tokens.
+// Collapsible active borrow positions table styled with USDC Liquid Meridian tokens.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { isCircleLoanId } from '../../../services/loanIdentity'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowDownLeft,
   ArrowUpRight,
   ChevronDown,
+  ChevronRight,
   ExternalLink,
   MoreHorizontal,
   Plus,
+  RefreshCw,
+  Shield,
   XCircle,
 } from 'lucide-react'
 import NetworkArc from '@web3icons/react/icons/networks/NetworkArc'
@@ -19,8 +24,9 @@ import EurcIcon from '../../../assets/Token-Icon/EURC Token.svg'
 import CirBtcIcon from '../../../assets/Token-Icon/cirBTC Token.svg'
 import { getExplorerAddressUrl } from '../../../config/networks/networkRegistry'
 import { getTokenIcon } from '../../../config/tokenIcons'
-import { classifyHealthFactor } from '../../../services/borrowService'
+import { classifyHealthFactor, type HealthFactorTier, type PendingLoanNotice } from '../../../services/borrowService'
 import { Tooltip } from '../../common/Tooltip'
+import { ProtocolIcon } from './ProtocolIcon'
 import {
   formatApyPct,
   formatCompactUsdBadge,
@@ -29,7 +35,9 @@ import {
   type EarnSortDirection,
 } from './earnTableConfig'
 import {
+  getBorrowSpokeKey,
   sortBorrowPositionRows,
+  summarizeBorrowPositions,
   type BorrowPositionRow,
   type BorrowPositionSortField,
 } from './borrowTableConfig'
@@ -37,26 +45,88 @@ import {
 const POSITIONS_OPEN_STORAGE_KEY = 'arcis:borrow-positions-open:v1'
 
 const POPOVER_SURFACE_STYLE: React.CSSProperties = {
-  background: 'rgba(13, 16, 28, 0.96)',
-  backdropFilter: 'blur(24px)',
-  WebkitBackdropFilter: 'blur(24px)',
-  border: '1px solid rgba(255, 255, 255, 0.1)',
-  boxShadow: '0 20px 48px -12px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.04)',
+  background: 'var(--v2-surface-solid)',
+  border: '1px solid var(--v2-border)',
+  boxShadow: '0 20px 44px -12px rgba(11, 26, 51, 0.16), 0 4px 12px -4px rgba(11, 83, 191, 0.08)',
+  fontFamily: 'var(--v2-font-sans)',
 }
 
 const USD_BADGE_STYLE: React.CSSProperties = {
-  color: 'var(--fp-3)',
-  background: 'rgba(255, 255, 255, 0.04)',
-  border: '1px solid rgba(255, 255, 255, 0.06)',
+  color: 'var(--v2-ink-muted)',
+  background: 'var(--v2-surface-subtle)',
+  border: '1px solid var(--v2-border)',
+}
+
+const MORPHO_APP_URL = 'https://app.morpho.org'
+const MENU_EDGE_MARGIN_PX = 12
+const MENU_OFFSET_PX = 6
+
+const HF_TIER_STYLES: Record<HealthFactorTier, { label: string; color: string; bg: string; border: string }> = {
+  safe: {
+    label: 'Safe',
+    color: 'var(--v2-mainnet-text)',
+    bg: 'var(--v2-mainnet-soft)',
+    border: 'color-mix(in srgb, var(--v2-mainnet) 25%, transparent)',
+  },
+  caution: {
+    label: 'Caution',
+    color: 'var(--v2-testnet)',
+    bg: 'var(--v2-testnet-soft)',
+    border: 'color-mix(in srgb, var(--v2-testnet) 28%, transparent)',
+  },
+  danger: {
+    label: 'Danger',
+    color: 'var(--v2-danger)',
+    bg: 'var(--v2-danger-soft)',
+    border: 'color-mix(in srgb, var(--v2-danger) 28%, transparent)',
+  },
+  neutral: {
+    label: 'Unknown',
+    color: 'var(--v2-ink-muted)',
+    bg: 'var(--v2-surface-subtle)',
+    border: 'var(--v2-border)',
+  },
+}
+
+function getMorphoMarketUrl(chain: string, marketId: string): string | null {
+  if (chain.trim().toLowerCase() !== 'arc' || !/^0x[a-fA-F0-9]{64}$/.test(marketId)) return null
+  return `${MORPHO_APP_URL}/arc/variable/${marketId}`
 }
 
 export type BorrowRowAction = 'repay' | 'borrow' | 'collateral' | 'close'
+export type BorrowSourceStatus = 'ready' | 'loading' | 'partial' | 'stale' | 'unavailable'
+
+function isFiniteNumber(value: number | null | undefined): value is number {
+  return typeof value === 'number' && Number.isFinite(value)
+}
+
+function formatSourceIssue(label: string, state: BorrowSourceStatus): string | null {
+  if (state === 'unavailable') return `${label} positions unavailable`
+  if (state === 'stale') return `${label} positions stale (cached)`
+  if (state === 'partial') return `${label} positions incomplete`
+  return null
+}
+
+function formatInterestAmount(value: number): string {
+  if (Number.isFinite(value) && value !== 0 && Math.abs(value) < 0.000001) {
+    return `${value < 0 ? '-' : ''}<0.000001`
+  }
+  return formatPositionAmount(value)
+}
 
 export interface BorrowPositionsTableProps {
   rows: readonly BorrowPositionRow[]
   walletConnected: boolean
   isLoadingAccrued?: boolean
+  pendingMarketIds?: readonly string[]
+  pendingVerification?: readonly PendingLoanNotice[]
+  status?: {
+    morpho: BorrowSourceStatus
+    aave: BorrowSourceStatus
+    onRetry?: () => void
+  }
   onSelectRow: (row: BorrowPositionRow, action: BorrowRowAction) => void
+  onManageCollateral?: (reserveId: string) => void
 }
 
 function loadPositionsOpenPreference(): boolean {
@@ -79,12 +149,6 @@ function savePositionsOpenPreference(open: boolean): void {
   }
 }
 
-function computeBodyZoom(): number {
-  if (typeof document === 'undefined' || typeof window === 'undefined') return 1
-  const rawZoom = window.getComputedStyle(document.body).zoom
-  return rawZoom && rawZoom !== 'normal' ? parseFloat(rawZoom) || 1 : 1
-}
-
 function resolveBorrowTokenIcon(symbol: string, logoUri?: string | null): string {
   if (logoUri) return logoUri
   const upper = symbol.trim().toUpperCase()
@@ -97,34 +161,86 @@ export default function BorrowPositionsTable({
   rows,
   walletConnected,
   isLoadingAccrued = false,
+  pendingMarketIds = [],
+  pendingVerification = [],
+  status,
   onSelectRow,
+  onManageCollateral,
 }: BorrowPositionsTableProps) {
   const [isOpen, setIsOpen] = useState<boolean>(() => loadPositionsOpenPreference())
   const [sortField, setSortField] = useState<BorrowPositionSortField>('loan')
   const [sortDirection, setSortDirection] = useState<EarnSortDirection>('desc')
-  const [menuState, setMenuState] = useState<{
-    rowKey: string
-    top: number
-    left: number
-  } | null>(null)
+  const [menuRowKey, setMenuRowKey] = useState<string | null>(null)
   const menuRef = useRef<HTMLDivElement>(null)
   const triggerRefs = useRef<Record<string, HTMLButtonElement | null>>({})
 
-  const closeMenu = useCallback(() => setMenuState(null), [])
+  const closeMenu = useCallback((restoreFocus = false) => {
+    setMenuRowKey((current) => {
+      if (restoreFocus && current) {
+        triggerRefs.current[current]?.focus({ preventScroll: true })
+      }
+      return null
+    })
+  }, [])
+
+  // Position the unzoomed portal menu within the visual viewport (flip above if clipped below).
+  useLayoutEffect(() => {
+    if (!menuRowKey) return
+    const menu = menuRef.current
+    const trigger = triggerRefs.current[menuRowKey]
+    if (!menu || !trigger) return
+
+    const place = () => {
+      const rect = trigger.getBoundingClientRect()
+      const viewport = window.visualViewport
+      const vw = viewport?.width ?? window.innerWidth
+      const vh = viewport?.height ?? window.innerHeight
+      const menuRect = menu.getBoundingClientRect()
+      const menuW = menuRect.width || 192
+      const menuH = menuRect.height || 160
+
+      const left = Math.max(
+        MENU_EDGE_MARGIN_PX,
+        Math.min(rect.right - menuW, vw - menuW - MENU_EDGE_MARGIN_PX)
+      )
+      const fitsBelow = rect.bottom + MENU_OFFSET_PX + menuH <= vh - MENU_EDGE_MARGIN_PX
+      const top = fitsBelow
+        ? rect.bottom + MENU_OFFSET_PX
+        : Math.max(MENU_EDGE_MARGIN_PX, rect.top - MENU_OFFSET_PX - menuH)
+
+      menu.style.left = `${left}px`
+      menu.style.top = `${top}px`
+      menu.style.visibility = 'visible'
+    }
+
+    place()
+    const firstItem = menu.querySelector<HTMLElement>('[role="menuitem"]:not([disabled])')
+    firstItem?.focus({ preventScroll: true })
+
+    window.addEventListener('resize', place)
+    window.visualViewport?.addEventListener('resize', place)
+    return () => {
+      window.removeEventListener('resize', place)
+      window.visualViewport?.removeEventListener('resize', place)
+    }
+  }, [menuRowKey])
 
   useEffect(() => {
-    if (!menuState) return
+    if (!menuRowKey) return
     const handlePointerDown = (event: MouseEvent) => {
       const target = event.target as Node
       if (menuRef.current?.contains(target)) return
-      const trigger = triggerRefs.current[menuState.rowKey]
+      const trigger = triggerRefs.current[menuRowKey]
       if (trigger?.contains(target)) return
-      closeMenu()
+      closeMenu(false)
     }
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') closeMenu()
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        closeMenu(true)
+      }
     }
-    const handleViewportChange = () => closeMenu()
+    const handleViewportChange = () => closeMenu(false)
     document.addEventListener('mousedown', handlePointerDown)
     document.addEventListener('keydown', handleKeyDown)
     window.addEventListener('scroll', handleViewportChange, true)
@@ -135,15 +251,54 @@ export default function BorrowPositionsTable({
       window.removeEventListener('scroll', handleViewportChange, true)
       window.removeEventListener('resize', handleViewportChange)
     }
-  }, [menuState, closeMenu])
+  }, [menuRowKey, closeMenu])
+
+  const handleMenuKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    const items = Array.from(
+      event.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]:not([disabled])')
+    )
+    if (items.length === 0) return
+    const index = items.indexOf(document.activeElement as HTMLElement)
+    let nextIndex: number | null = null
+    if (event.key === 'ArrowDown') nextIndex = index < 0 ? 0 : (index + 1) % items.length
+    else if (event.key === 'ArrowUp') nextIndex = index <= 0 ? items.length - 1 : index - 1
+    else if (event.key === 'Home') nextIndex = 0
+    else if (event.key === 'End') nextIndex = items.length - 1
+    else if (event.key === 'Tab') {
+      closeMenu(true)
+      return
+    }
+    if (nextIndex !== null) {
+      event.preventDefault()
+      items[nextIndex].focus({ preventScroll: true })
+    }
+  }
 
   const sortedRows = useMemo(
     () => sortBorrowPositionRows(rows, { field: sortField, direction: sortDirection }),
     [rows, sortField, sortDirection]
   )
+  const summary = useMemo(() => summarizeBorrowPositions(rows), [rows])
+  const pendingMarketSet = useMemo(
+    () => new Set(pendingMarketIds.map((id) => id.toLowerCase())),
+    [pendingMarketIds]
+  )
+  const isIndexing = pendingMarketSet.size > 0
+  const lowestHfTier = classifyHealthFactor(summary.lowestHealthFactor)
+  const lowestHfStyle = HF_TIER_STYLES[lowestHfTier]
+  const totalDebtLabel = formatCompactUsdBadge(summary.totalDebtUsd)
+  const totalCollateralLabel = formatCompactUsdBadge(summary.totalCollateralUsd)
 
-  // Hide entirely when wallet is disconnected or user has no active loans.
-  if (!walletConnected || rows.length === 0) {
+  const statusIssues = useMemo(() => {
+    if (!status) return []
+    return [
+      formatSourceIssue('Morpho', status.morpho),
+      formatSourceIssue('Aave V4', status.aave),
+    ].filter((msg): msg is string => Boolean(msg))
+  }, [status])
+
+  // Hide only when wallet is disconnected, or when there are no loans, errors, or pending notices to show.
+  if (!walletConnected || (rows.length === 0 && statusIssues.length === 0 && pendingVerification.length === 0)) {
     return null
   }
 
@@ -167,20 +322,12 @@ export default function BorrowPositionsTable({
 
   const handleOpenMenu = (rowKey: string, event: React.MouseEvent<HTMLButtonElement>) => {
     event.stopPropagation()
-    if (menuState?.rowKey === rowKey) {
-      closeMenu()
-      return
-    }
-    const rect = event.currentTarget.getBoundingClientRect()
-    const zoom = computeBodyZoom()
-    setMenuState({
-      rowKey,
-      top: rect.bottom / zoom + 6,
-      left: rect.right / zoom,
-    })
+    setMenuRowKey((prev) => (prev === rowKey ? null : rowKey))
   }
 
-  const activeMenuRow = menuState ? rows.find((r) => r.rowKey === menuState.rowKey) ?? null : null
+  const activeMenuRow = menuRowKey ? rows.find((r) => r.rowKey === menuRowKey) ?? null : null
+  const activeMenuCollateralReserveId = activeMenuRow?.spokeCollateralItems?.find((item) => item.reserveId)?.reserveId
+  const activeMenuMorphoUrl = activeMenuRow ? getMorphoMarketUrl(activeMenuRow.chain, activeMenuRow.marketId) : null
 
   const renderSortHeader = (label: string, field: BorrowPositionSortField, padClass: string) => {
     const isSorted = sortField === field
@@ -194,18 +341,18 @@ export default function BorrowPositionsTable({
           type="button"
           aria-label={`Sort by ${label}`}
           onClick={() => handleSort(field)}
-          className="inline-flex items-center gap-1 hover:text-white transition-colors cursor-pointer"
-          style={{ color: isSorted ? '#ffffff' : 'var(--fp-4)' }}
+          className="inline-flex items-center gap-1 hover:text-[var(--v2-ink)] transition-colors cursor-pointer rounded-sm v2-focus-ring"
+          style={{ color: isSorted ? 'var(--v2-ink)' : 'var(--v2-ink-muted)' }}
         >
           <span>{label}</span>
           <ArrowDown
             size={12}
-            className={`transition-all duration-200 ${
+            className={`transition-[transform,opacity] duration-200 ${
               isSorted
                 ? `opacity-100 ${sortDirection === 'asc' ? 'rotate-180' : ''}`
                 : 'opacity-0 group-hover/header:opacity-70'
             }`}
-            style={{ color: isSorted ? 'var(--purple-1)' : 'var(--fp-4)' }}
+            style={{ color: isSorted ? 'var(--v2-accent)' : 'var(--v2-ink-muted)' }}
             aria-hidden="true"
           />
         </button>
@@ -216,14 +363,7 @@ export default function BorrowPositionsTable({
   return (
     <section
       data-testid="borrow-positions-section"
-      className="w-full rounded-[28px] overflow-hidden"
-      style={{
-        background: 'linear-gradient(180deg, rgba(16, 20, 36, 0.96) 0%, rgba(11, 14, 25, 0.99) 100%)',
-        backdropFilter: 'blur(24px)',
-        WebkitBackdropFilter: 'blur(24px)',
-        border: '1px solid rgba(255, 255, 255, 0.08)',
-        boxShadow: '0 0 0 1px rgba(255, 255, 255, 0.04), 0 20px 48px -12px rgba(0, 0, 0, 0.65)',
-      }}
+      className="meridian-glass w-full rounded-2xl overflow-hidden"
     >
       {/* ── Collapsible Header Bar ── */}
       <button
@@ -232,37 +372,86 @@ export default function BorrowPositionsTable({
         aria-expanded={isOpen}
         aria-controls="borrow-positions-panel"
         onClick={handleToggleOpen}
-        className={`w-full flex items-center justify-between gap-4 px-5 py-3.5 text-left transition-colors hover:bg-white/[0.025] focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[rgba(152,150,255,0.65)] cursor-pointer ${
-          isOpen ? 'border-b border-white/[0.08]' : ''
+        className={`w-full flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-5 py-3.5 text-left transition-colors hover:bg-[var(--v2-surface-subtle)]/55 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--v2-accent)] cursor-pointer bg-[rgba(244,249,255,0.62)] ${
+          isOpen ? 'border-b border-[var(--v2-border)]' : ''
         }`}
-        style={{ background: 'rgba(255, 255, 255, 0.015)' }}
       >
         <div className="flex items-center gap-2.5 min-w-0">
-          <h3
-            className="text-sm sm:text-base font-semibold text-white tracking-tight truncate"
-            style={{ fontFamily: 'var(--font-display)' }}
-          >
+          <h3 className="text-sm sm:text-base font-semibold text-[var(--v2-ink)] tracking-[-0.015em] truncate">
             Your Loans
           </h3>
           <span
             data-testid="borrow-positions-count"
-            className="inline-flex items-center justify-center min-w-[22px] h-[20px] px-1.5 rounded-full text-[11px] font-medium tabular-nums shrink-0"
-            style={{
-              fontFamily: 'var(--fonts--space-mono)',
-              color: 'var(--purple-1)',
-              background: 'rgba(152, 150, 255, 0.14)',
-              border: '1px solid rgba(152, 150, 255, 0.3)',
-            }}
+            className="inline-flex items-center justify-center min-w-[22px] h-[20px] px-1.5 rounded-full text-[11px] font-semibold v2-tabular shrink-0 bg-[var(--v2-accent-soft)] text-[var(--v2-accent-hover)] border border-[var(--v2-accent)]/20"
+            style={{ fontFamily: 'var(--v2-font-mono)' }}
           >
-            {rows.length}
+            {statusIssues.length > 0 && rows.length === 0 ? '—' : rows.length}
           </span>
+          {isIndexing && (
+            <span
+              data-testid="borrow-positions-indexing"
+              aria-live="polite"
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold shrink-0"
+              style={{
+                color: 'var(--v2-testnet)',
+                background: 'var(--v2-testnet-soft)',
+                border: '1px solid color-mix(in srgb, var(--v2-testnet) 28%, transparent)',
+              }}
+            >
+              <RefreshCw size={10} className="arcis-spin" aria-hidden="true" />
+              <span>Indexing…</span>
+            </span>
+          )}
         </div>
 
-        <div className="flex items-center gap-3 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-3 shrink-0">
+          <div
+            data-testid="borrow-positions-summary"
+            className="flex flex-wrap items-center gap-1.5 sm:gap-2 text-[11px] v2-tabular"
+          >
+            <span
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full"
+              style={USD_BADGE_STYLE}
+              title={summary.missingDebtCount > 0 ? `Partial · ${summary.missingDebtCount} loan(s) unpriced` : 'Total active debt'}
+            >
+              <span className="text-[var(--v2-ink-muted)]">Debt</span>
+              <span className="font-semibold text-[var(--v2-ink)]">
+                {totalDebtLabel ?? '—'}
+                {summary.missingDebtCount > 0 && totalDebtLabel ? ' · Partial' : ''}
+              </span>
+            </span>
+            <span
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full"
+              style={USD_BADGE_STYLE}
+              title={summary.missingCollateralCount > 0 ? `Partial · ${summary.missingCollateralCount} collateral source(s) unpriced` : 'Total collateral (shared Aave spokes counted once)'}
+            >
+              <span className="text-[var(--v2-ink-muted)]">Collateral</span>
+              <span className="font-semibold text-[var(--v2-ink)]">
+                {totalCollateralLabel ?? '—'}
+                {summary.missingCollateralCount > 0 && totalCollateralLabel ? ' · Partial' : ''}
+              </span>
+            </span>
+            <span
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full"
+              style={{
+                color: lowestHfStyle.color,
+                background: lowestHfStyle.bg,
+                border: `1px solid ${lowestHfStyle.border}`,
+              }}
+              title="Lowest Health Factor across active loans"
+            >
+              <span className="opacity-85">Min HF</span>
+              <span className="font-semibold">
+                {summary.lowestHealthFactor !== null
+                  ? `${summary.lowestHealthFactor.toFixed(2)} ${lowestHfStyle.label}`
+                  : '—'}
+              </span>
+            </span>
+          </div>
           <ChevronDown
             size={16}
-            className={`transition-transform duration-200 ${isOpen ? 'rotate-180' : ''}`}
-            style={{ color: 'var(--fp-3)', willChange: 'transform' }}
+            className={`text-[var(--v2-ink-muted)] transition-transform duration-200 ${isOpen ? 'rotate-180' : ''}`}
+            style={{ willChange: 'transform' }}
             aria-hidden="true"
           />
         </div>
@@ -270,24 +459,57 @@ export default function BorrowPositionsTable({
 
       {/* ── Collapsible Table Panel ── */}
       {isOpen && (
-        <div id="borrow-positions-panel" data-testid="borrow-positions-table-container" className="overflow-x-auto">
+        <div id="borrow-positions-panel">
+          {statusIssues.length > 0 && (
+            <div
+              role="alert"
+              data-testid="borrow-positions-status-alert"
+              className={`flex flex-wrap items-center justify-between gap-3 px-5 py-3 text-xs ${
+                rows.length > 0 ? 'border-b border-[var(--v2-border)]' : ''
+              }`}
+              style={{
+                color: statusIssues.some((m) => m.includes('unavailable'))
+                  ? 'var(--v2-danger)'
+                  : 'var(--v2-testnet)',
+                background: statusIssues.some((m) => m.includes('unavailable'))
+                  ? 'var(--v2-danger-soft)'
+                  : 'var(--v2-testnet-soft)',
+              }}
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <AlertTriangle size={14} className="shrink-0" aria-hidden="true" />
+                <span>
+                  {statusIssues.join(' · ')}
+                  {rows.length > 0 ? '. Actions are paused until data refreshes.' : '.'}
+                </span>
+              </div>
+              {status?.onRetry && (
+                <button
+                  type="button"
+                  onClick={status.onRetry}
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[var(--v2-surface-solid)] border border-current/25 text-current text-xs font-semibold hover:opacity-90 transition-opacity cursor-pointer shrink-0 v2-focus-ring"
+                >
+                  Retry
+                </button>
+              )}
+            </div>
+          )}
+          {rows.length > 0 && (
+          <div data-testid="borrow-positions-table-container" className="overflow-x-auto">
           <table
             data-testid="borrow-positions-table"
             className="w-full text-left border-collapse min-w-[880px]"
           >
-            <thead style={{ background: '#101424' }}>
-              <tr
-                className="border-b border-white/[0.08] text-xs"
-                style={{ fontFamily: 'var(--fonts--space-mono)', color: 'var(--fp-4)' }}
-              >
+            <thead className="bg-[rgba(244,249,255,0.55)]">
+              <tr className="border-b border-[var(--v2-border)] text-xs text-[var(--v2-ink-muted)]">
                 {renderSortHeader('Network', 'network', 'pl-5 pr-3 w-[96px]')}
                 {renderSortHeader('Loan', 'loan', 'px-3 min-w-[160px]')}
                 {renderSortHeader('Collateral', 'collateral', 'px-3 min-w-[170px]')}
                 {renderSortHeader('Rate', 'rate', 'px-3 min-w-[110px]')}
                 {renderSortHeader('Health', 'health', 'px-3 min-w-[100px]')}
                 {renderSortHeader('Utilization', 'utilization', 'px-3 min-w-[105px]')}
-                {renderSortHeader('Accrued Interest', 'accruedInterest', 'px-3 min-w-[155px]')}
-                <th scope="col" className="py-3 pl-3 pr-5 text-right font-medium w-[56px]">
+                {renderSortHeader('Interest / Net Borrow Cost to Date', 'accruedInterest', 'px-3 min-w-[155px]')}
+                <th scope="col" className="py-3 pl-3 pr-5 text-right font-medium w-[132px]">
                   <span className="sr-only">Actions</span>
                 </th>
               </tr>
@@ -296,6 +518,11 @@ export default function BorrowPositionsTable({
             <tbody>
               {sortedRows.map((row) => {
                 const isAave = row.protocol.toUpperCase() === 'AAVE'
+                const spokeShareCount = row.isSpokeCollateral
+                  ? (summary.sharedSpokeCounts[getBorrowSpokeKey(row)] ?? 1)
+                  : 1
+                const isSharedSpoke = spokeShareCount > 1
+                const isRowIndexing = pendingMarketSet.has(row.marketId.toLowerCase())
                 const loanIcon = resolveBorrowTokenIcon(row.loanSymbol, row.loanLogoUri)
                 const collateralIcon = row.collateralSymbol
                   ? resolveBorrowTokenIcon(row.collateralSymbol, row.collateralLogoUri)
@@ -305,37 +532,35 @@ export default function BorrowPositionsTable({
                 const accruedUsdLabel = formatSignedUsdBadge(row.accruedInterestUsd)
 
                 const hfTier = classifyHealthFactor(row.healthFactor)
-                const hfColor =
-                  hfTier === 'safe'
-                    ? 'var(--earned-green)'
-                    : hfTier === 'caution'
-                      ? 'var(--secondary-colors--blockstream-gold)'
-                      : hfTier === 'danger'
-                        ? '#f87171'
-                        : 'var(--fp-4)'
+                const hfStyle = HF_TIER_STYLES[hfTier]
+                const mobileRiskMeta = row.liquidationPrice
+                  ? `Liq. ${row.liquidationPrice}${row.liquidationPriceSymbol ? ` ${row.liquidationPriceSymbol}` : ''}`
+                  : row.ltv !== null && Number.isFinite(row.ltv)
+                    ? `LTV ${(row.ltv * 100).toFixed(1)}%`
+                    : null
 
                 const rateTooltip = (
                   <div className="space-y-1 text-[11px]">
                     <div className="flex justify-between gap-4">
-                      <span style={{ color: 'var(--fp-4)' }}>Variable Instant</span>
-                      <span className="tabular-nums text-white">{formatApyPct(row.rateApy)}</span>
+                      <span className="text-[var(--v2-ink-muted)]">Variable Instant</span>
+                      <span className="v2-tabular text-[var(--v2-ink)]">{formatApyPct(row.rateApy)}</span>
                     </div>
                     {row.market?.borrowRate6h != null && (
                       <div className="flex justify-between gap-4">
-                        <span style={{ color: 'var(--fp-4)' }}>6h Avg</span>
-                        <span className="tabular-nums text-white">{formatApyPct(row.market.borrowRate6h)}</span>
+                        <span className="text-[var(--v2-ink-muted)]">6h Avg</span>
+                        <span className="v2-tabular text-[var(--v2-ink)]">{formatApyPct(row.market.borrowRate6h)}</span>
                       </div>
                     )}
                     {row.market?.borrowRate7d != null && (
                       <div className="flex justify-between gap-4">
-                        <span style={{ color: 'var(--fp-4)' }}>7d Avg</span>
-                        <span className="tabular-nums text-white">{formatApyPct(row.market.borrowRate7d)}</span>
+                        <span className="text-[var(--v2-ink-muted)]">7d Avg</span>
+                        <span className="v2-tabular text-[var(--v2-ink)]">{formatApyPct(row.market.borrowRate7d)}</span>
                       </div>
                     )}
                     {row.market?.borrowRate30d != null && (
                       <div className="flex justify-between gap-4">
-                        <span style={{ color: 'var(--fp-4)' }}>30d Avg</span>
-                        <span className="tabular-nums text-white">{formatApyPct(row.market.borrowRate30d)}</span>
+                        <span className="text-[var(--v2-ink-muted)]">30d Avg</span>
+                        <span className="v2-tabular text-[var(--v2-ink)]">{formatApyPct(row.market.borrowRate30d)}</span>
                       </div>
                     )}
                   </div>
@@ -344,21 +569,21 @@ export default function BorrowPositionsTable({
                 const healthTooltip = (
                   <div className="space-y-1 text-[11px]">
                     <div className="flex justify-between gap-4">
-                      <span style={{ color: 'var(--fp-4)' }}>LTV</span>
-                      <span className="tabular-nums text-white">
-                        {row.ltv !== null ? `${(row.ltv * 100).toFixed(2)}%` : '—'}
+                      <span className="text-[var(--v2-ink-muted)]">LTV</span>
+                      <span className="v2-tabular text-[var(--v2-ink)]">
+                        {isFiniteNumber(row.ltv) ? `${(row.ltv * 100).toFixed(2)}%` : '—'}
                       </span>
                     </div>
                     <div className="flex justify-between gap-4">
-                      <span style={{ color: 'var(--fp-4)' }}>LLTV</span>
-                      <span className="tabular-nums text-white">
-                        {row.lltv !== null ? `${(row.lltv * 100).toFixed(2)}%` : '—'}
+                      <span className="text-[var(--v2-ink-muted)]">{isAave ? 'Weighted CF' : 'LLTV'}</span>
+                      <span className="v2-tabular text-[var(--v2-ink)]">
+                        {isFiniteNumber(row.lltv) ? `${(row.lltv * 100).toFixed(2)}%` : '—'}
                       </span>
                     </div>
                     {row.liquidationPrice && (
                       <div className="flex justify-between gap-4">
-                        <span style={{ color: 'var(--fp-4)' }}>Liquidation</span>
-                        <span className="tabular-nums text-white">
+                        <span className="text-[var(--v2-ink-muted)]">Liquidation</span>
+                        <span className="v2-tabular text-[var(--v2-ink)]">
                           {row.liquidationPrice} {row.liquidationPriceSymbol ?? ''}
                         </span>
                       </div>
@@ -368,128 +593,185 @@ export default function BorrowPositionsTable({
 
                 const collateralTooltip = row.isSpokeCollateral ? (
                   <div className="min-w-[200px] space-y-1.5 text-[11px]">
-                    <div className="font-medium text-white">Spoke Collateral (Aave V4)</div>
+                    <div className="font-medium text-[var(--v2-ink)]">Spoke Collateral (Aave V4)</div>
+                    {isSharedSpoke && (
+                      <div className="text-[var(--v2-testnet)] font-medium">
+                        Shared across {spokeShareCount} loans on this spoke (counted once in total).
+                      </div>
+                    )}
                     {row.spokeCollateralItems && row.spokeCollateralItems.length > 0 ? (
                       row.spokeCollateralItems.map((item) => (
                         <div key={item.symbol} className="flex items-center justify-between gap-4">
-                          <span style={{ color: 'var(--fp-3)' }}>
+                          <span className="text-[var(--v2-ink-muted)]">
                             {formatPositionAmount(item.amount)} {item.symbol}
                           </span>
-                          <span className="tabular-nums text-white">
+                          <span className="v2-tabular text-[var(--v2-ink)]">
                             {formatCompactUsdBadge(item.usd) ?? '—'}
                           </span>
                         </div>
                       ))
                     ) : (
-                      <div style={{ color: 'var(--fp-4)' }}>Shared across this spoke.</div>
+                      <div className="text-[var(--v2-ink-muted)]">Shared across this spoke.</div>
                     )}
                   </div>
                 ) : (
                   `Exact: ${row.collateralFormatted ?? '—'} ${row.collateralSymbol ?? ''}`.trim()
                 )
 
-                const isMenuOpen = menuState?.rowKey === row.rowKey
+                const isAaveReadOnly = isAave && (row.aaveBorrow?.canRepay === false || !row.market)
+                const isMorphoReadOnly = !isAave && Boolean(row.loan && (!isCircleLoanId(row.loan.loanId) || row.loan.borrowedNumber == null))
+                const readOnly = isAaveReadOnly || isMorphoReadOnly
+                const rowSourceState: BorrowSourceStatus = status ? (isAave ? status.aave : status.morpho) : 'ready'
+                const actionsBlocked = !readOnly && rowSourceState !== 'ready'
+                const rowInteractive = !readOnly && !actionsBlocked
+                const isMenuOpen = menuRowKey === row.rowKey
 
                 return (
                   <tr
                     key={row.rowKey}
                     data-testid={`borrow-position-row-${row.rowKey}`}
-                    role="button"
-                    tabIndex={0}
-                    aria-label={`Manage ${row.loanSymbol} borrow position`}
-                    onClick={() => onSelectRow(row, 'repay')}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
+                    role={rowInteractive ? 'button' : undefined}
+                    tabIndex={rowInteractive ? 0 : undefined}
+                    aria-label={rowInteractive ? `Manage ${row.loanSymbol} borrow position` : undefined}
+                    onClick={rowInteractive ? () => onSelectRow(row, 'repay') : undefined}
+                    onKeyDown={rowInteractive ? (e) => {
+                      if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
                         e.preventDefault()
                         onSelectRow(row, 'repay')
                       }
-                    }}
-                    className="group border-b border-white/[0.04] last:border-b-0 hover:bg-white/[0.035] transition-colors cursor-pointer focus:outline-none focus-visible:bg-white/[0.06]"
+                    } : undefined}
+                    className={`pool-row group border-b border-[var(--v2-border)] last:border-b-0 transition-colors ${
+                      rowInteractive
+                        ? 'hover:bg-[var(--v2-surface-subtle)]/65 cursor-pointer focus-visible:bg-[var(--v2-accent-soft)]/70'
+                        : 'cursor-default'
+                    }`}
                   >
                     {/* 1. Network */}
                     <td className="py-3.5 pl-5 pr-3">
                       <span
                         title={row.chain}
-                        className="inline-flex items-center justify-center w-7 h-7 rounded-full overflow-hidden ring-1 ring-white/10"
+                        className="inline-flex items-center justify-center w-7 h-7 rounded-full overflow-hidden ring-1 ring-[var(--v2-border)]"
                       >
                         <NetworkArc variant="background" size={28} aria-label={row.chain} />
                       </span>
                     </td>
 
                     {/* 2. Loan */}
-                    <td
-                      className="py-3.5 px-3 tabular-nums"
-                      style={{ fontFamily: 'var(--fonts--space-grotesk)' }}
-                    >
+                    <td className="py-3.5 px-3 v2-tabular">
                       <Tooltip
+                        surface="light"
                         portal
-                        content={`Exact: ${row.loanFormatted} ${row.loanSymbol} (${isAave ? 'Aave V4' : 'Morpho Blue'})`}
+                        content={`Exact: ${row.loanFormatted || '—'} ${row.loanSymbol} (${isAave ? 'Aave V4' : 'Morpho Blue'})`}
                         position="top"
                         align="start"
                         maxWidth={260}
                       >
-                        <div>
-                          <div className="inline-flex items-center gap-2 whitespace-nowrap">
+                        <div className="flex items-center gap-3.5 min-w-0">
+                          <div className="relative inline-flex shrink-0">
+                            <ProtocolIcon protocol={row.protocol} size={24} />
                             <img
                               src={loanIcon}
                               alt={row.loanSymbol}
-                              className="w-4 h-4 rounded-full bg-[#141727] shrink-0 object-contain"
+                              className="absolute -bottom-1 -right-1 w-[17px] h-[17px] rounded-full bg-[var(--v2-surface-solid)] ring-2 ring-[var(--v2-surface-solid)] object-contain"
                             />
-                            <span className="text-sm font-medium text-white">
-                              {formatPositionAmount(row.loanAmount)} {row.loanSymbol}
-                            </span>
                           </div>
-                          {loanUsdLabel ? (
-                            <span
-                              className="block w-fit mt-0.5 px-1.5 py-px rounded-full text-[10px]"
-                              style={USD_BADGE_STYLE}
-                            >
-                              {loanUsdLabel}
+                          <div className="flex flex-col min-w-0">
+                            <span className="text-sm font-semibold text-[var(--v2-ink)] whitespace-nowrap">
+                              {row.loanAmount === null ? '—' : formatPositionAmount(row.loanAmount)} {row.loanSymbol}
                             </span>
-                          ) : (
-                            <span
-                              className="block mt-0.5 text-[11px] cursor-help"
-                              style={{ color: 'var(--fp-4)' }}
-                              title="USD price unavailable"
-                            >
-                              —
-                            </span>
-                          )}
+                            <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
+                              {loanUsdLabel ? (
+                                <span
+                                  className="block w-fit px-1.5 py-px rounded-full text-[10px]"
+                                  style={USD_BADGE_STYLE}
+                                >
+                                  {loanUsdLabel}
+                                </span>
+                              ) : (
+                                <span
+                                  className="block text-[11px] text-[var(--v2-ink-muted)] cursor-help"
+                                  title="USD price unavailable"
+                                >
+                                  —
+                                </span>
+                              )}
+                              {isRowIndexing && (
+                                <span
+                                  className="inline-flex items-center gap-1 px-1.5 py-px rounded-full text-[10px] font-semibold whitespace-nowrap"
+                                  style={{
+                                    color: 'var(--v2-testnet)',
+                                    background: 'var(--v2-testnet-soft)',
+                                    border: '1px solid color-mix(in srgb, var(--v2-testnet) 28%, transparent)',
+                                  }}
+                                >
+                                  <RefreshCw size={9} className="arcis-spin" aria-hidden="true" />
+                                  <span>Syncing</span>
+                                </span>
+                              )}
+                              {!isAave && row.loan?.dataStatus === 'PENDING' && (
+                                <span
+                                  className="inline-flex items-center px-1.5 py-px rounded-full text-[10px] font-semibold whitespace-nowrap"
+                                  style={{
+                                    color: 'var(--v2-testnet)',
+                                    background: 'var(--v2-testnet-soft)',
+                                    border: '1px solid color-mix(in srgb, var(--v2-testnet) 28%, transparent)',
+                                  }}
+                                  title="Circle loan indexing is still pending."
+                                >
+                                  Pending
+                                </span>
+                              )}
+                              {!isAave && row.loan?.dataStatus === 'PARTIAL' && (
+                                <span
+                                  className="inline-flex items-center px-1.5 py-px rounded-full text-[10px] font-semibold whitespace-nowrap"
+                                  style={{
+                                    color: 'var(--v2-testnet)',
+                                    background: 'var(--v2-testnet-soft)',
+                                    border: '1px solid color-mix(in srgb, var(--v2-testnet) 28%, transparent)',
+                                  }}
+                                  title="Some secondary metrics are unavailable for this position."
+                                >
+                                  Partial
+                                </span>
+                              )}
+                            </div>
+                          </div>
                         </div>
                       </Tooltip>
                     </td>
 
                     {/* 3. Collateral */}
-                    <td
-                      className="py-3.5 px-3 tabular-nums"
-                      style={{ fontFamily: 'var(--fonts--space-grotesk)' }}
-                    >
+                    <td className="py-3.5 px-3 v2-tabular">
                       {row.isSpokeCollateral ? (
-                        <Tooltip portal content={collateralTooltip} position="top" align="start" maxWidth={260}>
+                        <Tooltip surface="light" portal content={collateralTooltip} position="top" align="start" maxWidth={260}>
                           <div>
-                            <div className="text-sm font-medium text-white whitespace-nowrap">
+                            <div className="text-sm font-medium text-[var(--v2-ink)] whitespace-nowrap">
                               {collateralUsdLabel ?? '—'}
                             </div>
                             <span
                               className="block w-fit mt-0.5 px-1.5 py-px rounded-full text-[10px]"
                               style={USD_BADGE_STYLE}
                             >
-                              {row.aaveBorrow?.spokeName ? `Spoke · ${row.aaveBorrow.spokeName}` : 'Spoke'}
+                              {row.aaveBorrow?.spokeName
+                                ? `Spoke · ${row.aaveBorrow.spokeName}${isSharedSpoke ? ` · Shared (${spokeShareCount})` : ''}`
+                                : isSharedSpoke
+                                  ? `Shared spoke (${spokeShareCount})`
+                                  : 'Spoke'}
                             </span>
                           </div>
                         </Tooltip>
                       ) : row.collateralAmount !== null && row.collateralSymbol ? (
-                        <Tooltip portal content={collateralTooltip} position="top" align="start" maxWidth={260}>
+                        <Tooltip surface="light" portal content={collateralTooltip} position="top" align="start" maxWidth={260}>
                           <div>
                             <div className="inline-flex items-center gap-2 whitespace-nowrap">
                               {collateralIcon && (
                                 <img
                                   src={collateralIcon}
                                   alt={row.collateralSymbol}
-                                  className="w-4 h-4 rounded-full bg-[#141727] shrink-0 object-contain"
+                                  className="w-4 h-4 rounded-full bg-[var(--v2-surface-subtle)] shrink-0 object-contain"
                                 />
                               )}
-                              <span className="text-sm font-medium text-white">
+                              <span className="text-sm font-medium text-[var(--v2-ink)]">
                                 {formatPositionAmount(row.collateralAmount)} {row.collateralSymbol}
                               </span>
                             </div>
@@ -502,8 +784,7 @@ export default function BorrowPositionsTable({
                               </span>
                             ) : (
                               <span
-                                className="block mt-0.5 text-[11px] cursor-help"
-                                style={{ color: 'var(--fp-4)' }}
+                                className="block mt-0.5 text-[11px] text-[var(--v2-ink-muted)] cursor-help"
                                 title="USD price unavailable"
                               >
                                 —
@@ -512,77 +793,88 @@ export default function BorrowPositionsTable({
                           </div>
                         </Tooltip>
                       ) : (
-                        <span className="text-sm" style={{ color: 'var(--fp-4)' }}>—</span>
+                        <span className="text-sm text-[var(--v2-ink-muted)]">—</span>
                       )}
                     </td>
 
                     {/* 4. Rate */}
-                    <td
-                      className="py-3.5 px-3 text-left tabular-nums text-sm font-semibold text-white whitespace-nowrap"
-                      style={{ fontFamily: 'var(--fonts--space-grotesk)' }}
-                    >
-                      <Tooltip portal content={rateTooltip} position="top" align="start" maxWidth={220}>
+                    <td className="py-3.5 px-3 text-left v2-tabular text-sm font-semibold text-[var(--v2-ink)] whitespace-nowrap">
+                      <Tooltip surface="light" portal content={rateTooltip} position="top" align="start" maxWidth={220}>
                         <span>{formatApyPct(row.rateApy)}</span>
                       </Tooltip>
                     </td>
 
                     {/* 5. Health */}
-                    <td
-                      className="py-3.5 px-3 text-left tabular-nums text-sm font-semibold whitespace-nowrap"
-                      style={{ fontFamily: 'var(--fonts--space-grotesk)', color: hfColor }}
-                    >
-                      <Tooltip portal content={healthTooltip} position="top" align="start" maxWidth={220}>
-                        <span className="cursor-help">
-                          {row.healthFactor !== null ? row.healthFactor.toFixed(3) : '—'}
-                        </span>
+                    <td className="py-3.5 px-3 text-left v2-tabular whitespace-nowrap">
+                      <Tooltip surface="light" portal content={healthTooltip} position="top" align="start" maxWidth={220}>
+                        <div className="cursor-help">
+                          {isFiniteNumber(row.healthFactor) ? (
+                            <>
+                              <div className="inline-flex items-center gap-1.5">
+                                <span
+                                  className="text-sm font-semibold"
+                                  style={{ color: hfStyle.color }}
+                                >
+                                  {row.healthFactor.toFixed(3)}
+                                </span>
+                                <span
+                                  className="px-1.5 py-px rounded-full text-[10px] font-semibold"
+                                  style={{
+                                    color: hfStyle.color,
+                                    background: hfStyle.bg,
+                                    border: `1px solid ${hfStyle.border}`,
+                                  }}
+                                >
+                                  {hfStyle.label}
+                                </span>
+                              </div>
+                              {mobileRiskMeta && (
+                                <span className="block mt-0.5 text-[10px] font-medium text-[var(--v2-ink-muted)]">
+                                  {mobileRiskMeta}
+                                </span>
+                              )}
+                            </>
+                          ) : (
+                            <span className="text-sm font-semibold text-[var(--v2-ink-muted)]">—</span>
+                          )}
+                        </div>
                       </Tooltip>
                     </td>
 
                     {/* 6. Utilization */}
-                    <td
-                      className="py-3.5 px-3 text-left tabular-nums text-sm whitespace-nowrap"
-                      style={{ fontFamily: 'var(--fonts--space-grotesk)', color: 'var(--fp-2)' }}
-                    >
-                      {row.utilization !== null ? `${(row.utilization * 100).toFixed(2)}%` : '—'}
+                    <td className="py-3.5 px-3 text-left v2-tabular text-sm text-[var(--v2-ink)] whitespace-nowrap">
+                      {isFiniteNumber(row.utilization) ? `${(row.utilization * 100).toFixed(2)}%` : '—'}
                     </td>
 
                     {/* 7. Accrued Interest */}
-                    <td
-                      className="py-3.5 px-3 tabular-nums whitespace-nowrap"
-                      style={{ fontFamily: 'var(--fonts--space-grotesk)', color: 'var(--fp-2)' }}
-                    >
+                    <td className="py-3.5 px-3 v2-tabular text-[var(--v2-ink)] whitespace-nowrap">
                       {isLoadingAccrued && row.accruedInterestAmount === null ? (
                         <div
                           className="space-y-1.5"
                           aria-label="Loading accrued interest"
                           data-testid="accrued-interest-skeleton"
                         >
-                          <div
-                            className="h-4 w-20 rounded-md animate-pulse"
-                            style={{ background: 'rgba(255, 255, 255, 0.08)' }}
-                          />
-                          <div
-                            className="h-3 w-12 rounded-full animate-pulse"
-                            style={{ background: 'rgba(255, 255, 255, 0.05)' }}
-                          />
+                          <div className="h-4 w-20 rounded-md animate-pulse bg-[var(--v2-surface-subtle)]" />
+                          <div className="h-3 w-12 rounded-full animate-pulse bg-[var(--v2-surface-subtle)]" />
                         </div>
                       ) : row.accruedInterestAmount !== null ? (
                         <Tooltip
+                          surface="light"
                           portal
-                          content={`Exact: ${row.accruedInterestFormatted ?? formatPositionAmount(row.accruedInterestAmount)} ${row.loanSymbol}`}
+                          content={`${isAave ? 'Accrued interest' : 'Net borrow cost to date'} · Exact: ${row.accruedInterestFormatted ?? formatPositionAmount(row.accruedInterestAmount)} ${row.loanSymbol}`}
                           position="top"
                           align="start"
-                          maxWidth={260}
+                          maxWidth={280}
                         >
                           <div>
                             <div className="inline-flex items-center gap-2 whitespace-nowrap">
                               <img
                                 src={loanIcon}
                                 alt={row.loanSymbol}
-                                className="w-4 h-4 rounded-full bg-[#141727] shrink-0 object-contain"
+                                className="w-4 h-4 rounded-full bg-[var(--v2-surface-subtle)] shrink-0 object-contain"
                               />
-                              <span className="text-sm font-medium text-white">
-                                {formatPositionAmount(row.accruedInterestAmount)} {row.loanSymbol}
+                              <span className="text-sm font-medium text-[var(--v2-ink)]">
+                                {formatInterestAmount(row.accruedInterestAmount)} {row.loanSymbol}
                               </span>
                             </div>
                             {accruedUsdLabel ? (
@@ -594,8 +886,7 @@ export default function BorrowPositionsTable({
                               </span>
                             ) : (
                               <span
-                                className="block mt-0.5 text-[11px] cursor-help"
-                                style={{ color: 'var(--fp-4)' }}
+                                className="block mt-0.5 text-[11px] text-[var(--v2-ink-muted)] cursor-help"
                                 title="USD price unavailable"
                               >
                                 —
@@ -605,6 +896,7 @@ export default function BorrowPositionsTable({
                         </Tooltip>
                       ) : (
                         <Tooltip
+                          surface="light"
                           portal
                           content="Accrued interest is currently unavailable for this position."
                           position="top"
@@ -612,8 +904,7 @@ export default function BorrowPositionsTable({
                           maxWidth={240}
                         >
                           <span
-                            className="text-sm cursor-help"
-                            style={{ color: 'var(--fp-4)' }}
+                            className="text-sm text-[var(--v2-ink-muted)] cursor-help"
                             aria-label="Accrued interest is currently unavailable for this position."
                           >
                             —
@@ -623,89 +914,201 @@ export default function BorrowPositionsTable({
                     </td>
 
                     {/* 8. Row Action Menu (...) */}
-                    <td className="py-3.5 pl-3 pr-5 text-right">
-                      <button
-                        ref={(el) => {
-                          triggerRefs.current[row.rowKey] = el
-                        }}
-                        type="button"
-                        data-testid="borrow-position-manage-button"
-                        aria-label="Manage your position"
-                        aria-haspopup="menu"
-                        aria-expanded={isMenuOpen}
-                        onClick={(e) => handleOpenMenu(row.rowKey, e)}
-                        className="inline-flex items-center justify-center w-8 h-8 rounded-full transition-colors cursor-pointer hover:bg-white/[0.08] hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgba(152,150,255,0.65)]"
-                        style={{ color: isMenuOpen ? '#ffffff' : 'var(--fp-3)' }}
-                      >
-                        <MoreHorizontal size={16} />
-                      </button>
+                    <td className="py-3.5 pl-3 pr-5 text-right whitespace-nowrap">
+                      {isAaveReadOnly ? (
+                        row.aaveBorrow?.spokeAddress ? (
+                          <a
+                            href={getExplorerAddressUrl(row.chain, row.aaveBorrow.spokeAddress, 'mainnet')}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-xs font-medium text-[var(--v2-accent-hover)] hover:underline whitespace-nowrap rounded-sm v2-focus-ring"
+                            title="This Aave V4 position cannot be managed right now. View the spoke on the explorer."
+                          >
+                            Read only · Explorer
+                          </a>
+                        ) : (
+                          <span
+                            className="text-xs font-medium text-[var(--v2-ink-muted)] whitespace-nowrap"
+                            title="This Aave V4 position cannot be managed right now."
+                          >
+                            Read only
+                          </span>
+                        )
+                      ) : isMorphoReadOnly ? (
+                        <a
+                          href={getMorphoMarketUrl(row.chain, row.marketId) ?? `${MORPHO_APP_URL}/`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="morpho-review-link inline-flex items-center gap-0.5 text-xs font-medium text-[var(--v2-accent-hover)] hover:underline whitespace-nowrap rounded-sm v2-focus-ring"
+                          title={
+                            row.loan?.dataStatus === 'PENDING'
+                              ? 'Circle loan indexing is still pending. Check the position on Morpho.'
+                              : row.loan?.borrowedNumber == null
+                                ? 'Borrowed balance unavailable. Manage the position on Morpho.'
+                                : 'Circle loan ID unavailable for this market. Manage the position on Morpho.'
+                          }
+                        >
+                          {row.loan?.dataStatus === 'PENDING' ? (
+                            'Pending · Open Morpho'
+                          ) : (
+                            <>
+                              <span>Review on Morpho</span>
+                              <ChevronRight
+                                size={14}
+                                aria-hidden="true"
+                                className="morpho-review-chevron shrink-0"
+                              />
+                            </>
+                          )}
+                        </a>
+                      ) : (
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            disabled={actionsBlocked}
+                            title={
+                              actionsBlocked
+                                ? rowSourceState === 'loading'
+                                  ? 'Syncing position…'
+                                  : 'Position data is incomplete or stale — retry to manage.'
+                                : undefined
+                            }
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              onSelectRow(row, 'repay')
+                            }}
+                            aria-label={`Repay ${row.loanSymbol} loan`}
+                            className="meridian-glass-quiet inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-semibold text-[var(--v2-accent-hover)] hover:bg-[var(--v2-accent-soft)] transition-[background-color,border-color,color,transform,opacity] duration-150 active:scale-[0.97] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed v2-focus-ring"
+                          >
+                            Repay
+                          </button>
+                          <button
+                            ref={(el) => {
+                              triggerRefs.current[row.rowKey] = el
+                            }}
+                            type="button"
+                            disabled={actionsBlocked}
+                            data-testid="borrow-position-manage-button"
+                            aria-label="Manage your position"
+                            aria-haspopup="menu"
+                            aria-expanded={isMenuOpen}
+                            title={
+                              actionsBlocked
+                                ? rowSourceState === 'loading'
+                                  ? 'Syncing position…'
+                                  : 'Position data is incomplete or stale — retry to manage.'
+                                : undefined
+                            }
+                            onClick={(e) => handleOpenMenu(row.rowKey, e)}
+                            className="inline-flex items-center justify-center w-8 h-8 rounded-full transition-colors cursor-pointer hover:bg-[var(--v2-surface-subtle)] hover:text-[var(--v2-ink)] disabled:opacity-50 disabled:cursor-not-allowed v2-focus-ring"
+                            style={{ color: isMenuOpen ? 'var(--v2-ink)' : 'var(--v2-ink-muted)' }}
+                          >
+                            <MoreHorizontal size={16} />
+                          </button>
+                        </div>
+                      )}
                     </td>
                   </tr>
                 )
               })}
             </tbody>
           </table>
+          </div>
+          )}
+          {pendingVerification.length > 0 && (
+            <div
+              data-testid="borrow-positions-pending-note"
+              className={`px-5 py-2.5 text-[11px] text-[var(--v2-ink-muted)] bg-[var(--v2-surface-subtle)]/55 ${
+                rows.length > 0 || statusIssues.length > 0 ? 'border-t border-[var(--v2-border)]' : ''
+              }`}
+              title={pendingVerification
+                .map((p) => `${p.marketId}${p.lastIndexedBlock ? ` @ block ${p.lastIndexedBlock}` : ''} (${p.loanId})`)
+                .join('\n')}
+            >
+              {pendingVerification.length === 1
+                ? 'Confirming recent borrow…'
+                : `Confirming ${pendingVerification.length} recent borrows…`}
+            </div>
+          )}
         </div>
       )}
 
       {/* Portal Action Menu so overflow-x-auto never clips the dropdown */}
-      {menuState &&
+      {menuRowKey &&
         activeMenuRow &&
         typeof document !== 'undefined' &&
         createPortal(
           <div
             ref={menuRef}
+            data-arcis-surface="light"
             role="menu"
             aria-label={`Actions for ${activeMenuRow.loanSymbol} loan`}
-            className="fixed z-[9999] w-48 rounded-2xl p-1.5 space-y-0.5"
+            className="modal-unzoom-100 fixed z-[9999] w-48 rounded-xl p-1.5 space-y-0.5"
             style={{
               ...POPOVER_SURFACE_STYLE,
-              top: menuState.top,
-              left: menuState.left,
-              transform: 'translateX(-100%)',
+              top: 0,
+              left: 0,
+              visibility: 'hidden',
             }}
+            onKeyDown={handleMenuKeyDown}
             onClick={(e) => e.stopPropagation()}
           >
             <button
               type="button"
               role="menuitem"
               onClick={() => {
-                closeMenu()
+                closeMenu(true)
                 onSelectRow(activeMenuRow, 'repay')
               }}
-              className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-white hover:bg-white/[0.07] transition-colors cursor-pointer"
+              className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium text-[var(--v2-ink)] hover:bg-[var(--v2-surface-subtle)] transition-colors cursor-pointer v2-focus-ring"
             >
-              <ArrowUpRight size={14} style={{ color: 'var(--purple-1)' }} />
+              <ArrowUpRight size={14} className="text-[var(--v2-accent)]" />
               <span>Repay</span>
             </button>
 
             {activeMenuRow.protocol.toUpperCase() === 'AAVE' ? (
-              activeMenuRow.market && (
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    closeMenu()
-                    onSelectRow(activeMenuRow, 'borrow')
-                  }}
-                  className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-white hover:bg-white/[0.07] transition-colors cursor-pointer"
-                >
-                  <ArrowDownLeft size={14} style={{ color: 'var(--secondary-colors--sky-sync)' }} />
-                  <span>Borrow More</span>
-                </button>
-              )
+              <>
+                {activeMenuRow.market && activeMenuRow.market.canBorrow !== false && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      closeMenu(true)
+                      onSelectRow(activeMenuRow, 'borrow')
+                    }}
+                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium text-[var(--v2-ink)] hover:bg-[var(--v2-surface-subtle)] transition-colors cursor-pointer v2-focus-ring"
+                  >
+                    <ArrowDownLeft size={14} className="text-[var(--v2-accent-mid)]" />
+                    <span>Borrow More</span>
+                  </button>
+                )}
+                {onManageCollateral && activeMenuCollateralReserveId && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      closeMenu(true)
+                      onManageCollateral(activeMenuCollateralReserveId)
+                    }}
+                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium text-[var(--v2-ink)] hover:bg-[var(--v2-surface-subtle)] transition-colors cursor-pointer v2-focus-ring"
+                  >
+                    <Shield size={14} className="text-[var(--v2-accent-mid)]" />
+                    <span>Manage Collateral</span>
+                  </button>
+                )}
+              </>
             ) : (
               <>
                 <button
                   type="button"
                   role="menuitem"
                   onClick={() => {
-                    closeMenu()
+                    closeMenu(true)
                     onSelectRow(activeMenuRow, 'collateral')
                   }}
-                  className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-white hover:bg-white/[0.07] transition-colors cursor-pointer"
+                  className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium text-[var(--v2-ink)] hover:bg-[var(--v2-surface-subtle)] transition-colors cursor-pointer v2-focus-ring"
                 >
-                  <Plus size={14} style={{ color: 'var(--secondary-colors--sky-sync)' }} />
+                  <Plus size={14} className="text-[var(--v2-accent-mid)]" />
                   <span>Add Collateral</span>
                 </button>
 
@@ -713,12 +1116,12 @@ export default function BorrowPositionsTable({
                   type="button"
                   role="menuitem"
                   onClick={() => {
-                    closeMenu()
+                    closeMenu(true)
                     onSelectRow(activeMenuRow, 'close')
                   }}
-                  className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-white hover:bg-white/[0.07] transition-colors cursor-pointer"
+                  className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium text-[var(--v2-ink)] hover:bg-[var(--v2-surface-subtle)] transition-colors cursor-pointer v2-focus-ring"
                 >
-                  <XCircle size={14} style={{ color: 'var(--secondary-colors--blockstream-gold)' }} />
+                  <XCircle size={14} className="text-[var(--v2-testnet)]" />
                   <span>Close Loan</span>
                 </button>
               </>
@@ -734,22 +1137,20 @@ export default function BorrowPositionsTable({
                 )}
                 target="_blank"
                 rel="noopener noreferrer"
-                onClick={closeMenu}
-                className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium hover:text-white hover:bg-white/[0.07] transition-colors"
-                style={{ color: 'var(--fp-3)' }}
+                onClick={() => closeMenu(false)}
+                className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] hover:bg-[var(--v2-surface-subtle)] transition-colors v2-focus-ring"
               >
                 <ExternalLink size={14} />
                 <span>View on Explorer</span>
               </a>
-            ) : /^0x[a-fA-F0-9]{64}$/.test(activeMenuRow.marketId) ? (
+            ) : activeMenuMorphoUrl ? (
               <a
                 role="menuitem"
-                href={`https://app.morpho.org/arc/variable/${activeMenuRow.marketId}`}
+                href={activeMenuMorphoUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                onClick={closeMenu}
-                className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium hover:text-white hover:bg-white/[0.07] transition-colors"
-                style={{ color: 'var(--fp-3)' }}
+                onClick={() => closeMenu(false)}
+                className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] hover:bg-[var(--v2-surface-subtle)] transition-colors v2-focus-ring"
               >
                 <ExternalLink size={14} />
                 <span>View on Morpho</span>

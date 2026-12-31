@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SWAP_PREVIEW_ACCOUNT } from '../../src/services/swap/circleSwap'
 import { getMainnetSwapTokensForChain } from '../../src/services/mainnetSwapService'
-import { GET } from '../circle-swap'
+import { GET } from '../_routes/circle-swap'
 
 const mocks = vi.hoisted(() => ({
   estimate: vi.fn(),

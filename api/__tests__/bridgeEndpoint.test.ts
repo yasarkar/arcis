@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { GET, POST } from '../bridge.js'
+import { GET, POST } from '../_routes/bridge.js'
 import { saveBridgeDelivery } from '../_utils/bridgeTracking.js'
 
 vi.mock('workflow/api', () => ({

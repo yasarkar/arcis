@@ -165,7 +165,8 @@ function mockConfirmedDeposit(amount = '1') {
   })
   const data = encodeAbiParameters(
     [{ type: 'uint256' }, { type: 'uint256' }],
-    [parseUnits(amount, 6), parseUnits(amount, 6)]
+    // Vault shares have 9 decimals and are worth more than 1 USDC each (measured 2026-12-25).
+    [parseUnits(amount, 6), (parseUnits(amount, 9) * 941_730n) / 1_000_000n]
   )
   vi.mocked(getResilientPublicClient).mockReturnValue({
     readContract: vi.fn().mockImplementation((params: any) => {
@@ -499,7 +500,7 @@ describe('Ask Arco → Circle UCW routing', () => {
     )
 
     expect(receipt.status).toBe('FAILED')
-    expect(receipt.errorMessage).toContain('WBTC is not available on Arc Testnet')
+    expect(receipt.errorMessage).toContain('WBTC is not available on Arc.')
     expect(executeUcwTransfer).not.toHaveBeenCalled()
     expect(sendToken).not.toHaveBeenCalled()
   })
@@ -617,7 +618,8 @@ describe('Ask Arco → Circle UCW routing', () => {
     expect(receipt.status).toBe('SUCCESS')
     expect(receipt.actionType).toBe('deposit')
     expect(receipt.amountIn).toBe(1)
-    expect(receipt.amountOut).toBe(1)
+    expect(receipt.toToken).toBe('af-USDC')
+    expect(receipt.amountOut).toBe(0.94173)
     expect(executeUcwContract).toHaveBeenCalledTimes(2)
     // 1st call: approve USDC
     expect(executeUcwContract).toHaveBeenNthCalledWith(1, expect.objectContaining({

@@ -35,8 +35,9 @@ describe('ConcentratedLiquidityModal & Slippage Tolerance Design', () => {
     expect(modalSource).toContain('walletSettings.poolSlippageType')
   })
 
-  it('applies linear-gradient(135deg, #9896ff 0%, #7c3aed 100%) to selected buttons in PoolSlippagePanel', () => {
-    expect(panelSource).toContain('linear-gradient(135deg, #9896ff 0%, #7c3aed 100%)')
+  it('applies Meridian cobalt accent tokens to selected buttons in PoolSlippagePanel', () => {
+    expect(panelSource).toContain('bg-[var(--v2-accent)]')
+    expect(panelSource).toContain('border-[var(--v2-accent)]')
     expect(panelSource).toContain("selectedSlippageType === 'custom'")
     expect(panelSource).toContain('Custom')
   })

@@ -6,6 +6,7 @@ import { useWalletSettings } from '../hooks/useWalletSettings'
 import {
   X,
   ArrowRightLeft,
+  CandlestickChart,
   Globe,
   Settings,
   ChevronDown,
@@ -128,6 +129,7 @@ interface SwapModalProps {
   } | null
   executeUcwContract?: SwapExecuteParams['executeUcwContract']
   onSuccess: (amountIn: string, amountOut: string, tokenIn: string, tokenOut: string, txHash: string) => void
+  surface?: 'light' | 'dark'
 }
 
 export default function SwapModal(props: SwapModalProps) {
@@ -148,6 +150,7 @@ export default function SwapModal(props: SwapModalProps) {
         initialChainNonce={props.initialChainNonce}
         initialSwapPrefill={props.initialSwapPrefill}
         onSuccess={props.onSuccess}
+        surface={props.surface}
       />
     )
   }
@@ -166,6 +169,7 @@ function TestnetSwapModal({
   initialSwapPrefill,
   executeUcwContract,
   onSuccess,
+  surface = 'light',
 }: SwapModalProps) {
   const { addBroadcast, updateBroadcast } = useBroadcast()
   const { solana, injective } = useMultiChainWallet()
@@ -230,6 +234,7 @@ function TestnetSwapModal({
 
   // Settings & Slippage
   const [showSettings, setShowSettings] = useState(false)
+  const [showChart, setShowChart] = useState(false)
   const [selectedSlippageType, setSelectedSlippageType] = useState<SlippagePreset>(
     walletSettings.swapSlippageType
   )
@@ -386,7 +391,7 @@ function TestnetSwapModal({
   const availableSwapChains = useMemo(() => {
     const arcChain = supportedChains.find((c) => c.chain === 'Arc_Testnet') || {
       chain: 'Arc_Testnet',
-      name: 'Arc Testnet',
+      name: 'Arc',
     }
     const otherTestnetChains = supportedChains.filter((c) => c.chain !== 'Arc_Testnet')
 
@@ -424,6 +429,7 @@ function TestnetSwapModal({
       setPendingSwap(null)
       pendingPollCancelRef.current = true
       setShowSettings(false)
+      setShowChart(false)
       // Note: speedTier, selectedSlippageType, and customSlippage are persisted in
       // walletSettings (localStorage) and must not be reset on modal open/mount.
       setRecipient('')
@@ -1001,7 +1007,7 @@ function TestnetSwapModal({
 
       if (authSource === 'ucw') {
         if (!isArcNative) {
-          throw new Error('Swap functionality is currently supported on Arc Testnet. Please select Arc Testnet to execute swaps.')
+          throw new Error('Swap functionality is currently supported on Arc. Please select Arc to execute swaps.')
         }
         if (!executeUcwContract) {
           throw new Error('Wallet contract execution handler is not initialized. Please refresh or re-authenticate.')
@@ -1289,7 +1295,7 @@ function TestnetSwapModal({
                 reserveUnits: result.funding.reserve,
                 nativeDecimals: result.funding.nativeDecimals,
                 nativeSymbol: result.funding.nativeSymbol,
-                chainLabel: 'Arc Testnet',
+                chainLabel: 'Arc',
               })
             : null
         )
@@ -1445,7 +1451,10 @@ function TestnetSwapModal({
 
   if (!isOpen && !isInline) return null
 
-  // Quick fill recipient badges (Matching BridgeModal exactly)
+  // Quick fill recipient badges
+  const recipientBadgeClass =
+    'text-[11px] font-medium text-[var(--v2-accent)] bg-[var(--v2-accent-soft)] hover:bg-[var(--v2-accent)]/15 border border-[var(--v2-accent)]/25 px-2.5 py-0.5 rounded-full flex items-center gap-1 cursor-pointer transition-colors select-none v2-focus-ring'
+
   const recipientBadge = (
     <div className="flex items-center gap-1.5">
       {isDestSolana && solana.isConnected && solana.address && (
@@ -1455,7 +1464,7 @@ function TestnetSwapModal({
             setRecipient(solana.address)
             setError(null)
           }}
-          className="text-[10px] text-indigo-300 bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/30 px-2 py-0.5 rounded-full flex items-center gap-1 cursor-pointer transition select-none"
+          className={recipientBadgeClass}
         >
           <PinnedNetworkIcon name="solana" size={11} variant="branded" />
           <span>Solana ({solana.address.slice(0, 4)}...{solana.address.slice(-4)})</span>
@@ -1469,7 +1478,7 @@ function TestnetSwapModal({
             setRecipient(injective.address)
             setError(null)
           }}
-          className="text-[10px] text-indigo-300 bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/30 px-2 py-0.5 rounded-full flex items-center gap-1 cursor-pointer transition select-none"
+          className={recipientBadgeClass}
         >
           <PinnedNetworkIcon name="injective" size={11} variant="branded" />
           <span>Injective ({injective.address.slice(0, 6)}...{injective.address.slice(-4)})</span>
@@ -1483,7 +1492,7 @@ function TestnetSwapModal({
             setRecipient(connectedAddress)
             setError(null)
           }}
-          className="text-[10px] text-indigo-300 bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/30 px-2 py-0.5 rounded-full flex items-center gap-1 cursor-pointer transition select-none"
+          className={recipientBadgeClass}
         >
           <span>Use Connected Wallet</span>
         </button>
@@ -1498,7 +1507,7 @@ function TestnetSwapModal({
         type="button"
         disabled={isSwapping || !!successData}
         onClick={() => setShowChainModal(true)}
-        className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] hover:border-white/[0.16] text-xs font-medium text-slate-200 transition-all cursor-pointer select-none"
+        className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--v2-surface-solid)] hover:bg-[var(--v2-surface-subtle)] border border-[var(--v2-border)] hover:border-[var(--v2-border-strong)] text-xs font-medium text-[var(--v2-ink)] transition-[background-color,border-color,color] duration-150 cursor-pointer select-none disabled:opacity-55 disabled:cursor-not-allowed v2-focus-ring"
       >
         <div className="w-4 h-4 rounded-full overflow-hidden flex items-center justify-center shrink-0">
           <ChainIcon
@@ -1509,24 +1518,70 @@ function TestnetSwapModal({
           />
         </div>
         <span className="truncate max-w-[100px]">{selectedChain.replace(/_/g, ' ')}</span>
-        <ChevronDown className="w-3 h-3 text-slate-400" />
+        <ChevronDown className="w-3 h-3 shrink-0 text-[var(--v2-ink-muted)]" />
       </button>
 
       <PrivacyLockButton
+        surface="light"
         isPrivate={isPrivateSwap}
         onToggle={() => setIsPrivateSwap((prev) => !prev)}
         disabled={isSwapping || !!successData}
         size="md"
       />
 
-      <Tooltip content="Slippage and speed settings" position="bottom" align="end">
+      <Tooltip
+        surface="light"
+        content={
+          <span className="flex items-center gap-1.5 whitespace-nowrap">
+            <CandlestickChart
+              aria-hidden="true"
+              className="w-3.5 h-3.5 shrink-0 text-[var(--v2-accent)]"
+            />
+            <span>{showChart ? 'Hide price chart' : 'Show price chart'}</span>
+          </span>
+        }
+        position="bottom"
+        align="end"
+      >
         <button
           type="button"
+          aria-label={showChart ? 'Hide price chart' : 'Show price chart'}
+          aria-expanded={showChart}
+          aria-pressed={showChart}
+          onClick={() => setShowChart((prev) => !prev)}
+          className={`w-8 h-8 rounded-full flex items-center justify-center cursor-pointer transition-[background-color,border-color,color] duration-150 v2-focus-ring ${
+            showChart
+              ? 'text-[var(--v2-accent)] bg-[var(--v2-accent-soft)] border border-[var(--v2-accent)]/35'
+              : 'text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] bg-[var(--v2-surface-solid)] hover:bg-[var(--v2-surface-subtle)] border border-[var(--v2-border)] hover:border-[var(--v2-border-strong)]'
+          }`}
+        >
+          <CandlestickChart aria-hidden="true" className="w-4 h-4" />
+        </button>
+      </Tooltip>
+
+      <Tooltip
+        surface="light"
+        content={
+          <span className="flex items-center gap-1.5 whitespace-nowrap">
+            <Settings
+              aria-hidden="true"
+              className="w-3.5 h-3.5 shrink-0 text-[var(--v2-accent)]"
+            />
+            <span>Slippage and speed settings</span>
+          </span>
+        }
+        position="bottom"
+        align="end"
+      >
+        <button
+          type="button"
+          aria-label="Swap Settings"
+          aria-pressed={showSettings}
           onClick={() => setShowSettings(!showSettings)}
-          className={`w-8 h-8 rounded-full flex items-center justify-center transition-all cursor-pointer ${
+          className={`w-8 h-8 rounded-full flex items-center justify-center cursor-pointer transition-[background-color,border-color,color] duration-150 v2-focus-ring ${
             showSettings
-              ? 'text-white bg-indigo-500/25 border border-indigo-500/40 shadow-sm'
-              : 'text-slate-400 hover:text-white bg-white/[0.04] hover:bg-white/[0.1] border border-white/[0.06]'
+              ? 'text-[var(--v2-accent)] bg-[var(--v2-accent-soft)] border border-[var(--v2-accent)]/35'
+              : 'text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] bg-[var(--v2-surface-solid)] hover:bg-[var(--v2-surface-subtle)] border border-[var(--v2-border)] hover:border-[var(--v2-border-strong)]'
           }`}
         >
           <Settings className="w-4 h-4" />
@@ -1536,8 +1591,9 @@ function TestnetSwapModal({
       {!isInline && (
         <button
           type="button"
+          aria-label="Close swap modal"
           onClick={onClose}
-          className="w-8 h-8 rounded-full flex items-center justify-center text-slate-400 hover:text-white bg-white/[0.04] hover:bg-white/[0.1] border border-white/[0.06] transition-all cursor-pointer"
+          className="w-8 h-8 rounded-full flex items-center justify-center text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] bg-[var(--v2-surface-solid)] hover:bg-[var(--v2-surface-subtle)] border border-[var(--v2-border)] hover:border-[var(--v2-border-strong)] transition-colors cursor-pointer v2-focus-ring"
         >
           <X className="w-4 h-4" />
         </button>
@@ -1547,15 +1603,18 @@ function TestnetSwapModal({
 
   const content = (
     <FintechCard
-      title="SWAP"
-      icon={<ArrowRightLeft className="w-5 h-5" />}
+      surface="light"
+      title="Swap"
+      icon={<ArrowRightLeft className="w-4 h-4" />}
       isInline={isInline}
       maxWidth={isInline ? 640 : 540}
-      minHeight={isInline ? (successData ? 'auto' : 680) : undefined}
+      minHeight={isInline ? 'auto' : undefined}
       headerActions={headerActions}
+      className="h-full"
     >
       {successData ? (
         <SwapSuccessReceipt
+          surface={surface}
           amountIn={successData.amountIn}
           amountOut={successData.amountOut}
           tokenIn={successData.tokenIn}
@@ -1586,6 +1645,7 @@ function TestnetSwapModal({
       ) : (
         <form onSubmit={handleSwapExecution} className="flex flex-col gap-4 flex-1 justify-between">
           <SwapAlerts
+            surface={surface}
             error={error}
             isCanceledError={isCanceledError}
             estimateError={estimateError}
@@ -1593,7 +1653,8 @@ function TestnetSwapModal({
           {/* Asset Panels Stack */}
           <div className="relative flex flex-col gap-2.5 sm:gap-3.5">
             <AssetInputPanel
-              label="YOU PAY"
+              surface={surface}
+              label="You pay"
               amount={amountIn}
               amountDisplay={inputAmountDisplay}
               onAmountChange={(val) => {
@@ -1616,12 +1677,14 @@ function TestnetSwapModal({
             />
 
             <DirectionSwitchButton
+              surface={surface}
               onClick={handleSwitchDirection}
               disabled={isSwapping || !!pendingSwap}
             />
 
             <AssetInputPanel
-              label="YOU RECEIVE"
+              surface={surface}
+              label="You receive"
               amount={estimatedOutput}
               amountDisplay={outputAmountDisplay}
               readOnly={true}
@@ -1638,13 +1701,14 @@ function TestnetSwapModal({
           </div>
 
           <RecipientAddressField
+            surface={surface}
             value={recipient}
             onChange={(val) => {
               setRecipient(val)
               setError(null)
               setIsCanceledError(false)
             }}
-            label="RECIPIENT ADDRESS"
+            label="Recipient address"
             placeholder={
               isDestSolana
                 ? '9WzD....'
@@ -1661,6 +1725,7 @@ function TestnetSwapModal({
 
           {breakdownItems.length > 0 && (
             <TransactionBreakdown
+              surface={surface}
               summaryTitle="Swap Breakdown"
               items={breakdownItems}
               defaultOpen={false}
@@ -1671,6 +1736,7 @@ function TestnetSwapModal({
 
           <div className="pt-2">
             <FintechActionButton
+              surface={surface}
               disabled={ctaButtonState.disabled}
               loading={ctaButtonState.loading}
               loadingText={ctaButtonState.text}
@@ -1683,6 +1749,7 @@ function TestnetSwapModal({
       )}
 
       <TokenSelectorModal
+        surface={surface}
         isOpen={showTokenInModal}
         onClose={() => setShowTokenInModal(false)}
         tokens={tokenList}
@@ -1699,6 +1766,7 @@ function TestnetSwapModal({
       />
 
       <TokenSelectorModal
+        surface={surface}
         isOpen={showTokenOutModal}
         onClose={() => setShowTokenOutModal(false)}
         tokens={tokenList}
@@ -1715,6 +1783,7 @@ function TestnetSwapModal({
       />
 
       <ChainSelectorModal
+        surface={surface}
         isOpen={showChainModal}
         onClose={() => setShowChainModal(false)}
         chains={availableSwapChains}
@@ -1735,11 +1804,12 @@ function TestnetSwapModal({
     : {
         badge: 'WALLET MANAGED',
         title: 'Network Managed Fees',
-        description: 'On this testnet route, network gas fees are determined automatically by Circle AppKit and your wallet at signing.',
+        description: 'On this route, network gas fees are determined automatically by Circle AppKit and your wallet at signing.',
       }
 
   const settingsModalWindow = (
     <SwapSettingsModal
+      surface={surface}
       isOpen={showSettings}
       onClose={() => setShowSettings(false)}
       slippageTolerance={slippageTolerance}
@@ -1752,7 +1822,7 @@ function TestnetSwapModal({
       speedTier={supportsSpeedPriority ? speedTier : undefined}
       onSelectTier={handleSpeedTierChange}
       feeMode={supportsSpeedPriority ? swapFeeMode : undefined}
-      sourceNetwork={supportsSpeedPriority ? { key: 'Arc_Testnet', name: 'Arc Testnet' } : undefined}
+      sourceNetwork={supportsSpeedPriority ? { key: 'Arc_Testnet', name: 'Arc' } : undefined}
       arcLiveFeePreview={
         supportsSpeedPriority && swapFeeMode === 'arc-l1' ? arcSwapLiveFeeQuery.data : undefined
       }
@@ -1772,13 +1842,19 @@ function TestnetSwapModal({
   if (isInline) {
     return (
       <>
-        <div className="flex flex-col xl:flex-row items-center xl:items-start justify-center gap-6 w-full max-w-7xl mx-auto px-2 sm:px-4">
-          <SwapPriceChartCard
-            tokenIn={tokenIn}
-            tokenOut={tokenOut}
-            isInline={isInline}
-          />
-          {content}
+        <div className="flex flex-col xl:flex-row items-center xl:items-stretch justify-center gap-6 w-full max-w-7xl mx-auto px-2 sm:px-4">
+          {showChart && (
+            <div className="relative z-0 flex w-full max-w-[600px] [--chart-emerge-gap:24px]">
+              <SwapPriceChartCard
+                surface={surface}
+                tokenIn={tokenIn}
+                tokenOut={tokenOut}
+                isInline={isInline}
+                className="h-full swap-chart-emerge"
+              />
+            </div>
+          )}
+          <div className="relative z-10 flex w-full max-w-[640px]">{content}</div>
         </div>
         {settingsModalWindow}
       </>
@@ -1789,14 +1865,24 @@ function TestnetSwapModal({
 
   return (
     <>
-      <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/75 backdrop-blur-md overflow-y-auto overscroll-contain touch-none">
-        <div className="flex flex-col xl:flex-row items-center xl:items-start justify-center gap-6 w-full max-w-7xl mx-auto my-auto py-4">
-          <SwapPriceChartCard
-            tokenIn={tokenIn}
-            tokenOut={tokenOut}
-            isInline={false}
-          />
-          {content}
+      <div
+        data-arcis-surface="light"
+        className="fixed inset-0 z-[100] flex items-center justify-center p-4 backdrop-blur-md overflow-y-auto overscroll-contain touch-none"
+        style={{ backgroundColor: 'var(--v2-scrim)' }}
+      >
+        <div className="flex flex-col xl:flex-row items-center xl:items-stretch justify-center gap-6 w-full max-w-7xl mx-auto my-auto py-4">
+          {showChart && (
+            <div className="relative z-0 flex w-full max-w-[520px] [--chart-emerge-gap:24px]">
+              <SwapPriceChartCard
+                surface={surface}
+                tokenIn={tokenIn}
+                tokenOut={tokenOut}
+                isInline={false}
+                className="h-full swap-chart-emerge"
+              />
+            </div>
+          )}
+          <div className="relative z-10 flex w-full max-w-[540px]">{content}</div>
         </div>
       </div>
       {settingsModalWindow}

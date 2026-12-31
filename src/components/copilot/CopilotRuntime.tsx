@@ -4,6 +4,7 @@ import { useArcCopilot } from '../../hooks/useArcCopilot'
 import { useNetworkMode } from '../../context/NetworkModeContext'
 import { SectionErrorBoundary } from '../common/GlobalErrorBoundary'
 import type { CopilotUcwHandlers } from '../../services/copilotExecutionService'
+import type { TabNavigationOptions } from '../../types/marketplace'
 
 export interface CopilotRuntimeProps {
   walletAddress: string
@@ -14,8 +15,9 @@ export interface CopilotRuntimeProps {
   executeUcwContract?: CopilotUcwHandlers['executeUcwContract']
   pollUcwChallengeTx?: CopilotUcwHandlers['pollChallengeTx']
   executeUcwSignTypedData?: CopilotUcwHandlers['signTypedData']
-  onNavigateToTab: (tab: string) => void
+  onNavigateToTab: (tab: string, options?: TabNavigationOptions) => void
   DrawerComponent: ComponentType<any>
+  surface?: 'light' | 'dark'
 }
 
 export default function CopilotRuntime({
@@ -29,6 +31,7 @@ export default function CopilotRuntime({
   executeUcwSignTypedData,
   onNavigateToTab,
   DrawerComponent,
+  surface = 'light',
 }: CopilotRuntimeProps) {
   const { mode, setMode } = useNetworkMode()
 
@@ -43,7 +46,8 @@ export default function CopilotRuntime({
       pollChallengeTx: pollUcwChallengeTx,
     },
     true,
-    mode
+    mode,
+    onNavigateToTab
   )
 
   return (
@@ -52,6 +56,7 @@ export default function CopilotRuntime({
         isOpen={copilot.isOpen}
         onClick={copilot.toggleOpen}
         isAnalyzing={copilot.isAnalyzing}
+        surface={surface}
       />
 
       <SectionErrorBoundary title="Arco AI Copilot is temporarily unavailable">
@@ -82,8 +87,9 @@ export default function CopilotRuntime({
               onExecuteInline={copilot.executeInlineAction}
               canPayForCalls={copilot.canPayForCalls}
               networkMode={mode}
-              onSwitchToTestnet={() => setMode('testnet')}
-              onNavigateToTab={(tab: string) => onNavigateToTab(tab as any)}
+              onSwitchNetwork={setMode}
+              onNavigateToTab={(tab: string, options?: TabNavigationOptions) => onNavigateToTab(tab as any, options)}
+              surface={surface}
             />
           </Suspense>
         )}

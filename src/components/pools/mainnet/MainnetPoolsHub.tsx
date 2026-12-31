@@ -1,9 +1,11 @@
+import { usePoolTabs } from './poolAccessibility'
 // src/components/pools/mainnet/MainnetPoolsHub.tsx
 // Mainnet DeFi Hub rendered inside the Pools tab when NetworkMode === 'mainnet'.
 // Groups Circle App Kit Earn (Morpho & Veda vaults) and Borrow (Morpho credit markets) under one tab.
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Landmark, Sparkles } from 'lucide-react'
+import type { PoolsPrefillIntent } from '../../../types/marketplace'
 import MainnetEarnView from './MainnetEarnView'
 import MainnetBorrowView from './MainnetBorrowView'
 
@@ -12,6 +14,7 @@ export interface MainnetPoolsHubProps {
   walletConnected: boolean
   provider?: unknown
   authSource?: 'passkey' | 'ucw' | 'evm' | null
+  initialPoolsPrefill?: (PoolsPrefillIntent & { nonce: number }) | null
 }
 
 export default function MainnetPoolsHub({
@@ -19,80 +22,90 @@ export default function MainnetPoolsHub({
   walletConnected,
   provider,
   authSource,
+  initialPoolsPrefill,
 }: MainnetPoolsHubProps) {
-  const [subTab, setSubTab] = useState<'earn' | 'borrow'>('earn')
+  const [reserve, setReserve] = useState<string>()
+  const [subTab, setSubTab] = useState<'earn' | 'borrow'>(() => initialPoolsPrefill?.subTab ?? 'earn')
+
+  const tabs = usePoolTabs(subTab)
+
+  useEffect(() => {
+    if (!initialPoolsPrefill) return
+    setSubTab(initialPoolsPrefill.subTab)
+    if (initialPoolsPrefill.subTab === 'earn') {
+      setReserve(undefined)
+    }
+  }, [initialPoolsPrefill?.nonce, initialPoolsPrefill?.subTab])
 
   return (
     <div
-      className="arc-animate-reveal w-full max-w-[1400px] mx-auto pt-1 pb-12 space-y-6"
+      className="arc-animate-reveal w-full max-w-[1380px] mx-auto pt-1 pb-12 space-y-6"
+      style={{ fontFamily: 'var(--v2-font-sans)' }}
     >
       {/* Segmented Sub-Tab Switcher: Earn | Borrow */}
       <div className="flex justify-start sm:justify-end">
         <div
           role="tablist"
           aria-label="Mainnet DeFi sections"
-          className="inline-flex items-center p-1 rounded-full"
-          style={{
-            background: 'rgba(16, 18, 30, 0.85)',
-            border: '1px solid rgba(255, 255, 255, 0.08)',
-            boxShadow: 'inset 0 1px 2px rgba(0, 0, 0, 0.25)',
-          }}
+          className="meridian-glass-quiet inline-flex items-center gap-0.5 p-1 rounded-full"
+          onKeyDown={tabs.onKeyDown}
         >
           <button
             type="button"
             role="tab"
-            aria-selected={subTab === 'earn'}
-            onClick={() => setSubTab('earn')}
-            className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer"
-            style={{
-              color: subTab === 'earn' ? '#ffffff' : 'var(--fp-3)',
-              background:
-                subTab === 'earn'
-                  ? 'linear-gradient(135deg, rgba(152, 150, 255, 0.24) 0%, rgba(99, 102, 241, 0.28) 100%)'
-                  : 'transparent',
-              border: subTab === 'earn' ? '1px solid rgba(152, 150, 255, 0.38)' : '1px solid transparent',
-            }}
+            {...tabs.tab('earn')}
+            onClick={() => { setReserve(undefined); setSubTab('earn') }}
+            className="pool-tab inline-flex items-center gap-2 px-4 py-1.5 rounded-full text-xs font-semibold transition-[background-color,border-color,color,box-shadow] duration-150 cursor-pointer v2-focus-ring"
           >
-            <Sparkles size={13} style={{ color: subTab === 'earn' ? 'var(--purple-1)' : 'var(--fp-4)' }} />
+            <Sparkles
+              size={13}
+              aria-hidden="true"
+              style={{ color: subTab === 'earn' ? 'var(--v2-accent)' : 'var(--v2-ink-muted)' }}
+            />
             <span>Earn</span>
           </button>
 
           <button
             type="button"
             role="tab"
-            aria-selected={subTab === 'borrow'}
+            {...tabs.tab('borrow')}
             onClick={() => setSubTab('borrow')}
-            className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer"
-            style={{
-              color: subTab === 'borrow' ? '#ffffff' : 'var(--fp-3)',
-              background:
-                subTab === 'borrow'
-                  ? 'linear-gradient(135deg, rgba(152, 150, 255, 0.24) 0%, rgba(99, 102, 241, 0.28) 100%)'
-                  : 'transparent',
-              border: subTab === 'borrow' ? '1px solid rgba(152, 150, 255, 0.38)' : '1px solid transparent',
-            }}
+            className="pool-tab inline-flex items-center gap-2 px-4 py-1.5 rounded-full text-xs font-semibold transition-[background-color,border-color,color,box-shadow] duration-150 cursor-pointer v2-focus-ring"
           >
-            <Landmark size={13} style={{ color: subTab === 'borrow' ? 'var(--purple-1)' : 'var(--fp-4)' }} />
+            <Landmark
+              size={13}
+              aria-hidden="true"
+              style={{ color: subTab === 'borrow' ? 'var(--v2-accent)' : 'var(--v2-ink-muted)' }}
+            />
             <span>Borrow</span>
           </button>
         </div>
       </div>
 
-      {subTab === 'earn' ? (
-        <MainnetEarnView
-          walletAddress={walletAddress}
-          walletConnected={walletConnected}
-          provider={provider}
-          authSource={authSource}
-        />
-      ) : (
-        <MainnetBorrowView
-          walletAddress={walletAddress}
-          walletConnected={walletConnected}
-          provider={provider}
-          authSource={authSource}
-        />
-      )}
+      <div {...tabs.panel('earn')}>
+        {subTab === 'earn' && (
+          <MainnetEarnView
+            initialReserve={reserve}
+            initialPrefill={initialPoolsPrefill?.subTab === 'earn' ? initialPoolsPrefill : null}
+            walletAddress={walletAddress}
+            walletConnected={walletConnected}
+            provider={provider}
+            authSource={authSource}
+          />
+        )}
+      </div>
+      <div {...tabs.panel('borrow')}>
+        {subTab === 'borrow' && (
+          <MainnetBorrowView
+            onManageCollateral={id => { setReserve(id); setSubTab("earn") }}
+            initialPrefill={initialPoolsPrefill?.subTab === 'borrow' ? initialPoolsPrefill : null}
+            walletAddress={walletAddress}
+            walletConnected={walletConnected}
+            provider={provider}
+            authSource={authSource}
+          />
+        )}
+      </div>
     </div>
   )
 }

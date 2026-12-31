@@ -1,11 +1,14 @@
+import { currentUsd, readPoolCatalog } from './poolCatalog'
 // src/services/borrowService.ts
 // Circle App Kit Borrow integration for Arc Mainnet (Morpho credit markets).
 // Market discovery, loan listing, and collateral previews route through /api/borrow;
 // borrow, repay, addCollateral, and closeLoan sign non-custodially via the connected EVM wallet.
 
+import { isCircleLoanId } from './loanIdentity'
 import { AppKit } from '@circle-fin/app-kit'
-import { erc20Abi, formatUnits, type Address } from 'viem'
+import { erc20Abi, formatUnits, parseUnits, type Address } from 'viem'
 import { createViemAdapter } from './sendService'
+import { amountUnits } from './poolAmounts'
 import { getResilientPublicClient } from './rpc'
 import { getExplorerTxUrl } from '../config/networks/networkRegistry'
 
@@ -38,10 +41,14 @@ export interface BorrowMarket {
   chain: string
   spokeName?: string | null
   spokeAddress?: string | null
+  hubAddress?: string | null
   collateralAsset: BorrowTokenInfo
   collateralAssets?: BorrowCollateralOption[]
   loanAsset: BorrowTokenInfo
-  lltv: number
+  lltv: number | null
+  reserveSupplyAmount?: number | null
+  reserveSupplyUsd?: number | null
+  canBorrow?: boolean
   borrowApy: number
   utilization: number
   liquidityAmount: number
@@ -65,7 +72,15 @@ export interface BorrowMarket {
   creationTimestamp?: number | null
 }
 
+export interface PendingLoanNotice {
+  loanId: string
+  marketId: string
+  lastIndexedBlock: string | null
+  registeredAt?: string | null
+}
+
 export interface BorrowLoan {
+  positionKey?: string
   loanId: string
   wallet: string
   chain: string
@@ -74,10 +89,15 @@ export interface BorrowLoan {
   status: 'active' | 'closed'
   collateralSymbol: string
   collateralAmount: string
-  collateralNumber: number
+  collateralNumber: number | null
   borrowedSymbol: string
   borrowedAmount: string
-  borrowedNumber: number
+  borrowedNumber: number | null
+  netBorrowCost?: string | null
+  lastIndexedBlock?: string | null
+  loanPriceUsd?: number | null
+  collateralPriceUsd?: number | null
+  lltv?: number | null
   accruedInterestAmount: string | null
   borrowApy: number | null
   ltv: number | null
@@ -108,6 +128,14 @@ export interface BorrowWriteResult {
   loanId?: string
   amount: string
   status: string
+  batchId?: string
+  closed?: boolean
+  residual?: string
+  error?: unknown
+  fees?: readonly unknown[]
+  net?: string
+  fee?: string
+  collateral?: { amount: string; symbol: string }
 }
 
 export type HealthFactorTier = 'safe' | 'caution' | 'danger' | 'neutral'
@@ -150,8 +178,8 @@ export function normalizeBorrowMarkets(rawList: unknown[]): BorrowMarket[] {
 
     const loanSymbol = String(m.loanAsset?.symbol || m.liquidity?.token || 'USDC')
     const collateralSymbol = String(m.collateralAsset?.symbol || 'COLLATERAL')
-    const liquidityFormatted = String(m.liquidity?.amount ?? '0')
-    const liquidityAmount = toFinite(liquidityFormatted, 0)
+    const liquidityFormatted = String(m.liquidity?.amount ?? '')
+    const liquidityAmount = toNullableFinite(liquidityFormatted) ?? NaN
 
     const trustedBy: BorrowTrustedCurator[] = Array.isArray(m.trustedBy)
       ? m.trustedBy
@@ -168,6 +196,7 @@ export function normalizeBorrowMarkets(rawList: unknown[]): BorrowMarket[] {
     out.push({
       marketId,
       aaveReserveId: typeof m.aaveReserveId === 'string' && m.aaveReserveId.trim() ? m.aaveReserveId.trim() : null,
+      hubAddress: typeof m.hubAddress === 'string' ? m.hubAddress : null,
       protocol: String(m.protocol || 'morpho').toUpperCase(),
       chain: String(m.chain || 'Arc'),
       spokeName: typeof m.spokeName === 'string' && m.spokeName.trim() ? m.spokeName.trim() : null,
@@ -175,11 +204,11 @@ export function normalizeBorrowMarkets(rawList: unknown[]): BorrowMarket[] {
       collateralAsset: {
         symbol: collateralSymbol,
         address: String(m.collateralAsset?.address || ''),
-        decimals: toFinite(m.collateralAsset?.decimals, 18),
+        decimals: toNullableFinite(m.collateralAsset?.decimals) ?? -1,
         logoUri: typeof m.collateralAsset?.logoUri === 'string' && m.collateralAsset.logoUri.startsWith('https://')
           ? m.collateralAsset.logoUri
           : null,
-        priceUsd: toNullableFinite(m.collateralAsset?.priceUsd),
+        priceUsd: currentUsd(toNullableFinite(m.collateralAsset?.priceUsd), m.collateralAsset?.priceExpiresAt),
       },
       collateralAssets: Array.isArray(m.collateralAssets)
         ? m.collateralAssets
@@ -191,30 +220,33 @@ export function normalizeBorrowMarkets(rawList: unknown[]): BorrowMarket[] {
               address: String(c.address || ''),
               decimals: toFinite(c.decimals, 18),
               logoUri: typeof c.logoUri === 'string' && c.logoUri.startsWith('https://') ? c.logoUri : null,
-              priceUsd: toNullableFinite(c.priceUsd),
+              priceUsd: currentUsd(toNullableFinite(c.priceUsd), c.priceExpiresAt),
               collateralFactor: toNullableFinite(c.collateralFactor),
             }))
         : undefined,
       loanAsset: {
         symbol: loanSymbol,
         address: String(m.loanAsset?.address || m.liquidity?.tokenAddress || ''),
-        decimals: toFinite(m.loanAsset?.decimals, 6),
+        decimals: toNullableFinite(m.loanAsset?.decimals) ?? -1,
         logoUri: typeof m.loanAsset?.logoUri === 'string' && m.loanAsset.logoUri.startsWith('https://')
           ? m.loanAsset.logoUri
           : null,
-        priceUsd: toNullableFinite(m.loanAsset?.priceUsd),
+        priceUsd: currentUsd(toNullableFinite(m.loanAsset?.priceUsd), m.loanAsset?.priceExpiresAt),
       },
-      lltv: toFinite(m.lltv, 0),
+      lltv: toNullableFinite(m.lltv),
+      reserveSupplyAmount: toNullableFinite(m.reserveSupplyAmount),
+      reserveSupplyUsd: currentUsd(toNullableFinite(m.reserveSupplyUsd), m.priceExpiresAt),
+      canBorrow: m.canBorrow !== false,
       borrowApy: toFinite(m.borrowApy, 0),
       utilization: toFinite(m.utilization, 0),
       liquidityAmount,
       liquidityFormatted,
-      totalBorrowedAmount: toFinite(m.borrowAssets?.amount, 0),
+      totalBorrowedAmount: toNullableFinite(m.borrowAssets?.amount) ?? NaN,
       refreshedAt: m.refreshedAt ? String(m.refreshedAt) : null,
       totalLiquidityAmount: toNullableFinite(m.totalLiquidityAmount),
       reallocatableLiquidityAmount: toNullableFinite(m.reallocatableLiquidityAmount),
       totalCollateralAmount: toNullableFinite(m.totalCollateralAmount),
-      totalCollateralUsd: toNullableFinite(m.totalCollateralUsd),
+      totalCollateralUsd: currentUsd(toNullableFinite(m.totalCollateralUsd), m.priceExpiresAt),
       borrowRate6h: toNullableFinite(m.borrowRate6h),
       borrowRate24h: toNullableFinite(m.borrowRate24h),
       borrowRate7d: toNullableFinite(m.borrowRate7d),
@@ -241,25 +273,32 @@ export function normalizeBorrowLoans(rawList: unknown[]): BorrowLoan[] {
     if (!item || typeof item !== 'object') continue
     const l = item as Record<string, any>
     const loanId = String(l.loanId || '').trim()
-    if (!loanId) continue
+    if (!loanId && !l.positionKey) continue
 
-    const collateralAmount = String(l.collateral?.amount ?? '0')
-    const borrowedAmount = String(l.borrowed?.amount ?? '0')
+    const pending = l.dataStatus === 'PENDING'
+    const collateralAmount = pending ? '' : String(l.collateral?.amount ?? '').trim()
+    const borrowedAmount = pending ? '' : String(l.borrowed?.amount ?? '').trim()
     const status = String(l.status || 'active').toLowerCase() === 'closed' ? 'closed' : 'active'
 
     out.push({
       loanId,
-      wallet: String(l.wallet || ''),
+      positionKey: l.positionKey || loanId,
+      wallet: String(l.walletAddress || l.wallet || ''),
       chain: String(l.chain || 'Arc'),
       marketId: String(l.marketId || ''),
       dataStatus: String(l.dataStatus || 'READY'),
       status,
-      collateralSymbol: String(l.collateral?.token || 'COLLATERAL'),
+      collateralSymbol: String(l.collateral?.token || '—'),
       collateralAmount,
-      collateralNumber: toFinite(collateralAmount, 0),
-      borrowedSymbol: String(l.borrowed?.token || 'USDC'),
+      collateralNumber: toNullableFinite(collateralAmount),
+      borrowedSymbol: String(l.borrowed?.token || '—'),
       borrowedAmount,
-      borrowedNumber: toFinite(borrowedAmount, 0),
+      borrowedNumber: toNullableFinite(borrowedAmount),
+      netBorrowCost: l.netBorrowCost?.amount != null ? String(l.netBorrowCost.amount) : null,
+      lastIndexedBlock: l.lastIndexedBlock != null ? String(l.lastIndexedBlock) : null,
+      loanPriceUsd: currentUsd(toNullableFinite(l.loanPriceUsd), l.loanPriceExpiresAt),
+      collateralPriceUsd: currentUsd(toNullableFinite(l.collateralPriceUsd), l.collateralPriceExpiresAt),
+      lltv: toNullableFinite(l.lltv),
       accruedInterestAmount:
         l.accruedInterest?.amount !== undefined &&
         l.accruedInterest?.amount !== null &&
@@ -277,50 +316,40 @@ export function normalizeBorrowLoans(rawList: unknown[]): BorrowLoan[] {
   return out
 }
 
-/** Fetches live Arc Mainnet Morpho borrow markets via /api/borrow (with direct AppKit fallback). */
-export async function fetchBorrowMarkets(chain: 'Arc' = 'Arc', forceRefresh = false): Promise<BorrowMarket[]> {
-  try {
-    const params = new URLSearchParams({ action: 'markets', chain })
-    if (forceRefresh) params.set('refresh', 'true')
-    const res = await fetch(`/api/borrow?${params.toString()}`, {
-      signal: AbortSignal.timeout(10_000),
-      ...(forceRefresh ? { cache: 'no-store' } : {}),
-    })
-    if (res.ok) {
-      const json = await res.json()
-      if (json?.success && Array.isArray(json.markets)) {
-        return normalizeBorrowMarkets(json.markets)
-      }
-    }
-  } catch {
-    // Fall back to direct browser SDK call.
-  }
-
-  const kit = getBrowserKit()
-  const res = await kit.borrow.exploreMarkets({ chain: chain as any })
-  return normalizeBorrowMarkets(Array.isArray(res?.markets) ? res.markets : [])
+/** Fetches live Arc Mainnet Morpho borrow markets via /api/borrow. */
+export async function fetchBorrowMarkets(
+  chain: 'Arc' = 'Arc', forceRefresh = false, stage: 'base' | 'details' = 'details', signal?: AbortSignal
+) {
+  return readPoolCatalog('markets', chain, forceRefresh, stage, normalizeBorrowMarkets, signal)
 }
 
 /** Fetches active & closed Borrow loans for a wallet on Arc Mainnet. */
-export async function fetchBorrowLoans(walletAddress: string, chain: 'Arc' = 'Arc'): Promise<BorrowLoan[]> {
+export async function fetchBorrowLoans(
+  walletAddress: string,
+  chain: 'Arc' = 'Arc'
+): Promise<BorrowLoan[] & { partial?: boolean; pendingVerification?: PendingLoanNotice[] }> {
   if (!walletAddress || !/^0x[a-fA-F0-9]{40}$/.test(walletAddress)) return []
 
-  try {
-    const params = new URLSearchParams({ action: 'loans', chain, wallet: walletAddress })
-    const res = await fetch(`/api/borrow?${params.toString()}`, { signal: AbortSignal.timeout(10_000) })
-    if (res.ok) {
-      const json = await res.json()
-      if (json?.success && Array.isArray(json.loans)) {
-        return normalizeBorrowLoans(json.loans)
-      }
-    }
-  } catch {
-    // Fall back to direct browser SDK call.
-  }
-
-  const kit = getBrowserKit()
-  const res = await kit.borrow.getLoans({ walletAddress, chain: chain as any })
-  return normalizeBorrowLoans(Array.isArray((res as any)?.loans) ? (res as any).loans : [])
+  const params = new URLSearchParams({ action: 'loans', chain, wallet: walletAddress })
+  const res = await fetch(`/api/borrow?${params.toString()}`, { signal: AbortSignal.timeout(15000), cache: 'no-store' })
+  if (!res.ok) throw new Error('Loan data unavailable.')
+  const json = await res.json()
+  if (!json?.success || !Array.isArray(json.loans)) throw new Error('Invalid loan response.')
+  const loans = normalizeBorrowLoans(json.loans)
+  // Keep `partial` strictly source-level so one PENDING/PARTIAL row never locks healthy sibling loans.
+  const partial = Boolean(json.partial) || !json.sources?.morpho || !json.sources?.circle
+  const pendingVerification: PendingLoanNotice[] = Array.isArray(json.pendingVerification)
+    ? json.pendingVerification
+        .filter((item: unknown): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+        .map((item: Record<string, unknown>) => ({
+          loanId: String(item.loanId ?? ''),
+          marketId: String(item.marketId ?? ''),
+          lastIndexedBlock: item.lastIndexedBlock != null ? String(item.lastIndexedBlock) : null,
+          registeredAt: typeof item.registeredAt === 'string' ? item.registeredAt : null,
+        }))
+        .filter((item: PendingLoanNotice) => Boolean(item.loanId && item.marketId))
+    : []
+  return Object.assign(loans, { partial, pendingVerification })
 }
 
 /** Previews required collateral & liquidation price for a target health factor. */
@@ -459,20 +488,76 @@ export async function fetchArcTokenBalance(
   }
 }
 
-function extractBorrowWriteResult(raw: any, fallbackAmount: string, chain: 'Arc'): BorrowWriteResult {
-  const txHash = String(raw?.txHash || raw?.transactionHash || '')
-  const explorerUrl = raw?.explorerUrl || (txHash ? getExplorerTxUrl(chain, txHash, 'mainnet') : '')
+export function extractBorrowWriteResult(raw: any, chain: 'Arc'): BorrowWriteResult {
+  const txHash = raw.txHash ?? ''
+  const borrowed = raw.amountBorrowed
+  const collateral = raw.collateralWithdrawn ?? (borrowed ? raw.collateralAdded : undefined)
+  const gross = borrowed ? amountUnits(borrowed.amount, borrowed.decimals) : null
+  const fees = Array.isArray(raw.fees) && borrowed ? raw.fees.map((f: any) =>
+    f.amount?.tokenAddress?.toLowerCase() === borrowed.tokenAddress?.toLowerCase()
+      ? amountUnits(f.amount.amount, borrowed.decimals) : null) : null
+  const fee: bigint | null = fees?.every((value: bigint | null) => value !== null)
+    ? fees.reduce((sum: bigint, value: bigint) => sum + value, 0n) : null
   return {
-    txHash,
-    explorerUrl,
-    loanId: raw?.loanId ? String(raw.loanId) : undefined,
-    amount: String(
-      raw?.amountBorrowed?.amount ||
-        raw?.amountRepaid?.amount ||
-        raw?.collateralAdded?.amount ||
-        fallbackAmount
-    ),
-    status: String(raw?.status || 'confirmed'),
+    txHash, explorerUrl: txHash ? getExplorerTxUrl(chain, txHash, 'mainnet') : '',
+    loanId: raw.loanId, batchId: raw.batchId, status: raw.status, error: raw.error, fees: raw.fees,
+    closed: raw.closed,
+    collateral: collateral ? { amount: collateral.amount, symbol: collateral.token } : undefined,
+    fee: fee != null ? formatUnits(fee, borrowed.decimals) : undefined,
+    net: fee != null && gross != null && fee <= gross ? formatUnits(gross - fee, borrowed.decimals) : undefined,
+    residual: raw.position ? [raw.position.borrowed, raw.position.collateral]
+      .map(a => a.amount + ' ' + a.token).join(' debt, ') + ' collateral' : undefined,
+    amount: raw.amountBorrowed?.amount ?? raw.amountRepaid?.amount ?? raw.collateralAdded?.amount ?? '',
+  }
+}
+
+export function isConfirmedBorrow(result: BorrowWriteResult, closing: boolean) {
+  return result.status === 'confirmed' && /^0x[0-9a-f]{64}$/i.test(result.txHash) &&
+    /^\d+(?:\.\d+)?$/.test(result.amount) && (!closing || result.closed === true)
+}
+
+export async function checkBatch(provider: any, id: string) {
+  const result = await provider.request({ method: 'wallet_getCallsStatus', params: [id] })
+  if (Number(result.chainId) !== 5042) return 'pending'
+  if (result.status === 200 && result.receipts?.length &&
+      result.receipts.every((r: any) => Number(r.status) === 1)) return 'confirmed'
+  if (result.status === 400 || result.status === 500) return 'failed'
+  return 'pending'
+}
+
+export function currentReview<T>(review: { key: string; until: number; data: T } | null, key: string) {
+  return review?.key === key && review.until > Date.now() ? review : null
+}
+
+export async function reviewBorrow(walletAddress: string, market: BorrowMarket, borrowAmount: string,
+  collateralLimit: string, targetHf: number) {
+  const quote = await getBrowserKit().borrow.getBorrowQuote({
+    walletAddress, marketId: market.marketId, chain: 'Arc', borrowAmount, slippageBps: 0,
+  })
+  const gross = quote.loanAssetAmount
+  const col = quote.collateralAmount
+  const units = (value: string) => {
+    const raw = amountUnits(value, market.loanAsset.decimals)
+    if (raw === null) throw new Error('Unexpected borrow precision.')
+    return raw
+  }
+  if (gross.tokenAddress.toLowerCase() !== market.loanAsset.address.toLowerCase() ||
+      col.tokenAddress.toLowerCase() !== market.collateralAsset.address.toLowerCase() ||
+      gross.decimals !== market.loanAsset.decimals || col.decimals !== market.collateralAsset.decimals ||
+      quote.chain !== 'Arc' || gross.token.toLowerCase() !== market.loanAsset.symbol.toLowerCase() ||
+      col.token.toLowerCase() !== market.collateralAsset.symbol.toLowerCase() ||
+      units(gross.amount) !== units(borrowAmount) ||
+      quote.fees.some(f => f.amount.tokenAddress.toLowerCase() !== gross.tokenAddress.toLowerCase())) throw new Error('Unexpected quote asset or amount.')
+  const fee = quote.fees.reduce((sum, f) => sum + units(f.amount.amount), 0n)
+  const net = units(gross.amount) - fee
+  const allowed = net > 0n && Number.isFinite(quote.resultingHealthFactor) &&
+    Number(quote.resultingHealthFactor) >= targetHf &&
+    (amountUnits(col.amount, market.collateralAsset.decimals) ?? -1n) > 0n &&
+    (amountUnits(col.amount, market.collateralAsset.decimals) ?? 0n) <= (amountUnits(collateralLimit, market.collateralAsset.decimals) ?? 0n)
+  return {
+    allowed, collateral: col.amount, gross: gross.amount, health: quote.resultingHealthFactor,
+    fee: formatUnits(fee, market.loanAsset.decimals), net: formatUnits(net, market.loanAsset.decimals),
+    ltv: quote.resultingLtv, liquidation: quote.liquidationPrice,
   }
 }
 
@@ -483,9 +568,11 @@ export async function executeBorrow(params: {
   loanId?: string
   borrowAmount: string
   slippageBps?: number
+  idempotencyKey?: string
   chain?: 'Arc'
 }): Promise<BorrowWriteResult> {
-  const { provider, marketId, loanId, borrowAmount, slippageBps = 300, chain = 'Arc' } = params
+  const { provider, marketId, loanId, borrowAmount, slippageBps = 0, idempotencyKey, chain = 'Arc' } = params
+  if (loanId !== undefined && !isCircleLoanId(loanId)) throw new Error('Circle loan ID unavailable.')
   if (!provider) throw new Error('Connect an EVM browser wallet to borrow on Arc Mainnet.')
   if (!borrowAmount.trim() || Number.parseFloat(borrowAmount) <= 0) {
     throw new Error('Borrow amount must be greater than zero.')
@@ -493,21 +580,24 @@ export async function executeBorrow(params: {
 
   const adapter = await createViemAdapter(provider)
   const kit = getBrowserKit()
+  const keyField = idempotencyKey ? { idempotencyKey } : {}
   const res = loanId
     ? await kit.borrow.borrow({
         from: { adapter, chain: chain as any },
         loanId,
         borrowAmount: borrowAmount.trim(),
         slippageBps,
+        ...keyField,
       })
     : await kit.borrow.borrow({
         from: { adapter, chain: chain as any },
         marketId: marketId!,
         borrowAmount: borrowAmount.trim(),
         slippageBps,
+        ...keyField,
       })
 
-  return extractBorrowWriteResult(res, borrowAmount.trim(), chain)
+  return extractBorrowWriteResult(res, chain)
 }
 
 /** Repays debt on an active Morpho loan on Arc Mainnet. */
@@ -518,6 +608,7 @@ export async function executeRepay(params: {
   chain?: 'Arc'
 }): Promise<BorrowWriteResult> {
   const { provider, loanId, repayAmount, chain = 'Arc' } = params
+  if (!isCircleLoanId(loanId)) throw new Error('Circle loan ID unavailable.')
   if (!provider) throw new Error('Connect an EVM browser wallet to repay your loan.')
   if (!repayAmount.trim() || Number.parseFloat(repayAmount) <= 0) {
     throw new Error('Repayment amount must be greater than zero.')
@@ -530,7 +621,7 @@ export async function executeRepay(params: {
     loanId,
     repayAmount: repayAmount.trim(),
   })
-  return extractBorrowWriteResult(res, repayAmount.trim(), chain)
+  return extractBorrowWriteResult(res, chain)
 }
 
 /** Supplies additional collateral to an active Morpho loan on Arc Mainnet. */
@@ -541,6 +632,7 @@ export async function executeAddCollateral(params: {
   chain?: 'Arc'
 }): Promise<BorrowWriteResult> {
   const { provider, loanId, collateralAmount, chain = 'Arc' } = params
+  if (!isCircleLoanId(loanId)) throw new Error('Circle loan ID unavailable.')
   if (!provider) throw new Error('Connect an EVM browser wallet to add collateral.')
   if (!collateralAmount.trim() || Number.parseFloat(collateralAmount) <= 0) {
     throw new Error('Collateral amount must be greater than zero.')
@@ -553,16 +645,27 @@ export async function executeAddCollateral(params: {
     loanId,
     collateralAmount: collateralAmount.trim(),
   })
-  return extractBorrowWriteResult(res, collateralAmount.trim(), chain)
+  return extractBorrowWriteResult(res, chain)
 }
 
 /** Atomically repays all remaining debt and withdraws all collateral on an active Morpho loan. */
+export async function closeQuoteLimit(loanId: string, market: BorrowMarket) {
+  const quote = await getBrowserKit().borrow.getCloseLoanQuote({ loanId, chain: 'Arc' })
+  const limit = quote.bundledRepayment
+  if (limit.tokenAddress.toLowerCase() !== market.loanAsset.address.toLowerCase() ||
+      limit.decimals !== market.loanAsset.decimals || !amountUnits(limit.amount, limit.decimals)) {
+    throw new Error('Unexpected close quote.')
+  }
+  return limit.amount
+}
+
 export async function executeCloseLoan(params: {
   provider: unknown
   loanId: string
   chain?: 'Arc'
 }): Promise<BorrowWriteResult> {
   const { provider, loanId, chain = 'Arc' } = params
+  if (!isCircleLoanId(loanId)) throw new Error('Circle loan ID unavailable.')
   if (!provider) throw new Error('Connect an EVM browser wallet to close this loan.')
 
   const adapter = await createViemAdapter(provider)
@@ -571,5 +674,5 @@ export async function executeCloseLoan(params: {
     from: { adapter, chain: chain as any },
     loanId,
   })
-  return extractBorrowWriteResult(res, '0', chain)
+  return extractBorrowWriteResult(res, chain)
 }

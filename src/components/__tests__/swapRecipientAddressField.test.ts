@@ -25,9 +25,9 @@ describe('SwapModal vs BridgeModal Recipient Address Field Parity', () => {
   })
 
   it('has identical RecipientAddressField props and structure between SwapModal and BridgeModal', () => {
-    // Both modals must use label="RECIPIENT ADDRESS"
-    expect(swapModalSource).toContain('label="RECIPIENT ADDRESS"')
-    expect(bridgeModalSource).toContain('label="RECIPIENT ADDRESS"')
+    // Both modals use the Meridian sentence-case recipient label
+    expect(swapModalSource).toContain('label="Recipient address"')
+    expect(bridgeModalSource).toContain('label="Recipient address"')
 
     // Both modals must use rightBadge={recipientBadge}
     expect(swapModalSource).toContain('rightBadge={recipientBadge}')

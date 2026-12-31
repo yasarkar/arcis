@@ -20,6 +20,7 @@ import {
   STABLE_SWAP_ABI,
   YIELD_VAULT_ABI,
   type PoolConfig,
+  VAULT_APY_ESTIMATE,
 } from '../config/poolsConfig'
 import { getActiveSmartAccount, sendModularUserOperation } from '../services/modularWalletService'
 import { redisCache } from '../services/redisCacheService'
@@ -483,13 +484,13 @@ export function usePoolsData(
         volume24hUsd = 0
         clientVolumeUsd = 0
 
-        const baseVaultApy = 8.42
+        const baseVaultApy = VAULT_APY_ESTIMATE
         const dynamicYieldApy = measureVaultYieldApy(totalYield, assetsUsd)
         const totalVaultApy = parseFloat((baseVaultApy + dynamicYieldApy).toFixed(2))
         apy = totalVaultApy
         apyBadge = dynamicYieldApy > 0
           ? `${totalVaultApy.toFixed(2)}% APY (${baseVaultApy}% Incentive Est. + ${dynamicYieldApy.toFixed(2)}% Measured)`
-          : '8.42% Incentive APY (Est.) • Arcis Revenue Strategy'
+          : `${VAULT_APY_ESTIMATE}% Incentive APY (Est.) • Arcis Revenue Strategy`
       }
 
       const rawPosition = userPoolPositions?.[pool.id]

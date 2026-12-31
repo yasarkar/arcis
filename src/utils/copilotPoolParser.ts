@@ -10,7 +10,7 @@ import {
   validateSendAmount,
   WBTC_UNSUPPORTED_MESSAGE,
 } from '../config/copilotTokens.js'
-import { numberToExactDecimal, parseCopilotAmount } from './copilotAmount.js'
+import { normalizeAmountWords, stripSlippage, numberToExactDecimal, parseCopilotAmount } from './copilotAmount.js'
 
 export const COPILOT_LP_POOLS: readonly PoolConfig[] = ARCIS_POOLS.filter((p) => p.isLpPool)
 
@@ -43,12 +43,10 @@ const LP_TOKEN_SCAN_REGEX =
   /\b(?:circle[- ]?(?:wrapped[- ]?)?(?:btc|bitcoin)|cirbtc|usdc|eurc|weth|ethereum|dolar|euro|usd|eur|eth)\b/gi
 
 function stripMemoAndSlippage(prompt: string): string {
-  return prompt
+  const instruction = prompt
     .replace(/0x[a-fA-F0-9]{40}/gi, ' ')
     .replace(/(?:\bmemo\b|\breference\b|(?:^|\s)(?:not|açıklama)\s*[:=])[\s\S]*$/i, ' ')
-    .replace(/(?:slippage|kayma|tolerance|tolerans|slip)\s*(?:of|is|to|:|=)?\s*%?\s*[+-]?\d[\d.,]*(?:[eE][+-]?\d+)?\s*%?/gi, ' ')
-    .replace(/[+-]?\d[\d.,]*(?:[eE][+-]?\d+)?\s*%\s*(?:slippage|kayma|tolerance|tolerans|slip)/gi, ' ')
-    .replace(/%\s*[+-]?\d[\d.,]*\s*(?:slippage|kayma|tolerance|tolerans|slip)/gi, ' ')
+  return stripSlippage(normalizeAmountWords(instruction))
 }
 
 /**
@@ -171,7 +169,15 @@ export function parseCopilotLpAmounts(
     return {
       status: 'error',
       message:
-        'Ambiguous amount / Belirsiz tutar. 1 000 or 1.000 can be ambiguous. Please re-enter the amount without thousands separators.',
+        'Ambiguous amount / Belirsiz tutar. The number has a space in it. Write it without spaces, e.g. 1000. / Sayının içinde boşluk var; 1000 gibi boşluksuz yazın.',
+    }
+  }
+
+  // "30 LP ekle" counts pool shares, which only a withdrawal can spend; it must not become 30 USDC.
+  if (/\d[\s-]*lp(?![\p{L}\d])/iu.test(cleaned)) {
+    return {
+      status: 'error',
+      message: `<strong>Which token, and how much? / Hangi tokendan ne kadar?</strong>\n\nA deposit is written in ${tokenASym} or ${tokenBSym}, not in LP tokens, so no card was prepared. / Havuza ekleme LP ile değil, ${tokenASym} veya ${tokenBSym} ile yazılır; kart hazırlanmadı.\n\nExample / Örnek: "Add 10 ${tokenASym} to ${pool.name} pool" / "${pool.name} havuzuna 10 ${tokenASym} ekle".`,
     }
   }
 
@@ -381,6 +387,31 @@ export type ParsedLpRemoveAmountResult =
   | { status: 'missing'; message: string }
   | { status: 'error'; message: string }
 
+export type ParsedVaultWithdrawAmount =
+  | { status: 'valid'; withdrawMode: 'percent' | 'usdc' | 'shares'; withdrawValue: string }
+  | { status: 'missing' | 'error'; message: string }
+
+/** How much to take out of the yield vault: a share of the position, USDC, or af-USDC vault shares. */
+export function parseVaultWithdrawAmount(prompt: string): ParsedVaultWithdrawAmount {
+  const missing: ParsedVaultWithdrawAmount = {
+    status: 'missing',
+    message:
+      '<strong>How much should be withdrawn? / Ne kadar çekilsin?</strong>\n\nNo transaction was prepared. Write a USDC amount or a percentage, e.g. <strong>"withdraw 50 USDC from vault"</strong> or <strong>"vault\'tan %50 çek"</strong>.',
+  }
+  // "half a USDC" is an amount, not half of the position: ask instead of guessing.
+  if (/\b(?:half|quarter|yar[ıi]m|[çc]eyrek)\s+(?:an?\s+)?(?:af-?usdc|usdc|usd|dolar)/i.test(prompt)) return missing
+  const parsed = parseCopilotLpRemoveAmount(prompt)
+  if (parsed.status === 'missing') return missing
+  if (parsed.status === 'error') return parsed
+  if (parsed.status === 'percent') return { status: 'valid', withdrawMode: 'percent', withdrawValue: String(parsed.percent) }
+  if (parsed.status === 'usd') {
+    const value = numberToExactDecimal(parsed.usdAmount)
+    return value ? { status: 'valid', withdrawMode: 'usdc', withdrawValue: value } : missing
+  }
+  const isShares = /\d\s*(?:adet\s+)?(?:af-?usdc|(?:vault\s+)?shares?|pay)(?![a-z])/i.test(normalizeAmountWords(prompt))
+  return { status: 'valid', withdrawMode: isShares ? 'shares' : 'usdc', withdrawValue: parsed.lpAmountDecimal }
+}
+
 /**
  * Deterministically parses how much LP to remove from a prompt:
  * - Percentage: "50%", "%25", "100%", "all", "max", "hepsi", "tümü", "tamamı", "half", "yarısı", "quarter", "çeyrek"
@@ -403,7 +434,7 @@ export function parseCopilotLpRemoveAmount(prompt: string, poolName?: string): P
     return {
       status: 'error',
       message:
-        'Ambiguous amount / Belirsiz tutar. 1 000 or 1.000 can be ambiguous. Please re-enter the amount without thousands separators.',
+        'Ambiguous amount / Belirsiz tutar. The number has a space in it. Write it without spaces, e.g. 1000. / Sayının içinde boşluk var; 1000 gibi boşluksuz yazın.',
     }
   }
 
@@ -426,7 +457,7 @@ export function parseCopilotLpRemoveAmount(prompt: string, poolName?: string): P
   }
 
   // 2. Natural percentage keywords ("all", "max", "tümü", "hepsi", "half", "yarısı", "quarter", "çeyrek")
-  if (/\b(?:all|max|full|entire|tum|tumu|tumunu|hepsi|hepsini|tamami|tamamini|butun)\b/.test(normalized) && !/\d/.test(cleaned)) {
+  if (/\b(?:all|max|full|entire|tum|tumu|tumunu|hepsi|hepsini|tamami|tamamini|tamamen|completely|entirely|butun)\b/.test(normalized) && !/\d/.test(cleaned)) {
     return { status: 'percent', percent: 100 }
   }
   if (/\b(?:half|yarisi|yarisini|yarim)\b/.test(normalized)) {

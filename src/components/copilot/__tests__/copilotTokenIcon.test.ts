@@ -57,7 +57,7 @@ describe('CopilotTokenIcon & Token Icon Resolution', () => {
     const html = renderToStaticMarkup(React.createElement(CopilotTokenIcon, { symbol: 'af-USDC' }))
 
     expect(html).toContain('alt="af-USDC"')
-    expect(html).toContain('bg-emerald-500')
+    expect(html).toContain('bg-[var(--v2-mainnet)]')
   })
 
   it('renders stylized fallback initial for unrecognized tokens', () => {

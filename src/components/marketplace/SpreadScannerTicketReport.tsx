@@ -1,7 +1,7 @@
 // src/components/marketplace/SpreadScannerTicketReport.tsx
 // Zero-Fluff 1-Click Opportunity Ticket for Arc Pool Spread Scanner
 // (`arc-cross-dex-arbitrage-sentinel`).
-// Follows the Arcis DESIGN.md Obsidian aesthetic and mirrors TradeExecutionTicketReport:
+// Follows the Arcis USDC Liquid Meridian design system and mirrors TradeExecutionTicketReport:
 // Block 1: Active Opportunity & 1-Click Swap Ticket (embedded ServiceActionCard + Swap Prefill)
 // Block 2: Interactive Ranked Pools Table (click any pool to load its 1-click swap)
 // Block 3: Collapsed Audit & Oracle Reference Bar
@@ -78,7 +78,7 @@ function formatPlainUsdc(amount: number): string {
   return `${amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USDC`
 }
 
-/** Semantic value color matching TradeExecutionTicketReport: distinct warm-sand/crimson contrast on losses. */
+/** Semantic value color calibrated for AA contrast on Meridian light surfaces. */
 function resolveQuotedEdgeColor(
   edgeUsdc: number | null,
   edgePct: number | null,
@@ -88,8 +88,8 @@ function resolveQuotedEdgeColor(
   if (edgeUsdc > 0) return STATUS_TONES.success.fg
   if (edgeUsdc === 0) return STATUS_TONES.info.fg
   return edgePct !== null && edgePct <= -5
-    ? STATUS_TONES.error.dot
-    : STATUS_TONES.cancelled.dot
+    ? STATUS_TONES.error.fg
+    : STATUS_TONES.cancelled.fg
 }
 
 /** Truncates (floors) a decimal string for display so guaranteed minimums never round upward. */
@@ -261,28 +261,19 @@ export default function SpreadScannerTicketReport({
   return (
     <div className="space-y-4">
       {/* ── BLOCK 1: HERO OPPORTUNITY & 1-CLICK EXECUTION TICKET ── */}
-      <div
-        className="p-4 sm:p-5 rounded-2xl border space-y-4 relative overflow-hidden"
-        style={{
-          background:
-            'radial-gradient(circle at top left, rgba(99, 102, 241, 0.10) 0%, rgba(22, 25, 38, 0.94) 45%, #0f111a 100%)',
-          borderColor: 'rgba(152, 150, 255, 0.22)',
-          boxShadow: '0 12px 32px -12px rgba(0, 0, 0, 0.6)',
-        }}
-      >
-        {/* Top Row: Opportunity Verdict + 5-Star Suitability + Pool Identity Pill */}
-        <div className="flex flex-wrap items-start justify-between gap-2 pb-3 border-b border-[rgba(152,150,255,0.12)]">
+      <div className="meridian-glass p-4 sm:p-5 rounded-2xl space-y-4 relative overflow-hidden">
+        <div className="flex flex-wrap items-start justify-between gap-2 pb-3 border-b border-[var(--v2-border)]">
           <div className="space-y-1.5 min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <div className="inline-flex items-center gap-2">
                 <span
-                  className="w-1.5 h-1.5 rounded-full shrink-0"
+                  className="w-2 h-2 rounded-full shrink-0"
                   style={{ backgroundColor: statusTone.dot }}
                   aria-hidden="true"
                 />
                 <span
-                  className="text-[13px] sm:text-sm font-semibold tracking-[0.01em] text-white"
-                  style={{ fontFamily: 'var(--font-display, Outfit, sans-serif)' }}
+                  className="text-sm font-semibold text-[var(--v2-ink)]"
+                  style={{ fontFamily: 'var(--v2-font-sans)' }}
                 >
                   {headlineSummary}
                 </span>
@@ -295,68 +286,56 @@ export default function SpreadScannerTicketReport({
                 ariaLabel={`Opportunity rating: ${activeVerdict.rating.toFixed(1)} out of ${activeVerdict.maxRating} stars`}
               />
             </div>
-            <p className="text-xs leading-relaxed text-white/70">
+            <p className="text-xs leading-relaxed text-[var(--v2-ink-muted)]">
               {activeVerdict.reason}
             </p>
           </div>
 
           <span
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[10px] font-mono tracking-wide shrink-0"
-            style={{
-              fontFamily: 'var(--fonts--space-mono)',
-              backgroundColor: '#0f111a',
-              borderColor: 'rgba(152, 150, 255, 0.20)',
-              color: 'var(--secondary-colors--sky-sync, #acc6e9)',
-            }}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-[var(--v2-border)] bg-[var(--v2-surface-solid)] text-[10px] text-[var(--v2-accent-hover)] tracking-wide shrink-0"
+            style={{ fontFamily: 'var(--v2-font-mono)' }}
           >
             <TokenPairIcons symbols={extractTokenSymbols(activePool.pair, 2)} size={12} />
             <span>{activePool.dexName || activePool.pair}</span>
           </span>
         </div>
 
-        {/* Center Trade Flow: Sell ⟶ Live Quoted Output */}
+        {/* Center Trade Flow */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3.5">
           <div className="space-y-1 min-w-0">
             <span
-              className="text-[9.5px] font-mono uppercase tracking-[1.3px] block"
-              style={{ fontFamily: 'var(--fonts--space-mono)', color: 'var(--fp-4)' }}
+              className="text-[10px] uppercase tracking-[0.1em] block text-[var(--v2-ink-muted)]"
+              style={{ fontFamily: 'var(--v2-font-mono)' }}
             >
               Sell on Arc DEX
             </span>
             <div className="inline-flex items-center gap-2">
               <TokenIconBadge symbol={fromSym} size={24} />
               <span
-                className="text-xl sm:text-2xl font-bold text-white tabular-nums tracking-tight"
-                style={{ fontFamily: 'var(--fonts--space-grotesk)' }}
+                className="text-xl sm:text-2xl font-semibold text-[var(--v2-ink)] v2-tabular tracking-tight"
+                style={{ fontFamily: 'var(--v2-font-sans)' }}
               >
                 {amountIn !== null ? `${formatCompactAmount(amountIn)} ${fromSym}` : fromSym}
               </span>
             </div>
           </div>
 
-          <div
-            className="hidden sm:flex items-center justify-center w-9 h-9 rounded-full border shrink-0"
-            style={{
-              backgroundColor: 'rgba(99, 102, 241, 0.12)',
-              borderColor: 'rgba(152, 150, 255, 0.28)',
-              color: 'var(--purple-1)',
-            }}
-          >
+          <div className="hidden sm:flex items-center justify-center w-9 h-9 rounded-full border border-[var(--v2-border)] bg-[var(--v2-accent-soft)] text-[var(--v2-accent)] shrink-0">
             <ArrowRight className="w-4 h-4" />
           </div>
 
           <div className="space-y-1 sm:text-right min-w-0">
             <span
-              className="text-[9.5px] font-mono uppercase tracking-[1.3px] block"
-              style={{ fontFamily: 'var(--fonts--space-mono)', color: 'var(--fp-4)' }}
+              className="text-[10px] uppercase tracking-[0.1em] block text-[var(--v2-ink-muted)]"
+              style={{ fontFamily: 'var(--v2-font-mono)' }}
             >
               {hasLiveQuote ? 'Live Quoted Output' : 'Receive Token'}
             </span>
             <div className="inline-flex items-center gap-2 sm:justify-end">
               <TokenIconBadge symbol={toSym} size={24} />
               <span
-                className="text-xl sm:text-2xl font-bold text-white tabular-nums tracking-tight"
-                style={{ fontFamily: 'var(--fonts--space-grotesk)' }}
+                className="text-xl sm:text-2xl font-semibold text-[var(--v2-ink)] v2-tabular tracking-tight"
+                style={{ fontFamily: 'var(--v2-font-sans)' }}
               >
                 {hasLiveQuote && swap?.expectedOutput !== null
                   ? `${formatCompactAmount(swap!.expectedOutput!)} ${toSym}`
@@ -368,23 +347,16 @@ export default function SpreadScannerTicketReport({
 
         {/* 3-Column Key Specs Strip */}
         <div className="grid grid-cols-1 sm:grid-cols-[1.2fr_1.1fr_0.9fr] gap-2.5">
-          {/* 1. Pool vs Oracle Rate */}
-          <div
-            className="px-3.5 py-2.5 rounded-xl border space-y-1"
-            style={{
-              backgroundColor: '#0f111a',
-              borderColor: 'rgba(152, 150, 255, 0.16)',
-            }}
-          >
+          <div className="px-3.5 py-2.5 rounded-xl border border-[var(--v2-border)] bg-[var(--v2-surface-solid)] space-y-1">
             <span
-              className="text-[9.5px] font-mono uppercase tracking-[1.1px] block"
-              style={{ fontFamily: 'var(--fonts--space-mono)', color: 'var(--fp-4)' }}
+              className="text-[10px] uppercase tracking-[0.08em] block text-[var(--v2-ink-muted)]"
+              style={{ fontFamily: 'var(--v2-font-mono)' }}
             >
               Pool vs. Oracle ({activePool.grossSpreadPct}% Spot)
             </span>
             <div
-              className="text-[13px] font-semibold text-white tabular-nums flex items-center gap-1.5 flex-wrap"
-              style={{ fontFamily: 'var(--fonts--space-grotesk)' }}
+              className="text-[13px] font-semibold text-[var(--v2-ink)] v2-tabular flex items-center gap-1.5 flex-wrap"
+              style={{ fontFamily: 'var(--v2-font-sans)' }}
             >
               <span className="inline-flex items-center gap-1">
                 {quoteSymbol && (
@@ -396,7 +368,7 @@ export default function SpreadScannerTicketReport({
                 )}
                 <span>{formatRate(activePool.poolRate)}</span>
               </span>
-              <span className="text-white/45 font-normal">vs</span>
+              <span className="text-[var(--v2-ink-subtle)] font-normal">vs</span>
               <span className="inline-flex items-center gap-1">
                 {quoteSymbol && (
                   <PortfolioAssetIcon
@@ -409,33 +381,26 @@ export default function SpreadScannerTicketReport({
               </span>
             </div>
             <div
-              className="inline-flex items-center gap-1.5 text-[10px] font-mono max-w-full"
-              style={{ color: 'var(--fp-4)' }}
+              className="inline-flex items-center gap-1.5 text-[10px] text-[var(--v2-ink-subtle)] max-w-full"
+              style={{ fontFamily: 'var(--v2-font-mono)' }}
             >
               {quotePairSymbols.length > 0 && <TokenPairIcons symbols={quotePairSymbols} size={12} />}
               <span className="truncate">{activePool.quoteUnit}</span>
             </div>
           </div>
 
-          {/* 2. Quoted Edge vs Oracle (After AMM Slippage & Gas) */}
-          <div
-            className="px-3.5 py-2.5 rounded-xl border space-y-1"
-            style={{
-              backgroundColor: '#0f111a',
-              borderColor: 'rgba(152, 150, 255, 0.16)',
-            }}
-          >
+          <div className="px-3.5 py-2.5 rounded-xl border border-[var(--v2-border)] bg-[var(--v2-surface-solid)] space-y-1">
             <span
-              className="text-[9.5px] font-mono uppercase tracking-[1.1px] block"
-              style={{ fontFamily: 'var(--fonts--space-mono)', color: 'var(--fp-4)' }}
+              className="text-[10px] uppercase tracking-[0.08em] block text-[var(--v2-ink-muted)]"
+              style={{ fontFamily: 'var(--v2-font-mono)' }}
             >
               {hasLiveQuote ? 'Quoted Edge vs. Oracle' : 'Spot Est. (Pre-Slippage)'}
             </span>
             <div
-              className="text-[13px] font-semibold tabular-nums inline-flex items-center gap-1.5"
+              className="text-[13px] font-semibold v2-tabular inline-flex items-center gap-1.5"
               style={{
-                fontFamily: 'var(--fonts--space-grotesk)',
-                color: resolveQuotedEdgeColor(quotedEdgeUsdc, quotedEdgePct, '#ffffff'),
+                fontFamily: 'var(--v2-font-sans)',
+                color: resolveQuotedEdgeColor(quotedEdgeUsdc, quotedEdgePct, 'var(--v2-ink)'),
               }}
             >
               <PortfolioAssetIcon symbol="USDC" size={13} className="w-3.5 h-3.5 object-contain shrink-0" />
@@ -445,45 +410,44 @@ export default function SpreadScannerTicketReport({
                   : formatPlainUsdc(activePool.netProfitUsdc)}
               </span>
               {quotedEdgePct !== null ? (
-                <span className="text-[11px] font-mono opacity-85">
+                <span className="text-[11px] opacity-90" style={{ fontFamily: 'var(--v2-font-mono)' }}>
                   ({quotedEdgePct > 0 ? '+' : ''}
                   {quotedEdgePct}%)
                 </span>
               ) : Number.isFinite(activePool.netProfitPct) ? (
-                <span className="text-[11px] font-mono opacity-75">
+                <span className="text-[11px] opacity-85" style={{ fontFamily: 'var(--v2-font-mono)' }}>
                   ({activePool.netProfitPct}%)
                 </span>
               ) : null}
             </div>
-            <span className="text-[10px] font-mono block truncate" style={{ color: 'var(--fp-4)' }}>
+            <span
+              className="text-[10px] block truncate text-[var(--v2-ink-subtle)]"
+              style={{ fontFamily: 'var(--v2-font-mono)' }}
+            >
               {hasLiveQuote && swap?.minReceived
                 ? `Min. guaranteed: ${formatFloorMinReceived(swap.minReceived)} ${toSym} (${swap.slippageTolerancePct}%)`
                 : 'Live AMM quote unavailable'}
             </span>
           </div>
 
-          {/* 3. Est. Network Gas */}
-          <div
-            className="px-3.5 py-2.5 rounded-xl border space-y-1"
-            style={{
-              backgroundColor: '#0f111a',
-              borderColor: 'rgba(152, 150, 255, 0.16)',
-            }}
-          >
+          <div className="px-3.5 py-2.5 rounded-xl border border-[var(--v2-border)] bg-[var(--v2-surface-solid)] space-y-1">
             <span
-              className="text-[9.5px] font-mono uppercase tracking-[1.1px] block"
-              style={{ fontFamily: 'var(--fonts--space-mono)', color: 'var(--fp-4)' }}
+              className="text-[10px] uppercase tracking-[0.08em] block text-[var(--v2-ink-muted)]"
+              style={{ fontFamily: 'var(--v2-font-mono)' }}
             >
               Est. Network Gas
             </span>
             <div
-              className="text-[13px] font-semibold text-white tabular-nums inline-flex items-center gap-1.5"
-              style={{ fontFamily: 'var(--fonts--space-grotesk)' }}
+              className="text-[13px] font-semibold text-[var(--v2-ink)] v2-tabular inline-flex items-center gap-1.5"
+              style={{ fontFamily: 'var(--v2-font-sans)' }}
             >
               <PortfolioAssetIcon symbol="USDC" size={13} className="w-3.5 h-3.5 object-contain shrink-0" />
               <span>{formatGasUsdc(activePool.estimatedGasCostUsdc)}</span>
             </div>
-            <span className="text-[10px] font-mono block truncate" style={{ color: 'var(--fp-4)' }}>
+            <span
+              className="text-[10px] block truncate text-[var(--v2-ink-subtle)]"
+              style={{ fontFamily: 'var(--v2-font-mono)' }}
+            >
               Arc L1 · Single-leg swap
             </span>
           </div>
@@ -504,36 +468,31 @@ export default function SpreadScannerTicketReport({
             <button
               type="button"
               onClick={handleOpenSwap}
-              className="ai-focus-ring w-full px-5 py-3 rounded-full font-semibold text-xs sm:text-[13px] tracking-wide text-white transition-all duration-200 flex items-center justify-center gap-2 cursor-pointer hover:brightness-110 hover:scale-[1.01] active:scale-[0.98] select-none"
-              style={{
-                fontFamily: 'var(--font-app)',
-                background: 'linear-gradient(135deg, #9896ff 0%, #7c3aed 100%)',
-                boxShadow: '0 6px 22px rgba(152, 150, 255, 0.28)',
-              }}
+              className="meridian-cta-btn v2-focus-ring w-full px-5 py-3 rounded-full font-semibold text-xs sm:text-[13px] text-white bg-[var(--v2-accent)] hover:bg-[var(--v2-accent-hover)] shadow-[0_10px_24px_-10px_rgba(11,83,191,0.48)] transition-[transform,background-color,box-shadow] duration-150 flex items-center justify-center gap-2 cursor-pointer active:scale-[0.98] select-none"
+              style={{ fontFamily: 'var(--v2-font-sans)' }}
             >
               <span>
                 Open {fromSym} → {toSym} in Swap
               </span>
-              <ArrowRight className="w-3.5 h-3.5 text-white shrink-0" />
+              <ArrowRight className="w-3.5 h-3.5 shrink-0" />
             </button>
           ) : null}
 
           <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-            <span className="text-[10px] font-mono text-white/45 leading-relaxed">
+            <span
+              className="text-[10px] text-[var(--v2-ink-muted)] leading-relaxed"
+              style={{ fontFamily: 'var(--v2-font-mono)' }}
+            >
               Single-leg Arc DEX swap using live pool quote. External oracle is a price reference, not a second DEX venue.
             </span>
             {activeActionPayload && onNavigateTab && (
               <button
                 type="button"
                 onClick={handleOpenSwap}
-                className="ai-focus-ring inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-[10.5px] font-mono font-semibold text-white/80 hover:text-white hover:border-[rgba(152,150,255,0.38)] transition-colors cursor-pointer shrink-0"
-                style={{
-                  fontFamily: 'var(--fonts--space-mono)',
-                  backgroundColor: '#0f111a',
-                  borderColor: 'rgba(152, 150, 255, 0.20)',
-                }}
+                className="v2-focus-ring inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-[var(--v2-border)] bg-[var(--v2-surface-solid)] text-[11px] font-medium text-[var(--v2-accent-hover)] hover:border-[var(--v2-border-strong)] hover:bg-[var(--v2-accent-soft)] transition-colors cursor-pointer shrink-0"
+                style={{ fontFamily: 'var(--v2-font-mono)' }}
               >
-                <SlidersHorizontal className="w-3 h-3 text-[var(--secondary-colors--sky-sync)]" />
+                <SlidersHorizontal className="w-3 h-3 text-[var(--v2-accent)]" />
                 <span>Customize in Swap</span>
               </button>
             )}
@@ -543,32 +502,18 @@ export default function SpreadScannerTicketReport({
 
       {/* ── BLOCK 2: INTERACTIVE RANKED POOLS TABLE ── */}
       {scannedPools.length > 0 && (
-        <div
-          className="rounded-2xl border overflow-hidden"
-          style={{
-            backgroundColor: '#0f111a',
-            borderColor: 'rgba(152, 150, 255, 0.16)',
-          }}
-        >
-          <div
-            className="px-4 py-3 border-b flex flex-wrap items-center justify-between gap-2"
-            style={{ borderColor: 'rgba(152, 150, 255, 0.12)' }}
-          >
-            <div className="flex items-center gap-2">
-              <span
-                className="text-[10.5px] font-mono font-semibold uppercase tracking-[1.6px]"
-                style={{
-                  fontFamily: 'var(--fonts--space-mono)',
-                  color: 'var(--secondary-colors--sky-sync)',
-                }}
-              >
-                Scanned Arc Pools
-              </span>
-            </div>
+        <div className="rounded-2xl border border-[var(--v2-border)] bg-[var(--v2-surface-solid)] overflow-hidden">
+          <div className="px-4 py-3 border-b border-[var(--v2-border)] bg-[var(--v2-canvas)] flex flex-wrap items-center justify-between gap-2">
+            <span
+              className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[var(--v2-accent-hover)]"
+              style={{ fontFamily: 'var(--v2-font-mono)' }}
+            >
+              Scanned Arc Pools
+            </span>
             {scannedPools.length > 1 && (
               <span
-                className="text-[10px] font-mono"
-                style={{ fontFamily: 'var(--fonts--space-mono)', color: 'var(--fp-4)' }}
+                className="text-[10px] text-[var(--v2-ink-muted)]"
+                style={{ fontFamily: 'var(--v2-font-mono)' }}
               >
                 Select a pool to load 1-click swap
               </span>
@@ -579,21 +524,17 @@ export default function SpreadScannerTicketReport({
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr
-                  className="border-b text-[9px] font-mono uppercase tracking-[1px]"
-                  style={{
-                    fontFamily: 'var(--fonts--space-mono)',
-                    color: 'var(--fp-4)',
-                    borderColor: 'rgba(152, 150, 255, 0.10)',
-                  }}
+                  className="border-b border-[var(--v2-border)] text-[10px] uppercase tracking-[0.08em] text-[var(--v2-ink-muted)]"
+                  style={{ fontFamily: 'var(--v2-font-mono)' }}
                 >
-                  <th className="py-2.5 pl-4 pr-2 font-normal">Pool</th>
-                  <th className="py-2.5 px-2 font-normal text-right">Pool / Oracle</th>
-                  <th className="py-2.5 px-2 font-normal text-right">Spread</th>
-                  <th className="py-2.5 px-2 font-normal text-right">Quoted Edge</th>
-                  <th className="py-2.5 pl-2 pr-4 font-normal text-right">Suitability</th>
+                  <th className="py-2.5 pl-4 pr-2 font-medium">Pool</th>
+                  <th className="py-2.5 px-2 font-medium text-right">Pool / Oracle</th>
+                  <th className="py-2.5 px-2 font-medium text-right">Spread</th>
+                  <th className="py-2.5 px-2 font-medium text-right">Quoted Edge</th>
+                  <th className="py-2.5 pl-2 pr-4 font-medium text-right">Suitability</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[rgba(152,150,255,0.08)] text-xs tabular-nums">
+              <tbody className="divide-y divide-[var(--v2-border)] text-xs v2-tabular">
                 {scannedPools.map((pool) => {
                   const isSelected = pool.pair === activePool.pair
                   const rowSwap = pool.executableSwap
@@ -632,12 +573,12 @@ export default function SpreadScannerTicketReport({
                           handleSelectPool()
                         }
                       }}
-                      className="ai-focus-ring transition-colors hover:bg-[#161926]/80 cursor-pointer"
+                      className="v2-focus-ring transition-colors hover:bg-[var(--v2-surface-subtle)]/70 cursor-pointer"
                       style={
                         isSelected
                           ? {
-                              backgroundColor: 'rgba(99, 102, 241, 0.09)',
-                              boxShadow: 'inset 2px 0 0 #6366f1',
+                              backgroundColor: 'var(--v2-accent-soft)',
+                              boxShadow: 'inset 3px 0 0 var(--v2-accent)',
                             }
                           : undefined
                       }
@@ -645,35 +586,33 @@ export default function SpreadScannerTicketReport({
                       <td className="py-3 pl-4 pr-2 whitespace-nowrap">
                         <div className="inline-flex items-center gap-2">
                           <TokenPairIcons symbols={extractTokenSymbols(pool.pair, 2)} size={15} />
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-1.5">
-                              <span
-                                className={`text-xs ${isSelected ? 'font-semibold text-white' : 'text-white/85'}`}
-                                style={{ fontFamily: 'var(--font-app)' }}
-                              >
-                                {pool.pair}
-                              </span>
-                              <span
-                                className="text-[9.5px] font-mono px-1.5 py-0.5 rounded bg-white/[0.04] text-white/65"
-                                style={{ fontFamily: 'var(--fonts--space-mono)' }}
-                              >
-                                {rowFrom} → {rowTo}
-                              </span>
-                            </div>
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className={`text-xs ${isSelected ? 'font-semibold text-[var(--v2-ink)]' : 'font-medium text-[var(--v2-ink)]'}`}
+                              style={{ fontFamily: 'var(--v2-font-sans)' }}
+                            >
+                              {pool.pair}
+                            </span>
+                            <span
+                              className="text-[10px] px-1.5 py-0.5 rounded bg-[var(--v2-surface-subtle)] text-[var(--v2-ink-muted)]"
+                              style={{ fontFamily: 'var(--v2-font-mono)' }}
+                            >
+                              {rowFrom} → {rowTo}
+                            </span>
                           </div>
                         </div>
                       </td>
 
                       <td
-                        className="py-3 px-2 text-right font-mono text-[10.5px] text-white/75 whitespace-nowrap"
-                        style={{ fontFamily: 'var(--fonts--space-mono)' }}
+                        className="py-3 px-2 text-right text-[11px] text-[var(--v2-ink-muted)] whitespace-nowrap"
+                        style={{ fontFamily: 'var(--v2-font-mono)' }}
                       >
                         {formatRate(pool.poolRate)} / {formatRate(pool.oracleRate)}
                       </td>
 
                       <td
-                        className="py-3 px-2 text-right font-mono text-[11px] font-bold text-white whitespace-nowrap"
-                        style={{ fontFamily: 'var(--fonts--space-mono)' }}
+                        className="py-3 px-2 text-right text-[11px] font-semibold text-[var(--v2-ink)] whitespace-nowrap"
+                        style={{ fontFamily: 'var(--v2-font-mono)' }}
                       >
                         {pool.grossSpreadPct}%
                       </td>
@@ -681,11 +620,11 @@ export default function SpreadScannerTicketReport({
                       <td
                         className="py-3 px-2 text-right whitespace-nowrap font-semibold"
                         style={{
-                          fontFamily: 'var(--fonts--space-grotesk)',
+                          fontFamily: 'var(--v2-font-sans)',
                           color: resolveQuotedEdgeColor(
                             rowQuotedEdge,
                             rowQuotedEdgePct,
-                            'rgba(255, 255, 255, 0.8)'
+                            'var(--v2-ink)'
                           ),
                         }}
                       >
@@ -695,14 +634,13 @@ export default function SpreadScannerTicketReport({
                             <span>{formatSignedUsdc(rowQuotedEdge)}</span>
                           ) : (
                             <span
-                              className="inline-flex items-center gap-1"
-                              style={{ color: 'rgba(255, 255, 255, 0.55)' }}
+                              className="inline-flex items-center gap-1 text-[var(--v2-ink-muted)]"
                               title="Live AMM quote unavailable; showing pre-slippage spot estimate"
                             >
                               <span>~{formatPlainUsdc(pool.netProfitUsdc)}</span>
                               <span
-                                className="text-[9px] font-mono uppercase tracking-wide px-1 py-0.5 rounded bg-white/[0.04]"
-                                style={{ fontFamily: 'var(--fonts--space-mono)', color: 'var(--fp-4)' }}
+                                className="text-[9px] uppercase tracking-wide px-1 py-0.5 rounded bg-[var(--v2-surface-subtle)] text-[var(--v2-ink-muted)]"
+                                style={{ fontFamily: 'var(--v2-font-mono)' }}
                               >
                                 spot
                               </span>
@@ -733,13 +671,7 @@ export default function SpreadScannerTicketReport({
 
       {/* ── BLOCK 3: COLLAPSED AUDIT & ORACLE REFERENCE BAR ── */}
       {(riskRegister.length > 0 || oracleEntries.length > 0) && (
-        <div
-          className="rounded-2xl border overflow-hidden transition-colors"
-          style={{
-            backgroundColor: '#0f111a',
-            borderColor: 'rgba(152, 150, 255, 0.16)',
-          }}
-        >
+        <div className="rounded-2xl border border-[var(--v2-border)] bg-[var(--v2-surface-solid)] overflow-hidden transition-colors">
           <button
             type="button"
             aria-expanded={auditOpen}
@@ -747,7 +679,7 @@ export default function SpreadScannerTicketReport({
               soundService.play('pop')
               setAuditOpen((prev) => !prev)
             }}
-            className="ai-focus-ring w-full px-4 py-3 flex items-center justify-between gap-3 text-left cursor-pointer hover:bg-[#161926]/80 transition-colors"
+            className="v2-focus-ring w-full px-4 py-3 flex items-center justify-between gap-3 text-left cursor-pointer hover:bg-[var(--v2-surface-subtle)]/70 transition-colors"
           >
             <div className="flex items-center gap-2.5 min-w-0">
               <span
@@ -755,41 +687,25 @@ export default function SpreadScannerTicketReport({
                 style={{ backgroundColor: auditToneStyle.dot }}
                 aria-hidden="true"
               />
-              <span
-                className="text-xs font-medium truncate"
-                style={{ color: 'rgba(255, 255, 255, 0.84)' }}
-              >
+              <span className="text-xs font-medium text-[var(--v2-ink)] truncate">
                 {auditSummaryLine}
               </span>
             </div>
 
-            <span
-              className="inline-flex items-center gap-1.5 text-[10px] font-mono font-semibold shrink-0"
-              style={{
-                fontFamily: 'var(--fonts--space-mono)',
-                color: 'var(--secondary-colors--sky-sync)',
-              }}
-            >
+            <span className="inline-flex items-center gap-1.5 text-[var(--v2-accent-hover)] shrink-0">
               {auditOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
             </span>
           </button>
 
           {auditOpen && (
-            <div
-              className="px-4 pb-3.5 pt-3 border-t space-y-2.5 animate-fade-in"
-              style={{ borderColor: 'rgba(152, 150, 255, 0.10)' }}
-            >
+            <div className="px-4 pb-3.5 pt-3 border-t border-[var(--v2-border)] space-y-2.5 animate-fade-in">
               {oracleEntries.length > 0 && (
                 <div className="flex flex-wrap gap-2">
                   {oracleEntries.map(([sym, price]) => (
                     <span
                       key={sym}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[10.5px] font-mono tabular-nums"
-                      style={{
-                        backgroundColor: '#161926',
-                        borderColor: 'rgba(152, 150, 255, 0.14)',
-                        color: 'rgba(255, 255, 255, 0.82)',
-                      }}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-[var(--v2-border)] bg-[var(--v2-canvas)] text-[11px] text-[var(--v2-ink)] v2-tabular"
+                      style={{ fontFamily: 'var(--v2-font-mono)' }}
                     >
                       <PortfolioAssetIcon symbol={sym} size={13} className="w-3.5 h-3.5 object-contain shrink-0" />
                       <span>
@@ -806,18 +722,14 @@ export default function SpreadScannerTicketReport({
                 return (
                   <div
                     key={`${String(entry?.id ?? 'audit')}-${idx}`}
-                    className="px-3.5 py-2.5 rounded-xl border flex items-start gap-2.5"
-                    style={{
-                      backgroundColor: '#161926',
-                      borderColor: 'rgba(152, 150, 255, 0.14)',
-                    }}
+                    className="px-3.5 py-2.5 rounded-xl border border-[var(--v2-border)] bg-[var(--v2-canvas)] flex items-start gap-2.5"
                   >
                     <span
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[8.5px] font-mono font-semibold uppercase tracking-wider shrink-0 mt-0.5"
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[9px] font-semibold uppercase tracking-wider shrink-0 mt-0.5"
                       style={{
-                        fontFamily: 'var(--fonts--space-mono)',
+                        fontFamily: 'var(--v2-font-mono)',
                         color: tone.fg,
-                        backgroundColor: '#0f111a',
+                        backgroundColor: tone.pillBg,
                         borderColor: tone.pillBorder,
                       }}
                     >
@@ -829,12 +741,12 @@ export default function SpreadScannerTicketReport({
                       <span>{sev}</span>
                     </span>
                     <div className="min-w-0 space-y-0.5">
-                      <div className="text-xs font-semibold text-white leading-snug">
+                      <div className="text-xs font-semibold text-[var(--v2-ink)] leading-snug">
                         {String(entry?.title || 'Spread Scan Check')}
                       </div>
                       <div
-                        className="text-[10.5px] font-mono leading-snug"
-                        style={{ color: 'var(--fp-4)' }}
+                        className="text-[11px] text-[var(--v2-ink-muted)] leading-snug"
+                        style={{ fontFamily: 'var(--v2-font-mono)' }}
                       >
                         {String(entry?.finding || entry?.remediation || '')}
                       </div>

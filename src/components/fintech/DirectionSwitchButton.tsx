@@ -7,6 +7,7 @@ export interface DirectionSwitchButtonProps {
   className?: string
   orientation?: 'vertical' | 'horizontal'
   showDividingLine?: boolean
+  surface?: 'light' | 'dark'
 }
 
 export const DirectionSwitchButton: React.FC<DirectionSwitchButtonProps> = ({
@@ -16,12 +17,14 @@ export const DirectionSwitchButton: React.FC<DirectionSwitchButtonProps> = ({
   orientation = 'vertical',
   showDividingLine = orientation === 'vertical',
 }) => {
+  const Icon = orientation === 'horizontal' ? ArrowRightLeft : ArrowUpDown
+
   return (
     <div className={`relative flex items-center justify-center my-1 z-10 ${className}`}>
       {/* Subtle dividing line across the gap */}
       {showDividingLine && (
         <div className="absolute inset-0 flex items-center" aria-hidden="true">
-          <div className="w-full border-white/[0.06]" />
+          <div className="w-full border-t border-[var(--v2-border)]" />
         </div>
       )}
 
@@ -29,13 +32,10 @@ export const DirectionSwitchButton: React.FC<DirectionSwitchButtonProps> = ({
         type="button"
         onClick={onClick}
         disabled={disabled}
-        className="relative z-10 w-10 h-10 rounded-full flex items-center justify-center bg-[#0e111f] border border-white/10 hover:border-indigo-500/50 hover:bg-[#15192c] text-slate-300 hover:text-white shadow-lg hover:shadow-indigo-500/20 hover:scale-105 active:scale-95 transition-all duration-200 cursor-pointer group disabled:opacity-50 disabled:cursor-not-allowed"
+        aria-label="Swap direction"
+        className="relative z-10 w-10 h-10 rounded-full flex items-center justify-center bg-[var(--v2-surface-solid)] border border-[var(--v2-border)] hover:border-[var(--v2-border-strong)] hover:bg-[var(--v2-accent-soft)] text-[var(--v2-ink-muted)] hover:text-[var(--v2-accent)] shadow-[0_6px_16px_-8px_rgba(11,83,191,0.22)] hover:scale-105 active:scale-95 transition-[transform,background-color,border-color,color,box-shadow] duration-150 cursor-pointer group disabled:opacity-50 disabled:cursor-not-allowed v2-focus-ring"
       >
-        {orientation === 'horizontal' ? (
-          <ArrowRightLeft className="w-4.5 h-4.5 text-slate-400 group-hover:text-indigo-300 transition-transform duration-300 group-hover:rotate-180" />
-        ) : (
-          <ArrowUpDown className="w-4.5 h-4.5 text-slate-400 group-hover:text-indigo-300 transition-transform duration-300 group-hover:rotate-180" />
-        )}
+        <Icon className="w-4.5 h-4.5 transition-transform duration-300 group-hover:rotate-180 text-[var(--v2-ink-muted)] group-hover:text-[var(--v2-accent)]" />
       </button>
     </div>
   )

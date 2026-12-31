@@ -212,7 +212,7 @@ export const MyPositionsSection: React.FC<MyPositionsSectionProps> = ({
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 pb-6">
         {/* Left: Title + Eye Visibility Toggle */}
         <div className="flex items-center gap-3">
-          <h3 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
+          <h3 className="text-xl sm:text-2xl font-semibold text-[var(--v2-ink)] tracking-[-0.02em]">
             My Positions
           </h3>
 
@@ -220,7 +220,7 @@ export const MyPositionsSection: React.FC<MyPositionsSectionProps> = ({
           <button
             type="button"
             onClick={() => setIsMasked((prev) => !prev)}
-            className="w-8 h-8 rounded-full bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 flex items-center justify-center text-white/70 hover:text-white transition-all cursor-pointer shadow-sm active:scale-95"
+            className="w-8 h-8 rounded-full bg-[var(--v2-surface-solid)] hover:bg-[var(--v2-accent-soft)] border border-[var(--v2-border)] flex items-center justify-center text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] transition-[color,background-color,transform] cursor-pointer active:scale-95 v2-focus-ring"
             title={isMasked ? 'Reveal balances' : 'Hide balances'}
             aria-label="Toggle position balances visibility"
           >
@@ -228,7 +228,7 @@ export const MyPositionsSection: React.FC<MyPositionsSectionProps> = ({
           </button>
         </div>
 
-        {/* Right: Dropdown Filters (Matching Screenshot) */}
+        {/* Right: Dropdown Filters */}
         <div className="flex items-center gap-2.5">
           {/* Dropdown 1: Type Filter */}
           <div className="relative">
@@ -238,23 +238,17 @@ export const MyPositionsSection: React.FC<MyPositionsSectionProps> = ({
                 setShowTypeDropdown((prev) => !prev)
                 setShowStatusDropdown(false)
               }}
-              className="flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-semibold text-white/90 bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 hover:border-white/20 transition-all cursor-pointer shadow-sm"
+              className="flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-semibold text-[var(--v2-ink)] bg-[var(--v2-surface-solid)] hover:bg-[var(--v2-surface-subtle)] border border-[var(--v2-border)] hover:border-[var(--v2-border-strong)] transition-colors cursor-pointer v2-focus-ring"
             >
               <span>{typeFilter === 'All' ? 'All Types' : typeFilter}</span>
               <ChevronDown
                 size={13}
-                className={`transition-transform duration-200 text-white/60 ${showTypeDropdown ? 'rotate-180' : ''}`}
+                className={`transition-transform duration-200 text-[var(--v2-ink-muted)] ${showTypeDropdown ? 'rotate-180' : ''}`}
               />
             </button>
 
             {showTypeDropdown && (
-              <div
-                className="absolute right-0 top-full mt-1.5 min-w-[130px] p-1.5 rounded-2xl border border-white/10 shadow-2xl z-30 flex flex-col gap-1"
-                style={{
-                  background: 'rgba(15, 18, 32, 0.96)',
-                  backdropFilter: 'blur(20px)',
-                }}
-              >
+              <div className="absolute right-0 top-full mt-1.5 min-w-[136px] p-1.5 rounded-xl bg-[var(--v2-surface-solid)] border border-[var(--v2-border)] shadow-lg z-30 flex flex-col gap-0.5">
                 {(['All', 'Liquidity', 'Vaults'] as const).map((t) => (
                   <button
                     key={t}
@@ -263,12 +257,12 @@ export const MyPositionsSection: React.FC<MyPositionsSectionProps> = ({
                       setTypeFilter(t)
                       setShowTypeDropdown(false)
                     }}
-                    className={`w-full text-left px-3 py-1.5 rounded-xl text-xs font-medium transition-colors flex items-center justify-between cursor-pointer ${
-                      typeFilter === t ? 'bg-purple-500/20 text-white' : 'text-white/70 hover:bg-white/[0.05]'
+                    className={`w-full text-left px-3 py-1.5 rounded-lg text-xs font-medium transition-colors flex items-center justify-between cursor-pointer v2-focus-ring ${
+                      typeFilter === t ? 'bg-[var(--v2-accent-soft)] text-[var(--v2-accent-hover)]' : 'text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] hover:bg-[var(--v2-surface-subtle)]'
                     }`}
                   >
                     <span>{t === 'All' ? 'All Types' : t}</span>
-                    {typeFilter === t && <Check size={12} className="text-[var(--purple-1)]" />}
+                    {typeFilter === t && <Check size={12} className="text-[var(--v2-accent)]" />}
                   </button>
                 ))}
               </div>
@@ -283,23 +277,17 @@ export const MyPositionsSection: React.FC<MyPositionsSectionProps> = ({
                 setShowStatusDropdown((prev) => !prev)
                 setShowTypeDropdown(false)
               }}
-              className="flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-semibold text-white/90 bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 hover:border-white/20 transition-all cursor-pointer shadow-sm"
+              className="flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-semibold text-[var(--v2-ink)] bg-[var(--v2-surface-solid)] hover:bg-[var(--v2-surface-subtle)] border border-[var(--v2-border)] hover:border-[var(--v2-border-strong)] transition-colors cursor-pointer v2-focus-ring"
             >
               <span>{statusFilter === 'All' ? 'All Statuses' : statusFilter}</span>
               <ChevronDown
                 size={13}
-                className={`transition-transform duration-200 text-white/60 ${showStatusDropdown ? 'rotate-180' : ''}`}
+                className={`transition-transform duration-200 text-[var(--v2-ink-muted)] ${showStatusDropdown ? 'rotate-180' : ''}`}
               />
             </button>
 
             {showStatusDropdown && (
-              <div
-                className="absolute right-0 top-full mt-1.5 min-w-[140px] p-1.5 rounded-2xl border border-white/10 shadow-2xl z-30 flex flex-col gap-1"
-                style={{
-                  background: 'rgba(15, 18, 32, 0.96)',
-                  backdropFilter: 'blur(20px)',
-                }}
-              >
+              <div className="absolute right-0 top-full mt-1.5 min-w-[144px] p-1.5 rounded-xl bg-[var(--v2-surface-solid)] border border-[var(--v2-border)] shadow-lg z-30 flex flex-col gap-0.5">
                 {(['All', 'Active', 'In Range'] as const).map((s) => (
                   <button
                     key={s}
@@ -308,12 +296,12 @@ export const MyPositionsSection: React.FC<MyPositionsSectionProps> = ({
                       setStatusFilter(s)
                       setShowStatusDropdown(false)
                     }}
-                    className={`w-full text-left px-3 py-1.5 rounded-xl text-xs font-medium transition-colors flex items-center justify-between cursor-pointer ${
-                      statusFilter === s ? 'bg-purple-500/20 text-white' : 'text-white/70 hover:bg-white/[0.05]'
+                    className={`w-full text-left px-3 py-1.5 rounded-lg text-xs font-medium transition-colors flex items-center justify-between cursor-pointer v2-focus-ring ${
+                      statusFilter === s ? 'bg-[var(--v2-accent-soft)] text-[var(--v2-accent-hover)]' : 'text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] hover:bg-[var(--v2-surface-subtle)]'
                     }`}
                   >
                     <span>{s === 'All' ? 'All Statuses' : s}</span>
-                    {statusFilter === s && <Check size={12} className="text-[var(--purple-1)]" />}
+                    {statusFilter === s && <Check size={12} className="text-[var(--v2-accent)]" />}
                   </button>
                 ))}
               </div>
@@ -340,18 +328,12 @@ export const MyPositionsSection: React.FC<MyPositionsSectionProps> = ({
 
       {/* Empty State only when user has positions, but none match the current filter */}
       {displayedPositions.length === 0 && (
-        <div
-          className="p-8 rounded-[26px] text-center border flex flex-col items-center justify-center gap-2.5"
-          style={{
-            background: 'rgba(15, 18, 32, 0.7)',
-            borderColor: 'rgba(255, 255, 255, 0.08)',
-          }}
-        >
-          <div className="w-10 h-10 rounded-2xl bg-white/[0.04] border border-white/10 flex items-center justify-center text-[var(--purple-1)]">
+        <div className="meridian-glass-quiet p-8 rounded-2xl text-center flex flex-col items-center justify-center gap-2.5">
+          <div className="w-10 h-10 rounded-xl bg-[var(--v2-accent-soft)] text-[var(--v2-accent)] flex items-center justify-center">
             <Layers size={20} />
           </div>
-          <h4 className="text-sm font-bold text-white">No Positions Match Filter</h4>
-          <p className="text-xs text-[var(--fp-4)] max-w-sm">
+          <h4 className="text-sm font-semibold text-[var(--v2-ink)]">No Positions Match Filter</h4>
+          <p className="text-xs text-[var(--v2-ink-muted)] max-w-sm">
             You have active positions, but none match the current "{typeFilter}" or "{statusFilter}" filter.
           </p>
           <button
@@ -360,7 +342,7 @@ export const MyPositionsSection: React.FC<MyPositionsSectionProps> = ({
               setTypeFilter('All')
               setStatusFilter('All')
             }}
-            className="mt-1 px-4 py-2 rounded-xl text-xs font-semibold text-white bg-white/[0.08] hover:bg-white/[0.15] transition-colors cursor-pointer"
+            className="mt-1 px-4 py-2 rounded-full text-xs font-semibold text-[var(--v2-ink)] bg-[var(--v2-surface-solid)] border border-[var(--v2-border-strong)] hover:bg-[var(--v2-accent-soft)] transition-colors cursor-pointer v2-focus-ring"
           >
             Reset Filters
           </button>

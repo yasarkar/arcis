@@ -82,7 +82,8 @@ describe('Arc swap comparison', () => {
     const detailIds = [...html.matchAll(/aria-expanded="false" aria-controls="([^"]+)"/g)].map(([, id]) => id)
     expect(new Set(detailIds).size).toBe(2)
     for (const id of detailIds) expect(html).toContain(`id="${id}" hidden=""`)
-    expect(html).toMatch(/Minimum received[\s\S]*?4\.58 EURC[\s\S]*?<dt[^>]*>Price Impact<\/dt><dd[^>]*>-0\.14%<\/dd>[\s\S]*?Estimated gas[\s\S]*?0\.0100 USDC/)
+    expect(html).toMatch(/Minimum received[\s\S]*?4\.58 EURC[\s\S]*?Estimated gas[\s\S]*?0\.0100 USDC/)
+    expect(html).not.toMatch(/<dt[^>]*>Price Impact<\/dt>/)
     expect(html).not.toContain('Estimated time')
     expect(html).toMatch(/Route fees<\/dt><dd[^>]*>Unavailable<\/dd>/)
   })
@@ -110,7 +111,7 @@ describe('Arc swap comparison', () => {
     expect(html).toContain('USD estimate unavailable')
     expect(html).toContain('≈ $5.00 USD')
     expect(html).not.toContain('title="Price Impact"')
-    expect(html).toMatch(/<dt[^>]*>Price Impact<\/dt><dd[^>]*>Unavailable<\/dd>/)
+    expect(html).not.toMatch(/<dt[^>]*>Price Impact<\/dt>/)
   })
 
   it('shows the named router and its route steps with local icons for a Circle quote', () => {
@@ -221,7 +222,9 @@ describe('Arc swap comparison', () => {
     }))
     expect(html).toContain('0.0002 ETH ($0.50)')
     expect(html).toContain('0.0001 ETH ($0.25)')
-    expect(html).toContain('Sorted by estimated output after swap gas')
+    expect(html).not.toContain('Sorted by estimated output')
+    expect(html.match(/Best Offer/g)).toHaveLength(1)
+    expect(html).toMatch(/checked=""[\s\S]*?Best Offer/)
   })
 
   it('excludes LI.FI same-chain quotes with additional fees from net sorting and handles high-precision gas', () => {
@@ -249,7 +252,7 @@ describe('Arc swap comparison', () => {
     }))
     expect(html).toContain('≈ $4.50 USD')
     expect(html).not.toContain('title="Price Impact"')
-    expect(html).toMatch(/<dt[^>]*>Price Impact<\/dt><dd[^>]*>Unavailable<\/dd>/)
+    expect(html).not.toMatch(/<dt[^>]*>Price Impact<\/dt>/)
   })
 
   it('renders itemized live network fee breakdown on the selected route card', () => {
@@ -354,6 +357,7 @@ describe('Arc swap comparison', () => {
       ...baseProps, quoteSecondsLeft: 24, isExpired: false, isRefreshing: false,
     }))
     expect(freshHtml).toContain('Quotes refresh in 24s')
+    expect(freshHtml.indexOf('Quotes refresh in 24s')).toBeLessThan(freshHtml.indexOf('<fieldset'))
     expect(freshHtml).not.toContain('Quotes expired')
 
     const refreshingHtml = renderToStaticMarkup(React.createElement(SwapRouteComparison, {

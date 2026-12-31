@@ -65,18 +65,19 @@ export const PoolSwapTab: React.FC<PoolSwapTabProps> = ({
   return (
     <div className="mb-4 space-y-2">
       {isPoolEmpty && (
-        <div className="mb-2 p-3 rounded-xl bg-amber-500/10 border border-amber-500/25 text-xs text-amber-300/90 leading-relaxed flex items-start gap-2.5">
-          <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+        <div className="mb-2 p-3 rounded-xl bg-[var(--v2-testnet-soft)] border border-[var(--v2-testnet)]/25 text-xs text-[var(--v2-testnet)] leading-relaxed flex items-start gap-2.5">
+          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
           <div>
-            <strong className="text-amber-200 block mb-0.5">Pool Reserves Empty (0 Liquidity)</strong>
-            This AMM pool currently has 0 reserves on Arc Testnet. Swaps cannot be executed until initial liquidity is provided via <strong>Dual-Asset Deposit</strong>.
+            <strong className="block mb-0.5">Pool Reserves Empty (0 Liquidity)</strong>
+            This AMM pool currently has 0 reserves on Arc. Swaps cannot be executed until initial liquidity is provided via <strong>Dual-Asset Deposit</strong>.
           </div>
         </div>
       )}
 
       {/* Input: YOU PAY */}
       <AssetInputPanel
-        label="YOU PAY"
+        surface="light"
+        label="You pay"
         amount={swapAmountIn}
         onAmountChange={onSwapAmountChange}
         placeholder={swapTokenIn === 'cirBTC' || swapTokenIn.toLowerCase().includes('btc') ? '0.0000' : swapTokenIn === 'WETH' ? '0.0000' : '0.00'}
@@ -102,7 +103,8 @@ export const PoolSwapTab: React.FC<PoolSwapTabProps> = ({
         <button
           type="button"
           onClick={onFlipDirection}
-          className="w-8 h-8 rounded-full bg-[#1e2238] hover:bg-[#282d4a] border border-white/10 flex items-center justify-center text-slate-300 hover:text-white transition-all shadow-md active:scale-95 cursor-pointer"
+          aria-label="Flip swap direction"
+          className="w-8 h-8 rounded-full bg-[var(--v2-surface-solid)] hover:bg-[var(--v2-accent-soft)] border border-[var(--v2-border-strong)] flex items-center justify-center text-[var(--v2-ink-muted)] hover:text-[var(--v2-accent-hover)] transition-[color,background-color,transform] shadow-sm active:scale-95 cursor-pointer v2-focus-ring"
         >
           <ArrowUpDown size={14} />
         </button>
@@ -110,7 +112,8 @@ export const PoolSwapTab: React.FC<PoolSwapTabProps> = ({
 
       {/* Output: YOU RECEIVE */}
       <AssetInputPanel
-        label="YOU RECEIVE (ESTIMATED)"
+        surface="light"
+        label="You receive (estimated)"
         amount={calculatedSwapOut}
         readOnly={true}
         placeholder={swapTokenOut === 'cirBTC' || swapTokenOut.toLowerCase().includes('btc') ? '0.0000' : swapTokenOut === 'WETH' ? '0.0000' : '0.00'}
@@ -128,61 +131,51 @@ export const PoolSwapTab: React.FC<PoolSwapTabProps> = ({
 
       {/* Pre-Execution Summary Breakdown Card */}
       {swapAmountInNum > 0 && (
-        <div
-          style={{
-            background: 'rgba(15, 18, 35, 0.85)',
-            border: '1px solid rgba(152, 150, 255, 0.2)',
-            borderRadius: 12,
-            padding: '10px 14px',
-            marginTop: 14,
-            fontSize: 11,
-            fontFamily: 'var(--font-app)',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 6,
-          }}
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: 'var(--fp-3)' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+        <div className="rounded-xl p-3 mt-3.5 bg-[#F7FAFF] border border-[var(--v2-border)] text-[11px] flex flex-col gap-1.5">
+          <div className="flex justify-between items-center text-[var(--v2-ink-muted)]">
+            <div className="flex items-center gap-1">
               <span>Minimum Received ({slippage}% Slippage):</span>
               <InfoTooltip
+                surface="light"
                 content="Guaranteed minimum amount received after maximum slippage tolerance."
                 position="top"
                 align="start"
                 size={11}
-                iconClassName="w-3 h-3 text-slate-400 hover:text-indigo-300 cursor-help transition-colors"
+                iconClassName="w-3 h-3 text-[var(--v2-ink-muted)] hover:text-[var(--v2-accent)] cursor-help transition-colors"
               />
             </div>
-            <span style={{ color: '#fff', fontWeight: 600 }}>{minSwapOutStr} {swapTokenOut}</span>
+            <span className="text-[var(--v2-ink)] font-semibold v2-tabular">{minSwapOutStr} {swapTokenOut}</span>
           </div>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: 'var(--fp-3)' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+          <div className="flex justify-between items-center text-[var(--v2-ink-muted)]">
+            <div className="flex items-center gap-1">
               <span>AMM Swap Fee ({feePercent}%):</span>
               <InfoTooltip
+                surface="light"
                 content="Fee rewarded directly to liquidity pool providers supporting this trade."
                 position="top"
                 align="start"
                 size={11}
-                iconClassName="w-3 h-3 text-slate-400 hover:text-indigo-300 cursor-help transition-colors"
+                iconClassName="w-3 h-3 text-[var(--v2-ink-muted)] hover:text-[var(--v2-accent)] cursor-help transition-colors"
               />
             </div>
-            <span style={{ color: 'var(--fp-2)' }}>{(swapAmountInNum * (feePercent / 100)).toFixed(4)} {swapTokenIn}</span>
+            <span className="text-[var(--v2-ink)] v2-tabular">{(swapAmountInNum * (feePercent / 100)).toFixed(4)} {swapTokenIn}</span>
           </div>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: 'var(--fp-3)' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+          <div className="flex justify-between items-center text-[var(--v2-ink-muted)]">
+            <div className="flex items-center gap-1">
               <span>Estimated Price Impact:</span>
               <InfoTooltip
+                surface="light"
                 content="Estimated impact of your swap size on pool exchange rates."
                 position="top"
                 align="start"
                 size={11}
-                iconClassName="w-3 h-3 text-slate-400 hover:text-indigo-300 cursor-help transition-colors"
+                iconClassName="w-3 h-3 text-[var(--v2-ink-muted)] hover:text-[var(--v2-accent)] cursor-help transition-colors"
               />
             </div>
             <span
+              className="font-semibold v2-tabular"
               style={{
-                color: priceImpactPct > 3 ? '#f87171' : priceImpactPct > 1 ? '#fbbf24' : '#34d399',
-                fontWeight: 600,
+                color: priceImpactPct > 3 ? 'var(--v2-danger)' : priceImpactPct > 1 ? 'var(--v2-testnet)' : 'var(--v2-mainnet-text)',
               }}
             >
               {priceImpactPct <= 0 ? '< 0.01%' : `${priceImpactPct.toFixed(2)}%`}

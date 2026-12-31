@@ -1,13 +1,10 @@
 import { describe, it, expect } from 'vitest'
-import { readFileSync } from 'node:fs'
 import {
   POOL_EDUCATION,
   impermanentLossExplainer,
   apySourceExplainer,
   feeAccrualExplainer,
 } from '../poolEducation'
-
-const poolCardSource = readFileSync(new URL('../../components/pools/PoolCard.tsx', import.meta.url), 'utf8')
 
 // Phase 1.5 — the education layer must explain impermanent loss, fee accrual, and the
 // real-vs-estimated split without over-promising.
@@ -57,14 +54,6 @@ describe('Phase 1.5 — pool education layer', () => {
     it('preserves the pool-supplied APY kind', () => {
       expect(apySourceExplainer('APY')).toContain('APY can combine')
       expect(apySourceExplainer('')).toContain('APY can combine')
-    })
-  })
-
-  describe('UI wiring', () => {
-    it('PoolCard surfaces all three explainers as tooltips', () => {
-      expect(poolCardSource).toMatch(/impermanentLossExplainer\(pool\.impermanentLossRisk\)/)
-      expect(poolCardSource).toMatch(/apySourceExplainer\(pool\.apyType\)/)
-      expect(poolCardSource).toMatch(/feeAccrualExplainer\(\)/)
     })
   })
 })

@@ -17,6 +17,43 @@ export interface SavedRecipient {
 export const RECENT_RECIPIENTS_STORAGE_KEY = 'arcis_recent_recipients';
 export const RECENT_RECIPIENTS_UPDATED_EVENT = 'arcis_recipients_updated';
 export const MAX_RECENT_RECIPIENTS = 12;
+/** The wallet that took over the list from before lists were kept per wallet. */
+export const RECENT_RECIPIENTS_MIGRATED_KEY = 'arcis_recent_recipients_moved_to';
+
+/** The connected wallet, lower case; empty while none is connected. */
+let activeOwner = '';
+
+/** Each wallet has its own list. Without a wallet the unnamed list of the browser is used. */
+function storageKey(owner: string = activeOwner): string {
+  return owner ? `${RECENT_RECIPIENTS_STORAGE_KEY}:${owner.toLowerCase()}` : RECENT_RECIPIENTS_STORAGE_KEY;
+}
+
+/**
+ * Sets whose list is read and written. `App` calls it for every change of the active wallet, so no reader has to
+ * know the wallet. The old shared list goes to the first wallet that connects, once, and to no other one.
+ */
+export function setRecipientOwner(walletAddress?: string | null): void {
+  const owner = walletAddress?.trim().toLowerCase() ?? '';
+  if (owner === activeOwner) return;
+  activeOwner = owner;
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  if (owner) {
+    try {
+      if (!localStorage.getItem(RECENT_RECIPIENTS_MIGRATED_KEY)) {
+        const shared = localStorage.getItem(RECENT_RECIPIENTS_STORAGE_KEY);
+        if (shared && !localStorage.getItem(storageKey())) {
+          localStorage.setItem(storageKey(), shared);
+          localStorage.removeItem(RECENT_RECIPIENTS_STORAGE_KEY);
+        }
+        localStorage.setItem(RECENT_RECIPIENTS_MIGRATED_KEY, owner);
+      }
+    } catch (err) {
+      // The shared list is removed only after its copy was stored, so nothing is lost; the next connection tries again.
+      console.error('[recentRecipients] Error moving the shared list to the wallet:', err);
+    }
+  }
+  if (typeof window.dispatchEvent === 'function') window.dispatchEvent(new Event(RECENT_RECIPIENTS_UPDATED_EVENT));
+}
 
 /**
  * Checks whether an address is the zero address or dead address.
@@ -61,17 +98,19 @@ export function areAddressesEqual(
 }
 
 /**
- * Retrieves the list of saved recipients from localStorage, filtered and sorted by lastUsedAt.
+ * Retrieves the saved recipients of the active wallet from localStorage, filtered and sorted by lastUsedAt.
  */
 export function getSavedRecipients(
   filterFamily: ChainFamily = 'all',
-  excludeAddress?: string
+  excludeAddress?: string,
+  /** Defaults to the active wallet. */
+  owner?: string
 ): SavedRecipient[] {
   if (typeof window === 'undefined' || !window.localStorage) {
     return [];
   }
   try {
-    const raw = localStorage.getItem(RECENT_RECIPIENTS_STORAGE_KEY);
+    const raw = localStorage.getItem(storageKey(owner));
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
@@ -103,7 +142,8 @@ export function getSavedRecipients(
 
 /**
  * Saves or updates a recipient in localStorage.
- * Updates lastUsedAt, increments useCount, deduplicates, and limits size to MAX_RECENT_RECIPIENTS.
+ * Updates lastUsedAt, increments useCount, deduplicates, and keeps the latest MAX_RECENT_RECIPIENTS unnamed ones.
+ * A named recipient is a contact: it stays until the user removes it.
  */
 export function saveRecipient(input: {
   address: string;
@@ -154,8 +194,9 @@ export function saveRecipient(input: {
       };
     }
 
-    const updated = [updatedEntry, ...all].slice(0, MAX_RECENT_RECIPIENTS);
-    localStorage.setItem(RECENT_RECIPIENTS_STORAGE_KEY, JSON.stringify(updated));
+    let unnamed = 0;
+    const updated = [updatedEntry, ...all].filter((item) => item.label || ++unnamed <= MAX_RECENT_RECIPIENTS);
+    localStorage.setItem(storageKey(), JSON.stringify(updated));
 
     if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
       window.dispatchEvent(new Event(RECENT_RECIPIENTS_UPDATED_EVENT));
@@ -179,7 +220,7 @@ export function removeSavedRecipient(address: string): SavedRecipient[] {
     const filtered = all.filter(
       (item) => !areAddressesEqual(item.address, address, item.chainFamily)
     );
-    localStorage.setItem(RECENT_RECIPIENTS_STORAGE_KEY, JSON.stringify(filtered));
+    localStorage.setItem(storageKey(), JSON.stringify(filtered));
     if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
       window.dispatchEvent(new Event(RECENT_RECIPIENTS_UPDATED_EVENT));
     }
@@ -191,14 +232,14 @@ export function removeSavedRecipient(address: string): SavedRecipient[] {
 }
 
 /**
- * Clears all saved recipient addresses from localStorage.
+ * Clears the saved recipient addresses of the active wallet from localStorage.
  */
 export function clearAllSavedRecipients(): void {
   if (typeof window === 'undefined' || !window.localStorage) {
     return;
   }
   try {
-    localStorage.removeItem(RECENT_RECIPIENTS_STORAGE_KEY);
+    localStorage.removeItem(storageKey());
     if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
       window.dispatchEvent(new Event(RECENT_RECIPIENTS_UPDATED_EVENT));
     }

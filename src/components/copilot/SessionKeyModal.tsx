@@ -1,6 +1,6 @@
 // src/components/copilot/SessionKeyModal.tsx
 // Session Key Configuration Modal for Ask Arco Copilot
-// Engineered strictly according to DESIGN.md (Aave Luxury + Arc Blockchain High-Fi Obsidian)
+// Follows the USDC Liquid Meridian design system (DESIGN.md)
 // Controls client-side execution boundaries, spend caps, and authorization scopes.
 
 import {
@@ -133,6 +133,7 @@ export interface SessionKeyModalProps {
   }) => Promise<SessionKeyConfig>
   onRevokeSession: () => void
   onToggleAutoExecute: (enabled: boolean) => void
+  surface?: 'light' | 'dark'
 }
 
 const ACTION_OPTIONS: {
@@ -143,7 +144,7 @@ const ACTION_OPTIONS: {
 }[] = [
     { id: 'swap', label: 'Token Swap', description: 'Instant DEX trades', icon: ArrowLeftRight },
     { id: 'deposit', label: 'Vault Deposit', description: 'Real-yield pools', icon: Landmark },
-    { id: 'bridge', label: 'Cross-Chain', description: 'CCTP & Gateway', icon: Compass },
+    { id: 'bridge', label: 'Cross-Chain', description: 'USDC via CCTP', icon: Compass },
     { id: 'send', label: 'Direct Send', description: 'USDC transfers', icon: Send },
   ]
 
@@ -165,6 +166,7 @@ export default function SessionKeyModal({
   onActivateSession,
   onRevokeSession,
   onToggleAutoExecute,
+  surface = 'light',
 }: SessionKeyModalProps) {
   const { addBroadcast, updateBroadcast } = useBroadcast()
   const initialIsActive = Boolean(sessionConfig.isActive && Date.now() <= sessionConfig.expiresAt)
@@ -590,7 +592,7 @@ export default function SessionKeyModal({
               ? () => {
                   void fetchEnclaveUsdcBalance(pubKey)
                     .then((bal) => setEnclaveBalance(bal))
-                    .catch(() => {})
+                    .catch((err) => console.warn('Failed to refresh session balance after funding:', err))
                 }
               : undefined,
         })
@@ -845,52 +847,35 @@ export default function SessionKeyModal({
   const capPercent = Math.round((maxPerTx / Math.max(0.25, safeBudget)) * 100)
   const toFund = Number(budgetUsdc)
 
+  const sectionLabelCls = 'text-xs font-semibold text-[var(--v2-ink-muted)]'
+  const valuePillCls = 'text-xs font-mono font-semibold px-2.5 py-0.5 rounded-full bg-[var(--v2-accent-soft)] border border-[var(--v2-accent)]/20 text-[var(--v2-accent)] v2-tabular'
+
   return createPortal(
     <div
+      data-arcis-surface="light"
       role="dialog"
       aria-modal="true"
       aria-label="Session Settings"
-      className="fixed inset-0 z-[10000] flex items-center justify-center p-3 sm:p-5 bg-[#07080d]/85 backdrop-blur-[24px] animate-fade-in overscroll-contain touch-none select-text selection:bg-[var(--purple-1)]/30 selection:text-white"
+      className="fixed inset-0 z-[10000] flex items-center justify-center p-3 sm:p-5 backdrop-blur-md animate-fade-in overscroll-contain select-text selection:bg-[#0B53BF]/15 selection:text-[var(--v2-ink)]"
+      style={{ backgroundColor: 'var(--v2-scrim)' }}
       onClick={onClose}
     >
       <div
-        className="relative w-full max-w-lg rounded-[28px] overflow-hidden transition-all my-auto flex flex-col border border-white/[0.08] p-5 sm:p-6 pb-3 sm:pb-3.5 space-y-4 sm:space-y-5 animate-scale-in max-h-[88vh] overflow-y-auto"
-        style={{
-          background:
-            'linear-gradient(145deg, rgba(22, 25, 42, 0.98) 0%, rgba(15, 17, 30, 0.99) 60%, rgba(9, 10, 18, 1) 100%)',
-          backdropFilter: 'blur(28px)',
-          WebkitBackdropFilter: 'blur(28px)',
-          boxShadow:
-            '0 32px 80px -16px rgba(0, 0, 0, 0.95), 0 0 0 1px rgba(255, 255, 255, 0.04), 0 0 48px rgba(152, 150, 255, 0.12)',
-          fontFamily: 'var(--font-app)',
-        }}
+        className="relative w-full max-w-lg overflow-hidden my-auto flex flex-col border p-5 sm:p-6 pb-3 sm:pb-3.5 space-y-4 sm:space-y-5 animate-scale-in max-h-[88vh] overflow-y-auto modal-unzoom-100 rounded-2xl bg-[var(--v2-surface-solid)] border-[var(--v2-border)] shadow-[0_28px_64px_-16px_rgba(11,26,51,0.22)]"
+        style={{ fontFamily: 'var(--v2-font-sans)' }}
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Ambient Top Glow Orbs (DESIGN.md) */}
-        <div className="absolute -top-24 -left-24 w-80 h-80 bg-[radial-gradient(ellipse_70%_50%_at_20%_0%,rgba(152,150,255,0.18)_0%,transparent_70%)] pointer-events-none" />
-        <div className="absolute -bottom-24 -right-24 w-80 h-80 bg-[radial-gradient(circle,rgba(6,182,212,0.1)_0%,transparent_70%)] pointer-events-none" />
-
         {/* Modal Header */}
-        <div className="shrink-0 flex items-center justify-between pb-4 border-b border-white/[0.06] relative z-10">
+        <div className="shrink-0 flex items-center justify-between pb-4 border-b relative z-10 border-[var(--v2-border)]">
           <div className="flex items-center gap-3">
-            <div
-              className="w-10 h-10 rounded-2xl flex items-center justify-center border transition-transform hover:scale-105 flex-shrink-0"
-              style={{
-                backgroundColor: 'rgba(152, 150, 255, 0.12)',
-                borderColor: 'rgba(152, 150, 255, 0.3)',
-                boxShadow: '0 0 16px rgba(152, 150, 255, 0.2)',
-              }}
-            >
-              <Zap className="w-5 h-5 text-[var(--purple-1)]" />
+            <div className="flex items-center justify-center flex-shrink-0 w-9 h-9 rounded-xl bg-[var(--v2-accent-soft)] text-[var(--v2-accent)]">
+              <Zap className="w-5 h-5 text-[var(--v2-accent)]" />
             </div>
             <div>
-              <h3
-                className="text-base sm:text-lg font-bold text-white tracking-tight flex items-center gap-2"
-                style={{ fontFamily: 'var(--font-display, Outfit, sans-serif)' }}
-              >
+              <h3 className="text-base sm:text-lg flex items-center gap-2 font-semibold text-[var(--v2-ink)] tracking-[-0.015em]">
                 <span>Session Settings</span>
               </h3>
-              <p className="text-[11px] sm:text-xs text-slate-400">
+              <p className="text-[11px] sm:text-xs text-[var(--v2-ink-muted)]">
                 Client-side spend boundaries &amp; autonomous execution authority
               </p>
             </div>
@@ -903,30 +888,25 @@ export default function SessionKeyModal({
               onClose()
             }}
             aria-label="Close session settings"
-            className="w-8 h-8 rounded-full bg-white/[0.04] border border-white/[0.08] hover:bg-white/[0.08] hover:border-white/20 text-slate-400 hover:text-white transition flex items-center justify-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--purple-1)] flex-shrink-0"
+            className="w-8 h-8 rounded-full bg-[var(--v2-surface-subtle)] border border-[var(--v2-border)] hover:bg-[var(--v2-accent-soft)] text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] transition-colors flex items-center justify-center cursor-pointer v2-focus-ring flex-shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         {/* Status Cockpit HUD Ribbon & Real-time Telemetry Matrix */}
-        <div
-          className="shrink-0 p-4 sm:p-4.5 rounded-2xl border border-white/[0.08] relative space-y-3.5"
-          style={{
-            background: 'linear-gradient(135deg, rgba(20, 25, 46, 0.85) 0%, rgba(12, 16, 32, 0.9) 100%)',
-            boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 12px 32px -8px rgba(0, 0, 0, 0.6)',
-          }}
-        >
+        <div className="shrink-0 p-4 rounded-2xl border relative space-y-3.5 bg-[var(--v2-surface-subtle)]/70 border-[var(--v2-border)]">
           {/* Header of HUD */}
           <div
-            className={`flex items-center justify-between gap-2 min-h-[20px] ${isSessionActive ? 'pb-3.5 border-b border-white/[0.08]' : ''
-              }`}
+            className={`flex items-center justify-between gap-2 min-h-[20px] ${
+              isSessionActive ? 'pb-3.5 border-b border-[var(--v2-border)]' : ''
+            }`}
           >
             <div className="flex items-center gap-2">
               {isSessionActive ? (
-                <div className="inline-flex items-center gap-2.5 px-3 py-1.5 rounded-full text-xs font-mono font-bold tracking-wider uppercase text-emerald-400 bg-emerald-500/10 border border-emerald-500/30 shadow-[0_0_12px_rgba(16,185,129,0.18)] leading-none select-none flex-shrink-0">
-                  <span className="w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399] animate-pulse flex-shrink-0" />
-                  <span className="leading-none pt-0.5">ACTIVE SESSION</span>
+                <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-mono font-semibold text-[var(--v2-mainnet-text)] bg-[var(--v2-mainnet-soft)] border border-[var(--v2-mainnet)]/25 leading-none select-none flex-shrink-0">
+                  <span className="w-2 h-2 rounded-full animate-pulse flex-shrink-0 bg-[var(--v2-mainnet)]" />
+                  <span className="leading-none pt-0.5">Active session</span>
                   <svg className="ub-ecg-svg h-3.5 w-10 flex-shrink-0" viewBox="0 0 42 14" aria-hidden="true">
                     <path
                       className="ub-ecg-path-bg"
@@ -939,20 +919,20 @@ export default function SessionKeyModal({
                   </svg>
                 </div>
               ) : (
-                <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-mono font-semibold tracking-wider uppercase text-slate-400 bg-white/[0.04] border border-white/[0.08] leading-none select-none flex-shrink-0">
-                  <span className="w-2 h-2 rounded-full bg-slate-500 flex-shrink-0" />
-                  <span className="leading-none pt-0.5">INACTIVE SESSION</span>
+                <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-mono font-semibold text-[var(--v2-ink-muted)] bg-[var(--v2-surface-solid)] border border-[var(--v2-border)] leading-none select-none flex-shrink-0">
+                  <span className="w-2 h-2 rounded-full flex-shrink-0 bg-[var(--v2-rail-dot)]" />
+                  <span className="leading-none pt-0.5">Inactive session</span>
                 </div>
               )}
             </div>
 
             {isSessionActive ? (
-              <div className="text-xs text-[var(--secondary-colors--sky-sync)] font-mono flex items-center gap-1.5 leading-none flex-shrink-0">
-                <Clock className="w-3.5 h-3.5 text-[var(--secondary-colors--sky-sync)] flex-shrink-0" />
-                <span className="tabular-nums font-semibold leading-none pt-0.5">{timeRemainingText}</span>
+              <div className="text-xs font-mono flex items-center gap-1.5 leading-none flex-shrink-0 text-[var(--v2-accent)]">
+                <Clock className="w-3.5 h-3.5 flex-shrink-0" />
+                <span className="tabular-nums v2-tabular font-semibold leading-none pt-0.5">{timeRemainingText}</span>
               </div>
             ) : (
-              <span className="text-[11px] text-slate-400 font-mono">
+              <span className="text-[11px] font-mono text-[var(--v2-ink-muted)]">
                 No active policy
               </span>
             )}
@@ -961,70 +941,47 @@ export default function SessionKeyModal({
           {/* 3-Stat Inset Telemetry Strip: Only visible when an active session exists */}
           {isSessionActive && (
             <div className="grid grid-cols-3 gap-2 pt-0.5">
-              <div className="p-2.5 sm:p-3 rounded-xl bg-[rgba(14,17,29,0.7)] border border-white/[0.05] space-y-0.5">
-                <span className="text-[12px] sm:text-[10px] font-mono uppercase tracking-wider text-slate-400 block truncate">
-                  REMAINING
-                </span>
+              {[
+                { label: 'Remaining', value: displayRemaining.toFixed(2) },
+                { label: 'Total cap', value: maxSpend.toFixed(2) },
+                { label: 'Per-tx limit', value: perTx.toFixed(2) },
+              ].map((stat) => (
                 <div
-                  className="text-sm sm:text-base font-bold text-white tabular-nums flex items-baseline gap-1"
-                  style={{ fontFamily: 'var(--fonts--space-grotesk)' }}
+                  key={stat.label}
+                  className="p-2.5 sm:p-3 rounded-xl border space-y-0.5 bg-[var(--v2-surface-solid)] border-[var(--v2-border)]"
                 >
-                  <span className="text-[var(--secondary-colors--sky-sync)]">
-                    {displayRemaining.toFixed(2)}
+                  <span className="block truncate font-mono text-[11px] text-[var(--v2-ink-muted)]">
+                    {stat.label}
                   </span>
-                  <span className="text-[9px] text-slate-400 font-mono font-normal">USDC</span>
+                  <div className="text-sm sm:text-base font-bold tabular-nums v2-tabular flex items-baseline gap-1 text-[var(--v2-ink)]">
+                    <span>{stat.value}</span>
+                    <span className="text-[9px] font-mono font-normal text-[var(--v2-ink-muted)]">USDC</span>
+                  </div>
                 </div>
-              </div>
-
-              <div className="p-2.5 sm:p-3 rounded-xl bg-[rgba(14,17,29,0.7)] border border-white/[0.05] space-y-0.5">
-                <span className="text-[12px] sm:text-[10px] font-mono uppercase tracking-wider text-slate-400 block truncate">
-                  TOTAL CAP
-                </span>
-                <div
-                  className="text-sm sm:text-base font-bold text-[var(--secondary-colors--sky-sync)] tabular-nums flex items-baseline gap-1"
-                  style={{ fontFamily: 'var(--fonts--space-grotesk)' }}
-                >
-                  <span>{maxSpend.toFixed(2)}</span>
-                  <span className="text-[9px] text-slate-400 font-mono font-normal">USDC</span>
-                </div>
-              </div>
-
-              <div className="p-2.5 sm:p-3 rounded-xl bg-[rgba(14,17,29,0.7)] border border-white/[0.05] space-y-0.5">
-                <span className="text-[12px] sm:text-[10px] font-mono uppercase tracking-wider text-slate-400 block truncate">
-                  PER-TX LIMIT
-                </span>
-                <div
-                  className="text-sm sm:text-base font-bold text-white tabular-nums flex items-baseline gap-1"
-                  style={{ fontFamily: 'var(--fonts--space-grotesk)' }}
-                >
-                  <span className="text-[var(--secondary-colors--sky-sync)]">{perTx.toFixed(2)}</span>
-                  <span className="text-[9px] text-slate-400 font-mono font-normal">USDC</span>
-                </div>
-              </div>
+              ))}
             </div>
           )}
 
-          {/* Glowing Budget Progress Bar */}
+          {/* Budget Progress Bar */}
           {isSessionActive && maxSpend > 0 && (
             <div className="space-y-1 pt-0.5">
               <div className="flex items-center justify-between text-[12px]">
-                <span className="text-slate-400 font-mono uppercase tracking-wider text-[10px]">
-                  Envelope Usage
+                <span className="font-mono text-[11px] text-[var(--v2-ink-muted)]">
+                  Envelope usage
                 </span>
-                <span className="text-slate-500 font-mono text-[11px]">
-                  <span className="text-slate-300 font-semibold tabular-nums">
+                <span className="font-mono text-[11px] text-[var(--v2-ink-muted)]">
+                  <span className="font-semibold tabular-nums v2-tabular text-[var(--v2-ink)]">
                     {Math.max(0, 100 - spentPercent)}%
                   </span>{' '}
                   available
                 </span>
               </div>
-              <div className="w-full h-1.5 rounded-full bg-white/[0.05] border border-white/[0.06] overflow-hidden relative">
+              <div className="w-full h-1.5 rounded-full border overflow-hidden relative bg-[var(--v2-accent-soft)] border-[var(--v2-border)]">
                 <div
-                  className="h-full rounded-full transition-all duration-500"
+                  className="h-full rounded-full transition-[width] duration-500"
                   style={{
                     width: `${Math.max(0, 100 - spentPercent)}%`,
-                    background: 'linear-gradient(135deg, #9896ff 0%, #7c3aed 100%)',
-                    boxShadow: '0 0 12px rgba(152, 150, 255, 0.35)',
+                    background: 'linear-gradient(90deg, #084196 0%, #0B53BF 55%, #2775CA 100%)',
                   }}
                 />
               </div>
@@ -1032,27 +989,21 @@ export default function SessionKeyModal({
           )}
         </div>
 
-        {/* Temporary Session Wallet (Geçici Oturum Cüzdanı) Info Card - Only visible when an active session exists */}
+        {/* Temporary Session Wallet Info Card - Only visible when an active session exists */}
         {isSessionActive && ephemeralAddress && (
-          <div
-            className="shrink-0 p-3.5 sm:p-4 rounded-2xl border border-white/[0.08] space-y-2.5 relative overflow-hidden"
-            style={{
-              background: 'linear-gradient(135deg, rgba(16, 20, 36, 0.7) 0%, rgba(10, 12, 24, 0.8) 100%)',
-              boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.04)',
-            }}
-          >
+          <div className="shrink-0 p-3.5 sm:p-4 rounded-2xl border space-y-2.5 relative overflow-hidden bg-[var(--v2-surface-subtle)]/70 border-[var(--v2-border)]">
             <div className="flex items-center justify-between text-xs">
               <div className="flex items-center gap-2">
                 <div className="min-w-0">
-                  <span className="arc-eyebrow text-[10px] sm:text-[11px] font-semibold tracking-wider text-slate-300 uppercase block truncate">
-                    SESSION ENCLAVE
+                  <span className={sectionLabelCls}>
+                    Session enclave
                   </span>
                 </div>
               </div>
             </div>
 
-            <div className="flex items-center justify-between font-mono text-[11px] p-2.5 rounded-xl bg-black/40 border border-white/[0.06]">
-              <span className="truncate text-slate-300 font-medium">
+            <div className="flex items-center justify-between font-mono text-[11px] p-2.5 rounded-xl border bg-[var(--v2-surface-solid)] border-[var(--v2-border)]">
+              <span className="truncate font-medium text-[var(--v2-ink)]">
                 {ephemeralAddress}
               </span>
               <div className="flex items-center gap-1.5 ml-2 flex-shrink-0">
@@ -1064,15 +1015,21 @@ export default function SessionKeyModal({
                     setCopiedKey(true)
                     setTimeout(() => setCopiedKey(false), 2000)
                   }}
-                  className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-white/10 transition cursor-pointer"
+                  aria-label={copiedKey ? 'Session enclave address copied' : 'Copy session enclave address'}
+                  className="p-1 rounded-md text-[var(--v2-ink-muted)] hover:text-[var(--v2-accent)] hover:bg-[var(--v2-accent-soft)] transition-colors cursor-pointer v2-focus-ring"
                 >
-                  {copiedKey ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                  {copiedKey ? (
+                    <Check className="w-3.5 h-3.5 text-[var(--v2-mainnet-text)]" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )}
                 </button>
                 <a
                   href={getExplorerAddressUrl(ACTIVE_ARC_KEY, ephemeralAddress)}
                   target="_blank"
                   rel="noreferrer"
-                  className="p-1 rounded-md text-slate-400 hover:text-[var(--secondary-colors--sky-sync)] hover:bg-white/10 transition"
+                  aria-label="View session enclave on explorer"
+                  className="p-1 rounded-md text-[var(--v2-ink-muted)] hover:text-[var(--v2-accent)] hover:bg-[var(--v2-accent-soft)] transition-colors v2-focus-ring"
                 >
                   <ExternalLink className="w-3.5 h-3.5" />
                 </a>
@@ -1086,22 +1043,15 @@ export default function SessionKeyModal({
           {/* 1. Spend Cap Section */}
           <div className="space-y-2">
             <div className="flex items-center justify-between">
-              <span className="arc-eyebrow text-[11px] font-semibold tracking-wider text-[var(--secondary-colors--sky-sync)] uppercase">
-                {isSessionActive && enclaveBalance > 0 ? 'TOP-UP AMOUNT' : 'SPEND ENVELOPE'}
+              <span className={sectionLabelCls}>
+                {isSessionActive && enclaveBalance > 0 ? 'Top-up amount' : 'Spend envelope'}
               </span>
-              <span
-                className="text-xs font-mono font-bold px-2.5 py-0.5 rounded-full"
-                style={{
-                  backgroundColor: 'rgba(152, 150, 255, 0.12)',
-                  border: '1px solid rgba(152, 150, 255, 0.3)',
-                  color: 'var(--purple-1)',
-                }}
-              >
+              <span className={valuePillCls}>
                 {isSessionActive && enclaveBalance > 0 ? `+${budgetUsdc} USDC` : `${budgetUsdc} USDC`}
               </span>
             </div>
 
-            <div className="grid grid-cols-5 gap-2 mb-8">
+            <div className="grid grid-cols-5 gap-2 mb-2">
               {[25, 50, 100, 250].map((amt) => {
                 const isSelected = !isCustomBudget && budgetUsdc === amt
                 return (
@@ -1122,10 +1072,11 @@ export default function SessionKeyModal({
                         setMaxPerTx(snapToNearestSingleTxPreset(amt * currentRatio, amt))
                       }
                     }}
-                    className={`py-2 px-1 rounded-xl text-xs font-semibold font-mono transition-all duration-200 cursor-pointer border text-center ${isSelected
-                      ? 'text-white border-[rgba(152,150,255,0.6)] bg-[rgba(152,150,255,0.18)] shadow-[0_0_16px_rgba(152,150,255,0.25)]'
-                      : 'bg-white/[0.03] text-slate-300 border-white/[0.06] hover:bg-white/[0.07] hover:border-white/[0.12]'
-                      }`}
+                    className={`py-2 px-1 rounded-xl text-xs font-semibold font-mono cursor-pointer border text-center v2-tabular transition-[background-color,border-color,color,box-shadow] duration-150 v2-focus-ring ${
+                      isSelected
+                        ? 'bg-[var(--v2-accent)] text-white border-[var(--v2-accent)] shadow-[0_6px_16px_-6px_rgba(11,83,191,0.45)]'
+                        : 'bg-[var(--v2-surface-subtle)] text-[var(--v2-ink-muted)] border-[var(--v2-border)] hover:bg-[var(--v2-accent-soft)] hover:border-[var(--v2-border-strong)] hover:text-[var(--v2-ink)]'
+                    }`}
                   >
                     {amt} USDC
                   </button>
@@ -1137,10 +1088,11 @@ export default function SessionKeyModal({
                   soundService.play('pop')
                   setIsCustomBudget(true)
                 }}
-                className={`py-2 px-1 rounded-xl text-xs font-semibold font-mono transition-all duration-200 cursor-pointer border text-center ${isCustomBudget
-                  ? 'text-white border-[rgba(152,150,255,0.6)] bg-[rgba(152,150,255,0.18)] shadow-[0_0_16px_rgba(152,150,255,0.25)]'
-                  : 'bg-white/[0.03] text-slate-300 border-white/[0.06] hover:bg-white/[0.07] hover:border-white/[0.12]'
-                  }`}
+                className={`py-2 px-1 rounded-xl text-xs font-semibold font-mono cursor-pointer border text-center transition-[background-color,border-color,color,box-shadow] duration-150 v2-focus-ring ${
+                  isCustomBudget
+                    ? 'bg-[var(--v2-accent)] text-white border-[var(--v2-accent)] shadow-[0_6px_16px_-6px_rgba(11,83,191,0.45)]'
+                    : 'bg-[var(--v2-surface-subtle)] text-[var(--v2-ink-muted)] border-[var(--v2-border)] hover:bg-[var(--v2-accent-soft)] hover:border-[var(--v2-border-strong)] hover:text-[var(--v2-ink)]'
+                }`}
               >
                 Custom
               </button>
@@ -1148,7 +1100,7 @@ export default function SessionKeyModal({
 
             {isCustomBudget && (
               <div className="relative animate-fade-in pt-1">
-                <div className="relative flex items-center rounded-xl bg-black/40 border border-white/[0.1] focus-within:border-[var(--purple-1)] focus-within:ring-1 focus-within:ring-[var(--purple-1)]/30 transition-all overflow-hidden">
+                <div className="relative flex items-center rounded-xl border overflow-hidden bg-[var(--v2-surface-solid)] border-[var(--v2-control-border)] focus-within:border-[var(--v2-accent)] focus-within:ring-2 focus-within:ring-[var(--v2-accent)]/15 transition-[border-color,box-shadow]">
                   <input
                     type="number"
                     min={5}
@@ -1160,10 +1112,10 @@ export default function SessionKeyModal({
                       setBudgetUsdc(val)
                       if (maxPerTx > val) setMaxPerTx(val)
                     }}
-                    className="w-full bg-transparent px-3 py-2 text-xs text-white font-mono tabular-nums focus:outline-none"
+                    className="w-full bg-transparent px-3 py-2 font-mono tabular-nums v2-tabular focus:outline-none text-base sm:text-xs text-[var(--v2-ink)] placeholder:text-[var(--v2-ink-subtle)]"
                     placeholder="Enter custom budget in USDC"
                   />
-                  <span className="pr-5 text-xs text-[var(--secondary-colors--sky-sync)] font-mono font-semibold">
+                  <span className="pr-5 text-xs font-mono font-semibold text-[var(--v2-ink-muted)]">
                     USDC
                   </span>
                 </div>
@@ -1174,22 +1126,15 @@ export default function SessionKeyModal({
           {/* 2. Session Duration Section */}
           <div className="space-y-2">
             <div className="flex items-center justify-between">
-              <span className="arc-eyebrow text-[11px] font-semibold tracking-wider text-[var(--secondary-colors--sky-sync)] uppercase">
-                SESSION DURATION
+              <span className={sectionLabelCls}>
+                Session duration
               </span>
-              <span
-                className="text-xs font-mono font-bold px-2.5 py-0.5 rounded-full"
-                style={{
-                  backgroundColor: 'rgba(152, 150, 255, 0.12)',
-                  border: '1px solid rgba(152, 150, 255, 0.3)',
-                  color: 'var(--purple-1)',
-                }}
-              >
+              <span className={valuePillCls}>
                 {durationHours === 1 ? '1 Hour' : `${durationHours} Hours`}
               </span>
             </div>
 
-            <div className="grid grid-cols-4 gap-2 mb-8">
+            <div className="grid grid-cols-4 gap-2 mb-2">
               {[
                 { hrs: 1, label: '1h' },
                 { hrs: 6, label: '6h' },
@@ -1205,10 +1150,11 @@ export default function SessionKeyModal({
                       soundService.play('pop')
                       setDurationHours(hrs)
                     }}
-                    className={`py-2 rounded-xl text-xs font-semibold font-mono transition-all duration-200 cursor-pointer border text-center ${isSelected
-                      ? 'text-white border-[rgba(152,150,255,0.6)] bg-[rgba(152,150,255,0.18)] shadow-[0_0_16px_rgba(152,150,255,0.25)]'
-                      : 'bg-white/[0.03] text-slate-300 border-white/[0.06] hover:bg-white/[0.07] hover:border-white/[0.12]'
-                      }`}
+                    className={`py-2 rounded-xl text-xs font-semibold font-mono cursor-pointer border text-center v2-tabular transition-[background-color,border-color,color,box-shadow] duration-150 v2-focus-ring ${
+                      isSelected
+                        ? 'bg-[var(--v2-accent)] text-white border-[var(--v2-accent)] shadow-[0_6px_16px_-6px_rgba(11,83,191,0.45)]'
+                        : 'bg-[var(--v2-surface-subtle)] text-[var(--v2-ink-muted)] border-[var(--v2-border)] hover:bg-[var(--v2-accent-soft)] hover:border-[var(--v2-border-strong)] hover:text-[var(--v2-ink)]'
+                    }`}
                   >
                     {label}
                   </button>
@@ -1220,57 +1166,42 @@ export default function SessionKeyModal({
           {/* 3. Single-Tx Cap Section */}
           <div className="space-y-2">
             <div className="flex items-center justify-between">
-              <span className="arc-eyebrow text-[11px] font-semibold tracking-wider text-[var(--secondary-colors--sky-sync)] uppercase">
-                SINGLE-TX THRESHOLD
+              <span className={sectionLabelCls}>
+                Single-tx threshold
               </span>
               <div className="flex items-center gap-1.5">
-                <span className="text-[11px] text-slate-400 font-mono">
+                <span className="text-[11px] font-mono v2-tabular text-[var(--v2-ink-muted)]">
                   ({capPercent}% of cap)
                 </span>
-                <span
-                  className="text-xs font-mono font-bold px-2.5 py-0.5 rounded-full"
-                  style={{
-                    backgroundColor: 'rgba(152, 150, 255, 0.14)',
-                    border: '1px solid rgba(152, 150, 255, 0.35)',
-                    color: 'var(--purple-1)',
-                    boxShadow: '0 0 12px rgba(152, 150, 255, 0.15)',
-                  }}
-                >
+                <span className={valuePillCls}>
                   {maxPerTx} USDC
                 </span>
               </div>
             </div>
 
             {/* Precision Range Slider */}
-            <div className="space-y-2 pt-0.5 mb-8">
+            <div className="space-y-2 pt-0.5 mb-2">
               <div className="relative group py-2 flex items-center">
-                {/* Ambient glow behind track on hover */}
-                <div
-                  className="absolute inset-x-0 h-2.5 rounded-full opacity-0 group-hover:opacity-100 transition-opacity duration-300 pointer-events-none blur-md"
-                  style={{ backgroundColor: 'rgba(152, 150, 255, 0.25)' }}
-                />
-
                 {/* Recessed Track Groove */}
-                <div className="relative h-2.5 w-full bg-[#0a0c16] rounded-full border border-white/[0.08] shadow-[inset_0_1.5px_3px_rgba(0,0,0,0.85)] overflow-hidden">
+                <div className="relative h-2.5 w-full rounded-full border overflow-hidden bg-[var(--v2-accent-soft)] border-[var(--v2-border)]">
                   {/* Precision tick graduation lines at 25%, 50%, 75% */}
                   <div className="absolute inset-0 pointer-events-none">
-                    <div className="absolute top-0 bottom-0 left-1/4 w-[1px] bg-white/[0.12]" />
-                    <div className="absolute top-0 bottom-0 left-2/4 w-[1px] bg-white/[0.12]" />
-                    <div className="absolute top-0 bottom-0 left-3/4 w-[1px] bg-white/[0.12]" />
+                    <div className="absolute top-0 bottom-0 left-1/4 w-[1px] bg-[var(--v2-border-strong)]" />
+                    <div className="absolute top-0 bottom-0 left-2/4 w-[1px] bg-[var(--v2-border-strong)]" />
+                    <div className="absolute top-0 bottom-0 left-3/4 w-[1px] bg-[var(--v2-border-strong)]" />
                   </div>
 
-                  {/* Active Glowing Progress Fill */}
+                  {/* Active Progress Fill */}
                   <div
                     className="h-full rounded-full transition-[width] duration-75 relative"
                     style={{
                       width: `${sliderProgress}%`,
-                      background: 'linear-gradient(90deg, #4f46e5 0%, #7c3aed 50%, #9896ff 100%)',
-                      boxShadow: '0 0 12px rgba(152, 150, 255, 0.55), inset 0 1px 1px rgba(255, 255, 255, 0.35)',
+                      background: 'linear-gradient(90deg, #084196 0%, #0B53BF 55%, #2775CA 100%)',
                     }}
                   />
                 </div>
 
-                {/* Jewel Thumb Knob */}
+                {/* Thumb Knob */}
                 <div
                   className="absolute top-1/2 pointer-events-none"
                   style={{
@@ -1278,16 +1209,8 @@ export default function SessionKeyModal({
                     transform: 'translate(-50%, -50%)',
                   }}
                 >
-                  <div
-                    className="w-5 h-5 rounded-full flex items-center justify-center border-2 transition-all duration-150 group-hover:scale-110"
-                    style={{
-                      backgroundColor: '#0c0e18',
-                      borderColor: 'var(--purple-1)',
-                      boxShadow:
-                        '0 0 14px rgba(152, 150, 255, 0.8), 0 2px 6px rgba(0, 0, 0, 0.9), inset 0 0 4px rgba(152, 150, 255, 0.3)',
-                    }}
-                  >
-                    <div className="w-1.5 h-1.5 rounded-full bg-white shadow-[0_0_6px_#ffffff]" />
+                  <div className="w-5 h-5 rounded-full flex items-center justify-center border-2 transition-transform duration-150 group-hover:scale-110 bg-[var(--v2-surface-solid)] border-[var(--v2-accent)] shadow-[0_2px_8px_-1px_rgba(11,83,191,0.38)]">
+                    <div className="w-1.5 h-1.5 rounded-full bg-[var(--v2-accent)]" />
                   </div>
                 </div>
 
@@ -1317,10 +1240,11 @@ export default function SessionKeyModal({
                         soundService.play('pop')
                         setMaxPerTx(targetVal)
                       }}
-                      className={`px-2 py-0.5 rounded-md text-[11px] font-mono font-medium transition-all duration-150 cursor-pointer border ${isSelected
-                        ? 'text-white border-[rgba(152,150,255,0.6)] bg-[rgba(152,150,255,0.22)] shadow-[0_0_10px_rgba(152,150,255,0.3)]'
-                        : 'text-slate-400 border-white/[0.06] bg-white/[0.02] hover:bg-white/[0.08] hover:text-slate-200'
-                        }`}
+                      className={`px-2 py-0.5 rounded-md text-[11px] font-mono font-medium cursor-pointer border v2-tabular transition-[background-color,border-color,color] duration-150 v2-focus-ring ${
+                        isSelected
+                          ? 'bg-[var(--v2-accent)] text-white border-[var(--v2-accent)]'
+                          : 'text-[var(--v2-ink-muted)] border-[var(--v2-border)] bg-[var(--v2-surface-subtle)] hover:bg-[var(--v2-accent-soft)] hover:text-[var(--v2-ink)]'
+                      }`}
                     >
                       {label}
                     </button>
@@ -1333,11 +1257,11 @@ export default function SessionKeyModal({
           {/* 4. Action Filters Section */}
           <div className="space-y-2">
             <div className="flex items-center justify-between">
-              <span className="arc-eyebrow text-[11px] font-semibold tracking-wider text-[var(--secondary-colors--sky-sync)] uppercase">
-                PERMITTED ACTIONS
+              <span className={sectionLabelCls}>
+                Permitted actions
               </span>
-              <span className="text-[10px] font-mono text-[var(--secondary-colors--sky-sync)] uppercase">
-                {visibleEnabledCount} OF {ACTION_OPTIONS.length} ENABLED
+              <span className="text-[11px] font-mono v2-tabular text-[var(--v2-ink-muted)]">
+                {`${visibleEnabledCount} of ${ACTION_OPTIONS.length} enabled`}
               </span>
             </div>
 
@@ -1349,20 +1273,23 @@ export default function SessionKeyModal({
                   <button
                     key={act.id}
                     type="button"
+                    aria-pressed={isChecked}
                     onClick={() => {
                       soundService.play('pop')
                       handleToggleAction(act.id)
                     }}
-                    className={`p-2.5 rounded-xl border transition-all duration-200 text-left flex items-start gap-2.5 cursor-pointer relative ${isChecked
-                      ? 'bg-[rgba(152,150,255,0.12)] border-[rgba(152,150,255,0.4)] shadow-[0_0_12px_rgba(152,150,255,0.15)] text-white'
-                      : 'bg-white/[0.02] border-white/[0.06] text-slate-400 opacity-60 hover:opacity-90'
-                      }`}
+                    className={`p-2.5 rounded-xl border text-left flex items-start gap-2.5 cursor-pointer relative transition-[background-color,border-color,color,box-shadow] duration-150 v2-focus-ring ${
+                      isChecked
+                        ? 'bg-[var(--v2-accent-soft)] border-[var(--v2-accent)]/35 text-[var(--v2-ink)] shadow-[0_2px_10px_-6px_rgba(11,83,191,0.22)]'
+                        : 'bg-[var(--v2-surface-solid)] border-[var(--v2-border)] text-[var(--v2-ink-muted)] hover:border-[var(--v2-border-strong)] hover:bg-[var(--v2-surface-subtle)]/55'
+                    }`}
                   >
                     <div
-                      className={`w-7 h-7 rounded-lg flex items-center justify-center flex-shrink-0 transition-colors ${isChecked
-                        ? 'bg-[rgba(152,150,255,0.25)] text-white'
-                        : 'bg-white/[0.04] text-slate-500'
-                        }`}
+                      className={`w-7 h-7 rounded-lg flex items-center justify-center flex-shrink-0 transition-colors ${
+                        isChecked
+                          ? 'bg-[var(--v2-surface-solid)] border border-[var(--v2-accent)]/20 text-[var(--v2-accent)]'
+                          : 'bg-[var(--v2-surface-subtle)] text-[var(--v2-ink-muted)]'
+                      }`}
                     >
                       <Icon className="w-3.5 h-3.5" />
                     </div>
@@ -1371,9 +1298,8 @@ export default function SessionKeyModal({
                         <span className="text-xs font-semibold tracking-tight truncate">
                           {act.label}
                         </span>
-
                       </div>
-                      <p className="text-[10px] text-slate-400 truncate mt-0.5">
+                      <p className="text-[10px] truncate mt-0.5 text-[var(--v2-ink-muted)]">
                         {act.description}
                       </p>
                     </div>
@@ -1437,33 +1363,32 @@ export default function SessionKeyModal({
                 }
               }
             }}
-            className="p-3 rounded-xl bg-white/[0.02] border border-white/[0.06] hover:border-white/[0.12] transition-all flex items-center justify-between gap-3 cursor-pointer select-none"
+            className="p-3 rounded-xl border flex items-center justify-between gap-3 cursor-pointer select-none bg-[var(--v2-surface-subtle)]/70 border-[var(--v2-border)] hover:border-[var(--v2-border-strong)] transition-colors v2-focus-ring"
           >
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-7 h-7 rounded-lg bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center flex-shrink-0 text-indigo-400">
-                <ShieldCheck className="w-3.5 h-3.5 text-[var(--purple-1)]" />
+              <div className="w-7 h-7 rounded-lg border flex items-center justify-center flex-shrink-0 bg-[var(--v2-accent-soft)] border-[var(--v2-accent)]/15 text-[var(--v2-accent)]">
+                <ShieldCheck className="w-3.5 h-3.5 text-[var(--v2-accent)]" />
               </div>
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
-                  <span className="text-xs font-semibold text-white truncate">Autonomous Mode</span>
-                  <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
+                  <span className="text-xs font-semibold truncate text-[var(--v2-ink)]">Autonomous Mode</span>
+                  <span className="text-[10px] font-mono px-1.5 py-0.5 rounded border bg-[var(--v2-accent-soft)] text-[var(--v2-accent)] border-[var(--v2-accent)]/20">
                     Zero-Popup
                   </span>
                 </div>
-                <p className="text-[10px] text-slate-400 truncate">
+                <p className="text-[10px] truncate text-[var(--v2-ink-muted)]">
                   Execute authorized transactions within caps without pop-up prompts
                 </p>
               </div>
             </div>
 
             <div
-              className={`w-9 h-5 rounded-full transition-colors relative flex-shrink-0 p-0.5 ${autoExecute
-                ? 'bg-gradient-to-r from-[#9896ff] to-[#7c3aed]'
-                : 'bg-white/[0.1]'
-                }`}
+              className={`w-9 h-5 rounded-full transition-colors relative flex-shrink-0 p-0.5 ${
+                autoExecute ? 'bg-[var(--v2-accent)]' : 'bg-[var(--v2-control-border)]/45'
+              }`}
             >
               <div
-                className={`w-4 h-4 rounded-full bg-white transition-transform ${autoExecute ? 'translate-x-4' : 'translate-x-0'
+                className={`w-4 h-4 rounded-full bg-white shadow-xs transition-transform ${autoExecute ? 'translate-x-4' : 'translate-x-0'
                   }`}
               />
             </div>
@@ -1471,18 +1396,18 @@ export default function SessionKeyModal({
         </div>
 
         {showForceReset && (
-          <div className="p-3.5 my-3 rounded-xl bg-rose-500/10 border border-rose-500/25 text-center space-y-2 animate-fade-in">
-            <div className="flex items-center justify-center gap-1.5 text-xs text-rose-300 font-semibold">
-              <AlertTriangle className="w-4 h-4 text-rose-400 flex-shrink-0" />
+          <div className="p-3.5 my-3 rounded-xl border text-center space-y-2 animate-fade-in bg-[var(--v2-danger-soft)] border-[var(--v2-danger)]/25">
+            <div className="flex items-center justify-center gap-1.5 text-xs font-semibold text-[var(--v2-danger)]">
+              <AlertTriangle className="w-4 h-4 flex-shrink-0 text-[var(--v2-danger)]" />
               <span>Signing Key Not Found in Client Storage</span>
             </div>
-            <p className="text-[11px] text-slate-300 leading-relaxed font-sans">
+            <p className="text-[11px] leading-relaxed font-sans text-[var(--v2-ink-muted)]">
               The ephemeral key for this session cannot be located in storage (likely created before multi-tab storage was enabled, or cleared). You can force-reset the local session policy to unlock this window and start fresh.
             </p>
             <button
               type="button"
               onClick={handleForceReset}
-              className="mt-1 px-4 py-1.5 rounded-full bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border border-rose-500/40 text-xs font-semibold font-mono transition cursor-pointer"
+              className="mt-1 px-4 py-1.5 rounded-full bg-[var(--v2-surface-solid)] hover:bg-[var(--v2-danger-soft)] text-[var(--v2-danger)] border border-[var(--v2-danger)]/35 text-xs font-semibold font-mono transition-colors cursor-pointer v2-focus-ring"
             >
               Force Reset Session Policy
             </button>
@@ -1490,13 +1415,13 @@ export default function SessionKeyModal({
         )}
 
         {/* Modal Actions Footer */}
-        <div className="shrink-0 flex items-center justify-between pt-3 border-t border-white/[0.06] relative z-10">
+        <div className="shrink-0 flex items-center justify-between pt-3 border-t relative z-10 border-[var(--v2-border)]">
           {isSessionActive ? (
             <button
               type="button"
               onClick={handleRevokeClick}
               disabled={isSweeping || isFunding || isSaving}
-              className="flex items-center gap-1.5 text-xs text-rose-400 hover:text-rose-300 transition cursor-pointer px-3.5 py-2 rounded-full bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 disabled:opacity-50 disabled:cursor-not-allowed"
+              className="flex items-center gap-1.5 text-xs font-semibold text-[var(--v2-danger)] hover:bg-[var(--v2-danger)]/15 transition-colors cursor-pointer px-3.5 py-2 rounded-full bg-[var(--v2-danger-soft)] border border-[var(--v2-danger)]/25 disabled:opacity-50 disabled:cursor-not-allowed v2-focus-ring"
             >
               <Trash2 className="w-3.5 h-3.5" />
               <span>Revoke Session</span>
@@ -1510,16 +1435,12 @@ export default function SessionKeyModal({
               type="button"
               onClick={handleSaveClick}
               disabled={isSaving || isFunding || isSweeping}
-              className="px-6 py-2.5 rounded-full text-white text-xs font-semibold tracking-wide transition cursor-pointer flex items-center gap-2 shadow-lg disabled:opacity-50 hover:brightness-110 hover:scale-[1.01] active:scale-[0.98]"
-              style={{
-                fontFamily: 'var(--font-app)',
-                background: 'linear-gradient(135deg, #9896ff 0%, #7c3aed 100%)',
-                boxShadow: '0 6px 24px rgba(152, 150, 255, 0.35)',
-              }}
+              className="meridian-cta-btn px-6 py-2.5 rounded-full bg-[var(--v2-accent)] hover:bg-[var(--v2-accent-hover)] text-white text-xs font-semibold transition-[transform,background-color,box-shadow] cursor-pointer flex items-center gap-2 shadow-[0_12px_28px_-10px_rgba(11,83,191,0.48)] disabled:opacity-50 active:scale-[0.98] v2-focus-ring"
+              style={{ fontFamily: 'var(--v2-font-sans)' }}
             >
               {savedSuccess ? (
                 <>
-                  <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                  <CheckCircle2 className="w-4 h-4 text-white" />
                   <span>Activated &amp; Funded!</span>
                 </>
               ) : isFunding ? (
@@ -1551,7 +1472,8 @@ export default function SessionKeyModal({
       {/* ── YES/NO SAFETY CONFIRMATION DIALOG ── */}
       {isConfirmOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#07080d]/80 backdrop-blur-md animate-fade-in"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 backdrop-blur-md animate-fade-in"
+          style={{ backgroundColor: 'var(--v2-scrim)' }}
           onClick={(e) => {
             e.stopPropagation()
             setIsConfirmOpen(false)
@@ -1560,49 +1482,37 @@ export default function SessionKeyModal({
           <div
             role="alertdialog"
             aria-label="Confirm updating the active session"
-            className="relative w-full max-w-[24rem] rounded-2xl border p-4 sm:p-5 space-y-3.5 shadow-2xl animate-scale-in"
-            style={{
-              background:
-                'linear-gradient(145deg, rgba(22, 25, 42, 0.98) 0%, rgba(12, 14, 24, 0.99) 100%)',
-              borderColor: 'rgba(168, 166, 255, 0.35)',
-              boxShadow:
-                '0 24px 64px -12px rgba(0, 0, 0, 0.95), 0 0 32px rgba(168, 166, 255, 0.25)',
-            }}
+            className="relative w-full max-w-[24rem] rounded-2xl border p-4 sm:p-5 space-y-3.5 animate-scale-in bg-[var(--v2-surface-solid)] border-[var(--v2-border)] shadow-[0_28px_64px_-16px_rgba(11,26,51,0.22)]"
+            style={{ fontFamily: 'var(--v2-font-sans)' }}
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start gap-3">
-              <div
-                className="w-8 h-8 rounded-xl flex items-center justify-center flex-shrink-0"
-                style={{
-                  backgroundColor: 'rgba(168, 166, 255, 0.15)',
-                  border: '1px solid rgba(168, 166, 255, 0.35)',
-                }}
-              >
-                <AlertTriangle className="w-4 h-4 text-[#a8a6ff]" />
+              <div className="w-8 h-8 rounded-xl flex items-center justify-center flex-shrink-0 bg-[var(--v2-testnet-soft)] border border-[var(--v2-testnet)]/20 text-[var(--v2-testnet)]">
+                <AlertTriangle className="w-4 h-4 text-[var(--v2-testnet)]" />
               </div>
               <div className="space-y-0.5">
-                <h4 className="text-sm font-bold text-white tracking-tight">
+                <h4 className="text-sm font-bold tracking-tight text-[var(--v2-ink)]">
                   Replace Active Session?
                 </h4>
               </div>
             </div>
 
-            <p className="text-xs text-slate-300 leading-relaxed">
+            <p className="text-xs leading-relaxed text-[var(--v2-ink-muted)]">
               An active session is currently running{' '}
               {timeRemainingText && (
-                <strong className="text-white font-mono font-semibold">({timeRemainingText})</strong>
+                <strong className="font-mono font-semibold v2-tabular text-[var(--v2-ink)]">({timeRemainingText})</strong>
               )}
-              . Saving will fund an additional <strong className="text-white font-mono font-semibold">+{budgetUsdc} USDC</strong> on top of your active enclave and refresh your session caps.
+              . Saving will fund an additional <strong className="font-mono font-semibold v2-tabular text-[var(--v2-ink)]">+{budgetUsdc} USDC</strong> on top of your active enclave and refresh your session caps.
             </p>
 
-            <div className="flex items-center justify-end gap-2 pt-2 border-t border-white/[0.06]">
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-[var(--v2-border)]">
               <button
                 type="button"
                 onClick={() => {
                   soundService.play('cancel')
                   setIsConfirmOpen(false)
                 }}
-                className="px-3.5 py-1.5 rounded-full bg-white/[0.04] border border-white/[0.08] hover:bg-white/[0.08] text-slate-300 text-xs font-semibold transition cursor-pointer"
+                className="px-3.5 py-1.5 rounded-full bg-[var(--v2-surface-subtle)] hover:bg-[var(--v2-accent-soft)] border border-[var(--v2-border)] text-[var(--v2-ink)] text-xs font-semibold transition-colors cursor-pointer v2-focus-ring"
               >
                 Cancel
               </button>
@@ -1613,11 +1523,7 @@ export default function SessionKeyModal({
                   handleConfirmSave()
                 }}
                 disabled={isSaving}
-                className="px-4 py-1.5 rounded-full text-white text-xs font-bold transition cursor-pointer shadow-md disabled:opacity-50 hover:brightness-110 active:scale-[0.98]"
-                style={{
-                  background: 'linear-gradient(135deg, #a8a6ff 0%, #8b5cf6 100%)',
-                  boxShadow: '0 4px 16px rgba(168, 166, 255, 0.35)',
-                }}
+                className="meridian-cta-btn px-4 py-1.5 rounded-full bg-[var(--v2-accent)] hover:bg-[var(--v2-accent-hover)] text-white text-xs font-semibold transition-[transform,background-color] cursor-pointer disabled:opacity-50 active:scale-[0.98] v2-focus-ring"
               >
                 Yes, Replace
               </button>

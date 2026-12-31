@@ -14,22 +14,22 @@ import fs from 'fs'
 dotenv.config()
 
 // Handlers
-import * as healthHandler from './api/health'
-import * as ucwHandler from './api/ucw'
-import * as relayerHandler from './api/relayer'
-import * as swapHandler from './api/swap'
-import * as faucetHandler from './api/faucet'
-import * as cacheHandler from './api/cache'
-import * as copilotHandler from './api/copilot'
-import * as x402Handler from './api/x402'
-import * as historyHandler from './api/history'
-import * as bridgeHandler from './api/bridge'
-import * as vaultHandler from './api/vault'
-import * as earnHandler from './api/earn'
-import * as borrowHandler from './api/borrow'
-import * as swapQuoteHandler from './api/swap-quote'
-import * as circleSwapHandler from './api/circle-swap'
-import * as swapRoutesHandler from './api/swap-routes'
+import * as healthHandler from './api/_routes/health'
+import * as ucwHandler from './api/_routes/ucw'
+import * as relayerHandler from './api/_routes/relayer'
+import * as swapHandler from './api/_routes/swap'
+import * as faucetHandler from './api/_routes/faucet'
+import * as cacheHandler from './api/_routes/cache'
+import * as copilotHandler from './api/_routes/copilot'
+import * as x402Handler from './api/_routes/x402'
+import * as historyHandler from './api/_routes/history'
+import * as bridgeHandler from './api/_routes/bridge'
+import * as vaultHandler from './api/_routes/vault'
+import * as earnHandler from './api/_routes/earn'
+import * as borrowHandler from './api/_routes/borrow'
+import * as swapQuoteHandler from './api/_routes/swap-quote'
+import * as circleSwapHandler from './api/_routes/circle-swap'
+import * as swapRoutesHandler from './api/_routes/swap-routes'
 import { startVaultKeeper } from './api/_utils/vaultKeeper'
 import { startX402Reconciler } from './api/_utils/x402Reconciler'
 import { signInternalClientIpHeaders } from './api/_utils/trustedIp'
@@ -236,11 +236,11 @@ if (fs.existsSync(distPath)) {
     if (req.url.startsWith('/api/')) {
       return res.status(404).json({
         success: false,
-        error: `API endpoint '${req.url}' not found.`,
+        error: `API endpoint '${req.path.replace(/0x[a-f0-9]{40}/gi, '[wallet]')}' not found.`,
         code: 'NOT_FOUND',
         errorDetails: {
           code: 'NOT_FOUND',
-          message: `API endpoint '${req.url}' not found.`,
+          message: `API endpoint '${req.path.replace(/0x[a-f0-9]{40}/gi, '[wallet]')}' not found.`,
           details: null,
         },
         timestamp: Date.now(),

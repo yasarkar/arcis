@@ -12,6 +12,7 @@ interface FintechCardProps {
   maxWidth?: number | string
   minHeight?: number | string
   className?: string
+  surface?: 'light' | 'dark'
 }
 
 export const FintechCard: React.FC<FintechCardProps> = ({
@@ -38,49 +39,36 @@ export const FintechCard: React.FC<FintechCardProps> = ({
 
   return (
     <div
-      className={`relative w-full arc-animate-reveal flex flex-col justify-between transition-all duration-300 ${
-        isInline ? '' : 'overflow-y-auto max-h-[92vh]'
+      className={`relative w-full arc-animate-reveal flex flex-col justify-between meridian-glass rounded-2xl transition-[border-color,box-shadow] duration-200 ${
+        isInline ? 'p-6 sm:p-8' : 'p-5 sm:p-7 overflow-y-auto max-h-[92vh]'
       } ${className}`}
       style={{
         maxWidth: effectiveMaxWidth,
         minHeight: effectiveMinHeight,
         margin: isInline ? '0 auto' : undefined,
-        padding: isInline ? '32px 36px 36px 36px' : '28px 28px 32px 28px',
-        borderRadius: '32px',
-        background: 'linear-gradient(180deg, rgba(14, 17, 30, 0.96) 0%, rgba(10, 12, 22, 0.98) 100%)',
-        backdropFilter: 'blur(24px)',
-        WebkitBackdropFilter: 'blur(24px)',
-        border: '1px solid rgba(255, 255, 255, 0.08)',
-        boxShadow: isInline
-          ? '0 0 0 1px rgba(255, 255, 255, 0.05), 0 28px 56px -12px rgba(0, 0, 0, 0.7)'
-          : '0 0 0 1px rgba(255, 255, 255, 0.08), 0 36px 72px -12px rgba(0, 0, 0, 0.85)',
+        fontFamily: 'var(--v2-font-sans)',
       }}
     >
-      {/* Subtle top ambient glow */}
-      <div
-        className="pointer-events-none absolute -top-24 left-1/2 -translate-x-1/2 w-64 h-32 rounded-full blur-3xl opacity-30"
-        style={{
-          background: 'radial-gradient(ellipse at center, rgba(99, 102, 241, 0.45) 0%, rgba(168, 85, 247, 0.15) 70%, transparent 100%)',
-        }}
-      />
-
       {/* Card Header */}
-      <div className="relative z-30 flex items-center justify-between pb-4 mb-4 border-b border-white/[0.06]">
-        <div className="flex items-center gap-2.5">
+      <div className="relative z-30 flex items-center justify-between gap-3 flex-wrap pb-5 mb-5 border-b border-[var(--v2-border)]">
+        <div className="flex items-center gap-2.5 min-w-0">
           {icon && (
-            <div className="w-8 h-8 rounded-xl flex items-center justify-center bg-white/[0.04] border border-white/[0.08] text-[var(--purple-1)] shadow-inner">
+            <div className="w-9 h-9 rounded-xl flex items-center justify-center bg-[var(--v2-accent-soft)] text-[var(--v2-accent)] shrink-0">
               {icon}
             </div>
           )}
-          <div>
+          <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <h2 id={titleId} className="text-base font-semibold tracking-wide text-white" style={{ fontFamily: 'var(--font-app)' }}>
+              <h2
+                id={titleId}
+                className="text-lg sm:text-xl font-semibold tracking-[-0.02em] leading-[1.15] text-[var(--v2-ink)]"
+              >
                 {title}
               </h2>
               {pill}
             </div>
             {subtitle && (
-              <p className="text-[11px] text-slate-400 font-normal leading-tight mt-0.5">
+              <p className="text-xs text-[var(--v2-ink-muted)] font-normal leading-tight mt-0.5">
                 {subtitle}
               </p>
             )}

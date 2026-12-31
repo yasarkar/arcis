@@ -2,6 +2,7 @@ import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   AlertCircle,
   ArrowRightLeft,
+  CandlestickChart,
   Globe,
   RefreshCw,
   Settings,
@@ -25,6 +26,7 @@ import {
   fetchMainnetSwapChainTokenBalances,
   fetchMainnetSwapQuote,
   getMainnetSwapTokensForChain,
+  parseOptionalGasLimit,
   resolveMainnetSlippageBps,
   type MainnetSwapQuote,
   type MainnetSwapToken,
@@ -72,6 +74,7 @@ import {
   DirectionSwitchButton,
   FintechActionButton,
   FintechCard,
+  SwapPriceChartCard,
   SwapSuccessReceipt,
   TokenSelectorModal,
   type ChainItem,
@@ -160,6 +163,7 @@ export interface MainnetSwapViewProps {
     nonce: number
   } | null
   onSuccess: (amountIn: string, amountOut: string, tokenIn: string, tokenOut: string, txHash: string) => void
+  surface?: 'light' | 'dark'
 }
 
 export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
@@ -176,6 +180,7 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
   initialChainNonce,
   initialSwapPrefill,
   onSuccess,
+  surface = 'light',
 }) => {
   const queryClient = useQueryClient()
   const { addBroadcast, updateBroadcast } = useBroadcast()
@@ -238,6 +243,7 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
   const [amountIn, setAmountIn] = useState(initialSwapPrefill?.amount || '')
   const { settings: walletSettings, updateSettings: updateWalletSettings } = useWalletSettings(connectedAddress)
   const [showSettings, setShowSettings] = useState(false)
+  const [showChart, setShowChart] = useState(false)
   const speedTier = ucwActive && walletSettings.mainnetSwapSpeedTier === 'turbo'
     ? 'standard'
     : walletSettings.mainnetSwapSpeedTier
@@ -382,7 +388,10 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
   useBodyScrollLock(isOpen && (showSettings || !isInline))
 
   useEffect(() => {
-    if (!isOpen) setShowSettings(false)
+    if (!isOpen) {
+      setShowSettings(false)
+      setShowChart(false)
+    }
   }, [isOpen])
 
   useEffect(() => {
@@ -1571,14 +1580,14 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
     <>
       {(quote || Object.keys(routeOffers).length > 0) && !successData && (
 
-        <Tooltip content="Refresh live quote" position="bottom" align='end'>
+        <Tooltip surface="light" content="Refresh live quote" position="bottom" align='end'>
           <button
             type="button"
             onClick={triggerManualRefresh}
             disabled={isQuoting || isSwapping}
             title="Refresh live quote"
             aria-label="Refresh live quote"
-            className="w-8 h-8 rounded-full flex items-center justify-center text-slate-400 hover:text-white bg-white/[0.04] hover:bg-white/[0.1] border border-white/[0.06] transition-all cursor-pointer disabled:opacity-40"
+            className="w-8 h-8 rounded-full flex items-center justify-center text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] bg-[var(--v2-surface-solid)] hover:bg-[var(--v2-surface-subtle)] border border-[var(--v2-border)] hover:border-[var(--v2-border-strong)] transition-[background-color,border-color,color] duration-150 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed v2-focus-ring"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isQuoting ? 'animate-spin' : ''}`} />
           </button>
@@ -1586,26 +1595,77 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
       )}
 
       {!successData && (
-        <Tooltip content="Slippage and speed settings" position="bottom" align="end">
-          <button
-            type="button"
-            onClick={() => setShowSettings(true)}
-            disabled={isSwapping}
-            aria-label="Swap Settings"
-            aria-haspopup="dialog"
-            aria-expanded={showSettings}
-            className="w-8 h-8 rounded-full flex items-center justify-center text-slate-400 hover:text-white bg-white/[0.04] hover:bg-white/[0.1] border border-white/[0.06] transition-all cursor-pointer disabled:opacity-40"
+        <>
+          <Tooltip
+            surface="light"
+            content={
+              <span className="flex items-center gap-1.5 whitespace-nowrap">
+                <CandlestickChart
+                  aria-hidden="true"
+                  className="w-3.5 h-3.5 shrink-0 text-[var(--v2-accent)]"
+                />
+                <span>{showChart ? 'Hide price chart' : 'Show price chart'}</span>
+              </span>
+            }
+            position="bottom"
+            align="end"
           >
-            <Settings className="w-4 h-4" />
-          </button>
-        </Tooltip>
+            <button
+              type="button"
+              onClick={() => setShowChart((prev) => !prev)}
+              aria-label={showChart ? 'Hide price chart' : 'Show price chart'}
+              aria-expanded={showChart}
+              aria-pressed={showChart}
+              className={`w-8 h-8 rounded-full flex items-center justify-center cursor-pointer transition-[background-color,border-color,color] duration-150 v2-focus-ring ${
+                showChart
+                  ? 'text-[var(--v2-accent)] bg-[var(--v2-accent-soft)] border border-[var(--v2-accent)]/35'
+                  : 'text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] bg-[var(--v2-surface-solid)] hover:bg-[var(--v2-surface-subtle)] border border-[var(--v2-border)] hover:border-[var(--v2-border-strong)]'
+              }`}
+            >
+              <CandlestickChart aria-hidden="true" className="w-4 h-4" />
+            </button>
+          </Tooltip>
+
+          <Tooltip
+            surface="light"
+            content={
+              <span className="flex items-center gap-1.5 whitespace-nowrap">
+                <Settings
+                  aria-hidden="true"
+                  className="w-3.5 h-3.5 shrink-0 text-[var(--v2-accent)]"
+                />
+                <span>Slippage and speed settings</span>
+              </span>
+            }
+            position="bottom"
+            align="end"
+          >
+            <button
+              type="button"
+              onClick={() => setShowSettings(true)}
+              disabled={isSwapping}
+              aria-label="Swap Settings"
+              aria-haspopup="dialog"
+              aria-expanded={showSettings}
+              aria-pressed={showSettings}
+              className={`w-8 h-8 rounded-full flex items-center justify-center cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed transition-[background-color,border-color,color] duration-150 v2-focus-ring ${
+                showSettings
+                  ? 'text-[var(--v2-accent)] bg-[var(--v2-accent-soft)] border border-[var(--v2-accent)]/35'
+                  : 'text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] bg-[var(--v2-surface-solid)] hover:bg-[var(--v2-surface-subtle)] border border-[var(--v2-border)] hover:border-[var(--v2-border-strong)]'
+              }`}
+            >
+              <Settings className="w-4 h-4" />
+            </button>
+          </Tooltip>
+        </>
       )}
 
       {!isInline && (
         <button
           type="button"
+          aria-label="Close swap modal"
           onClick={onClose}
-          className="w-8 h-8 rounded-full flex items-center justify-center text-slate-400 hover:text-white bg-white/[0.04] hover:bg-white/[0.1] border border-white/[0.06] transition-all cursor-pointer"
+          className="w-8 h-8 rounded-full flex items-center justify-center text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] bg-[var(--v2-surface-solid)] hover:bg-[var(--v2-surface-subtle)] border border-[var(--v2-border)] hover:border-[var(--v2-border-strong)] transition-colors cursor-pointer v2-focus-ring"
         >
           <X className="w-4 h-4" />
         </button>
@@ -1613,16 +1673,23 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
     </>
   )
 
+  const warningBannerClass = 'bg-[var(--v2-testnet-soft)] border-[var(--v2-testnet)]/25 text-[var(--v2-testnet)]'
+  const warningIconClass = 'text-[var(--v2-testnet)]'
+
   const card = (
     <FintechCard
-      title="SWAP"
-      icon={<ArrowRightLeft className="w-5 h-5" />}
+      surface="light"
+      title="Swap"
+      icon={<ArrowRightLeft className="w-4 h-4" />}
       isInline={isInline}
       maxWidth={isInline ? 560 : 520}
+      minHeight={isInline ? 'auto' : undefined}
       headerActions={headerActions}
+      className="h-full"
     >
       {successData ? (
         <SwapSuccessReceipt
+          surface={surface}
           networkMode="mainnet"
           amountIn={successData.amountIn}
           amountOut={successData.amountOut}
@@ -1658,21 +1725,21 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
       ) : (
         <form onSubmit={handleExecuteSwap} className="flex flex-col gap-4">
           {isNonEvmWallet && (
-            <div className="flex items-start gap-2.5 px-3.5 py-2.5 rounded-xl bg-[var(--secondary-colors--blockstream-gold)]/10 border border-[var(--secondary-colors--blockstream-gold)]/25 text-xs text-[var(--secondary-colors--token-sand)]">
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-[var(--secondary-colors--blockstream-gold)]" />
+            <div role="status" className={`flex items-start gap-2.5 px-3.5 py-2.5 rounded-xl border text-xs ${warningBannerClass}`}>
+              <AlertCircle className={`w-4 h-4 shrink-0 mt-0.5 ${warningIconClass}`} />
               <span>
                 {ucwActive ? 'Choose source and destination networks with active Circle wallets.' : 'Connect an EVM browser wallet such as MetaMask, Rabby, or Coinbase Wallet.'}
               </span>
             </div>
           )}
 
-          {txError && <SwapErrorAlert error={txError} isCanceledError={txError === USER_CANCELED_MESSAGE} />}
+          {txError && <SwapErrorAlert surface={surface} error={txError} isCanceledError={txError === USER_CANCELED_MESSAGE} />}
 
           {isShortOnlyByGasBuffer && funding && (
-            <div className="flex items-start justify-between gap-2.5 px-3.5 py-2.5 rounded-xl bg-[var(--secondary-colors--blockstream-gold)]/10 border border-[var(--secondary-colors--blockstream-gold)]/25 text-xs text-[var(--secondary-colors--token-sand)]">
+            <div role="status" className={`flex items-start justify-between gap-2.5 px-3.5 py-2.5 rounded-xl border text-xs ${warningBannerClass}`}>
               <div className="flex items-start gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-[var(--secondary-colors--blockstream-gold)]" />
-                <span>
+                <AlertCircle className={`w-4 h-4 shrink-0 mt-0.5 ${warningIconClass}`} />
+                <span className="v2-tabular">
                   Keep {formatDynamicAmount(formatUnits(funding.reserve, funding.nativeDecimals))} {funding.nativeSymbol} for network gas.
                 </span>
               </div>
@@ -1680,7 +1747,7 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
                 <button
                   type="button"
                   onClick={() => handleQuickPercentage(100)}
-                  className="shrink-0 text-[11px] font-medium text-[var(--secondary-colors--token-sand)] hover:text-[var(--base-colors--white)] underline underline-offset-2 cursor-pointer"
+                  className="shrink-0 text-xs font-semibold text-[var(--v2-testnet)] hover:text-[var(--v2-ink)] underline underline-offset-2 cursor-pointer v2-focus-ring rounded-sm"
                 >
                   Use Max
                 </button>
@@ -1689,10 +1756,10 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
           )}
 
           {(fromToken?.isCustom || toToken?.isCustom) && (
-            <div className="flex items-start gap-2.5 px-3.5 py-2.5 rounded-xl bg-[var(--secondary-colors--blockstream-gold)]/10 border border-[var(--secondary-colors--blockstream-gold)]/25 text-xs text-[var(--secondary-colors--token-sand)]">
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-[var(--secondary-colors--blockstream-gold)]" />
+            <div role="status" className={`flex items-start gap-2.5 px-3.5 py-2.5 rounded-xl border text-xs ${warningBannerClass}`}>
+              <AlertCircle className={`w-4 h-4 shrink-0 mt-0.5 ${warningIconClass}`} />
               <span>
-                Custom ERC-20 token selected. Always verify the token contract address before signing a mainnet swap.
+                Custom ERC-20 token selected. Always verify the token contract address before signing a swap.
               </span>
             </div>
           )}
@@ -1700,7 +1767,8 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
           <div className="relative flex flex-col gap-2.5">
             {fromToken && (
               <AssetInputPanel
-                label="YOU PAY"
+                surface={surface}
+                label="You pay"
                 amount={amountIn}
                 amountDisplay={formatTokenAmountDisplay(amountIn, {
                   decimals: fromToken.decimals, unitPriceUsd: inputUnitPrice,
@@ -1736,13 +1804,15 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
             )}
 
             <DirectionSwitchButton
+              surface={surface}
               onClick={handleSwitchDirection}
               disabled={isSwapping}
             />
 
             {toToken && (
               <AssetInputPanel
-                label="YOU RECEIVE"
+                surface={surface}
+                label="You receive"
                 amount={quote?.toAmountFormatted ?? ''}
                 amountDisplay={formatTokenAmountDisplay(quote?.toAmountFormatted ?? '', {
                   decimals: quote?.toToken.decimals ?? toToken.decimals, unitPriceUsd: outputUnitPrice,
@@ -1771,9 +1841,14 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
           </div>
 
           {!sameChain && (
-            <div className="flex items-center justify-between gap-2 px-3.5 py-2 rounded-xl bg-white/[0.03] border border-white/[0.06] text-[11px] text-slate-400">
-              <span className="shrink-0 uppercase tracking-wider font-medium">Recipient</span>
-              <span className="font-mono text-slate-200 truncate" title={recipient || undefined}>
+            <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-[var(--v2-surface-subtle)]/75 border border-[var(--v2-border)] text-xs text-[var(--v2-ink-muted)]">
+              <span className="shrink-0 font-medium">
+                Recipient
+              </span>
+              <span
+                className="font-mono truncate text-[var(--v2-ink)] v2-tabular"
+                title={recipient || undefined}
+              >
                 {recipient ? `${recipient.slice(0, 6)}...${recipient.slice(-4)}` : 'Connect a destination wallet'}
               </span>
             </div>
@@ -1781,6 +1856,7 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
 
           <div className="pt-1">
             <FintechActionButton
+              surface={surface}
               disabled={ctaState.disabled}
               loading={ctaState.loading}
               loadingText={ctaState.text}
@@ -1793,6 +1869,7 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
       )}
 
       <TokenSelectorModal
+        surface={surface}
         isOpen={showTokenInModal}
         onClose={() => {
           setShowTokenInModal(false)
@@ -1830,6 +1907,7 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
       />
 
       <TokenSelectorModal
+        surface={surface}
         isOpen={showTokenOutModal}
         onClose={() => {
           setShowTokenOutModal(false)
@@ -1865,13 +1943,46 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
   )
 
   const showRoutes = Number.isFinite(amountInNum) && amountInNum > 0 && !successData
+  const showChartOpen = showChart && !successData
   const layout = (
-    <div className="mx-auto flex w-full max-w-5xl flex-row flex-wrap items-start justify-center gap-4">
-      <div className={showRoutes ? 'min-w-0 max-w-[560px] grow basis-[480px]' : 'flex w-full max-w-[560px] justify-center'}>
+    <div
+      className={`mx-auto flex w-full flex-row flex-wrap items-stretch justify-center gap-4 ${
+        showChartOpen ? (showRoutes ? 'max-w-[1600px]' : 'max-w-6xl') : 'max-w-5xl'
+      }`}
+    >
+      {showChartOpen && (
+        <div
+          className={`relative z-0 flex min-w-0 w-full ${
+            showRoutes
+              ? 'max-w-[460px] grow basis-[340px]'
+              : 'max-w-[560px] grow basis-[400px]'
+          }`}
+        >
+          <SwapPriceChartCard
+            surface={surface}
+            tokenIn={fromToken?.symbol || tokenInSymbol}
+            tokenOut={toToken?.symbol || tokenOutSymbol}
+            isInline={isInline}
+            className="h-full swap-chart-emerge"
+          />
+        </div>
+      )}
+      <div
+        className={`relative z-10 ${
+          showChartOpen
+            ? showRoutes
+              ? 'flex min-w-0 w-full max-w-[560px] grow basis-[480px]'
+              : 'flex min-w-0 w-full max-w-[560px] grow basis-[440px]'
+            : showRoutes
+              ? 'flex min-w-0 max-w-[560px] grow basis-[480px]'
+              : 'flex w-full max-w-[560px] justify-center'
+        }`}
+      >
         {card}
       </div>
       {showRoutes && (
         <SwapRouteComparison
+          surface={surface}
           isInline={isInline}
           offers={visibleOffers}
           selected={selectedSource}
@@ -1893,6 +2004,7 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
         />
       )}
       <SwapSettingsModal
+        surface={surface}
         isOpen={isOpen && showSettings}
         onClose={() => setShowSettings(false)}
         slippageTolerance={slippageBps / 10_000}
@@ -1908,10 +2020,17 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
         mainnetPriority={canConfigureSpeed ? (ucwActive ? 'circle' : 'evm') : undefined}
         sourceNetwork={canConfigureSpeed ? { key: selectedChain, name: sourceNetwork.name } : undefined}
         mainnetFeePreview={canConfigureSpeed ? (priorityPreview.isError ? 'unavailable' : priorityPreview.data) : undefined}
+        evmGasLimit={
+          canConfigureSpeed && !ucwActive && quote && !('request' in quote)
+            ? parseOptionalGasLimit(
+                'external' in quote ? quote.external.transaction?.gasLimit : quote.transactionRequest?.gasLimit
+              )
+            : undefined
+        }
         gasNotice={canConfigureSpeed ? undefined : {
           badge: 'EVM REQUIRED',
           title: 'EVM Wallet Required',
-          description: 'Connect an EVM browser wallet to configure mainnet gas priority and execute swaps.',
+          description: 'Connect an EVM browser wallet to configure gas priority and execute swaps.',
         }}
         onSave={() => setShowSettings(false)}
         disabled={isSwapping}
@@ -1922,7 +2041,11 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
   if (isInline) return <div className="w-full px-2 sm:px-4">{layout}</div>
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/75 backdrop-blur-md overflow-y-auto overscroll-contain">
+    <div
+      data-arcis-surface="light"
+      className="fixed inset-0 z-[100] flex items-center justify-center p-4 backdrop-blur-md overflow-y-auto overscroll-contain"
+      style={{ backgroundColor: 'var(--v2-scrim)' }}
+    >
       <div className="my-auto w-full py-4">{layout}</div>
     </div>
   )

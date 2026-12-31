@@ -304,6 +304,8 @@ describe('executeMainnetSwap receipt status verification', () => {
     expect(res.status).toBe('success')
     expect(res.txHash).toBe(SWAP_HASH)
     expect(res.approveTxHash).toBe(APPROVE_HASH)
+    // The receipt shows no transfer to the wallet, so the output is still the quote and says so.
+    expect(res).toMatchObject({ amountOut: '0.003', isAmountOutQuoted: true })
   })
 
   it('forwards a valid transactionRequest.gasLimit to walletClient.sendTransaction', async () => {

@@ -511,6 +511,60 @@ describe('executeCopilotLpDepositAction', () => {
     expect(decodedForward.args[1]).toBe(LP_MINTED)
   })
 
+  it.each([
+    ['the liquidity call cannot be sent', 'after-swap', 'FAILED'],
+    ['the swap receipt cannot be read', 'swap-unknown', 'PENDING'],
+  ])('never restarts a Zap from the wallet when %s (bulgu 17)', async (_name, failure, status) => {
+    const ENCLAVE = '0x3333333333333333333333333333333333333333' as const
+    const SWAP_TX = '0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' as const
+    const sessionEnclave = await import('../../sessionEnclaveService')
+    vi.mocked(sessionEnclave.getEphemeralSessionAccount).mockReturnValueOnce({ address: ENCLAVE } as any)
+    vi.mocked(sessionEnclave.fetchEnclaveUsdcBalance).mockResolvedValueOnce(200)
+    const pool = getCopilotLpPoolById('usdc-eurc-stable-pool')!
+    let eurcReads = 0
+    mockReadContract.mockImplementation(async ({ address, functionName }: any) => {
+      if (functionName === 'reserveA' || functionName === 'reserveB') return parseUnits('10000', 6)
+      if (functionName === 'totalLp') return parseUnits('20000', 18)
+      if (functionName === 'paused') return false
+      if (functionName === 'allowance') return parseUnits('100000', 6)
+      if (functionName === 'balanceOf' && String(address).toLowerCase() === POOL_CONTRACTS.EURC.toLowerCase()) {
+        eurcReads += 1
+        return eurcReads === 1 ? 0n : parseUnits('49.9', 6)
+      }
+      return parseUnits('500', 6)
+    })
+    mockSendTransaction.mockResolvedValueOnce(SWAP_TX)
+    if (failure === 'after-swap') mockSendTransaction.mockRejectedValueOnce(new Error('gas estimation failed'))
+    mockWaitForTransactionReceipt.mockImplementation(async () => {
+      if (failure === 'swap-unknown') throw new Error('RPC timeout')
+      return { status: 'success', transactionHash: SWAP_TX, logs: [] }
+    })
+    const provider = { request: vi.fn() }
+
+    const receipt = await executeCopilotLpDepositAction(
+      {
+        actionPayload: {
+          type: 'interactive_lp_deposit', title: '',
+          data: {
+            poolId: 'usdc-eurc-stable-pool', poolName: pool.name, poolAddress: pool.contractAddress, lpMode: 'zap',
+            tokenA: 'USDC', tokenB: 'EURC', amountA: 100, slippageBps: 50, minLpSharesRaw: parseUnits('98', 18).toString(),
+          },
+        },
+        activeWallet: WALLET, provider, budgetManaged: true, startTime: Date.now(),
+      },
+      { isActive: true }
+    )
+
+    expect(receipt).toMatchObject({ status, txHash: SWAP_TX })
+    if (status === 'FAILED') {
+      expect(receipt.fundsMoved).toBe(true)
+      expect(receipt.sessionCustody).toMatchObject({ sessionAddress: ENCLAVE, tokenSymbol: 'EURC' })
+      expect(receipt.errorMessage).toMatch(/unused USDC stays in your session balance, and "Revoke Session"/)
+    }
+    expect(mockWriteContract).not.toHaveBeenCalled()
+    expect(provider.request).not.toHaveBeenCalled()
+  })
+
   it('discloses enclave custody without triggering a duplicate fallback deposit if LP transfer fails (ARCO-02)', async () => {
     const ENCLAVE = '0x3333333333333333333333333333333333333333' as const
     const SWAP_TX = '0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' as const

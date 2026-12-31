@@ -7,14 +7,15 @@ import {
   Loader,
   Mail,
   RefreshCw,
-  X
+  X,
 } from 'lucide-react'
 import React, { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import arcLogo from '../assets/Arcis-Icon.svg'
+import ArcisLogo from './common/ArcisLogo'
 import appleLogo from '../assets/Social-Login-Icon/apple-logo.svg.svg'
 import facebookLogo from '../assets/Social-Login-Icon/facebook-logo.svg.svg'
 import googleLogo from '../assets/Social-Login-Icon/google-logo.svg.svg'
+import { getActiveArcChain } from '../config/networks/networkRegistry'
 import { getSocialProviderInfo } from '../config/socialAuthConfig'
 import { useNetworkMode } from '../context/NetworkModeContext'
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock'
@@ -26,18 +27,22 @@ import {
 } from '../utils/lastAuthMethod'
 import {
   getSavedAuthEmails,
-  saveAuthEmail
+  saveAuthEmail,
 } from '../utils/savedAuthEmails'
+
+const EASE_MERIDIAN = 'cubic-bezier(0.16, 1, 0.3, 1)'
+const ICON_BTN_CLASS =
+  'w-8 h-8 rounded-lg flex items-center justify-center border border-[var(--v2-border)] bg-[var(--v2-surface-solid)] text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] hover:border-[var(--v2-border-strong)] hover:bg-[var(--v2-surface-subtle)] shadow-[0_6px_16px_-8px_rgba(11,26,51,0.22)] transition-[color,background-color,border-color,box-shadow] duration-150 cursor-pointer shrink-0 v2-focus-ring'
+const PRIMARY_BTN_ACTIVE_CLASS =
+  'meridian-cta-btn bg-[var(--v2-accent)] hover:bg-[var(--v2-accent-hover)] text-white shadow-[0_12px_26px_-10px_rgba(11,83,191,0.52)] active:scale-[0.985] cursor-pointer'
+const PRIMARY_BTN_DISABLED_CLASS =
+  'bg-[var(--v2-surface-subtle)] text-[var(--v2-ink-subtle)] border border-[var(--v2-border)] cursor-not-allowed'
 
 function LastUsedBadge({ pill = false }: { pill?: boolean }) {
   return (
     <span
-      className={`absolute -top-2.5 ${pill ? 'right-6' : 'right-4'} pointer-events-none z-10 px-2.5 py-0.5 rounded-full text-[9px] font-mono font-bold tracking-wider uppercase text-white select-none flex items-center backdrop-blur-md animate-fade-in shadow-md`}
-      style={{
-        background: 'linear-gradient(135deg, #9896ff 0%, #7c3aed 100%)',
-        boxShadow: '0 2px 14px rgba(152, 150, 255, 0.45)',
-        border: '1px solid rgba(255, 255, 255, 0.25)',
-      }}
+      className={`absolute -top-2.5 ${pill ? 'right-6' : 'right-3.5'} pointer-events-none z-10 px-2.5 py-0.5 rounded-full text-[9px] font-semibold tracking-[0.06em] uppercase text-white bg-[var(--v2-accent)] border border-[var(--v2-surface-solid)] shadow-[0_4px_12px_-4px_rgba(11,83,191,0.45)] select-none flex items-center animate-fade-in`}
+      style={{ fontFamily: 'var(--v2-font-mono)' }}
     >
       LAST USED
     </span>
@@ -90,6 +95,8 @@ export default function CircleAuthModal({
   pendingEmail: _pendingEmail,
 }: CircleAuthModalProps) {
   const [email, setEmail] = useState('')
+  const [authView, setAuthView] = useState<'login' | 'signup'>('login')
+  const [hasToggledAuthView, setHasToggledAuthView] = useState(false)
   const [passkeyName, setPasskeyName] = useState('')
   const [showPasskeyRegister, setShowPasskeyRegister] = useState(false)
   const [statusMessage, setStatusMessage] = useState<{ text: string; isError?: boolean; isSuccess?: boolean } | null>(null)
@@ -164,6 +171,8 @@ export default function CircleAuthModal({
       setSavedEmails(stored)
       setLastUsedMethod(getLastAuthMethod())
       setEmail('')
+      setAuthView('login')
+      setHasToggledAuthView(false)
       setPasskeyName('')
       setShowPasskeyRegister(false)
       if (setOtpStep) setOtpStep('input')
@@ -174,7 +183,7 @@ export default function CircleAuthModal({
   }, [isOpen, setOtpStep])
 
   // Auto-login: When modal opens with a stored credential, trigger passkey login automatically
-  const { isMainnet, setMode } = useNetworkMode()
+  const { isMainnet } = useNetworkMode()
 
   useEffect(() => {
     if (!isOpen || isMainnet || !hasStoredCredential || !onLoginPasskey) return
@@ -374,459 +383,517 @@ export default function CircleAuthModal({
 
   if (typeof document === 'undefined') return null
 
+  const activeArcChain = getActiveArcChain(isMainnet ? 'mainnet' : 'testnet')
+  const showMainView =
+    autoLoginPhase !== 'authenticating' && autoLoginPhase !== 'success' && !(isUcwConnected && ucwAddress)
+
+  const optionRowClass = (isLastUsed: boolean) =>
+    `w-full rounded-xl py-2.5 px-4 flex items-center bg-[var(--v2-surface-solid)] hover:bg-[var(--v2-surface-subtle)] border ${
+      isLastUsed
+        ? 'border-[var(--v2-accent)]/60 shadow-[0_0_0_3px_rgba(11,83,191,0.12),0_4px_12px_-6px_rgba(11,26,51,0.12)]'
+        : 'border-[var(--v2-border)] hover:border-[var(--v2-border-strong)] shadow-[0_2px_8px_-4px_rgba(11,26,51,0.08)]'
+    } text-[var(--v2-ink)] text-sm font-medium transition-[background-color,border-color,color,box-shadow] duration-150 cursor-pointer group v2-focus-ring disabled:opacity-60 disabled:cursor-not-allowed`
+
   return createPortal(
     <div
-      className="fixed inset-0 z-[10010] flex items-center justify-center p-2 bg-black/75 backdrop-blur-md animate-fade-in overscroll-contain touch-none select-text"
+      data-arcis-surface="light"
+      className="fixed inset-0 z-[10010] flex items-center justify-center p-3 sm:p-5 backdrop-blur-md animate-fade-in overscroll-contain touch-none select-text"
+      style={{ backgroundColor: 'var(--v2-scrim)' }}
       onClick={(e) => {
         if (e.target === e.currentTarget && !isLoading && autoLoginPhase !== 'authenticating') {
           handleClose()
         }
       }}
     >
-      {/* Superellipse Modal Card */}
+      {/* Single-Column Atmospheric Modal Shell */}
       <div
-        className="ub-asset-card arc-animate-reveal relative w-full max-w-lg max-h-[95vh] overflow-y-auto border border-white/[0.08] shadow-2xl"
-        style={{
-          borderRadius: '28px',
-          background: 'rgba(13, 15, 27, 0.95)',
-          boxShadow: '0 0 0 1px rgba(255, 255, 255, 0.08), 0 24px 64px -12px rgba(0, 0, 0, 0.8), 0 0 40px rgba(99, 102, 241, 0.15)',
-        }}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="circle-auth-modal-title"
+        data-mode={isMainnet ? 'mainnet' : 'testnet'}
+        className="relative w-full max-w-[432px] max-h-full overflow-y-auto overflow-x-hidden touch-pan-y modal-unzoom-100 meridian-auth-backdrop rounded-[28px] border border-[var(--v2-border-strong)] shadow-[0_32px_80px_-20px_rgba(11,26,51,0.3),0_12px_32px_-14px_rgba(11,83,191,0.2)] text-[var(--v2-ink)] animate-scale-in"
+        style={{ fontFamily: 'var(--v2-font-sans)' }}
         onClick={(e) => e.stopPropagation()}
       >
-
-        {/* Close Button */}
-        <button
-          onClick={handleClose}
-          className="absolute top-5 right-5 w-8 h-8 rounded-full flex items-center justify-center text-slate-400 hover:text-white bg-white/[0.04] hover:bg-white/[0.1] border border-white/[0.06] transition-all cursor-pointer z-10"
-        >
-          <X className="w-4 h-4" />
-        </button>
-
-        {/* Modal Top Header Branding */}
-        <div className="px-6 pt-6 pb-2 md:px-7 md:pt-7">
-          <div className="flex items-center justify-between mb-4">
-            <img src={arcLogo} alt="Arcis Logo" className="h-10 w-auto object-contain" />
-          </div>
-
-          {autoLoginPhase !== 'authenticating' && autoLoginPhase !== 'success' && !(isUcwConnected && ucwAddress) && (
-            <div className="space-y-1 mt-7.5">
-              <h2 className="text-2xl text-slate-300 tracking-tight">
-                Sign up / Login
-              </h2>
-              <p className="text-xs text-slate-400">
-                Connect seamlessly with email, Passkey or social accounts.
-              </p>
+        <div className="relative p-5 sm:p-6">
+          {/* Brand Wordmark, Active Network & Close Button */}
+          <div className="flex items-center justify-between gap-3 mb-4">
+            <div className="flex items-center gap- min-w-0">
+              <ArcisLogo variant="light" className="h-[28px] w-auto shrink-0 ml-3" />
             </div>
-          )}
-        </div>
 
-        {/* Status / Alert Message */}
-        {statusMessage && autoLoginPhase !== 'authenticating' && autoLoginPhase !== 'success' && !(isUcwConnected && ucwAddress) && (
-          <div className="px-6 md:px-7 pt-1">
-            <div
-              className={`p-3 rounded-2xl text-xs flex items-center gap-2.5 border transition backdrop-blur-md ${statusMessage.isError
-                ? 'bg-rose-950/60 border-rose-500/40 text-rose-200'
-                : statusMessage.isSuccess
-                  ? 'bg-emerald-950/60 border-emerald-500/40 text-emerald-200'
-                  : 'bg-indigo-950/60 border-indigo-500/40 text-indigo-200'
-                }`}
-            >
-              {statusMessage.isError ? (
-                <AlertCircle className="w-4 h-4 shrink-0 text-rose-400" />
-              ) : statusMessage.isSuccess ? (
-                <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-400" />
-              ) : (
-                <Loader className="w-4 h-4 shrink-0 animate-spin text-cyan-300" />
-              )}
-              <span className="leading-snug">{statusMessage.text}</span>
-            </div>
-          </div>
-        )}
-
-        {/* ═══════════════════════════════════════════════════════════════ */}
-        {/* AUTO-LOGIN OVERLAY: Authenticating / Success phases           */}
-        {/* ═══════════════════════════════════════════════════════════════ */}
-        {autoLoginPhase === 'authenticating' && (
-          <div className="p-8 md:p-10 flex flex-col items-center justify-center gap-5 min-h-[280px] animate-fade-in">
-            {/* Pulsing Fingerprint Animation */}
-            <div className="relative">
-              <div className="absolute inset-0 w-20 h-20 rounded-full bg-cyan-500/20 animate-ping" />
-              <div className="relative w-20 h-20 rounded-full bg-gradient-to-tr from-cyan-500 to-indigo-600 flex items-center justify-center shadow-lg shadow-cyan-500/30">
-                <Fingerprint className="w-10 h-10 text-white" />
-              </div>
-            </div>
-            <div className="text-center space-y-1.5">
-              <h3 className="text-lg font-bold text-white tracking-tight">Biometric Verification</h3>
-              <p className="text-xs text-slate-400 leading-relaxed">
-                Verify your identity using FaceID, TouchID, or your security key.<br />
-                Confirm the biometric prompt in your browser window.
-              </p>
-            </div>
-            {/* Loading dots */}
-            <div className="flex items-center gap-1.5">
-              <div className="w-2 h-2 rounded-full bg-cyan-400 animate-bounce" style={{ animationDelay: '0ms' }} />
-              <div className="w-2 h-2 rounded-full bg-cyan-400 animate-bounce" style={{ animationDelay: '150ms' }} />
-              <div className="w-2 h-2 rounded-full bg-cyan-400 animate-bounce" style={{ animationDelay: '300ms' }} />
-            </div>
-            {/* Skip link for impatient users */}
             <button
               type="button"
-              onClick={() => setAutoLoginPhase('failed')}
-              className="text-[11px] text-slate-500 hover:text-slate-300 transition mt-2 cursor-pointer"
+              onClick={handleClose}
+              aria-label="Close"
+              className={ICON_BTN_CLASS}
             >
-              Sign in with other methods →
+              <X className="w-4 h-4" aria-hidden="true" />
             </button>
           </div>
-        )}
 
-        {autoLoginPhase === 'success' && (
-          <div className="p-8 md:p-10 flex flex-col items-center justify-center gap-5 min-h-[280px] animate-fade-in">
-            {/* Success Check Animation */}
-            <div className="relative">
-              <div className="absolute inset-0 w-20 h-20 rounded-full bg-emerald-500/20 animate-ping" style={{ animationDuration: '1.5s' }} />
-              <div className="relative w-20 h-20 rounded-full bg-gradient-to-tr from-emerald-500 to-cyan-500 flex items-center justify-center shadow-lg shadow-emerald-500/30">
-                <CheckCircle2 className="w-10 h-10 text-white" />
-              </div>
-            </div>
-            <div className="text-center space-y-1.5">
-              <h3 className="text-lg font-bold text-white tracking-tight">Connection Successful</h3>
-              <p className="text-xs text-emerald-300 font-mono font-semibold">
-                MSCA: {autoLoginAddress.slice(0, 8)}...{autoLoginAddress.slice(-6)}
-              </p>
-              <p className="text-[11px] text-slate-400">Passkey Smart Account connected.</p>
-            </div>
-          </div>
-        )}
-
-        {/* MAIN VIEW MODE: Passkeys, Email, Social — only when not auto-login overlay and not connected */}
-        {autoLoginPhase !== 'authenticating' && autoLoginPhase !== 'success' && !(isUcwConnected && ucwAddress) && (
-          <div className="px-6 pt-3 pb-2 md:px-7 md:pt-3 md:pb-2.5 space-y-3.5 max-h-[80vh] overflow-y-auto custom-scrollbar">
-            {/* ═════════════════════════════════════════════════════════ */}
-            {/* 1. EMAIL FORM (PRIMARY INPUT)                            */}
-            {/* ═════════════════════════════════════════════════════════ */}
-            <form onSubmit={handleEmailRequest} className="space-y-3">
-              <div>
-                <label className="block text-xs font-bold text-slate-200 mb-1.5">
-                  Email address
-                </label>
-
-                <div className="relative" ref={savedDropdownRef}>
-                  <input
-                    ref={emailInputRef}
-                    type="email"
-                    value={email}
-                    onChange={(e) => {
-                      setEmail(e.target.value)
-                      if (savedEmails.length > 0) setShowSavedDropdown(true)
-                    }}
-                    onClick={() => {
-                      if (savedEmails.length > 0) setShowSavedDropdown(true)
-                    }}
-                    onFocus={() => {
-                      if (savedEmails.length > 0) setShowSavedDropdown(true)
-                    }}
-                    placeholder="example@gmail.com"
-                    disabled={isLoading}
-                    className={`w-full px-4 py-3.5 pl-11 pr-14 text-xs text-white placeholder-slate-500 focus:outline-none transition-all ${isDropdownOpen
-                      ? 'rounded-t-xl rounded-b-none'
-                      : 'rounded-xl'
-                      }`}
-                    style={{
-                      background: isDropdownOpen
-                        ? 'rgba(18, 22, 38, 0.95)'
-                        : 'rgba(255, 255, 255, 0.04)',
-                      borderWidth: '1px',
-                      borderStyle: 'solid',
-                      borderColor: isDropdownOpen
-                        ? 'rgba(99, 102, 241, 0.35)'
-                        : lastUsedMethod === 'email'
-                          ? 'rgba(152, 150, 255, 0.5)'
-                          : 'rgba(255, 255, 255, 0.1)',
-                      boxShadow: lastUsedMethod === 'email' && !isDropdownOpen
-                        ? '0 0 16px rgba(152, 150, 255, 0.25)'
-                        : undefined,
-                    }}
-                  />
-                  <Mail className="w-4 h-4 text-slate-400 absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
-
-                  {/* Right icons: Clear & Chevron */}
-                  <div className="absolute right-3.5 top-1/2 -translate-y-1/2 flex items-center gap-1.5">
-                    {email && (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          setEmail('')
-                          setShowSavedDropdown(true)
-                          emailInputRef.current?.focus()
-                        }}
-                        className="p-1 rounded-full text-slate-400 hover:text-white hover:bg-white/10 transition cursor-pointer"
-                        title="Clear"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                    {savedEmails.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          setShowSavedDropdown((prev) => !prev)
-                        }}
-                        className="p-1 rounded-md text-slate-400 hover:text-indigo-400 transition cursor-pointer"
-                        title="Saved emails"
-                      >
-                        <ChevronDown
-                          className={`w-4 h-4 transition-transform duration-200 ${isDropdownOpen ? 'rotate-180 text-indigo-400' : ''
-                            }`}
-                        />
-                      </button>
-                    )}
-                  </div>
-
-                  {/* Attached Droplist (Bitişik Düz Duvar Dropdown) */}
-                  {isDropdownOpen && (
-                    <div
-                      className="absolute left-0 right-0 top-full rounded-b-xl overflow-hidden z-50 transition-all duration-150 animate-fade-in"
-                      style={{
-                        marginTop: '-1px', // Seamless connection to input bottom border
-                        background: 'linear-gradient(180deg, rgba(16, 20, 36, 0.98) 0%, rgba(12, 15, 28, 0.99) 100%)',
-                        borderWidth: '1px',
-                        borderStyle: 'solid',
-                        borderColor: 'rgba(99, 102, 241, 0.35)',
-                        borderTop: 'none',
-                        boxShadow: '0 20px 40px -8px rgba(0, 0, 0, 0.9), 0 0 20px rgba(99, 102, 241, 0.12)',
-                      }}
-                    >
-                      {/* Items List */}
-                      <div className="max-h-52 overflow-y-auto custom-scrollbar divide-y divide-white/[0.04]">
-                        {displayEmails.map((savedEmail) => {
-                          const isSelected = email.trim().toLowerCase() === savedEmail
-                          return (
-                            <div
-                              key={savedEmail}
-                              onMouseDown={(e) => {
-                                e.preventDefault()
-                                handleSelectSavedEmail(savedEmail)
-                              }}
-                              className={`w-full flex items-center justify-between px-4 py-2.5 text-xs transition cursor-pointer group ${isSelected
-                                ? 'bg-indigo-500/15 text-indigo-300 font-medium'
-                                : 'text-slate-200 hover:bg-white/[0.06] hover:text-white'
-                                }`}
-                            >
-                              <div className="flex items-center gap-2.5 min-w-0 pr-2">
-                                <span className="font-mono text-xs text-slate-200 group-hover:text-white truncate" title={savedEmail}>
-                                  {savedEmail}
-                                </span>
-                              </div>
-                            </div>
-                          )
-                        })}
-                      </div>
-                    </div>
-                  )}
-
-                  {lastUsedMethod === 'email' && <LastUsedBadge />}
-                </div>
-
-                <p className="text-[12px] text-slate-400 mt-1.5">
-                  We'll send an email with a verification code.
-                </p>
-              </div>
-
-              <div className="relative">
-                <button
-                  type="submit"
-                  disabled={isLoading}
-                  className={`w-full py-3.5 px-6 rounded-full font-semibold text-xs sm:text-sm tracking-wide transition-all duration-200 flex items-center justify-center gap-2 select-none uppercase ${!isLoading
-                    ? 'text-white hover:scale-[1.01] hover:brightness-110 active:scale-[0.98] cursor-pointer'
-                    : 'bg-white/[0.04] text-slate-500 border border-white/[0.06] cursor-not-allowed opacity-80'
-                    }`}
-                  style={{
-                    fontFamily: 'var(--font-app)',
-                    ...(!isLoading
-                      ? {
-                        background: 'linear-gradient(135deg, #9896ff 0%, #7c3aed 100%)',
-                        boxShadow: '0 6px 24px rgba(152, 150, 255, 0.3)',
-                      }
-                      : {}),
-                  }}
+          {/* Frosted Glass Auth Card */}
+          <div className="meridian-glass rounded-[22px] p-5 sm:p-6 overflow-x-clip shadow-[0_24px_48px_-24px_rgba(11,26,51,0.22)]">
+            {/* Heading */}
+            {showMainView ? (
+              <div
+                key={`heading-${authView}`}
+                className={`space-y-1 mb-4 ${
+                  hasToggledAuthView
+                    ? authView === 'signup'
+                      ? 'meridian-auth-slide-ltr'
+                      : 'meridian-auth-slide-rtl'
+                    : ''
+                }`}
+              >
+                <h2
+                  id="circle-auth-modal-title"
+                  className="text-2xl font-semibold text-[var(--v2-ink)] tracking-[-0.025em] leading-tight"
                 >
-                  {isLoading ? (
+                  {authView === 'login' ? 'Log in' : 'Sign up'}
+                </h2>
+                <p className="text-xs text-[var(--v2-ink-muted)] leading-relaxed">
+                  {authView === 'login' ? (
                     <>
-                      <RefreshCw className="w-4 h-4 animate-spin text-white" />
-                      <span>SENDING CODE...</span>
+                      Don&apos;t have an account?{' '}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setHasToggledAuthView(true)
+                          setAuthView('signup')
+                        }}
+                        className="text-[var(--v2-accent)] hover:text-[var(--v2-accent-hover)] hover:underline font-semibold cursor-pointer rounded-sm v2-focus-ring"
+                      >
+                        Register
+                      </button>
                     </>
                   ) : (
                     <>
-                      <span>CONTINUE</span>
-                      <ArrowRight className="w-3.5 h-3.5 text-white" />
+                      Already have an account?{' '}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setHasToggledAuthView(true)
+                          setAuthView('login')
+                        }}
+                        className="text-[var(--v2-accent)] hover:text-[var(--v2-accent-hover)] hover:underline font-semibold cursor-pointer rounded-sm v2-focus-ring"
+                      >
+                        Log in
+                      </button>
                     </>
                   )}
-                </button>
+                </p>
               </div>
-            </form>
+            ) : (
+              <h2 id="circle-auth-modal-title" className="sr-only">
+                Circle Account Verification
+              </h2>
+            )}
 
-            {/* Divider Line: or */}
-            <div className="relative flex items-center justify-center my-4">
-              <div className="border-t border-white/[0.1] w-full" />
-              <span className="bg-[#0d0f1b] px-3 text-[11px] text-slate-500 lowercase font-medium">or</span>
-              <div className="border-t border-white/[0.1] w-full" />
-            </div>
+              {/* Status / Alert Message */}
+              {statusMessage && showMainView && (
+                <div
+                  role={statusMessage.isError ? 'alert' : 'status'}
+                  className={`mb-4 p-3 rounded-xl text-xs flex items-center gap-2.5 border transition-[background-color,border-color,color] duration-150 ${
+                    statusMessage.isError
+                      ? 'bg-[var(--v2-danger-soft)] border-[var(--v2-danger)]/25 text-[var(--v2-danger)]'
+                      : statusMessage.isSuccess
+                        ? 'bg-[var(--v2-mainnet-soft)] border-[var(--v2-mainnet)]/25 text-[var(--v2-mainnet-text)]'
+                        : 'bg-[var(--v2-accent-soft)] border-[var(--v2-accent)]/25 text-[var(--v2-accent)]'
+                  }`}
+                >
+                  {statusMessage.isError ? (
+                    <AlertCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  ) : statusMessage.isSuccess ? (
+                    <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  ) : (
+                    <Loader className="w-4 h-4 shrink-0 animate-spin" aria-hidden="true" />
+                  )}
+                  <span className="leading-snug">{statusMessage.text}</span>
+                </div>
+              )}
 
-            {/* ═════════════════════════════════════════════════════════ */}
-            {/* 2. CONTINUE WITH STACK (PASSKEY & SOCIALS)                */}
-            {/* ═════════════════════════════════════════════════════════ */}
-            <div className="space-y-3">
-              {/* Passkey (FaceID / TouchID) Option — Testnet only (Arc Mainnet has no Circle Modular Wallet support) */}
-              {!isMainnet && (!showPasskeyRegister ? (
-                <div className="space-y-1">
-                  <div className="flex justify-start w-full px-1 pb-1">
-                    <button
-                      type="button"
-                      onClick={() => setShowPasskeyRegister(true)}
-                      className="text-[11px] text-slate-400 hover-brand-gradient-text transition-all cursor-pointer font-medium"
-                    >
-                      Create new Passkey
-                    </button>
-                  </div>
+              {/* ═══════════════════════════════════════════════════════════════ */}
+              {/* AUTO-LOGIN OVERLAY: Authenticating / Success phases           */}
+              {/* ═══════════════════════════════════════════════════════════════ */}
+              {autoLoginPhase === 'authenticating' && (
+                <div className="py-8 px-2 flex flex-col items-center justify-center gap-5 min-h-[280px] animate-fade-in">
                   <div className="relative">
-                    <button
-                      type="button"
-                      onClick={handlePasskeyLogin}
-                      disabled={isLoading}
-                      className={`w-full rounded-2xl py-3 px-4 flex items-center bg-white/[0.04] hover:bg-white/[0.08] border ${lastUsedMethod === 'passkey'
-                        ? 'border-[#9896ff]/50 shadow-[0_0_16px_rgba(152,150,255,0.25)]'
-                        : 'border-white/[0.08]'
-                        } text-white text-xm font-semibold transition-all cursor-pointer group shadow-sm`}
+                    <div className="absolute inset-0 w-20 h-20 rounded-full bg-[var(--v2-accent-soft)] animate-ping" />
+                    <div
+                      className="relative w-20 h-20 rounded-full flex items-center justify-center shadow-[0_14px_30px_-10px_rgba(11,83,191,0.45)]"
+                      style={{
+                        background: 'linear-gradient(145deg, #084196 0%, #0B53BF 55%, #2775CA 100%)',
+                      }}
                     >
-                      <div className="w-5 h-5 flex items-center justify-center text-cyan-400 mr-3 shrink-0">
-                        <Fingerprint className="w-5 h-5" />
-                      </div>
-                      <span className="flex-1 text-center pr-5">Continue with Passkey</span>
-                    </button>
-                    {lastUsedMethod === 'passkey' && <LastUsedBadge />}
+                      <Fingerprint className="w-10 h-10 text-white" aria-hidden="true" />
+                    </div>
+                  </div>
+                  <div className="text-center space-y-1.5">
+                    <h3 className="text-lg font-semibold text-[var(--v2-ink)] tracking-[-0.015em]">
+                      Biometric Verification
+                    </h3>
+                    <p className="text-xs text-[var(--v2-ink-muted)] leading-relaxed">
+                      Verify your identity using FaceID, TouchID, or your security key.<br />
+                      Confirm the biometric prompt in your browser window.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1.5" aria-hidden="true">
+                    <div className="w-2 h-2 rounded-full bg-[var(--v2-accent)] animate-bounce" style={{ animationDelay: '0ms' }} />
+                    <div className="w-2 h-2 rounded-full bg-[var(--v2-accent-mid)] animate-bounce" style={{ animationDelay: '150ms' }} />
+                    <div className="w-2 h-2 rounded-full bg-[var(--v2-accent)] animate-bounce" style={{ animationDelay: '300ms' }} />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setAutoLoginPhase('failed')}
+                    className="text-xs text-[var(--v2-accent)] hover:text-[var(--v2-accent-hover)] font-medium transition-colors mt-1 cursor-pointer rounded-md px-2 py-1 v2-focus-ring"
+                  >
+                    Sign in with other methods →
+                  </button>
+                </div>
+              )}
+
+              {autoLoginPhase === 'success' && (
+                <div className="py-8 px-2 flex flex-col items-center justify-center gap-5 min-h-[280px] animate-fade-in">
+                  <div className="relative">
+                    <div
+                      className="absolute inset-0 w-20 h-20 rounded-full bg-[var(--v2-mainnet-soft)] animate-ping"
+                      style={{ animationDuration: '1.5s' }}
+                    />
+                    <div className="relative w-20 h-20 rounded-full bg-[var(--v2-mainnet)] flex items-center justify-center shadow-[0_14px_30px_-10px_rgba(8,115,81,0.42)]">
+                      <CheckCircle2 className="w-10 h-10 text-white" aria-hidden="true" />
+                    </div>
+                  </div>
+                  <div className="text-center space-y-1.5">
+                    <h3 className="text-lg font-semibold text-[var(--v2-ink)] tracking-[-0.015em]">
+                      Connection Successful
+                    </h3>
+                    <p
+                      className="text-xs text-[var(--v2-mainnet-text)] font-medium v2-tabular"
+                      style={{ fontFamily: 'var(--v2-font-mono)' }}
+                    >
+                      MSCA: {autoLoginAddress.slice(0, 8)}...{autoLoginAddress.slice(-6)}
+                    </p>
+                    <p className="text-xs text-[var(--v2-ink-muted)]">Passkey Smart Account connected.</p>
                   </div>
                 </div>
-              ) : (
-                <div className="p-3.5 rounded-2xl bg-white/[0.03] space-y-2.5 animate-fade-in">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-semibold text-white flex items-center gap-1.5">
-                      <span>New Passkey Smart Account</span>
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setShowPasskeyRegister(false)}
-                      className="text-[11px] text-slate-400 hover:text-white transition cursor-pointer"
-                    >
-                      Cancel
-                    </button>
-                  </div>
+              )}
 
-                  <form onSubmit={handlePasskeyRegister} className="flex gap-2">
-                    <input
-                      type="text"
-                      value={passkeyName}
-                      onChange={(e) => setPasskeyName(e.target.value)}
-                      placeholder="Wallet name (e.g. My Passkey)"
-                      className="flex-1 rounded-xl px-3.5 py-2.5 text-xs bg-slate-950/80 border border-white/[0.12] focus:border-cyan-500 text-white placeholder-slate-500 focus:outline-none transition-colors"
-                    />
+              {/* MAIN VIEW MODE: Email, Socials & Passkey */}
+              {showMainView && (
+                <div className="space-y-4">
+                  {/* 1. EMAIL FORM */}
+                  <form onSubmit={handleEmailRequest} className="space-y-3">
+                    <div>
+                      <label
+                        htmlFor="circle-auth-email"
+                        className="block text-xs font-semibold text-[var(--v2-ink)] mb-1.5"
+                      >
+                        Email address
+                      </label>
+
+                      <div className="relative" ref={savedDropdownRef}>
+                        <input
+                          id="circle-auth-email"
+                          ref={emailInputRef}
+                          type="email"
+                          value={email}
+                          onChange={(e) => {
+                            setEmail(e.target.value)
+                            if (savedEmails.length > 0) setShowSavedDropdown(true)
+                          }}
+                          onClick={() => {
+                            if (savedEmails.length > 0) setShowSavedDropdown(true)
+                          }}
+                          onFocus={() => {
+                            if (savedEmails.length > 0) setShowSavedDropdown(true)
+                          }}
+                          placeholder="example@gmail.com"
+                          disabled={isLoading}
+                          className={`w-full px-4 py-2.5 pl-10 pr-14 text-sm text-[var(--v2-ink)] placeholder:text-[var(--v2-ink-subtle)] bg-[var(--v2-surface-solid)] border shadow-[0_1px_2px_rgba(11,26,51,0.03)] transition-[border-color,background-color,box-shadow] duration-150 v2-focus-ring ${
+                            isDropdownOpen
+                              ? 'rounded-t-xl rounded-b-none border-[var(--v2-accent)]/50'
+                              : lastUsedMethod === 'email'
+                                ? 'rounded-xl border-[var(--v2-accent)]/60 shadow-[0_0_0_3px_rgba(11,83,191,0.12)]'
+                                : 'rounded-xl border-[var(--v2-border)] hover:border-[var(--v2-border-strong)] focus:border-[var(--v2-accent)]'
+                          }`}
+                        />
+                        <Mail
+                          className="w-4 h-4 text-[var(--v2-ink-subtle)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                          aria-hidden="true"
+                        />
+
+                        {/* Right icons: Clear & Chevron */}
+                        <div className="absolute right-2.5 top-1/2 -translate-y-1/2 flex items-center gap-1">
+                          {email && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation()
+                                setEmail('')
+                                setShowSavedDropdown(true)
+                                emailInputRef.current?.focus()
+                              }}
+                              className="p-1 rounded-full text-[var(--v2-ink-subtle)] hover:text-[var(--v2-ink)] hover:bg-[var(--v2-surface-subtle)] transition-colors cursor-pointer v2-focus-ring"
+                              title="Clear"
+                              aria-label="Clear email"
+                            >
+                              <X className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
+                          )}
+                          {savedEmails.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation()
+                                setShowSavedDropdown((prev) => !prev)
+                              }}
+                              className="p-1 rounded-md text-[var(--v2-ink-subtle)] hover:text-[var(--v2-accent)] transition-colors cursor-pointer v2-focus-ring"
+                              title="Saved emails"
+                              aria-label="Toggle saved emails"
+                              aria-expanded={isDropdownOpen}
+                            >
+                              <ChevronDown
+                                className={`w-4 h-4 transition-transform duration-200 ${
+                                  isDropdownOpen ? 'rotate-180 text-[var(--v2-accent)]' : ''
+                                }`}
+                                style={{ transitionTimingFunction: EASE_MERIDIAN }}
+                                aria-hidden="true"
+                              />
+                            </button>
+                          )}
+                        </div>
+
+                        {/* Attached Droplist */}
+                        {isDropdownOpen && (
+                          <div
+                            className="absolute left-0 right-0 top-full rounded-b-xl overflow-hidden z-50 bg-[var(--v2-surface-solid)] border border-[var(--v2-accent)]/50 border-t-0 shadow-[0_18px_36px_-12px_rgba(11,26,51,0.18)] animate-fade-in"
+                            style={{ marginTop: '-1px' }}
+                          >
+                            <div className="max-h-52 overflow-y-auto custom-scrollbar divide-y divide-[var(--v2-border)]">
+                              {displayEmails.map((savedEmail) => {
+                                const isSelected = email.trim().toLowerCase() === savedEmail
+                                return (
+                                  <div
+                                    key={savedEmail}
+                                    onMouseDown={(e) => {
+                                      e.preventDefault()
+                                      handleSelectSavedEmail(savedEmail)
+                                    }}
+                                    className={`w-full flex items-center justify-between px-4 py-2.5 text-xs transition-colors cursor-pointer ${
+                                      isSelected
+                                        ? 'bg-[var(--v2-accent-soft)] text-[var(--v2-accent)] font-medium'
+                                        : 'text-[var(--v2-ink)] hover:bg-[var(--v2-surface-subtle)]'
+                                    }`}
+                                  >
+                                    <span
+                                      className="text-xs truncate"
+                                      style={{ fontFamily: 'var(--v2-font-mono)' }}
+                                      title={savedEmail}
+                                    >
+                                      {savedEmail}
+                                    </span>
+                                  </div>
+                                )
+                              })}
+                            </div>
+                          </div>
+                        )}
+
+                        {lastUsedMethod === 'email' && <LastUsedBadge />}
+                      </div>
+
+                      <p
+                        key={`helper-${authView}`}
+                        className={`text-[11px] text-[var(--v2-ink-muted)] mt-1.5 ${
+                          hasToggledAuthView
+                            ? authView === 'signup'
+                              ? 'meridian-auth-slide-ltr'
+                              : 'meridian-auth-slide-rtl'
+                            : ''
+                        }`}
+                      >
+                        {authView === 'login'
+                          ? "We'll send an email with a verification code."
+                          : "We'll send an email with a verification code to create your account."}
+                      </p>
+                    </div>
+
                     <button
                       type="submit"
                       disabled={isLoading}
-                      className={`px-5 py-2.5 rounded-full font-semibold text-xs tracking-wide transition-all duration-200 flex items-center justify-center gap-1.5 cursor-pointer select-none active:scale-[0.98] hover:scale-[1.01] hover:brightness-110 ${!isLoading
-                        ? 'text-white'
-                        : 'bg-white/[0.04] text-slate-500 border border-white/[0.06] cursor-not-allowed opacity-80'
-                        }`}
-                      style={{
-                        fontFamily: 'var(--font-app)',
-                        ...(!isLoading
-                          ? {
-                            background: 'linear-gradient(135deg, #9896ff 0%, #7c3aed 100%)',
-                            boxShadow: '0 6px 24px rgba(152, 150, 255, 0.3)',
-                          }
-                          : {}),
-                      }}
+                      className={`w-full py-2.5 px-6 rounded-full font-semibold text-xs sm:text-[13px] tracking-[0.04em] transition-[background-color,border-color,color,box-shadow,transform] duration-150 flex items-center justify-center gap-2 select-none uppercase v2-focus-ring ${
+                        !isLoading ? PRIMARY_BTN_ACTIVE_CLASS : PRIMARY_BTN_DISABLED_CLASS
+                      }`}
+                      style={{ transitionTimingFunction: EASE_MERIDIAN }}
                     >
                       {isLoading ? (
                         <>
-                          <RefreshCw className="w-3.5 h-3.5 animate-spin text-white" />
-                          <span>Creating...</span>
+                          <RefreshCw className="w-4 h-4 animate-spin" aria-hidden="true" />
+                          <span>SENDING CODE...</span>
                         </>
                       ) : (
-                        <span>Create</span>
+                        <>
+                          <span>CONTINUE</span>
+                          <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                        </>
                       )}
                     </button>
                   </form>
-                </div>
-              ))}
 
-              {/* Google */}
-              <div className="relative">
-                <button
-                  type="button"
-                  onClick={() => handleSocialClick('google')}
-                  disabled={isLoading}
-                  className={`w-full rounded-2xl py-3 px-4 flex items-center bg-white/[0.04] hover:bg-white/[0.08] border ${lastUsedMethod === 'google'
-                    ? 'border-[#9896ff]/50 shadow-[0_0_16px_rgba(152,150,255,0.25)]'
-                    : 'border-white/[0.08]'
-                    } text-white text-xm font-semibold transition-all cursor-pointer group shadow-sm`}
-                >
-                  <div className="w-5 h-5 flex items-center justify-center mr-3 shrink-0">
-                    <img src={googleLogo} alt="Google" className="w-5 h-5 object-contain" />
+                  {/* Hairline Divider: or */}
+                  <div className="flex items-center gap-3 py-0.5">
+                    <div className="flex-1 border-t border-[var(--v2-border)]" />
+                    <span className="text-[11px] text-[var(--v2-ink-subtle)] lowercase font-medium shrink-0">
+                      or
+                    </span>
+                    <div className="flex-1 border-t border-[var(--v2-border)]" />
                   </div>
-                  <span className="flex-1 text-center pr-5">Continue with Google</span>
-                </button>
-                {lastUsedMethod === 'google' && <LastUsedBadge />}
-              </div>
 
-              {/* Apple (Disabled & Blurred) */}
-              <button
-                type="button"
-                disabled
-                aria-disabled="true"
-                title="Apple Sign-In is temporarily unavailable"
-                className="w-full rounded-2xl py-3 px-4 flex items-center bg-white/[0.02] border border-white/[0.05] text-white/50 text-xm font-semibold cursor-not-allowed opacity-40 select-none shadow-sm transition-all"
-                style={{ filter: 'blur(0.8px)' }}
-              >
-                <div className="w-5 h-5 flex items-center justify-center mr-3 shrink-0">
-                  <img src={appleLogo} alt="Apple" className="w-5 h-5 object-contain brightness-0 invert opacity-60" />
+                  {/* 2. CONTINUE WITH STACK */}
+                  <div className="space-y-2">
+                    {/* Google */}
+                    <div className="relative">
+                      <button
+                        type="button"
+                        onClick={() => handleSocialClick('google')}
+                        disabled={isLoading}
+                        className={optionRowClass(lastUsedMethod === 'google')}
+                      >
+                        <div className="w-5 h-5 flex items-center justify-center mr-3 shrink-0">
+                          <img src={googleLogo} alt="Google" className="w-5 h-5 object-contain" />
+                        </div>
+                        <span className="flex-1 text-center pr-5">Continue with Google</span>
+                      </button>
+                      {lastUsedMethod === 'google' && <LastUsedBadge />}
+                    </div>
+
+                    {/* Apple (Disabled & Blurred) */}
+                    <button
+                      type="button"
+                      disabled
+                      aria-disabled="true"
+                      title="Apple Sign-In is temporarily unavailable"
+                      className="w-full rounded-xl py-2.5 px-4 flex items-center bg-[var(--v2-surface-solid)] border border-[var(--v2-border)] text-[var(--v2-ink-subtle)] text-sm font-medium cursor-not-allowed opacity-55 select-none"
+                      style={{ filter: 'blur(0.8px)' }}
+                    >
+                      <div className="w-5 h-5 flex items-center justify-center mr-3 shrink-0">
+                        <img src={appleLogo} alt="Apple" className="w-5 h-5 object-contain opacity-65" />
+                      </div>
+                      <span className="flex-1 text-center pr-5">Continue with Apple</span>
+                    </button>
+
+                    {/* Facebook (Disabled & Blurred) */}
+                    <button
+                      type="button"
+                      disabled
+                      aria-disabled="true"
+                      title="Facebook Sign-In is temporarily unavailable"
+                      className="w-full rounded-xl py-2.5 px-4 flex items-center bg-[var(--v2-surface-solid)] border border-[var(--v2-border)] text-[var(--v2-ink-subtle)] text-sm font-medium cursor-not-allowed opacity-55 select-none"
+                      style={{ filter: 'blur(0.8px)' }}
+                    >
+                      <div className="w-5 h-5 flex items-center justify-center mr-3 shrink-0">
+                        <img src={facebookLogo} alt="Facebook" className="w-5 h-5 object-contain opacity-65" />
+                      </div>
+                      <span className="flex-1 text-center pr-5">Continue with Facebook</span>
+                    </button>
+
+                    {/* Passkey (FaceID / TouchID) — Testnet only */}
+                    {!isMainnet && (!showPasskeyRegister ? (
+                      <div className="pt-1 space-y-1.5">
+                        <div className="relative">
+                          <button
+                            type="button"
+                            onClick={handlePasskeyLogin}
+                            disabled={isLoading}
+                            className={optionRowClass(lastUsedMethod === 'passkey')}
+                          >
+                            <div className="w-5 h-5 flex items-center justify-center text-[var(--v2-accent)] mr-3 shrink-0">
+                              <Fingerprint className="w-5 h-5" aria-hidden="true" />
+                            </div>
+                            <span className="flex-1 text-center pr-5">Continue with Passkey</span>
+                          </button>
+                          {lastUsedMethod === 'passkey' && <LastUsedBadge />}
+                        </div>
+                        <div className="flex justify-center">
+                          <button
+                            type="button"
+                            onClick={() => setShowPasskeyRegister(true)}
+                            className="text-[11px] text-[var(--v2-accent)] hover:text-[var(--v2-accent-hover)] hover:underline transition-colors cursor-pointer font-medium rounded-sm px-1 v2-focus-ring"
+                          >
+                            Create new Passkey
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="mt-1 p-3.5 rounded-xl bg-[var(--v2-surface-solid)] border border-[var(--v2-border)] space-y-2.5 animate-fade-in">
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="font-semibold text-[var(--v2-ink)]">
+                            New Passkey Smart Account
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setShowPasskeyRegister(false)}
+                            className="text-xs text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] transition-colors cursor-pointer rounded-sm v2-focus-ring"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+
+                        <form onSubmit={handlePasskeyRegister} className="flex gap-2">
+                          <input
+                            type="text"
+                            value={passkeyName}
+                            onChange={(e) => setPasskeyName(e.target.value)}
+                            placeholder="Wallet name (e.g. My Passkey)"
+                            className="flex-1 min-w-0 rounded-xl px-3.5 py-2 text-xs bg-[var(--v2-canvas)] border border-[var(--v2-border)] hover:border-[var(--v2-border-strong)] focus:border-[var(--v2-accent)] text-[var(--v2-ink)] placeholder:text-[var(--v2-ink-subtle)] transition-[border-color,box-shadow] duration-150 v2-focus-ring"
+                          />
+                          <button
+                            type="submit"
+                            disabled={isLoading}
+                            className={`px-4 py-2 rounded-full font-semibold text-xs tracking-[0.02em] transition-[background-color,border-color,color,box-shadow,transform] duration-150 flex items-center justify-center gap-1.5 select-none shrink-0 v2-focus-ring ${
+                              !isLoading ? PRIMARY_BTN_ACTIVE_CLASS : PRIMARY_BTN_DISABLED_CLASS
+                            }`}
+                            style={{ transitionTimingFunction: EASE_MERIDIAN }}
+                          >
+                            {isLoading ? (
+                              <>
+                                <RefreshCw className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                                <span>Creating...</span>
+                              </>
+                            ) : (
+                              <span>Create</span>
+                            )}
+                          </button>
+                        </form>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Terms and Privacy Policy Footer */}
+                  <div className="pt-1 text-center">
+                    <p className="text-[11px] text-[var(--v2-ink-muted)] leading-relaxed">
+                      By continuing, you agree to our{' '}
+                      <a
+                        href="#"
+                        className="text-[var(--v2-accent)] hover:text-[var(--v2-accent-hover)] hover:underline font-medium rounded-sm v2-focus-ring"
+                      >
+                        Terms of Use
+                      </a>{' '}
+                      &amp;{' '}
+                      <a
+                        href="#"
+                        className="text-[var(--v2-accent)] hover:text-[var(--v2-accent-hover)] hover:underline font-medium rounded-sm v2-focus-ring"
+                      >
+                        Privacy Policy
+                      </a>
+                      .
+                    </p>
+                  </div>
                 </div>
-                <span className="flex-1 text-center pr-5">Continue with Apple</span>
-              </button>
-
-              {/* Facebook (Disabled & Blurred) */}
-              <button
-                type="button"
-                disabled
-                aria-disabled="true"
-                title="Facebook Sign-In is temporarily unavailable"
-                className="w-full rounded-2xl py-3 px-4 flex items-center bg-white/[0.02] border border-white/[0.05] text-white/50 text-xm font-semibold cursor-not-allowed opacity-40 select-none shadow-sm transition-all"
-                style={{ filter: 'blur(0.8px)' }}
-              >
-                <div className="w-5 h-5 flex items-center justify-center mr-3 shrink-0">
-                  <img src={facebookLogo} alt="Facebook" className="w-5 h-5 object-contain opacity-60" />
-                </div>
-                <span className="flex-1 text-center pr-5">Continue with Facebook</span>
-              </button>
-            </div>
-
-            {/* Terms and Privacy Policy Footer */}
-            <div className="pt-1.5 text-center space-y-1">
-              <p className="text-[12px] text-slate-400 leading-relaxed">
-                By continuing, you agree to our{' '}
-                <a href="#" className="text-blue-400 hover:underline font-medium">
-                  Terms of Use
-                </a>{' '}
-                &amp;{' '}
-                <a href="#" className="text-blue-400 hover:underline font-medium">
-                  Privacy Policy
-                </a>
-                .
-              </p>
-            </div>
+              )}
           </div>
-        )}
+        </div>
       </div>
     </div>,
     document.body

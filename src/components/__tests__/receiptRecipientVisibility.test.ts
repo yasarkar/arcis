@@ -95,7 +95,7 @@ describe('Receipt Recipient Visibility Rules', () => {
         })
       )
 
-      expect(html).toContain('Bridged Amount')
+      expect(html).toContain('Bridged amount')
       expect(html).not.toContain('Recipient:')
     })
 
@@ -116,7 +116,7 @@ describe('Receipt Recipient Visibility Rules', () => {
         })
       )
 
-      expect(html).toContain('Bridged Amount')
+      expect(html).toContain('Bridged amount')
       expect(html).toContain('Recipient:')
       expect(html).toContain('0x222222...222222')
     })
@@ -159,8 +159,8 @@ describe('Receipt Recipient Visibility Rules', () => {
         })
       )
 
-      expect(html).toContain('You Paid')
-      expect(html).toContain('You Received')
+      expect(html).toContain('You paid')
+      expect(html).toContain('You received')
       expect(html).not.toContain('Recipient:')
     })
 
@@ -179,8 +179,8 @@ describe('Receipt Recipient Visibility Rules', () => {
         })
       )
 
-      expect(html).toContain('You Paid')
-      expect(html).toContain('You Received')
+      expect(html).toContain('You paid')
+      expect(html).toContain('You received')
       expect(html).toContain('Recipient:')
       expect(html).toContain('0x222222...222222')
     })

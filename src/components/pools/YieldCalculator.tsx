@@ -113,90 +113,60 @@ export default function YieldCalculator({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[999] flex items-center justify-center p-4 sm:p-6 overflow-y-auto bg-black/75 backdrop-blur-md overscroll-contain touch-none animate-in fade-in duration-200"
+      data-arcis-surface="light"
+      className="fixed inset-0 z-[999] flex items-center justify-center p-4 sm:p-6 overflow-y-auto backdrop-blur-md overscroll-contain touch-none animate-in fade-in duration-200"
+      style={{ backgroundColor: 'var(--v2-scrim)' }}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose()
       }}
     >
       <div
-        className="relative w-full max-w-[680px] my-auto rounded-3xl overflow-hidden shadow-2xl transition-all border animate-in fade-in zoom-in-95 duration-200"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Compound Interest Calculator"
+        className="modal-unzoom-100 relative w-full max-w-[660px] my-auto rounded-2xl overflow-y-auto bg-[var(--v2-surface-solid)] border border-[var(--v2-border)] shadow-[0_28px_64px_-16px_rgba(11,26,51,0.22)] p-6 sm:p-7 animate-in fade-in zoom-in-95 duration-200"
         style={{
           maxHeight: 'min(90vh, 880px)',
-          overflowY: 'auto',
-          background: 'linear-gradient(180deg, rgba(20, 24, 44, 0.96) 0%, rgba(12, 14, 26, 0.98) 100%)',
-          borderColor: 'rgba(152, 150, 255, 0.35)',
-          boxShadow: '0 25px 60px -15px rgba(0, 0, 0, 0.8), 0 0 40px rgba(99, 102, 241, 0.15)',
-          borderRadius: 24,
-          padding: '28px',
-          position: 'relative',
-          fontFamily: 'var(--font-app)',
+          fontFamily: 'var(--v2-font-sans)',
         }}
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Glow ambient header accent */}
-        <div className="absolute top-0 left-1/2 -translate-x-1/2 w-3/4 h-24 bg-gradient-to-r from-blue-500/20 via-indigo-500/30 to-purple-500/20 blur-3xl pointer-events-none" />
-
         {/* Close Button */}
         <button
           onClick={onClose}
           type="button"
-          className="ub-action-btn"
-          style={{
-            position: 'absolute',
-            top: 20,
-            right: 20,
-            padding: 8,
-            borderRadius: '50%',
-            zIndex: 10,
-          }}
+          aria-label="Close calculator"
+          className="absolute top-5 right-5 w-8 h-8 rounded-full flex items-center justify-center text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] bg-[var(--v2-surface-subtle)] hover:bg-[var(--v2-accent-soft)] border border-[var(--v2-border)] transition-colors cursor-pointer z-10 v2-focus-ring"
         >
           <X size={16} />
         </button>
 
         {/* Modal Header */}
-        <div style={{ marginBottom: 24 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
-            <TrendingUp size={18} style={{ color: 'var(--purple-1)' }} />
+        <div className="mb-6 pr-10">
+          <div className="flex items-center gap-2 mb-1">
+            <TrendingUp size={15} className="text-[var(--v2-accent)]" />
             <span
-              className="arc-eyebrow"
-              style={{ fontSize: 12, color: 'var(--purple-1)', fontWeight: 600, letterSpacing: '1.5px' }}
+              className="text-xs font-medium text-[var(--v2-accent-hover)]"
+              style={{ fontFamily: 'var(--v2-font-mono)' }}
             >
-              YIELD SIMULATOR & ROI PROJECTION
+              Yield simulator &amp; ROI projection
             </span>
           </div>
-          <h2
-            style={{
-              margin: 0,
-              fontSize: 22,
-              fontFamily: 'var(--fonts--space-grotesk)',
-              fontWeight: 600,
-              color: '#fff',
-            }}
-          >
+          <h2 className="m-0 text-xl sm:text-2xl font-semibold text-[var(--v2-ink)] tracking-[-0.02em]">
             Compound Interest Calculator
           </h2>
-          <p style={{ margin: '4px 0 0 0', fontSize: 13, color: 'var(--fp-3)', fontFamily: 'var(--font-app)' }}>
+          <p className="mt-1 text-xs sm:text-sm text-[var(--v2-ink-muted)]">
             Simulate real asset growth, vault revenue shares, and LP trading fee yields on Arc Network.
           </p>
         </div>
 
         {/* Principal Input */}
-        <div style={{ marginBottom: 20 }}>
-          <label
-            style={{
-              fontSize: 11,
-              fontFamily: 'var(--font-app)',
-              fontWeight: 600,
-              color: 'var(--fp-3)',
-              display: 'block',
-              marginBottom: 8,
-              letterSpacing: '0.5px',
-            }}
-          >
-            PRINCIPAL INVESTMENT
+        <div className="mb-5">
+          <label className="block text-xs font-semibold text-[var(--v2-ink-muted)] mb-2">
+            Principal investment
           </label>
 
-          <div style={{ position: 'relative', marginBottom: 10 }}>
+          <div className="relative mb-2.5">
             <input
               type="number"
               min="0"
@@ -204,62 +174,19 @@ export default function YieldCalculator({
               value={principal}
               onChange={(e) => setPrincipal(e.target.value)}
               placeholder="5000"
-              style={{
-                width: '100%',
-                background: 'rgba(11, 13, 24, 0.85)',
-                border: '1px solid rgba(152, 150, 255, 0.3)',
-                borderRadius: 14,
-                padding: '14px 18px',
-                paddingRight: '88px',
-                fontSize: 15,
-                color: '#fff',
-                fontFamily: 'var(--fonts--space-grotesk)',
-                fontWeight: 600,
-                outline: 'none',
-              }}
+              className="w-full bg-[var(--v2-surface-solid)] border border-[var(--v2-control-border)] focus:border-[var(--v2-accent)] focus:ring-2 focus:ring-[var(--v2-accent)]/15 rounded-xl py-3.5 pl-4 pr-22 text-base font-semibold text-[var(--v2-ink)] placeholder:text-[var(--v2-ink-subtle)] v2-tabular outline-none transition-[border-color,box-shadow]"
             />
-            <div
-              style={{
-                position: 'absolute',
-                right: 14,
-                top: '50%',
-                transform: 'translateY(-50%)',
-                display: 'flex',
-                alignItems: 'center',
-                gap: 6,
-                pointerEvents: 'none',
-              }}
-            >
-              <img
-                src={UsdcIcon}
-                alt="USDC"
-                style={{ width: 16, height: 16, objectFit: 'contain' }}
-              />
-              <span style={{ fontSize: 13, fontWeight: 700, color: '#fff', fontFamily: 'var(--fonts--space-grotesk)' }}>
-                USDC
-              </span>
+            <div className="absolute right-3.5 top-1/2 -translate-y-1/2 flex items-center gap-1.5 pointer-events-none">
+              <img src={UsdcIcon} alt="USDC" className="w-4 h-4 object-contain" />
+              <span className="text-xs font-semibold text-[var(--v2-ink)]">USDC</span>
             </div>
           </div>
 
           {/* Allocation hint for Dual-Asset LP pools */}
           {selectedPool.isLpPool && selectedPool.tokens.length >= 2 && principalNum > 0 && (
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 8,
-                marginBottom: 10,
-                padding: '7px 12px',
-                borderRadius: 10,
-                background: 'rgba(152, 150, 255, 0.08)',
-                border: '1px solid rgba(152, 150, 255, 0.16)',
-                fontSize: 11,
-                color: 'var(--fp-3)',
-                fontFamily: 'var(--font-app)',
-              }}
-            >
-              <span style={{ color: 'var(--purple-1)', fontWeight: 600 }}>Simulated LP Split:</span>
-              <span style={{ fontFamily: 'var(--fonts--space-grotesk)' }}>
+            <div className="flex items-center gap-2 flex-wrap mb-2.5 px-3 py-2 rounded-lg bg-[var(--v2-accent-soft)] border border-[var(--v2-accent)]/15 text-[11px] text-[var(--v2-ink-muted)]">
+              <span className="text-[var(--v2-accent-hover)] font-semibold">Simulated LP split:</span>
+              <span className="v2-tabular text-[var(--v2-ink)]">
                 {((principalNum * (selectedPool.reserves?.ratioA || 50)) / 100).toLocaleString(undefined, { maximumFractionDigits: 2 })} USDC in {selectedPool.tokens[0].symbol}
                 {' + '}
                 {((principalNum * (100 - (selectedPool.reserves?.ratioA || 50))) / 100).toLocaleString(undefined, { maximumFractionDigits: 2 })} USDC in {selectedPool.tokens[1].symbol}
@@ -268,104 +195,52 @@ export default function YieldCalculator({
           )}
 
           {/* Quick Amount Chips */}
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-            {walletBalanceUsdc && parseFloat(walletBalanceUsdc) > 0 && (
-              <button
-                type="button"
-                onClick={() => setPrincipal(parseFloat(walletBalanceUsdc).toFixed(2))}
-                style={{
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: "6px",
-                  lineHeight: 1,
-                  background:
-                    principal === parseFloat(walletBalanceUsdc).toFixed(2)
-                      ? 'rgba(152, 150, 255, 0.25)'
-                      : 'rgba(255, 255, 255, 0.04)',
-                  border:
-                    principal === parseFloat(walletBalanceUsdc).toFixed(2)
-                      ? '1px solid rgba(152, 150, 255, 0.45)'
-                      : '1px solid rgba(255, 255, 255, 0.08)',
-                  color: principal === parseFloat(walletBalanceUsdc).toFixed(2) ? '#fff' : 'var(--fp-3)',
-                  padding: '5px 10px',
-                  borderRadius: 99,
-                  fontSize: 11,
-                  fontFamily: 'var(--font-app)',
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                  transition: 'all 0.15s ease',
-                }}
-              >
-                <Wallet size={12} style={{ flexShrink: 0, display: 'block' }} />
-                <img
-                  src={UsdcIcon}
-                  alt="USDC"
-                  style={{ width: 13, height: 13, objectFit: 'contain', flexShrink: 0, display: 'block' }}
-                />
-                <span style={{ lineHeight: 1, display: 'inline-flex', alignItems: 'center' }}>
-                  {parseFloat(walletBalanceUsdc).toFixed(2)} USDC
-                </span>
-              </button>
-            )}
-            {quickAmounts.map((amt) => (
-              <button
-                key={amt}
-                type="button"
-                onClick={() => setPrincipal(amt)}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  lineHeight: 1,
-                  background:
-                    principal === amt
-                      ? 'rgba(152, 150, 255, 0.25)'
-                      : 'rgba(255, 255, 255, 0.04)',
-                  border:
-                    principal === amt
-                      ? '1px solid rgba(152, 150, 255, 0.45)'
-                      : '1px solid rgba(255, 255, 255, 0.08)',
-                  color: principal === amt ? '#fff' : 'var(--fp-3)',
-                  padding: '5px 12px',
-                  borderRadius: 99,
-                  fontSize: 11,
-                  fontFamily: 'var(--font-app)',
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                  transition: 'all 0.15s ease',
-                }}
-              >
-                <span style={{ lineHeight: 1, display: 'inline-flex', alignItems: 'center' }}>
+          <div className="flex gap-2 flex-wrap items-center">
+            {walletBalanceUsdc && parseFloat(walletBalanceUsdc) > 0 && (() => {
+              const active = principal === parseFloat(walletBalanceUsdc).toFixed(2)
+              return (
+                <button
+                  type="button"
+                  onClick={() => setPrincipal(parseFloat(walletBalanceUsdc).toFixed(2))}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-[11px] font-semibold transition-colors cursor-pointer v2-tabular v2-focus-ring border ${
+                    active
+                      ? 'bg-[var(--v2-accent-soft)] border-[var(--v2-accent)]/30 text-[var(--v2-accent-hover)]'
+                      : 'bg-[var(--v2-surface-subtle)] border-[var(--v2-border)] text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)]'
+                  }`}
+                >
+                  <Wallet size={12} className="shrink-0" />
+                  <img src={UsdcIcon} alt="USDC" className="w-3.5 h-3.5 object-contain shrink-0" />
+                  <span>{parseFloat(walletBalanceUsdc).toFixed(2)} USDC</span>
+                </button>
+              )
+            })()}
+            {quickAmounts.map((amt) => {
+              const active = principal === amt
+              return (
+                <button
+                  key={amt}
+                  type="button"
+                  onClick={() => setPrincipal(amt)}
+                  className={`inline-flex items-center px-3 py-1.5 rounded-full text-[11px] font-semibold transition-colors cursor-pointer v2-tabular v2-focus-ring border ${
+                    active
+                      ? 'bg-[var(--v2-accent-soft)] border-[var(--v2-accent)]/30 text-[var(--v2-accent-hover)]'
+                      : 'bg-[var(--v2-surface-subtle)] border-[var(--v2-border)] text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)]'
+                  }`}
+                >
                   {parseInt(amt).toLocaleString()} USDC
-                </span>
-              </button>
-            ))}
+                </button>
+              )
+            })}
           </div>
         </div>
 
         {/* Select Target Pool */}
-        <div style={{ marginBottom: 20 }}>
-          <label
-            style={{
-              fontSize: 11,
-              fontFamily: 'var(--font-app)',
-              fontWeight: 600,
-              color: 'var(--fp-3)',
-              display: 'block',
-              marginBottom: 8,
-              letterSpacing: '0.5px',
-            }}
-          >
-            TARGET POOL STRATEGY
+        <div className="mb-5">
+          <label className="block text-xs font-semibold text-[var(--v2-ink-muted)] mb-2">
+            Target pool strategy
           </label>
 
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))',
-              gap: 8,
-            }}
-          >
+          <div className="grid gap-2" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))' }}>
             {activePools.map((p) => {
               const isSelected = selectedPoolId === p.id
               const isLp = p.isLpPool && p.tokens.length >= 2
@@ -381,48 +256,22 @@ export default function YieldCalculator({
                   key={p.id}
                   type="button"
                   onClick={() => setSelectedPoolId(p.id)}
-                  style={{
-                    padding: '10px 12px',
-                    borderRadius: 12,
-                    background: isSelected
-                      ? 'linear-gradient(135deg, rgba(152, 150, 255, 0.2) 0%, rgba(99, 102, 241, 0.25) 100%)'
-                      : 'rgba(255, 255, 255, 0.03)',
-                    border: isSelected
-                      ? '1px solid rgba(152, 150, 255, 0.45)'
-                      : '1px solid rgba(255, 255, 255, 0.06)',
-                    textAlign: 'left',
-                    cursor: 'pointer',
-                    transition: 'all 0.15s ease',
-                  }}
+                  className={`p-3 rounded-xl text-left cursor-pointer transition-[background-color,border-color,color] duration-150 v2-focus-ring border ${
+                    isSelected
+                      ? 'bg-[var(--v2-accent-soft)] border-[var(--v2-accent)]/35'
+                      : 'bg-[#F7FAFF] border-[var(--v2-border)] hover:border-[var(--v2-border-strong)]'
+                  }`}
                 >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 4, marginBottom: 5 }}>
-                    <img
-                      src={tokenAIcon}
-                      alt={p.tokens[0]?.symbol || ''}
-                      style={{ width: 14, height: 14, objectFit: 'contain', display: 'block' }}
-                    />
+                  <div className="flex items-center gap-1 mb-1.5">
+                    <img src={tokenAIcon} alt={p.tokens[0]?.symbol || ''} className="w-3.5 h-3.5 object-contain" />
                     {tokenBIcon && (
-                      <img
-                        src={tokenBIcon}
-                        alt={p.tokens[1]?.symbol || ''}
-                        style={{ width: 14, height: 14, objectFit: 'contain', display: 'block' }}
-                      />
+                      <img src={tokenBIcon} alt={p.tokens[1]?.symbol || ''} className="w-3.5 h-3.5 object-contain" />
                     )}
                   </div>
-                  <div
-                    style={{
-                      fontSize: 12,
-                      fontWeight: 600,
-                      color: isSelected ? '#fff' : 'var(--fp-3)',
-                      marginBottom: 2,
-                      whiteSpace: 'nowrap',
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                    }}
-                  >
+                  <div className={`text-xs font-semibold truncate mb-0.5 ${isSelected ? 'text-[var(--v2-ink)]' : 'text-[var(--v2-ink-muted)]'}`}>
                     {shortName}
                   </div>
-                  <div style={{ fontSize: 13, fontWeight: 700, fontFamily: 'var(--fonts--space-grotesk)' }}>
+                  <div className={`text-xs font-semibold v2-tabular ${isSelected ? 'text-[var(--v2-mainnet-text)]' : 'text-[var(--v2-ink)]'}`}>
                     {p.apy.toFixed(2)}% {p.apyType}
                   </div>
                 </button>
@@ -432,21 +281,13 @@ export default function YieldCalculator({
         </div>
 
         {/* ── Compounding Projections Table ── */}
-        <div
-          style={{
-            background: 'rgba(11, 13, 24, 0.75)',
-            border: '1px solid rgba(255, 255, 255, 0.08)',
-            borderRadius: 16,
-            padding: '16px',
-            marginBottom: 24,
-          }}
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 14 }}>
+        <div className="rounded-xl p-4 mb-6 bg-[#F7FAFF] border border-[var(--v2-border)]">
+          <div className="flex justify-between items-start mb-3.5">
             <div>
-              <span style={{ fontSize: 13, fontWeight: 600, color: '#fff', fontFamily: 'var(--font-app)', display: 'block' }}>
+              <span className="text-sm font-semibold text-[var(--v2-ink)] block">
                 Projected Returns: {selectedPool.name}
               </span>
-              <span style={{ fontSize: 11, color: 'var(--fp-3)', fontFamily: 'var(--font-app)', marginTop: 2, display: 'block' }}>
+              <span className="text-[11px] text-[var(--v2-ink-muted)] mt-0.5 block">
                 {selectedPool.isLpPool && selectedPool.tokens.length >= 2
                   ? `Real trading fee yield earned in ${selectedPool.tokens[0].symbol} + ${selectedPool.tokens[1].symbol}`
                   : `Real protocol revenue distributed in ${selectedPool.tokens[0]?.symbol || 'USDC'}`}
@@ -454,13 +295,12 @@ export default function YieldCalculator({
             </div>
           </div>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div className="flex flex-col gap-2">
             {periods.map((period) => {
               const res = calculateCompoundReturn(period.days, selectedPool.apy)
               const isLp = Boolean(selectedPool.isLpPool && selectedPool.tokens && selectedPool.tokens.length >= 2)
 
               if (!isLp) {
-                // Single-asset vault (USDC)
                 const token = selectedPool.tokens[0] || { symbol: 'USDC' }
                 const tokenIcon = getTokenIcon(token.symbol)
                 const price = getTokenUsdPrice(token.symbol)
@@ -469,62 +309,25 @@ export default function YieldCalculator({
                 return (
                   <div
                     key={period.days}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      padding: '10px 14px',
-                      borderRadius: 10,
-                      background: 'rgba(255, 255, 255, 0.02)',
-                      border: '1px solid rgba(255, 255, 255, 0.04)',
-                    }}
+                    className="flex items-center justify-between px-3.5 py-2.5 rounded-lg bg-[var(--v2-surface-solid)] border border-[var(--v2-border)]"
                   >
-                    <span style={{ fontSize: 12, color: 'var(--fp-3)', fontFamily: 'var(--font-app)' }}>
+                    <span className="text-xs font-medium text-[var(--v2-ink-muted)]">
                       {period.label}
                     </span>
-                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4 }}>
-                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, lineHeight: 1 }}>
-                        <img
-                          src={tokenIcon}
-                          alt={token.symbol}
-                          style={{ width: 14, height: 14, objectFit: 'contain', flexShrink: 0, display: 'block' }}
-                        />
-                        <span
-                          style={{
-                            fontSize: 14,
-                            fontWeight: 700,
-                            fontFamily: 'var(--fonts--space-grotesk)',
-                            color: '#01d062',
-                            lineHeight: 1,
-                            fontVariantNumeric: 'tabular-nums',
-                          }}
-                        >
+                    <div className="flex flex-col items-end gap-1">
+                      <div className="inline-flex items-center gap-1.5 leading-none">
+                        <img src={tokenIcon} alt={token.symbol} className="w-3.5 h-3.5 object-contain shrink-0" />
+                        <span className="text-sm font-semibold text-[var(--v2-mainnet-text)] v2-tabular">
                           +{formatTokenYield(tokenAmount, token.symbol)} {token.symbol}
                         </span>
                         {principalNum > 0 && (
-                          <span
-                            style={{
-                              fontSize: 11,
-                              color: 'var(--fp-3)',
-                              fontFamily: 'var(--fonts--space-grotesk)',
-                              fontWeight: 600,
-                              fontVariantNumeric: 'tabular-nums',
-                            }}
-                          >
+                          <span className="text-[11px] text-[var(--v2-ink-muted)] font-semibold v2-tabular">
                             (+{((res.yieldEarned / principalNum) * 100).toFixed(2)}%)
                           </span>
                         )}
                       </div>
                       {token.symbol.toUpperCase() !== 'USDC' && (
-                        <span
-                          style={{
-                            fontSize: 11,
-                            color: 'var(--fp-3)',
-                            fontFamily: 'var(--fonts--space-grotesk)',
-                            fontVariantNumeric: 'tabular-nums',
-                            lineHeight: 1,
-                          }}
-                        >
+                        <span className="text-[11px] text-[var(--v2-ink-muted)] v2-tabular leading-none">
                           ≈ {res.yieldEarned.toFixed(2)} USDC
                         </span>
                       )}
@@ -533,7 +336,6 @@ export default function YieldCalculator({
                 )
               }
 
-              // Dual-Asset LP pool (e.g. cirBTC / WETH, EURC / WETH, USDC / cirBTC)
               const tokenA = selectedPool.tokens[0]
               const tokenB = selectedPool.tokens[1]
               const iconA = getTokenIcon(tokenA.symbol)
@@ -548,91 +350,36 @@ export default function YieldCalculator({
               return (
                 <div
                   key={period.days}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    padding: '10px 14px',
-                    borderRadius: 10,
-                    background: 'rgba(255, 255, 255, 0.02)',
-                    border: '1px solid rgba(255, 255, 255, 0.04)',
-                  }}
+                  className="flex items-center justify-between px-3.5 py-2.5 rounded-lg bg-[var(--v2-surface-solid)] border border-[var(--v2-border)]"
                 >
-                  <span style={{ fontSize: 12, color: 'var(--fp-3)', fontFamily: 'var(--font-app)' }}>
+                  <span className="text-xs font-medium text-[var(--v2-ink-muted)]">
                     {period.label}
                   </span>
-                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4 }}>
-                    {/* Primary Highlighted Net USDC Return (Alternative A) */}
-                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, lineHeight: 1 }}>
-                      <img
-                        src={UsdcIcon}
-                        alt="USDC"
-                        style={{ width: 14, height: 14, objectFit: 'contain', flexShrink: 0, display: 'block' }}
-                      />
-                      <span
-                        style={{
-                          fontSize: 14,
-                          fontWeight: 700,
-                          fontFamily: 'var(--fonts--space-grotesk)',
-                          color: '#01d062',
-                          lineHeight: 1,
-                          fontVariantNumeric: 'tabular-nums',
-                        }}
-                      >
+                  <div className="flex flex-col items-end gap-1">
+                    <div className="inline-flex items-center gap-1.5 leading-none">
+                      <img src={UsdcIcon} alt="USDC" className="w-3.5 h-3.5 object-contain shrink-0" />
+                      <span className="text-sm font-semibold text-[var(--v2-mainnet-text)] v2-tabular">
                         +{res.yieldEarned.toFixed(2)} USDC
                       </span>
                       {principalNum > 0 && (
-                        <span
-                          style={{
-                            fontSize: 11,
-                            color: 'var(--fp-3)',
-                            fontFamily: 'var(--fonts--space-grotesk)',
-                            fontWeight: 600,
-                            fontVariantNumeric: 'tabular-nums',
-                          }}
-                        >
+                        <span className="text-[11px] text-[var(--v2-ink-muted)] font-semibold v2-tabular">
                           (+{((res.yieldEarned / principalNum) * 100).toFixed(2)}%)
                         </span>
                       )}
                     </div>
 
-                    {/* Secondary Detail: Dual-asset token reward distribution */}
-                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end', lineHeight: 1, fontSize: 11, color: 'var(--fp-3)' }}>
-                      <span style={{ fontSize: 10.5, color: 'var(--fp-4)', fontFamily: 'var(--font-app)' }}>Earned in:</span>
-                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4, lineHeight: 1 }}>
-                        <img
-                          src={iconA}
-                          alt={tokenA.symbol}
-                          style={{ width: 12, height: 12, objectFit: 'contain', flexShrink: 0, display: 'block' }}
-                        />
-                        <span
-                          style={{
-                            fontWeight: 600,
-                            fontFamily: 'var(--fonts--space-grotesk)',
-                            color: 'var(--fp-2)',
-                            fontVariantNumeric: 'tabular-nums',
-                          }}
-                        >
+                    <div className="inline-flex items-center gap-1.5 flex-wrap justify-end leading-none text-[11px] text-[var(--v2-ink-muted)]">
+                      <span className="text-[10.5px]">Earned in:</span>
+                      <div className="inline-flex items-center gap-1">
+                        <img src={iconA} alt={tokenA.symbol} className="w-3 h-3 object-contain shrink-0" />
+                        <span className="font-semibold text-[var(--v2-ink)] v2-tabular">
                           {formatTokenYield(amountA, tokenA.symbol)} {tokenA.symbol}
                         </span>
                       </div>
-
-                      <span style={{ color: 'var(--fp-4)', fontSize: 11 }}>+</span>
-
-                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4, lineHeight: 1 }}>
-                        <img
-                          src={iconB}
-                          alt={tokenB.symbol}
-                          style={{ width: 12, height: 12, objectFit: 'contain', flexShrink: 0, display: 'block' }}
-                        />
-                        <span
-                          style={{
-                            fontWeight: 600,
-                            fontFamily: 'var(--fonts--space-grotesk)',
-                            color: 'var(--fp-2)',
-                            fontVariantNumeric: 'tabular-nums',
-                          }}
-                        >
+                      <span>+</span>
+                      <div className="inline-flex items-center gap-1">
+                        <img src={iconB} alt={tokenB.symbol} className="w-3 h-3 object-contain shrink-0" />
+                        <span className="font-semibold text-[var(--v2-ink)] v2-tabular">
                           {formatTokenYield(amountB, tokenB.symbol)} {tokenB.symbol}
                         </span>
                       </div>
@@ -642,7 +389,7 @@ export default function YieldCalculator({
               )
             })}
           </div>
-          <p style={{ fontSize: 10.5, color: 'var(--fp-4)', margin: '14px 0 0 0', textAlign: 'center', lineHeight: 1.4 }}>
+          <p className="text-[11px] text-[var(--v2-ink-muted)] mt-3.5 text-center leading-relaxed">
             Linear stream and compound projections assume constant base APY compounding {compoundFreq}. For LP pools, your USDC capital is simulated as a balanced 50/50 split across paired assets. Trading fee yield accumulates in {selectedPool.tokens.map((t) => t.symbol).join(' + ')} and is summarized in USDC equivalent.
           </p>
         </div>
@@ -655,14 +402,9 @@ export default function YieldCalculator({
               onSelectPoolToDeposit(selectedPool)
               onClose()
             }}
-            className="w-full py-4 px-6 rounded-full font-semibold text-sm sm:text-base tracking-wide transition-all duration-200 flex items-center justify-center gap-2 select-none text-white hover:scale-[1.01] hover:brightness-110 active:scale-[0.98] cursor-pointer"
-            style={{
-              fontFamily: 'var(--font-app)',
-              background: 'linear-gradient(135deg, #9896ff 0%, #7c3aed 100%)',
-              boxShadow: '0 6px 24px rgba(152, 150, 255, 0.3)',
-            }}
+            className="meridian-cta-btn w-full py-3.5 px-6 rounded-full font-semibold text-sm bg-[var(--v2-accent)] hover:bg-[var(--v2-accent-hover)] text-white shadow-[0_14px_32px_-10px_rgba(11,83,191,0.48)] transition-[transform,background-color,box-shadow] duration-150 flex items-center justify-center gap-2 select-none active:scale-[0.98] cursor-pointer v2-focus-ring"
           >
-            <Plus size={16} className="text-white" />
+            <Plus size={16} />
             <span>{selectedPool.isLpPool ? 'Add Liquidity' : 'Deposit'}</span>
           </button>
         )}

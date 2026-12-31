@@ -2,10 +2,11 @@ import { type Hex, parseUnits, formatUnits, decodeEventLog } from 'viem'
 import { POOL_CONTRACTS, ARCIS_SWAP_ROUTER_ABI, STABLE_SWAP_ABI } from '../../config/poolsConfig'
 import { resolveArcNativeRoute } from '../swapService'
 import { getResilientPublicClient } from '../rpc'
+import { getActiveArcKey, type NetworkMode } from '../../config/networks/networkRegistry'
 import { numberToExactDecimal } from '../../utils/copilotAmount'
 
 /**
- * Verifies that a swap transaction hash was mined successfully on Arc Testnet,
+ * Verifies that a swap transaction hash was mined successfully on Arc,
  * matches the recipient, tokenIn/tokenOut, amountIn, and decodes the real amountOut
  * from either the SwapWithFee event (router) or Swapped event (pool).
  */
@@ -14,12 +15,14 @@ export async function verifyArcSwapReceipt(
   recipient: string,
   tokenIn: string,
   tokenOut: string,
-  amountIn: number
+  amountIn: number,
+  networkMode: NetworkMode = 'testnet'
 ): Promise<{ status: 'success'; amountOut: number } | { status: 'reverted' } | { status: 'unknown' }> {
   try {
+    if (networkMode === 'mainnet') return { status: 'unknown' }
     const route = resolveArcNativeRoute(tokenIn, tokenOut)
     if (!route) return { status: 'unknown' }
-    const client = getResilientPublicClient('Arc_Testnet')
+    const client = getResilientPublicClient(getActiveArcKey(networkMode))
     const receipt = await client.waitForTransactionReceipt({ hash, timeout: 20_000 })
     if (receipt.transactionHash.toLowerCase() !== hash.toLowerCase()) return { status: 'unknown' }
     if (receipt.status === 'reverted') return { status: 'reverted' }

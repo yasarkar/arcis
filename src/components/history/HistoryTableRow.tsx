@@ -42,7 +42,7 @@ export function HistoryTableRow({
   const tooltipTime = timeFormat === 'utc' ? getRelativeTime(item.timestamp) : formatUtcTime(item.timestamp)
 
   return (
-    <tr className="relative hover:z-30 hover:bg-white/[0.035] transition-colors group h-[50px]">
+    <tr className="relative hover:z-30 hover:bg-[var(--v2-surface-subtle)]/65 transition-colors group h-[52px]">
       {/* Quick Preview */}
       <td className="px-1.5 py-2 text-center">
         <div className="flex items-center justify-center">
@@ -118,12 +118,12 @@ export function HistoryTableRow({
       </td>
 
       {/* Time */}
-      <td className="px-2.5 py-2 text-slate-400 text-left relative hover:z-30" style={{ fontFamily: 'var(--font-app)' }}>
+      <td className="px-2.5 py-2 text-[var(--v2-ink-muted)] text-left relative hover:z-30">
         <div className="flex items-center justify-start select-none">
-          <Tooltip content={tooltipTime} position="top" align="end" portal>
-            <span className="inline-flex items-center gap-1.5 cursor-default tabular-nums whitespace-nowrap">
-              <Clock className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-              <span className="text-slate-400 text-xs">
+          <Tooltip content={tooltipTime} position="top" align="end" portal surface="light">
+            <span className="inline-flex items-center gap-1.5 cursor-default v2-tabular whitespace-nowrap">
+              <Clock className="w-3.5 h-3.5 text-[var(--v2-ink-muted)] shrink-0" aria-hidden="true" />
+              <span className="text-[var(--v2-ink-muted)] text-xs">
                 {timeFormat === 'utc' ? formatUtcTime(item.timestamp) : getRelativeTime(item.timestamp)}
               </span>
             </span>

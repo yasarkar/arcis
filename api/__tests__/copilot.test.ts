@@ -4,7 +4,7 @@
 // Express adapter (server.ts) and the Vercel serverless runtime call.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { POST } from '../copilot'
+import { POST } from '../_routes/copilot'
 
 function makeRequest(ip: string, auth?: string): Request {
   const headers: Record<string, string> = {
@@ -56,16 +56,30 @@ describe('POST /api/copilot — credential handling', () => {
     const fetchSpy = vi.fn(async () => new Response('unauthorized', { status: 401 }))
     vi.stubGlobal('fetch', fetchSpy)
 
-    const res = await POST(makeRequest('10.1.0.3', 'Bearer sk-testsecret0123456789abcdef'))
+    const res = await POST(makeRequest('10.1.0.3', 'Bearer sk-or-v1-testsecret0123456789abcdef'))
 
     expect(fetchSpy).toHaveBeenCalledTimes(1)
     const [url, init] = fetchSpy.mock.calls[0] as unknown as [string, any]
     // The copilot is OpenRouter-only: the same endpoint serves a server key and a BYOK key.
     expect(String(url)).toContain('openrouter.ai')
-    expect(init.headers.Authorization).toBe('Bearer sk-testsecret0123456789abcdef')
+    expect(init.headers.Authorization).toBe('Bearer sk-or-v1-testsecret0123456789abcdef')
     // The upstream rejection is surfaced to the caller as a provider failure.
     expect(res.status).toBe(502)
   })
+
+  it.each(['sk-testsecret0123456789abcdef', 'sk-proj-testsecret0123456789abcdef', 'sk-ant-testsecret0123456789abcdef'])(
+    'never forwards the key of another provider (33): %s', async (key) => {
+      const fetchSpy = vi.fn(async () => new Response('unauthorized', { status: 401 }))
+      vi.stubGlobal('fetch', fetchSpy)
+      expect((await POST(makeRequest('10.1.0.5', `Bearer ${key}`))).status).toBe(401)
+      expect(fetchSpy).not.toHaveBeenCalled()
+
+      vi.stubEnv('OPENROUTER_API_KEY', 'sk-or-v1-testserverkey0123456789')
+      await POST(makeRequest('10.1.0.5', `Bearer ${key}`))
+      const [, init] = fetchSpy.mock.calls[0] as unknown as [string, any]
+      expect(init.headers.Authorization).toBe('Bearer sk-or-v1-testserverkey0123456789')
+    }
+  )
 
   it('never writes the BYOK key to the console', async () => {
     const fetchSpy = vi.fn(async () => new Response('unauthorized', { status: 401 }))
@@ -82,7 +96,7 @@ describe('POST /api/copilot — credential handling', () => {
     ]
 
     try {
-      await POST(makeRequest('10.1.0.4', 'Bearer sk-testsecret0123456789abcdef'))
+      await POST(makeRequest('10.1.0.4', 'Bearer sk-or-v1-testsecret0123456789abcdef'))
     } finally {
       spies.forEach((spy) => spy.mockRestore())
     }

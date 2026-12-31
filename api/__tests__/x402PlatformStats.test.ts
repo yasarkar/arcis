@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { GET } from '../x402'
+import { GET } from '../_routes/x402'
 import { __resetPlatformStatsForTests, recordPlatformCall } from '../_utils/x402Stats'
 
 const STATS_URL = 'http://localhost:3000/api/x402/stats'

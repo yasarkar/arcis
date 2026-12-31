@@ -1,7 +1,6 @@
 // src/components/marketplace/TradeExecutionTicketReport.tsx
 // Zero-Fluff Execution Ticket for Smart Trade & Execution Advisor (`arc-deep-liquidity-slippage-optimizer`).
-// Implements the 4-block Figma design (Hero Trade Ticket + 3-Column Visual Signals +
-// Pixel-Aligned Route Comparison Table + Progressive Disclosure Audit Bar) using Arcis DESIGN.md tokens.
+// Styled with the Arcis USDC Liquid Meridian design system (`--v2-*` tokens).
 
 import {
   ArrowRight,
@@ -89,17 +88,17 @@ function getAmmImpactTone(pct: number): StatusToneStyle {
   return getStatusToneStyle(band === 'SEVERE' ? 'error' : band === 'ELEVATED' ? 'cancelled' : 'success')
 }
 
-function resolveSignalValueColor(tone: StatusToneStyle | null, fallback = '#ffffff'): string {
+function resolveSignalValueColor(tone: StatusToneStyle | null, fallback = 'var(--v2-ink)'): string {
   if (!tone) return fallback
-  return tone.tone === 'success' || tone.tone === 'info' ? tone.fg : tone.dot
+  return tone.fg
 }
 
 const AUDIT_ROW_SURFACES: Record<MarketplaceStatusTone, { bg: string; border: string }> = {
-  error: { bg: 'rgba(232, 140, 140, 0.07)', border: 'rgba(232, 140, 140, 0.24)' },
-  cancelled: { bg: 'rgba(201, 184, 150, 0.07)', border: 'rgba(201, 184, 150, 0.24)' },
-  success: { bg: 'rgba(129, 140, 248, 0.07)', border: 'rgba(152, 150, 255, 0.24)' },
-  info: { bg: 'rgba(172, 198, 233, 0.06)', border: 'rgba(172, 198, 233, 0.20)' },
-  pending: { bg: 'rgba(99, 102, 241, 0.08)', border: 'rgba(152, 150, 255, 0.26)' },
+  error: { bg: 'var(--v2-danger-soft)', border: 'rgba(200, 30, 30, 0.22)' },
+  cancelled: { bg: 'var(--v2-testnet-soft)', border: 'rgba(163, 81, 10, 0.22)' },
+  success: { bg: 'var(--v2-mainnet-soft)', border: 'rgba(12, 138, 97, 0.22)' },
+  info: { bg: 'var(--v2-canvas)', border: 'var(--v2-border)' },
+  pending: { bg: 'var(--v2-accent-soft)', border: 'rgba(11, 83, 191, 0.22)' },
 }
 
 export default function TradeExecutionTicketReport({
@@ -312,18 +311,9 @@ export default function TradeExecutionTicketReport({
 
   return (
     <div className="space-y-4">
-      {/* ── BLOCK 1: STRATEGIST HERO TRADE TICKET (Decision + Key Specs + Integrated Action) ── */}
-      <div
-        className="p-4 sm:p-5 rounded-2xl border space-y-4 relative overflow-hidden"
-        style={{
-          background:
-            'radial-gradient(circle at top left, rgba(99, 102, 241, 0.10) 0%, rgba(22, 25, 38, 0.94) 45%, #0f111a 100%)',
-          borderColor: 'rgba(152, 150, 255, 0.22)',
-          boxShadow: '0 12px 32px -12px rgba(0, 0, 0, 0.6)',
-        }}
-      >
-        {/* Strategist Eyebrow + Guidance Summary */}
-        <div className="flex flex-wrap items-start justify-between gap-2 pb-3 border-b border-[rgba(152,150,255,0.12)]">
+      {/* ── BLOCK 1: STRATEGIST HERO TRADE TICKET ── */}
+      <div className="meridian-glass p-4 sm:p-5 rounded-2xl space-y-4 relative overflow-hidden">
+        <div className="flex flex-wrap items-start justify-between gap-2 pb-3 border-b border-[var(--v2-border)]">
           <div className="space-y-1.5 min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <div className="inline-flex items-center gap-2">
@@ -333,11 +323,8 @@ export default function TradeExecutionTicketReport({
                   aria-hidden="true"
                 />
                 <span
-                  className="text-[18px] font-semibold tracking-[0.02em]"
-                  style={{
-                    fontFamily: 'var(--font-display, Outfit, sans-serif)',
-                    color: '#f4f4fb',
-                  }}
+                  className="text-lg font-semibold text-[var(--v2-ink)] tracking-tight"
+                  style={{ fontFamily: 'var(--v2-font-sans)' }}
                 >
                   {strategistVerdict.label}
                 </span>
@@ -350,19 +337,14 @@ export default function TradeExecutionTicketReport({
                 ariaLabel={`Execution rating: ${strategistVerdict.rating.toFixed(1)} out of ${strategistVerdict.maxRating} stars`}
               />
             </div>
-            <p className="text-xs leading-relaxed text-white/70">
+            <p className="text-xs leading-relaxed text-[var(--v2-ink-muted)]">
               {strategistVerdict.reason}
             </p>
           </div>
           {typeof data.recommendedPath === 'string' && (
             <span
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[10px] font-mono tracking-wide shrink-0"
-              style={{
-                fontFamily: 'var(--fonts--space-mono)',
-                backgroundColor: '#0f111a',
-                borderColor: 'rgba(152, 150, 255, 0.20)',
-                color: 'var(--secondary-colors--sky-sync, #acc6e9)',
-              }}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-[var(--v2-border)] bg-[var(--v2-surface-solid)] text-[10px] text-[var(--v2-accent-hover)] tracking-wide shrink-0"
+              style={{ fontFamily: 'var(--v2-font-mono)' }}
             >
               <TokenPairIcons symbols={extractTokenSymbols(data.recommendedPath, 3)} size={12} />
               <span>{data.recommendedPath}</span>
@@ -370,51 +352,42 @@ export default function TradeExecutionTicketReport({
           )}
         </div>
 
-        {/* Center Trade Flow: Sell ⟶ Expected Output */}
+        {/* Center Trade Flow */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3.5">
           <div className="space-y-1 min-w-0">
             <span
-              className="text-[9.5px] font-mono uppercase tracking-[1.3px] block"
-              style={{ fontFamily: 'var(--fonts--space-mono)', color: 'var(--fp-4)' }}
+              className="text-[10px] uppercase tracking-[0.1em] block text-[var(--v2-ink-muted)]"
+              style={{ fontFamily: 'var(--v2-font-mono)' }}
             >
               Sell Amount
             </span>
             <div className="inline-flex items-center gap-2">
               <TokenIconBadge symbol={fromSym} size={24} />
               <span
-                className="text-xl sm:text-2xl font-bold text-white tabular-nums tracking-tight"
-                style={{ fontFamily: 'var(--fonts--space-grotesk)' }}
+                className="text-xl sm:text-2xl font-semibold text-[var(--v2-ink)] v2-tabular tracking-tight"
+                style={{ fontFamily: 'var(--v2-font-sans)' }}
               >
                 {data.inputAmount}
               </span>
             </div>
           </div>
 
-          <div
-            className="hidden sm:flex items-center justify-center w-9 h-9 rounded-full border shrink-0"
-            style={{
-              backgroundColor: 'rgba(99, 102, 241, 0.12)',
-              borderColor: 'rgba(152, 150, 255, 0.28)',
-              color: 'var(--purple-1)',
-            }}
-          >
+          <div className="hidden sm:flex items-center justify-center w-9 h-9 rounded-full border border-[var(--v2-border)] bg-[var(--v2-accent-soft)] text-[var(--v2-accent)] shrink-0">
             <ArrowRight className="w-4 h-4" />
           </div>
 
           <div className="space-y-1 sm:text-right min-w-0">
             <span
-              className="text-[9.5px] font-mono uppercase tracking-[1.3px] block"
-              style={{ fontFamily: 'var(--fonts--space-mono)', color: 'var(--fp-4)' }}
+              className="text-[10px] uppercase tracking-[0.1em] block text-[var(--v2-ink-muted)]"
+              style={{ fontFamily: 'var(--v2-font-mono)' }}
             >
               {isSplitRecommended ? 'Expected Output (Single-Tx)' : 'Expected Output'}
             </span>
             <div className="inline-flex items-center gap-2 sm:justify-end">
               <TokenIconBadge symbol={toSym} size={24} />
               <span
-                className="text-xl sm:text-2xl font-bold tabular-nums tracking-tight"
-                style={{
-                  fontFamily: 'var(--fonts--space-grotesk)',
-                }}
+                className="text-xl sm:text-2xl font-semibold text-[var(--v2-ink)] v2-tabular tracking-tight"
+                style={{ fontFamily: 'var(--v2-font-sans)' }}
               >
                 {data.expectedOutput}
               </span>
@@ -422,26 +395,20 @@ export default function TradeExecutionTicketReport({
           </div>
         </div>
 
-        {/* Hairline Divider + 3-Column Key Specs Pills (1x : 1.5x : 1x proportions) */}
+        {/* 3-Column Key Specs Pills */}
         <div className="grid grid-cols-1 sm:grid-cols-[1fr_1.3fr_1fr] gap-2.5">
-          <div
-            className="px-3.5 py-2.5 rounded-xl border space-y-1"
-            style={{
-              backgroundColor: '#0f111a',
-              borderColor: 'rgba(152, 150, 255, 0.16)',
-            }}
-          >
+          <div className="px-3.5 py-2.5 rounded-xl border border-[var(--v2-border)] bg-[var(--v2-surface-solid)] space-y-1">
             <span
-              className="text-[9.5px] font-mono uppercase tracking-[1.1px] block"
-              style={{ fontFamily: 'var(--fonts--space-mono)', color: 'var(--fp-4)' }}
+              className="text-[10px] uppercase tracking-[0.08em] block text-[var(--v2-ink-muted)]"
+              style={{ fontFamily: 'var(--v2-font-mono)' }}
             >
               {recommendedHops === 2
                 ? `Min. Guaranteed (${Number(((1 - (1 - slippagePct / 100) ** 2) * 100).toFixed(2))}% · 2-step)`
                 : `Min. Guaranteed (${slippagePct}%)`}
             </span>
             <span
-              className="text-[13px] font-semibold text-white tabular-nums inline-flex items-center gap-1.5"
-              style={{ fontFamily: 'var(--fonts--space-grotesk)' }}
+              className="text-[13px] font-semibold text-[var(--v2-ink)] v2-tabular inline-flex items-center gap-1.5"
+              style={{ fontFamily: 'var(--v2-font-sans)' }}
             >
               {minGuaranteed ? (
                 <>
@@ -454,30 +421,24 @@ export default function TradeExecutionTicketReport({
             </span>
             {slippageClampedFrom !== null && (
               <span
-                className="text-[10px] font-mono block"
-                style={{ fontFamily: 'var(--fonts--space-mono)', color: 'var(--fp-4)' }}
+                className="text-[10px] block text-[var(--v2-ink-subtle)]"
+                style={{ fontFamily: 'var(--v2-font-mono)' }}
               >
                 Clamped from {slippageClampedFrom}% (DEX limit)
               </span>
             )}
           </div>
 
-          <div
-            className="px-3.5 py-2.5 rounded-xl border space-y-1"
-            style={{
-              backgroundColor: '#0f111a',
-              borderColor: 'rgba(152, 150, 255, 0.16)',
-            }}
-          >
+          <div className="px-3.5 py-2.5 rounded-xl border border-[var(--v2-border)] bg-[var(--v2-surface-solid)] space-y-1">
             <span
-              className="text-[9.5px] font-mono uppercase tracking-[1.1px] block"
-              style={{ fontFamily: 'var(--fonts--space-mono)', color: 'var(--fp-4)' }}
+              className="text-[10px] uppercase tracking-[0.08em] block text-[var(--v2-ink-muted)]"
+              style={{ fontFamily: 'var(--v2-font-mono)' }}
             >
               Effective Rate
             </span>
             <span
-              className="text-[13px] font-semibold text-white tabular-nums inline-flex items-center gap-1 flex-wrap"
-              style={{ fontFamily: 'var(--fonts--space-grotesk)' }}
+              className="text-[13px] font-semibold text-[var(--v2-ink)] v2-tabular inline-flex items-center gap-1 flex-wrap"
+              style={{ fontFamily: 'var(--v2-font-sans)' }}
             >
               {execRate !== null ? (
                 <>
@@ -485,7 +446,7 @@ export default function TradeExecutionTicketReport({
                     <PortfolioAssetIcon symbol={fromSym} size={13} className="w-3.5 h-3.5 object-contain shrink-0" />
                     <span>{`1 ${fromSym}`}</span>
                   </span>
-                  <span className="text-white/50">=</span>
+                  <span className="text-[var(--v2-ink-subtle)]">=</span>
                   <span className="inline-flex items-center gap-1">
                     <PortfolioAssetIcon symbol={toSym} size={13} className="w-3.5 h-3.5 object-contain shrink-0" />
                     <span>{`${formatRate(execRate)} ${toSym}`}</span>
@@ -497,22 +458,16 @@ export default function TradeExecutionTicketReport({
             </span>
           </div>
 
-          <div
-            className="px-3.5 py-2.5 rounded-xl border space-y-1 sm:text-left"
-            style={{
-              backgroundColor: '#0f111a',
-              borderColor: 'rgba(152, 150, 255, 0.16)',
-            }}
-          >
+          <div className="px-3.5 py-2.5 rounded-xl border border-[var(--v2-border)] bg-[var(--v2-surface-solid)] space-y-1 sm:text-left">
             <span
-              className="text-[9.5px] font-mono uppercase tracking-[1.1px] block"
-              style={{ fontFamily: 'var(--fonts--space-mono)', color: 'var(--fp-4)' }}
+              className="text-[10px] uppercase tracking-[0.08em] block text-[var(--v2-ink-muted)]"
+              style={{ fontFamily: 'var(--v2-font-mono)' }}
             >
               {gasLabel}
             </span>
             <span
-              className="text-[13px] font-semibold tabular-nums inline-flex items-center gap-1.5"
-              style={{ fontFamily: 'var(--fonts--space-grotesk)' }}
+              className="text-[13px] font-semibold text-[var(--v2-ink)] v2-tabular inline-flex items-center gap-1.5"
+              style={{ fontFamily: 'var(--v2-font-sans)' }}
             >
               {estGas !== null ? (
                 <>
@@ -526,12 +481,12 @@ export default function TradeExecutionTicketReport({
           </div>
         </div>
 
-        {/* Visual Split-Batch Plan (Calm Obsidian + Indigo) */}
+        {/* Visual Split-Batch Plan */}
         {isSplitRecommended && executionSizing && (
           <div
             className="p-3.5 rounded-xl border space-y-2.5"
             style={{
-              backgroundColor: '#0f111a',
+              backgroundColor: 'var(--v2-surface-solid)',
               borderColor: splitTone.border,
             }}
           >
@@ -558,37 +513,31 @@ export default function TradeExecutionTicketReport({
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-              <div
-                className="px-2.5 py-2 rounded-lg border"
-                style={{ backgroundColor: '#161926', borderColor: 'rgba(152, 150, 255, 0.14)' }}
-              >
+              <div className="px-2.5 py-2 rounded-lg border border-[var(--v2-border)] bg-[var(--v2-canvas)]">
                 <span
-                  className="text-[8.5px] font-mono uppercase tracking-[1px] block"
-                  style={{ color: 'var(--fp-4)', fontFamily: 'var(--fonts--space-mono)' }}
+                  className="text-[9px] uppercase tracking-[0.08em] block text-[var(--v2-ink-muted)]"
+                  style={{ fontFamily: 'var(--v2-font-mono)' }}
                 >
                   Batches
                 </span>
                 <span
-                  className="text-xs font-bold tabular-nums mt-0.5 block"
-                  style={{ fontFamily: 'var(--fonts--space-grotesk)'}}
+                  className="text-xs font-semibold text-[var(--v2-ink)] v2-tabular mt-0.5 block"
+                  style={{ fontFamily: 'var(--v2-font-sans)' }}
                 >
                   {batchCount} × Swaps
                 </span>
               </div>
 
-              <div
-                className="px-2.5 py-2 rounded-lg border"
-                style={{ backgroundColor: '#161926', borderColor: 'rgba(152, 150, 255, 0.14)' }}
-              >
+              <div className="px-2.5 py-2 rounded-lg border border-[var(--v2-border)] bg-[var(--v2-canvas)]">
                 <span
-                  className="text-[8.5px] font-mono uppercase tracking-[1px] block"
-                  style={{ color: 'var(--fp-4)', fontFamily: 'var(--fonts--space-mono)' }}
+                  className="text-[9px] uppercase tracking-[0.08em] block text-[var(--v2-ink-muted)]"
+                  style={{ fontFamily: 'var(--v2-font-mono)' }}
                 >
                   Per Swap
                 </span>
                 <span
-                  className="text-xs font-bold text-white tabular-nums mt-0.5 inline-flex items-center gap-1.5"
-                  style={{ fontFamily: 'var(--fonts--space-grotesk)' }}
+                  className="text-xs font-semibold text-[var(--v2-ink)] v2-tabular mt-0.5 inline-flex items-center gap-1.5"
+                  style={{ fontFamily: 'var(--v2-font-sans)' }}
                 >
                   <PortfolioAssetIcon symbol={fromSym} size={14} className="w-3.5 h-3.5 object-contain shrink-0" />
                   <span>
@@ -597,19 +546,16 @@ export default function TradeExecutionTicketReport({
                 </span>
               </div>
 
-              <div
-                className="px-2.5 py-2 rounded-lg border"
-                style={{ backgroundColor: '#161926', borderColor: 'rgba(152, 150, 255, 0.14)' }}
-              >
+              <div className="px-2.5 py-2 rounded-lg border border-[var(--v2-border)] bg-[var(--v2-canvas)]">
                 <span
-                  className="text-[8.5px] font-mono uppercase tracking-[1px] block"
-                  style={{ color: 'var(--fp-4)', fontFamily: 'var(--fonts--space-mono)' }}
+                  className="text-[9px] uppercase tracking-[0.08em] block text-[var(--v2-ink-muted)]"
+                  style={{ fontFamily: 'var(--v2-font-mono)' }}
                 >
                   {recommendedHops === 2 ? 'Batch 1 (2-Step) Out' : 'First Swap Out'}
                 </span>
                 <span
-                  className="text-xs font-bold text-white tabular-nums mt-0.5 inline-flex items-center gap-1.5"
-                  style={{ fontFamily: 'var(--fonts--space-grotesk)' }}
+                  className="text-xs font-semibold text-[var(--v2-ink)] v2-tabular mt-0.5 inline-flex items-center gap-1.5"
+                  style={{ fontFamily: 'var(--v2-font-sans)' }}
                 >
                   {typeof executionSizing.perBatchExpectedOutput === 'number' ? (
                     <>
@@ -624,21 +570,18 @@ export default function TradeExecutionTicketReport({
                 </span>
               </div>
 
-              <div
-                className="px-2.5 py-2 rounded-lg border"
-                style={{ backgroundColor: '#161926', borderColor: 'rgba(152, 150, 255, 0.14)' }}
-              >
+              <div className="px-2.5 py-2 rounded-lg border border-[var(--v2-border)] bg-[var(--v2-canvas)]">
                 <span
-                  className="text-[8.5px] font-mono uppercase tracking-[1px] block"
-                  style={{ color: 'var(--fp-4)', fontFamily: 'var(--fonts--space-mono)' }}
+                  className="text-[9px] uppercase tracking-[0.08em] block text-[var(--v2-ink-muted)]"
+                  style={{ fontFamily: 'var(--v2-font-mono)' }}
                 >
                   Impact / Swap
                 </span>
                 <span
-                  className="text-xs font-bold tabular-nums mt-0.5 block"
+                  className="text-xs font-semibold v2-tabular mt-0.5 block"
                   style={{
-                    fontFamily: 'var(--fonts--space-grotesk)',
-                    color: resolveSignalValueColor(perSwapImpactTone, 'var(--fp-4)'),
+                    fontFamily: 'var(--v2-font-sans)',
+                    color: resolveSignalValueColor(perSwapImpactTone, 'var(--v2-ink-muted)'),
                   }}
                 >
                   {perSwapImpactPct !== null ? `${perSwapImpactPct.toFixed(2)}%` : '—'}
@@ -648,7 +591,7 @@ export default function TradeExecutionTicketReport({
           </div>
         )}
 
-        {/* Integrated 1-Click Action Bar (Embedded ServiceActionCard) */}
+        {/* Integrated 1-Click Action Bar */}
         {actionablePayload && (
           <div className="pt-1">
             <ServiceActionCard
@@ -670,19 +613,12 @@ export default function TradeExecutionTicketReport({
         )}
       </div>
 
-      {/* ── BLOCK 2: 3-COLUMN VISUAL SIGNAL & GAUGE STRIP (Calm Obsidian) ── */}
+      {/* ── BLOCK 2: 3-COLUMN VISUAL SIGNAL & GAUGE STRIP ── */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        {/* 1. AMM Price Impact + Micro-Gauge */}
-        <div
-          className="p-3.5 rounded-2xl border flex flex-col justify-between gap-2"
-          style={{
-            backgroundColor: '#0f111a',
-            borderColor: 'rgba(152, 150, 255, 0.16)',
-          }}
-        >
+        <div className="p-3.5 rounded-2xl border border-[var(--v2-border)] bg-[var(--v2-surface-solid)] flex flex-col justify-between gap-2">
           <span
-            className="text-[10px] font-mono font-bold uppercase tracking-[1.2px] block truncate"
-            style={{ fontFamily: 'var(--fonts--space-mono)', color: 'var(--secondary-colors--sky-sync)' }}
+            className="text-[10px] font-semibold uppercase tracking-[0.1em] block truncate text-[var(--v2-accent-hover)]"
+            style={{ fontFamily: 'var(--v2-font-mono)' }}
           >
             {isSplitRecommended
               ? 'Full-Order Impact'
@@ -691,26 +627,29 @@ export default function TradeExecutionTicketReport({
                 : 'AMM Price Impact'}
           </span>
           <div
-            className="text-[17px] font-bold tabular-nums leading-none"
+            className="text-[17px] font-semibold v2-tabular leading-none"
             style={{
-              fontFamily: 'var(--fonts--space-grotesk)',
+              fontFamily: 'var(--v2-font-sans)',
               color: resolveSignalValueColor(ammTone),
             }}
           >
             {ammImpact !== null ? `${ammImpact.toFixed(2)}%` : '—'}
           </div>
           {ammImpact !== null && (
-            <div className="w-full h-1.5 rounded-full bg-[#161926] overflow-hidden">
+            <div className="w-full h-1.5 rounded-full bg-[rgba(11,83,191,0.09)] overflow-hidden">
               <div
-                className="h-full rounded-full transition-all duration-300"
+                className="h-full rounded-full transition-[width] duration-300"
                 style={{
                   width: `${Math.round(ammGaugePct * 100)}%`,
-                  backgroundColor: ammTone ? ammTone.dot : 'var(--purple-1)',
+                  backgroundColor: ammTone ? ammTone.dot : 'var(--v2-accent)',
                 }}
               />
             </div>
           )}
-          <span className="text-[11px] font-mono block tabular-nums" style={{ color: 'var(--fp-4)' }}>
+          <span
+            className="text-[11px] block v2-tabular text-[var(--v2-ink-subtle)]"
+            style={{ fontFamily: 'var(--v2-font-mono)' }}
+          >
             {isSplitRecommended && typeof executionSizing?.perBatchAmmPriceImpactPct === 'number'
               ? poolFee !== null
                 ? `LP Fee: ${poolFee.toFixed(2)}% · Batch 1: ${executionSizing.perBatchAmmPriceImpactPct.toFixed(2)}%`
@@ -721,24 +660,17 @@ export default function TradeExecutionTicketReport({
           </span>
         </div>
 
-        {/* 2. vs. Oracle Spot + Center-Zero Micro-Gauge */}
-        <div
-          className="p-3.5 rounded-2xl border flex flex-col justify-between gap-2"
-          style={{
-            backgroundColor: '#0f111a',
-            borderColor: 'rgba(152, 150, 255, 0.16)',
-          }}
-        >
+        <div className="p-3.5 rounded-2xl border border-[var(--v2-border)] bg-[var(--v2-surface-solid)] flex flex-col justify-between gap-2">
           <span
-            className="text-[10px] font-mono font-bold uppercase tracking-[1.2px] block"
-            style={{ fontFamily: 'var(--fonts--space-mono)', color: 'var(--secondary-colors--sky-sync)' }}
+            className="text-[10px] font-semibold uppercase tracking-[0.1em] block text-[var(--v2-accent-hover)]"
+            style={{ fontFamily: 'var(--v2-font-mono)' }}
           >
             vs. Oracle Spot
           </span>
           <div
-            className="text-[17px] font-bold tabular-nums leading-none"
+            className="text-[17px] font-semibold v2-tabular leading-none"
             style={{
-              fontFamily: 'var(--fonts--space-grotesk)',
+              fontFamily: 'var(--v2-font-sans)',
               color: resolveSignalValueColor(oracleTone),
             }}
           >
@@ -756,12 +688,12 @@ export default function TradeExecutionTicketReport({
             const fillWidth = signedOracle === 0 ? 0 : halfSpan
             return (
               <div
-                className="relative w-full h-1.5 rounded-full bg-[#161926] overflow-hidden"
+                className="relative w-full h-1.5 rounded-full bg-[rgba(11,83,191,0.09)] overflow-hidden"
                 title="Centered at 0% oracle spot parity"
               >
                 {fillWidth > 0 && (
                   <div
-                    className="absolute top-0 bottom-0 rounded-full transition-all duration-300"
+                    className="absolute top-0 bottom-0 rounded-full transition-[left,width] duration-300"
                     style={{
                       left: `${fillLeft}%`,
                       width: `${fillWidth}%`,
@@ -769,11 +701,14 @@ export default function TradeExecutionTicketReport({
                     }}
                   />
                 )}
-                <div className="absolute top-0 bottom-0 left-1/2 -translate-x-1/2 w-[2px] bg-white/60" />
+                <div className="absolute top-0 bottom-0 left-1/2 -translate-x-1/2 w-[2px] bg-[var(--v2-ink)]/45" />
               </div>
             )
           })()}
-          <span className="text-[11px] font-mono block" style={{ color: 'var(--fp-4)' }}>
+          <span
+            className="text-[11px] block text-[var(--v2-ink-subtle)]"
+            style={{ fontFamily: 'var(--v2-font-mono)' }}
+          >
             {signedOracle === null
               ? 'Oracle feed unavailable'
               : signedOracle === 0
@@ -788,57 +723,48 @@ export default function TradeExecutionTicketReport({
           </span>
         </div>
 
-        {/* 3. Pool Reserve Pressure + 5% Caution Tick Gauge (USDC with Icon, NO $) */}
-        <div
-          className="p-3.5 rounded-2xl border flex flex-col justify-between gap-2"
-          style={{
-            backgroundColor: '#0f111a',
-            borderColor: 'rgba(152, 150, 255, 0.16)',
-          }}
-        >
+        <div className="p-3.5 rounded-2xl border border-[var(--v2-border)] bg-[var(--v2-surface-solid)] flex flex-col justify-between gap-2">
           <span
-            className="text-[10px] font-mono font-bold uppercase tracking-[1.2px] block truncate"
-            style={{ fontFamily: 'var(--fonts--space-mono)', color: 'var(--secondary-colors--sky-sync)' }}
+            className="text-[10px] font-semibold uppercase tracking-[0.1em] block truncate text-[var(--v2-accent-hover)]"
+            style={{ fontFamily: 'var(--v2-font-mono)' }}
           >
             {recommendedHops === 2 ? 'Bottleneck Pressure' : 'Reserve Pressure'}
           </span>
           <div
-            className="text-[17px] font-bold tabular-nums leading-none"
+            className="text-[17px] font-semibold v2-tabular leading-none"
             style={{
-              fontFamily: 'var(--fonts--space-grotesk)',
+              fontFamily: 'var(--v2-font-sans)',
               color: resolveSignalValueColor(reserveTone),
             }}
           >
             {reserveExp !== null ? `${reserveExp.toFixed(2)}%` : '—'}
           </div>
           {reserveExp !== null && (
-            <div className="relative w-full h-1.5 rounded-full bg-[#161926] overflow-hidden">
+            <div className="relative w-full h-1.5 rounded-full bg-[rgba(11,83,191,0.09)] overflow-hidden">
               <div
-                className="h-full rounded-full transition-all duration-300"
+                className="h-full rounded-full transition-[width] duration-300"
                 style={{
                   width: `${Math.round(reserveGaugePct * 100)}%`,
                   backgroundColor: reserveTone ? reserveTone.dot : STATUS_TONES.info.dot,
                 }}
               />
               <div
-                className="absolute top-0 bottom-0 w-[2px] bg-white/75"
+                className="absolute top-0 bottom-0 w-[2px] bg-[var(--v2-ink)]/55"
                 style={{ left: `${Math.round(reserveTickPct * 100)}%` }}
                 title="5% pool depth threshold"
               />
             </div>
           )}
           <span
-            className="text-[11px] font-mono inline-flex items-center gap-1 tabular-nums truncate"
-            style={{ color: 'var(--fp-4)' }}
+            className="text-[11px] inline-flex items-center gap-1 v2-tabular truncate text-[var(--v2-ink-subtle)]"
+            style={{ fontFamily: 'var(--v2-font-mono)' }}
           >
             {poolReserveUsd !== null ? (
-              <>
-                <span className="truncate">
-                  {`Depth: ${Math.round(poolReserveUsd).toLocaleString('en-US')} USDC · ${
-                    reserveBand === 'HIGH' ? 'Over 5%' : reserveBand === 'MODERATE' ? 'Caution (2–5%)' : 'Limit 5%'
-                  }`}
-                </span>
-              </>
+              <span className="truncate">
+                {`Depth: ${Math.round(poolReserveUsd).toLocaleString('en-US')} USDC · ${
+                  reserveBand === 'HIGH' ? 'Over 5%' : reserveBand === 'MODERATE' ? 'Caution (2–5%)' : 'Limit 5%'
+                }`}
+              </span>
             ) : data.sandwichRiskLevel ? (
               <span>{`Risk: ${data.sandwichRiskLevel}`}</span>
             ) : (
@@ -848,37 +774,20 @@ export default function TradeExecutionTicketReport({
         </div>
       </div>
 
-      {/* ── BLOCK 3: EXECUTION PATH COMPARISON TABLE (Stitch Obsidian + Indigo Best Path + Token Icons) ── */}
+      {/* ── BLOCK 3: EXECUTION PATH COMPARISON TABLE ── */}
       {routeComparison.length > 0 && (
-        <div
-          className="rounded-2xl border overflow-hidden"
-          style={{
-            backgroundColor: '#0f111a',
-            borderColor: 'rgba(152, 150, 255, 0.16)',
-          }}
-        >
-          <div
-            className="px-4 py-2.5 flex items-center justify-between gap-2 border-b"
-            style={{
-              backgroundColor: 'rgba(22, 25, 38, 0.55)',
-              borderColor: 'rgba(152, 150, 255, 0.12)',
-            }}
-          >
-            <div className="inline-flex items-center gap-2">
-              <span
-                className="text-[10.5px] font-mono font-semibold uppercase tracking-[1.6px]"
-                style={{
-                  fontFamily: 'var(--fonts--space-mono)',
-                  color: 'var(--secondary-colors--sky-sync, #acc6e9)',
-                }}
-              >
-                Route Comparison
-              </span>
-            </div>
+        <div className="rounded-2xl border border-[var(--v2-border)] bg-[var(--v2-surface-solid)] overflow-hidden">
+          <div className="px-4 py-2.5 flex items-center justify-between gap-2 border-b border-[var(--v2-border)] bg-[var(--v2-canvas)]">
+            <span
+              className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[var(--v2-accent-hover)]"
+              style={{ fontFamily: 'var(--v2-font-mono)' }}
+            >
+              Route Comparison
+            </span>
             {isSplitRecommended && (
               <span
-                className="text-[10px] font-mono"
-                style={{ fontFamily: 'var(--fonts--space-mono)', color: 'var(--fp-4)' }}
+                className="text-[10px] text-[var(--v2-ink-muted)]"
+                style={{ fontFamily: 'var(--v2-font-mono)' }}
               >
                 Full-order baseline (1× route gas)
               </span>
@@ -889,21 +798,17 @@ export default function TradeExecutionTicketReport({
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr
-                  className="border-b text-[9px] font-mono uppercase tracking-[1px]"
-                  style={{
-                    fontFamily: 'var(--fonts--space-mono)',
-                    color: 'var(--fp-4)',
-                    borderColor: 'rgba(152, 150, 255, 0.10)',
-                  }}
+                  className="border-b border-[var(--v2-border)] text-[10px] uppercase tracking-[0.08em] text-[var(--v2-ink-muted)]"
+                  style={{ fontFamily: 'var(--v2-font-mono)' }}
                 >
-                  <th className="py-2.5 pl-4 pr-2 font-normal">Path</th>
-                  <th className="py-2.5 px-2 font-normal text-right">Expected Out</th>
-                  <th className="py-2.5 px-2 font-normal text-right">vs Best</th>
-                  <th className="py-2.5 px-2 font-normal text-right">Impact / Fee</th>
-                  <th className="py-2.5 pl-2 pr-4 font-normal text-right">Gas</th>
+                  <th className="py-2.5 pl-4 pr-2 font-medium">Path</th>
+                  <th className="py-2.5 px-2 font-medium text-right">Expected Out</th>
+                  <th className="py-2.5 px-2 font-medium text-right">vs Best</th>
+                  <th className="py-2.5 px-2 font-medium text-right">Impact / Fee</th>
+                  <th className="py-2.5 pl-2 pr-4 font-medium text-right">Gas</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[rgba(152,150,255,0.08)] text-xs tabular-nums">
+              <tbody className="divide-y divide-[var(--v2-border)] text-xs v2-tabular">
                 {routeComparison.map((route: any, idx: number) => {
                   const isBest = Boolean(route.recommended)
                   const outNum = typeof route.expectedOutput === 'number' ? route.expectedOutput : null
@@ -926,12 +831,12 @@ export default function TradeExecutionTicketReport({
                   return (
                     <tr
                       key={route.path || idx}
-                      className="transition-colors hover:bg-[#161926]/70"
+                      className="transition-colors hover:bg-[var(--v2-surface-subtle)]/70"
                       style={
                         isBest
                           ? {
-                              backgroundColor: 'rgba(99, 102, 241, 0.09)',
-                              boxShadow: 'inset 2px 0 0 #6366f1',
+                              backgroundColor: 'var(--v2-accent-soft)',
+                              boxShadow: 'inset 3px 0 0 var(--v2-accent)',
                             }
                           : undefined
                       }
@@ -940,16 +845,16 @@ export default function TradeExecutionTicketReport({
                         <div className="inline-flex items-center gap-2">
                           {routeSymbols.length > 0 && <TokenPairIcons symbols={routeSymbols} size={14} />}
                           <span
-                            className={`text-xs ${isBest ? 'font-semibold text-white' : 'text-white/75'}`}
-                            style={{ fontFamily: 'var(--font-app)' }}
+                            className={`text-xs ${isBest ? 'font-semibold text-[var(--v2-ink)]' : 'text-[var(--v2-ink-muted)]'}`}
+                            style={{ fontFamily: 'var(--v2-font-sans)' }}
                           >
                             {route.path}
                           </span>
                           {isBest && (
                             <span
-                              className="px-2 py-0.5 rounded-full border text-[8.5px] font-mono font-bold uppercase tracking-wider"
+                              className="px-2 py-0.5 rounded-full border text-[9px] font-semibold uppercase tracking-wider"
                               style={{
-                                fontFamily: 'var(--fonts--space-mono)',
+                                fontFamily: 'var(--v2-font-mono)',
                                 color: STATUS_TONES.success.fg,
                                 backgroundColor: STATUS_TONES.success.pillBg,
                                 borderColor: STATUS_TONES.success.pillBorder,
@@ -961,8 +866,8 @@ export default function TradeExecutionTicketReport({
                         </div>
                       </td>
                       <td
-                        className={`py-3 px-2 text-right whitespace-nowrap ${isBest ? 'font-bold text-white' : 'text-white/75'}`}
-                        style={{ fontFamily: 'var(--fonts--space-grotesk)' }}
+                        className={`py-3 px-2 text-right whitespace-nowrap ${isBest ? 'font-semibold text-[var(--v2-ink)]' : 'text-[var(--v2-ink-muted)]'}`}
+                        style={{ fontFamily: 'var(--v2-font-sans)' }}
                       >
                         {outNum !== null ? (
                           <span className="inline-flex items-center justify-end gap-1.5">
@@ -976,10 +881,10 @@ export default function TradeExecutionTicketReport({
                         )}
                       </td>
                       <td
-                        className="py-3 px-2 text-right font-mono text-[10.5px] font-bold whitespace-nowrap"
+                        className="py-3 px-2 text-right text-[11px] font-semibold whitespace-nowrap"
                         style={{
-                          fontFamily: 'var(--fonts--space-mono)',
-                          color: isBest ? STATUS_TONES.success.fg : 'var(--fp-4)',
+                          fontFamily: 'var(--v2-font-mono)',
+                          color: isBest ? STATUS_TONES.success.fg : 'var(--v2-ink-muted)',
                         }}
                       >
                         {isBest
@@ -991,17 +896,17 @@ export default function TradeExecutionTicketReport({
                             : '—'}
                       </td>
                       <td
-                        className="py-3 px-2 text-right font-mono text-[10.5px] whitespace-nowrap"
+                        className="py-3 px-2 text-right text-[11px] whitespace-nowrap"
                         style={{
-                          fontFamily: 'var(--fonts--space-mono)',
+                          fontFamily: 'var(--v2-font-mono)',
                           color:
                             ammPct !== null
                               ? classifyPriceImpact(ammPct) === 'SEVERE'
-                                ? STATUS_TONES.error.dot
+                                ? STATUS_TONES.error.fg
                                 : classifyPriceImpact(ammPct) === 'ELEVATED'
-                                  ? STATUS_TONES.cancelled.dot
-                                  : 'rgba(255, 255, 255, 0.78)'
-                              : 'rgba(255, 255, 255, 0.78)',
+                                  ? STATUS_TONES.cancelled.fg
+                                  : 'var(--v2-ink)'
+                              : 'var(--v2-ink-muted)',
                         }}
                       >
                         {ammPct !== null ? `${ammPct.toFixed(2)}%` : '—'}
@@ -1009,8 +914,8 @@ export default function TradeExecutionTicketReport({
                         {feePct !== null ? `${feePct.toFixed(2)}%` : '—'}
                       </td>
                       <td
-                        className="py-3 pl-2 pr-4 text-right font-mono text-[10.5px] whitespace-nowrap"
-                        style={{ fontFamily: 'var(--fonts--space-mono)', color: 'var(--fp-4)' }}
+                        className="py-3 pl-2 pr-4 text-right text-[11px] whitespace-nowrap text-[var(--v2-ink-muted)]"
+                        style={{ fontFamily: 'var(--v2-font-mono)' }}
                       >
                         {gasNum !== null ? (
                           <span className="inline-flex items-center justify-end gap-1">
@@ -1030,15 +935,9 @@ export default function TradeExecutionTicketReport({
         </div>
       )}
 
-      {/* ── BLOCK 4: TECHNICAL EVIDENCE & AUDIT ACCORDION (Collapsed by Default) ── */}
+      {/* ── BLOCK 4: TECHNICAL EVIDENCE & AUDIT ACCORDION ── */}
       {riskRegister.length > 0 && (
-        <div
-          className="rounded-2xl border overflow-hidden transition-colors"
-          style={{
-            backgroundColor: '#0f111a',
-            borderColor: 'rgba(152, 150, 255, 0.16)',
-          }}
-        >
+        <div className="rounded-2xl border border-[var(--v2-border)] bg-[var(--v2-surface-solid)] overflow-hidden transition-colors">
           <button
             type="button"
             aria-expanded={auditOpen}
@@ -1046,7 +945,7 @@ export default function TradeExecutionTicketReport({
               soundService.play('pop')
               setAuditOpen((prev) => !prev)
             }}
-            className="ai-focus-ring w-full px-4 py-3 flex items-center justify-between gap-3 text-left cursor-pointer hover:bg-[#161926]/80 transition-colors"
+            className="v2-focus-ring w-full px-4 py-3 flex items-center justify-between gap-3 text-left cursor-pointer hover:bg-[var(--v2-surface-subtle)]/70 transition-colors"
           >
             <div className="flex items-center gap-2.5 min-w-0">
               <span
@@ -1054,27 +953,18 @@ export default function TradeExecutionTicketReport({
                 style={{ backgroundColor: auditToneStyle.dot }}
                 aria-hidden="true"
               />
-              <span
-                className="text-xs font-medium truncate"
-                style={{ color: 'rgba(255, 255, 255, 0.84)' }}
-              >
+              <span className="text-xs font-medium text-[var(--v2-ink)] truncate">
                 {auditSummaryLine}
               </span>
             </div>
 
-            <span
-              className="inline-flex items-center gap-1.5 text-[10px] font-mono font-semibold shrink-0"
-              style={{ fontFamily: 'var(--fonts--space-mono)', color: 'var(--secondary-colors--sky-sync)' }}
-            >
+            <span className="inline-flex items-center gap-1.5 text-[var(--v2-accent-hover)] shrink-0">
               {auditOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
             </span>
           </button>
 
           {auditOpen && (
-            <div
-              className="px-4 pb-3.5 pt-3 border-t space-y-2 animate-fade-in"
-              style={{ borderColor: 'rgba(152, 150, 255, 0.10)' }}
-            >
+            <div className="px-4 pb-3.5 pt-3 border-t border-[var(--v2-border)] space-y-2 animate-fade-in">
               {riskRegister.map((entry, idx) => {
                 const sev = String(entry?.severity ?? 'INFO').toUpperCase()
                 const toneKey = resolveRiskSeverityTone(sev)
@@ -1091,21 +981,21 @@ export default function TradeExecutionTicketReport({
                     }}
                   >
                     <div className="min-w-0 space-y-0.5">
-                      <div className="text-xs font-semibold text-white leading-snug">
+                      <div className="text-xs font-semibold text-[var(--v2-ink)] leading-snug">
                         {String(entry?.title || 'Execution Check')}
                       </div>
                       <div
-                        className="text-[10.5px] font-mono leading-snug"
-                        style={{ color: 'var(--fp-4)' }}
+                        className="text-[11px] text-[var(--v2-ink-muted)] leading-snug"
+                        style={{ fontFamily: 'var(--v2-font-mono)' }}
                       >
                         {String(entry?.remediation || entry?.finding || '')}
                       </div>
                     </div>
                     {metric && (
                       <span
-                        className="text-xs font-bold tabular-nums shrink-0"
+                        className="text-xs font-semibold v2-tabular shrink-0"
                         style={{
-                          fontFamily: 'var(--fonts--space-grotesk)',
+                          fontFamily: 'var(--v2-font-sans)',
                           color: resolveSignalValueColor(tone),
                         }}
                       >

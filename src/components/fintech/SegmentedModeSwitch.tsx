@@ -15,6 +15,7 @@ interface SegmentedModeSwitchProps {
   onChange: (id: any) => void
   disabled?: boolean
   className?: string
+  surface?: 'light' | 'dark'
 }
 
 export const SegmentedModeSwitch: React.FC<SegmentedModeSwitchProps> = ({
@@ -26,7 +27,7 @@ export const SegmentedModeSwitch: React.FC<SegmentedModeSwitchProps> = ({
 }) => {
   return (
     <div
-      className={`grid p-1.5 rounded-full backdrop-blur-xl border border-white/[0.06] bg-black/40 ${className}`}
+      className={`grid rounded-full p-1 bg-[var(--v2-surface-subtle)]/90 border border-[var(--v2-border)] ${className}`}
       style={{
         gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))`,
       }}
@@ -37,20 +38,19 @@ export const SegmentedModeSwitch: React.FC<SegmentedModeSwitchProps> = ({
           <button
             type="button"
             disabled={disabled}
+            aria-pressed={isActive}
             onClick={() => onChange(opt.id)}
-            className={`w-full py-2 px-3 sm:px-4 rounded-full text-xs font-semibold tracking-wide transition-all duration-200 flex items-center justify-center gap-2 cursor-pointer select-none ${
+            className={`w-full py-2 px-3 sm:px-4 rounded-full text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer select-none disabled:cursor-not-allowed disabled:opacity-60 transition-[background-color,border-color,color,box-shadow] duration-150 v2-focus-ring ${
               isActive
-                ? 'text-white bg-indigo-500/25 border border-indigo-500/45 shadow-md shadow-indigo-500/15'
-                : 'text-slate-400 hover:text-white hover:bg-white/[0.04] border border-transparent'
+                ? 'bg-[var(--v2-surface-solid)] border border-[var(--v2-border-strong)] text-[var(--v2-accent)] shadow-[0_2px_8px_-2px_rgba(11,26,51,0.12)]'
+                : 'text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] hover:bg-white/50 border border-transparent'
             }`}
-            style={{
-              fontFamily: 'var(--font-app)',
-            }}
+            style={{ fontFamily: 'var(--v2-font-sans)' }}
           >
             {opt.icon}
             <span className="truncate">{opt.label}</span>
             {opt.badge && (
-              <span className="text-[9px] font-bold px-1.5 py-0.2 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/35">
+              <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-[var(--v2-accent-soft)] text-[var(--v2-accent)] border border-[var(--v2-accent)]/25">
                 {opt.badge}
               </span>
             )}
@@ -63,6 +63,7 @@ export const SegmentedModeSwitch: React.FC<SegmentedModeSwitchProps> = ({
             content={opt.tooltip}
             position="top"
             align="center"
+            surface="light"
             className="w-full flex justify-center"
           >
             {buttonElement}

@@ -57,6 +57,11 @@ describe('share of balance warning', () => {
     expect(message).toContain('USDC')
   })
 
+  it('says when the amount exceeds the balance instead of calling it 100%', () => {
+    expect(largeShareWarning(900000, 282, 'USDC')?.message).toBe('This is more than your USDC balance.')
+    expect(largeShareWarning(100, 100, 'USDC')?.message).toContain('100%')
+  })
+
   it('does not invent a warning from an unknown, zero or negative balance', () => {
     expect(largeShareWarning(75, null, 'USDC')).toBeNull()
     expect(largeShareWarning(75, undefined, 'USDC')).toBeNull()
@@ -170,11 +175,13 @@ describe('shared execution policy (system prompt scope)', () => {
     expect(COPILOT_EXECUTION_POLICY).not.toMatch(/NEVER refuse/)
   })
 
-  it('is the only execution-policy source for both prompt builders', () => {
-    for (const file of ['api/copilot.ts', 'src/services/llmService.ts']) {
-      const source = readFileSync(path.resolve(process.cwd(), file), 'utf8')
-      expect(source).toContain('COPILOT_EXECUTION_POLICY')
-      expect(source).not.toMatch(/ALWAYS execute explicit user transactional commands/)
-    }
+  it('is the only execution-policy source of the only prompt builder (33)', () => {
+    const read = (file: string) => readFileSync(path.resolve(process.cwd(), file), 'utf8')
+    const server = read('api/_routes/copilot.ts')
+    expect(server).toContain('COPILOT_EXECUTION_POLICY')
+    const browser = read('src/services/llmService.ts')
+    // A second prompt, tool list or provider call in the browser would drift from the server's.
+    expect(browser).not.toMatch(/openrouter\.ai|You are Arco|execute_(?:send|swap|bridge)/)
+    for (const source of [server, browser]) expect(source).not.toMatch(/ALWAYS execute explicit user transactional commands/)
   })
 })

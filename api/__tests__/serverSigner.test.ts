@@ -74,8 +74,8 @@ describe('server signer key resolution', () => {
 
 describe('ambiguous PRIVATE_KEY reads stay removed', () => {
   const files = [
-    'api/health.ts',
-    'api/vault.ts',
+    'api/_routes/health.ts',
+    'api/_routes/vault.ts',
     'api/_utils/vaultKeeper.ts',
     'api/_utils/serverSigner.ts',
     'scripts/distribute-yield.mjs',

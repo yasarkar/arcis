@@ -130,8 +130,9 @@ describe('copilotPoolParser — amount & mode parsing', () => {
   })
 
   it('rejects ambiguous locale separators and over-precision amounts fail-closed', () => {
-    expect(parseCopilotLpAmounts('Zap 1.000 USDC into USDC/EURC pool', usdcEurc).status).toBe('error')
-    expect(parseCopilotLpAmounts('Zap 1,000 USDC into USDC/EURC pool', usdcEurc).status).toBe('error')
+    expect(parseCopilotLpAmounts('Zap 1.234 USDC into USDC/EURC pool', usdcEurc).status).toBe('error')
+    expect(parseCopilotLpAmounts('Zap 1,234 USDC into USDC/EURC pool', usdcEurc).status).toBe('error')
+    expect(parseCopilotLpAmounts('Zap 1.200 USDC into USDC/EURC pool', usdcEurc)).toMatchObject({ amountA: 1200 })
     expect(parseCopilotLpAmounts('Zap 1 000 USDC into USDC/EURC pool', usdcEurc).status).toBe('error')
     expect(parseCopilotLpAmounts('Zap 1.0000001 USDC into USDC/EURC pool', usdcEurc).status).toBe('error')
   })

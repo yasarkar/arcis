@@ -19,6 +19,7 @@ import {
   X402_NETWORKS,
 } from '../../config/x402/schemes'
 import { soundService } from '../../services/soundService'
+import { useBodyScrollLock } from '../../hooks/useBodyScrollLock'
 import MarketplaceSelect from './MarketplaceSelect'
 import type { ServiceCategory, x402Service } from '../../types/marketplace'
 
@@ -62,6 +63,17 @@ export default function RegisterServiceModal({
       setPayoutAddress(walletAddress)
     }
   }, [walletAddress])
+
+  useBodyScrollLock(isOpen)
+
+  React.useEffect(() => {
+    if (!isOpen) return
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isSubmitting) onClose()
+    }
+    window.addEventListener('keydown', handleEsc)
+    return () => window.removeEventListener('keydown', handleEsc)
+  }, [isOpen, isSubmitting, onClose])
 
   if (!isOpen) return null
 
@@ -214,41 +226,52 @@ export default function RegisterServiceModal({
   }
 
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 overflow-y-auto">
+    <div
+      data-arcis-surface="light"
+      role="dialog"
+      aria-modal="true"
+      aria-label="List New AI Service"
+      className="fixed inset-0 z-[10010] flex items-center justify-center p-4 sm:p-6 overflow-y-auto"
+    >
       <div
-        className="fixed inset-0 bg-black/85 backdrop-blur-[28px] transition-opacity animate-fade-in"
+        className="fixed inset-0 bg-[var(--v2-scrim)] backdrop-blur-sm transition-opacity animate-fade-in"
         onClick={onClose}
       />
 
       <div
-        className="relative w-full max-w-lg rounded-[28px] overflow-hidden transition-all border border-white/[0.08] my-8 flex flex-col"
-        style={{
-          background: 'linear-gradient(180deg, rgba(14, 18, 28, 0.98) 0%, rgba(9, 12, 20, 0.99) 100%)',
-          boxShadow: '0 32px 80px -16px rgba(0, 0, 0, 0.85), 0 0 0 1px rgba(255, 255, 255, 0.06), 0 0 60px rgba(112, 88, 248, 0.12)',
-        }}
+        className="modal-unzoom-100 relative w-full max-w-lg rounded-2xl overflow-hidden border border-[var(--v2-border)] bg-[var(--v2-surface-solid)] shadow-[0_28px_64px_-16px_rgba(11,26,51,0.22),0_8px_24px_-12px_rgba(11,83,191,0.14)] my-8 flex flex-col z-10"
+        onClick={(e) => e.stopPropagation()}
       >
-        {/* Ambient Top Glow */}
-        <div className="absolute top-0 right-0 w-72 h-72 bg-[radial-gradient(circle,rgba(112,88,248,0.12)_0%,transparent_70%)] pointer-events-none" />
+        <div
+          className="h-[2px] w-full"
+          style={{
+            background: 'linear-gradient(90deg, transparent 0%, #0B53BF 50%, #2775CA 100%)',
+          }}
+        />
 
         {/* Header */}
-        <div className="relative flex items-center justify-between px-6 py-5 border-b border-white/[0.06] bg-white/[0.02]">
+        <div className="relative flex items-center justify-between px-6 py-5 border-b border-[var(--v2-border)] bg-[var(--v2-canvas)]">
           <div className="flex items-center gap-3.5">
-            <div className="w-10 h-10 rounded-2xl bg-[var(--purple-1)]/15 border border-[var(--purple-1)]/30 flex items-center justify-center text-[var(--color-brand-cyan)] shadow-inner">
-              <Sparkles className="w-5 h-5 text-[var(--color-brand-cyan)]" />
+            <div className="w-10 h-10 rounded-xl bg-[var(--v2-accent-soft)] border border-[var(--v2-border)] flex items-center justify-center text-[var(--v2-accent)]">
+              <Sparkles className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="text-base font-bold text-white tracking-tight" style={{ fontFamily: 'var(--font-display, inherit)' }}>
-                List New AI Service
+              <h3
+                className="text-base font-semibold text-[var(--v2-ink)] tracking-[-0.02em]"
+                style={{ fontFamily: 'var(--v2-font-sans)' }}
+              >
+                List new AI service
               </h3>
-              <p className="text-xs text-slate-400">
-                Monetize your model and earn micro-USDC directly via x402 Pay-Per-Call
+              <p className="text-xs text-[var(--v2-ink-muted)]">
+                Monetize your model and earn micro-USDC directly via x402 pay-per-call
               </p>
             </div>
           </div>
 
           <button
+            type="button"
             onClick={onClose}
-            className="w-8 h-8 rounded-xl bg-white/[0.04] border border-white/[0.08] hover:bg-white/[0.08] text-slate-400 hover:text-white transition flex items-center justify-center cursor-pointer"
+            className="v2-focus-ring w-8 h-8 rounded-lg bg-[var(--v2-surface-solid)] border border-[var(--v2-border)] hover:border-[var(--v2-border-strong)] hover:bg-[var(--v2-surface-subtle)] text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] transition-colors flex items-center justify-center cursor-pointer"
             aria-label="Close"
           >
             <X className="w-4 h-4" />
@@ -256,49 +279,47 @@ export default function RegisterServiceModal({
         </div>
 
         {/* Form Body */}
-        <form onSubmit={handleSubmit} className="relative p-6 space-y-4" key={signedManifest?.id || 'new-service'}>
+        <form onSubmit={handleSubmit} className="relative p-6 space-y-4 max-h-[82vh] overflow-y-auto" key={signedManifest?.id || 'new-service'}>
           {error && (
             <div
+              role="alert"
               className="p-3.5 rounded-xl border text-xs flex items-center gap-2.5"
               style={{
-                backgroundColor: 'var(--status-error-bg)',
-                borderColor: 'var(--status-error-border)',
-                color: 'var(--status-error-fg)',
+                backgroundColor: 'var(--v2-danger-soft)',
+                borderColor: 'rgba(200, 30, 30, 0.24)',
+                color: 'var(--v2-danger)',
               }}
             >
-              <AlertCircle
-                className="w-4 h-4 flex-shrink-0"
-                style={{ color: 'var(--status-error-accent)' }}
-              />
+              <AlertCircle className="w-4 h-4 flex-shrink-0 text-[var(--v2-danger)]" />
               <span>{error}</span>
             </div>
           )}
 
           <div className="space-y-1.5">
-            <label className="text-[11px] font-mono tracking-wider uppercase text-slate-400">Service Name *</label>
+            <label className="text-xs font-semibold text-[var(--v2-ink-muted)]">Service name *</label>
             <input
               type="text"
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="e.g. Arc Sentinel MEV Oracle"
               required
-              className="w-full px-3.5 py-2.5 rounded-xl bg-[rgba(10,13,22,0.85)] border border-white/[0.08] text-xs text-white placeholder-slate-500 focus:outline-none focus:border-[var(--purple-1)]/50 focus:ring-1 focus:ring-[var(--purple-1)]/40 transition"
+              className="v2-focus-ring w-full px-3.5 py-2.5 rounded-xl bg-[var(--v2-surface-solid)] border border-[var(--v2-control-border)] text-base sm:text-[13px] text-[var(--v2-ink)] placeholder:text-[var(--v2-ink-subtle)] focus:border-[var(--v2-accent)] focus:ring-2 focus:ring-[var(--v2-accent)]/15 transition-[border-color,box-shadow] duration-150"
             />
           </div>
 
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
-              <label className="text-[11px] font-mono tracking-wider uppercase text-slate-400">Category</label>
+              <label className="text-xs font-semibold text-[var(--v2-ink-muted)]">Category</label>
               <MarketplaceSelect
                 value={category}
                 onChange={(val) => setCategory(val as any)}
                 options={CATEGORIES.map((cat) => ({ value: cat, label: cat }))}
-                menuTitle="Select Category"
+                menuTitle="Select category"
               />
             </div>
 
             <div className="space-y-1.5">
-              <label className="text-[11px] font-mono tracking-wider uppercase text-slate-400">Price per Call *</label>
+              <label className="text-xs font-semibold text-[var(--v2-ink-muted)]">Price per call *</label>
               <div className="relative">
                 <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
                   <img src={UsdcIcon} alt="USDC" className="w-4 h-4 rounded-full object-contain" />
@@ -311,54 +332,62 @@ export default function RegisterServiceModal({
                   value={priceUsdc}
                   onChange={(e) => setPriceUsdc(parseFloat(e.target.value))}
                   required
-                  className="w-full pl-9 pr-16 py-2.5 rounded-xl bg-[rgba(10,13,22,0.85)] border border-white/[0.08] text-xs text-white font-mono tabular-nums focus:outline-none focus:border-[var(--purple-1)]/50 focus:ring-1 focus:ring-[var(--purple-1)]/40 transition"
+                  className="v2-focus-ring w-full pl-9 pr-16 py-2.5 rounded-xl bg-[var(--v2-surface-solid)] border border-[var(--v2-control-border)] text-base sm:text-[13px] text-[var(--v2-ink)] v2-tabular focus:border-[var(--v2-accent)] focus:ring-2 focus:ring-[var(--v2-accent)]/15 transition-[border-color,box-shadow] duration-150"
+                  style={{ fontFamily: 'var(--v2-font-mono)' }}
                 />
                 <div className="absolute inset-y-0 right-0 pr-3 flex items-center pointer-events-none">
-                  <span className="text-[11px] font-semibold text-slate-400 font-mono">USDC</span>
+                  <span className="text-[11px] font-semibold text-[var(--v2-ink-muted)]" style={{ fontFamily: 'var(--v2-font-mono)' }}>USDC</span>
                 </div>
               </div>
             </div>
           </div>
 
           <div className="space-y-1.5">
-            <label className="text-[11px] font-mono tracking-wider uppercase text-slate-400">Endpoint URL *</label>
+            <label className="text-xs font-semibold text-[var(--v2-ink-muted)]">Endpoint URL *</label>
             <input
               type="url"
               value={endpointUrl}
               onChange={(e) => setEndpointUrl(e.target.value)}
               placeholder="https://api.yourdomain.com/v1/oracle"
               required
-              className="w-full px-3.5 py-2.5 rounded-xl bg-[rgba(10,13,22,0.85)] border border-white/[0.08] text-xs text-white font-mono placeholder-slate-500 focus:outline-none focus:border-[var(--purple-1)]/50 focus:ring-1 focus:ring-[var(--purple-1)]/40 transition"
+              className="v2-focus-ring w-full px-3.5 py-2.5 rounded-xl bg-[var(--v2-surface-solid)] border border-[var(--v2-control-border)] text-base sm:text-[13px] text-[var(--v2-ink)] placeholder:text-[var(--v2-ink-subtle)] focus:border-[var(--v2-accent)] focus:ring-2 focus:ring-[var(--v2-accent)]/15 transition-[border-color,box-shadow] duration-150"
+              style={{ fontFamily: 'var(--v2-font-mono)' }}
             />
           </div>
 
           <div className="space-y-1.5">
-            <label className="text-[11px] font-mono tracking-wider uppercase text-slate-400">Description *</label>
+            <label className="text-xs font-semibold text-[var(--v2-ink-muted)]">Description *</label>
             <textarea
               rows={2}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               placeholder="Brief overview of what the service does and what data/signals it returns..."
               required
-              className="w-full px-3.5 py-2 rounded-xl bg-[rgba(10,13,22,0.85)] border border-white/[0.08] text-xs text-white placeholder-slate-500 focus:outline-none focus:border-[var(--purple-1)]/50 focus:ring-1 focus:ring-[var(--purple-1)]/40 transition resize-none"
+              className="v2-focus-ring w-full px-3.5 py-2 rounded-xl bg-[var(--v2-surface-solid)] border border-[var(--v2-control-border)] text-base sm:text-[13px] text-[var(--v2-ink)] placeholder:text-[var(--v2-ink-subtle)] focus:border-[var(--v2-accent)] focus:ring-2 focus:ring-[var(--v2-accent)]/15 transition-[border-color,box-shadow] duration-150 resize-none"
             />
           </div>
 
           <div className="space-y-1.5">
-            <label className="text-[11px] font-mono tracking-wider uppercase text-slate-400">Tags (comma-separated)</label>
+            <label className="text-xs font-semibold text-[var(--v2-ink-muted)]">Tags (comma-separated)</label>
             <input
               type="text"
               value={tags}
               onChange={(e) => setTags(e.target.value)}
               placeholder="Arbitrage, MEV, Live"
-              className="w-full px-3.5 py-2 rounded-xl bg-[rgba(10,13,22,0.85)] border border-white/[0.08] text-xs text-slate-300 font-mono placeholder-slate-500 focus:outline-none focus:border-[var(--purple-1)]/50 focus:ring-1 focus:ring-[var(--purple-1)]/40 transition"
+              className="v2-focus-ring w-full px-3.5 py-2 rounded-xl bg-[var(--v2-surface-solid)] border border-[var(--v2-control-border)] text-base sm:text-[13px] text-[var(--v2-ink)] placeholder:text-[var(--v2-ink-subtle)] focus:border-[var(--v2-accent)] focus:ring-2 focus:ring-[var(--v2-accent)]/15 transition-[border-color,box-shadow] duration-150"
+              style={{ fontFamily: 'var(--v2-font-mono)' }}
             />
           </div>
 
           <div className="space-y-1.5">
-            <div className="flex items-center justify-between">
-              <label className="text-[11px] font-mono tracking-wider uppercase text-slate-400">Payout Wallet Address *</label>
-              <span className="text-[10px] font-mono text-[var(--color-brand-cyan)] bg-[var(--color-brand-cyan)]/10 px-2 py-0.5 rounded-md border border-[var(--color-brand-cyan)]/20">Arc Testnet USDC</span>
+            <div className="flex items-center justify-between gap-2">
+              <label className="text-xs font-semibold text-[var(--v2-ink-muted)]">Payout wallet address *</label>
+              <span
+                className="text-[10px] font-semibold text-[var(--v2-accent-hover)] bg-[var(--v2-accent-soft)] px-2 py-0.5 rounded-full border border-[var(--v2-border)]"
+                style={{ fontFamily: 'var(--v2-font-mono)' }}
+              >
+                Arc USDC
+              </span>
             </div>
             <input
               type="text"
@@ -366,10 +395,11 @@ export default function RegisterServiceModal({
               onChange={(e) => setPayoutAddress(e.target.value)}
               placeholder="0x..."
               required
-              className="w-full px-3.5 py-2.5 rounded-xl bg-[rgba(10,13,22,0.85)] border border-white/[0.08] text-xs text-white font-mono placeholder-slate-500 focus:outline-none focus:border-[var(--purple-1)]/50 focus:ring-1 focus:ring-[var(--purple-1)]/40 transition"
+              className="v2-focus-ring w-full px-3.5 py-2.5 rounded-xl bg-[var(--v2-surface-solid)] border border-[var(--v2-control-border)] text-base sm:text-[13px] text-[var(--v2-ink)] placeholder:text-[var(--v2-ink-subtle)] focus:border-[var(--v2-accent)] focus:ring-2 focus:ring-[var(--v2-accent)]/15 transition-[border-color,box-shadow] duration-150"
+              style={{ fontFamily: 'var(--v2-font-mono)' }}
             />
-            <p className="text-[10px] text-slate-500 font-mono">
-              x402 micro-USDC revenues earned from service calls will settle directly to this address on Arc Testnet.
+            <p className="text-[11px] text-[var(--v2-ink-muted)]">
+              x402 micro-USDC revenues earned from service calls will settle directly to this address on Arc.
             </p>
           </div>
 
@@ -377,23 +407,15 @@ export default function RegisterServiceModal({
             <button
               type="submit"
               disabled={isSubmitting}
-              className={`w-full py-3.5 px-6 rounded-full font-semibold text-xs tracking-wide uppercase transition-all duration-200 flex items-center justify-center gap-2 select-none ${
+              className={`v2-focus-ring w-full py-3 px-6 rounded-full font-semibold text-xs sm:text-[13px] transition-[transform,background-color,box-shadow,opacity] duration-150 flex items-center justify-center gap-2 select-none ${
                 !isSubmitting
-                  ? 'text-white hover:scale-[1.01] hover:brightness-110 active:scale-[0.98] cursor-pointer'
-                  : 'bg-white/[0.04] text-slate-500 border border-white/[0.06] cursor-not-allowed opacity-80'
+                  ? 'meridian-cta-btn bg-[var(--v2-accent)] hover:bg-[var(--v2-accent-hover)] text-white shadow-[0_12px_28px_-10px_rgba(11,83,191,0.48)] active:scale-[0.98] cursor-pointer'
+                  : 'bg-[var(--v2-surface-subtle)] text-[var(--v2-ink-muted)] border border-[var(--v2-border)] cursor-not-allowed'
               }`}
-              style={{
-                fontFamily: 'var(--font-app)',
-                ...(!isSubmitting
-                  ? {
-                      background: 'linear-gradient(135deg, #9896ff 0%, #7c3aed 100%)',
-                      boxShadow: '0 6px 24px rgba(152, 150, 255, 0.3)',
-                    }
-                  : {}),
-              }}
+              style={{ fontFamily: 'var(--v2-font-sans)' }}
             >
-              <Plus className="w-4 h-4 text-white" />
-              <span>{isSubmitting ? 'Signing & Publishing…' : signedManifest ? 'Retry Publish Signed Service' : 'Sign & Publish Service'}</span>
+              <Plus className="w-4 h-4" />
+              <span>{isSubmitting ? 'Signing & publishing…' : signedManifest ? 'Retry publish signed service' : 'Sign & publish service'}</span>
             </button>
           </div>
         </form>

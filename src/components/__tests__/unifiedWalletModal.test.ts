@@ -75,6 +75,7 @@ vi.mock('../../services/chainSwitchService', async () => {
   }
 })
 
+import { NetworkModeProvider } from '../../context/NetworkModeContext'
 import {
   UnifiedWalletModal,
   formatWalletConnectError,
@@ -84,8 +85,24 @@ import {
   resolveWalletKeyFromConnector,
 } from '../common/UnifiedWalletModal'
 
-describe('UnifiedWalletModal (Uniswap inspired layout)', () => {
-  it('renders Connect Wallet header and EVM tab by default', () => {
+function assertNoLegacyDarkSurface(html: string) {
+  expect(html).not.toContain('bg-black/80')
+  expect(html).not.toContain('bg-[#12141a')
+  expect(html).not.toContain('#9896ff')
+  expect(html).not.toContain('#7c3aed')
+  expect(html).not.toContain('rgba(255, 0, 122')
+  expect(html).not.toContain('transition-all')
+  expect(html).not.toContain('text-slate-')
+  expect(html).not.toContain('text-indigo-')
+  expect(html).not.toContain('text-purple-')
+  expect(html).not.toContain('text-pink-')
+  expect(html).not.toContain('text-rose-')
+  expect(html).not.toContain('bg-amber-500/10')
+  expect(html).not.toContain('bg-emerald-')
+}
+
+describe('UnifiedWalletModal (USDC Liquid Meridian light surface)', () => {
+  it('renders Connect Wallet header and EVM tab by default with Meridian tokens', () => {
     const html = renderToStaticMarkup(
       React.createElement(UnifiedWalletModal, { onOpenCircleAuth: vi.fn() })
     )
@@ -93,14 +110,23 @@ describe('UnifiedWalletModal (Uniswap inspired layout)', () => {
     // Top Header
     expect(html).toContain('Connect Wallet')
 
-    // Backdrop blur and styling
+    // Meridian light dialog tokens, scrim, and zoom compensation
+    expect(html).toContain('data-arcis-surface="light"')
     expect(html).toContain('backdrop-blur-md')
-    expect(html).toContain('bg-black/80')
+    expect(html).toContain('var(--v2-scrim)')
+    expect(html).toContain('var(--v2-surface-solid)')
+    expect(html).toContain('var(--v2-accent)')
+    expect(html).toContain('var(--v2-ink)')
+    expect(html).toContain('modal-unzoom-100')
+    expect(html).toContain('v2-focus-ring')
+    expect(html).toContain('v2-tabular')
+    assertNoLegacyDarkSurface(html)
     expect(mocks.bodyScrollLocked).toBe(true)
 
-    // Segmented Switcher
+    // Segmented Switcher (reused fintech SegmentedModeSwitch with aria-pressed)
     expect(html).toContain('EVM')
     expect(html).toContain('Solana')
+    expect(html).toContain('aria-pressed="true"')
 
     // Default EVM Wallets list
     expect(html).toContain('MetaMask')
@@ -169,7 +195,8 @@ describe('UnifiedWalletModal (Uniswap inspired layout)', () => {
     expect(evmHtml).toContain('alt="OKX Wallet"')
     expect(evmHtml).toContain('alt="Phantom"')
     expect(evmHtml).toContain('alt="Rabby Wallet"')
-    expect(evmHtml).toContain('text-slate-300')
+    expect(evmHtml).toContain('text-[var(--v2-accent)]')
+    assertNoLegacyDarkSurface(evmHtml)
 
     const otherHtml = renderToStaticMarkup(
       React.createElement(UnifiedWalletModal, { onOpenCircleAuth: vi.fn(), initialSubView: 'other_wallets' })
@@ -180,6 +207,7 @@ describe('UnifiedWalletModal (Uniswap inspired layout)', () => {
     expect(otherHtml).toContain('alt="Rainbow"')
     expect(otherHtml).toContain('alt="Zerion"')
     expect(otherHtml).toContain('alt="WalletConnect"')
+    assertNoLegacyDarkSurface(otherHtml)
 
     const solanaHtml = renderToStaticMarkup(
       React.createElement(UnifiedWalletModal, { onOpenCircleAuth: vi.fn(), defaultTab: 'solana' })
@@ -190,6 +218,7 @@ describe('UnifiedWalletModal (Uniswap inspired layout)', () => {
     expect(solanaHtml).toContain('alt="OKX Wallet"')
     expect(solanaHtml).toContain('alt="Coinbase Wallet"')
     expect(solanaHtml).toContain('alt="Trust Wallet"')
+    assertNoLegacyDarkSurface(solanaHtml)
   })
 
   it('orders EVM wallets without a fake MetaMask Recent badge when no wallet was used yet', () => {
@@ -321,9 +350,12 @@ describe('UnifiedWalletModal (Uniswap inspired layout)', () => {
       React.createElement(UnifiedWalletModal, { onOpenCircleAuth: vi.fn(), defaultTab: 'evm' })
     )
 
+    expect(html).toContain('role="alert"')
+    expect(html).toContain('var(--v2-danger-soft)')
     expect(html).toContain('Connection request was cancelled in your wallet. Select a wallet to try again.')
     expect(html).not.toContain('Version: viem')
     expect(html).not.toContain('Details: [object Object]')
+    assertNoLegacyDarkSurface(html)
 
     mocks.connect.error = null
   })
@@ -486,16 +518,82 @@ describe('UnifiedWalletModal (Uniswap inspired layout)', () => {
     })
   })
 
+  describe('Network mode indicator & Solana status surfaces', () => {
+    it('shows distinct Mainnet and Testnet indicators in the modal header', () => {
+      const mainnetHtml = renderToStaticMarkup(
+        React.createElement(
+          NetworkModeProvider,
+          { initialMode: 'mainnet' },
+          React.createElement(UnifiedWalletModal, { onOpenCircleAuth: vi.fn() })
+        )
+      )
+      expect(mainnetHtml).toContain('5042')
+      expect(mainnetHtml).toContain('var(--v2-mainnet-text)')
+      assertNoLegacyDarkSurface(mainnetHtml)
+
+      const testnetHtml = renderToStaticMarkup(
+        React.createElement(
+          NetworkModeProvider,
+          { initialMode: 'testnet' },
+          React.createElement(UnifiedWalletModal, { onOpenCircleAuth: vi.fn() })
+        )
+      )
+      expect(testnetHtml).toContain('5042002')
+      expect(testnetHtml).toContain('var(--v2-testnet)')
+      assertNoLegacyDarkSurface(testnetHtml)
+    })
+
+    it('uses Meridian semantic status banners for connected and paused Solana sessions', () => {
+      const originalSolana = mocks.multiChain.solana
+      try {
+        mocks.multiChain.solana = {
+          ...originalSolana,
+          isConnected: true,
+          address: 'So11111111111111111111111111111111111111112',
+          providerName: 'phantom',
+        }
+        const testnetConnected = renderToStaticMarkup(
+          React.createElement(
+            NetworkModeProvider,
+            { initialMode: 'testnet' },
+            React.createElement(UnifiedWalletModal, { onOpenCircleAuth: vi.fn(), defaultTab: 'solana' })
+          )
+        )
+        expect(testnetConnected).toContain('role="status"')
+        expect(testnetConnected).toContain('var(--v2-mainnet-soft)')
+        expect(testnetConnected).toContain('So11...1112')
+        assertNoLegacyDarkSurface(testnetConnected)
+
+        const mainnetPaused = renderToStaticMarkup(
+          React.createElement(
+            NetworkModeProvider,
+            { initialMode: 'mainnet' },
+            React.createElement(UnifiedWalletModal, { onOpenCircleAuth: vi.fn(), defaultTab: 'solana' })
+          )
+        )
+        expect(mainnetPaused).toContain('role="status"')
+        expect(mainnetPaused).toContain('var(--v2-testnet-soft)')
+        expect(mainnetPaused).toContain('paused on Mainnet')
+        assertNoLegacyDarkSurface(mainnetPaused)
+      } finally {
+        mocks.multiChain.solana = originalSolana
+      }
+    })
+  })
+
   describe('Web2 / Passkey Log In & Sign Up Button', () => {
-    it('renders Log In / Sign Up button with signature Circle primary gradient and rounded-full styling', () => {
+    it('renders Log In / Sign Up button with Meridian cobalt primary pill styling', () => {
       const html = renderToStaticMarkup(
         React.createElement(UnifiedWalletModal, { onOpenCircleAuth: vi.fn() })
       )
 
       expect(html).toContain('Log In / Sign Up')
-      expect(html).toContain('linear-gradient(135deg, #9896ff 0%, #7c3aed 100%)')
+      expect(html).toContain('meridian-cta-btn')
+      expect(html).toContain('bg-[var(--v2-accent)]')
       expect(html).toContain('rounded-full')
       expect(html).toContain('or')
+      expect(html).not.toContain('uppercase')
+      assertNoLegacyDarkSurface(html)
     })
 
     it('renders Log In / Sign Up button also under Solana tab view', () => {
@@ -504,7 +602,9 @@ describe('UnifiedWalletModal (Uniswap inspired layout)', () => {
       )
 
       expect(html).toContain('Log In / Sign Up')
-      expect(html).toContain('linear-gradient(135deg, #9896ff 0%, #7c3aed 100%)')
+      expect(html).toContain('meridian-cta-btn')
+      expect(html).toContain('bg-[var(--v2-accent)]')
+      assertNoLegacyDarkSurface(html)
     })
   })
 })

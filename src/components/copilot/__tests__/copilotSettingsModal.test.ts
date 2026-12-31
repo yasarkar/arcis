@@ -50,12 +50,12 @@ describe('CopilotSettingsModal & Ask Arco Execution Settings', () => {
     )
 
     expect(html).toContain('Ask Arco Settings')
-    expect(html).toContain('SLIPPAGE TOLERANCE')
+    expect(html).toContain('Slippage tolerance')
     expect(html).toContain('1.0%')
     expect(html).toContain('0.1%')
     expect(html).toContain('0.5%')
     expect(html).toContain('Custom')
-    expect(html).toContain('SPEED &amp; NETWORK PRIORITY')
+    expect(html).toContain('Speed &amp; priority')
     expect(html).toContain('Save Preferences')
   })
 

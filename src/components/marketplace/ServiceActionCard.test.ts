@@ -175,9 +175,9 @@ describe('ServiceActionCard transaction truthfulness', () => {
       })
     )
     expect(inlineErrorHtml).toContain('Proceed Anyway: Swap 1/10 (1,000 USDC → WETH)')
-    expect(inlineErrorHtml).toContain('rgba(232, 140, 140, 0.14)')
+    expect(inlineErrorHtml).toContain('bg-[var(--v2-danger-soft)]')
 
-    // #20: card variant (Raw JSON / standalone card) applies the exact same error CTA tone, never bright purple
+    // #20: card variant (Raw JSON / standalone card) applies the exact same error CTA tone, never cobalt or purple
     const cardErrorHtml = render({
       type: 'swap',
       title: 'Swap 10,000 USDC → WETH',
@@ -192,7 +192,8 @@ describe('ServiceActionCard transaction truthfulness', () => {
       },
     })
     expect(cardErrorHtml).toContain('Proceed Anyway: Swap 1/10 (1,000 USDC → WETH)')
-    expect(cardErrorHtml).toContain('rgba(232, 140, 140, 0.14)')
+    expect(cardErrorHtml).toContain('bg-[var(--v2-danger-soft)]')
+    expect(cardErrorHtml).not.toContain('bg-[var(--v2-accent)]')
     expect(cardErrorHtml).not.toContain('#7c3aed')
 
     // #7: card variant shows negative quotedNetEdgeUsdc in error/warning tone rather than green +grossSpreadPct%
@@ -212,7 +213,7 @@ describe('ServiceActionCard transaction truthfulness', () => {
       },
     })
     expect(negativeEdgeCardHtml).toContain('-7.00 USDC (-7%)')
-    expect(negativeEdgeCardHtml).toContain('color:#e88c8c')
+    expect(negativeEdgeCardHtml).toContain('color:var(--v2-danger, #C81E1E)')
     expect(negativeEdgeCardHtml).not.toContain('+2.50%')
     expect(negativeEdgeCardHtml).not.toContain('+$-')
 

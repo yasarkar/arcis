@@ -1,7 +1,6 @@
 // src/components/copilot/CopilotRobotWidget.tsx
-// Floating Obsidian "Ask Arco" Pill Widget in Bottom-Right Corner (Aligned with DESIGN.md)
+// Floating "Ask Arco" Pill Widget in Bottom-Right Corner (USDC Liquid Meridian)
 
-import React, { useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Bot } from 'lucide-react'
 
@@ -9,6 +8,7 @@ interface CopilotRobotWidgetProps {
   isOpen: boolean
   onClick: () => void
   isAnalyzing?: boolean
+  surface?: 'light' | 'dark'
 }
 
 export default function CopilotRobotWidget({
@@ -16,8 +16,6 @@ export default function CopilotRobotWidget({
   onClick,
   isAnalyzing = false,
 }: CopilotRobotWidgetProps) {
-  const [isHovered, setIsHovered] = useState<boolean>(false)
-
   return createPortal(
     <div
       className="fixed bottom-6 right-6 z-50 select-none flex items-center justify-center"
@@ -27,62 +25,73 @@ export default function CopilotRobotWidget({
         right: '24px',
         zIndex: 9999,
       }}
-      onMouseEnter={() => setIsHovered(true)}
-      onMouseLeave={() => setIsHovered(false)}
     >
-      {/* Speech bubble / Tooltip on hover (appears at the top-left of the widget) */}
-      <div
-        className={`absolute bottom-full right-2 mb-3.5 transition-all duration-300 transform pointer-events-none ${
-          isHovered && !isOpen
-            ? 'opacity-100 translate-y-0 scale-100'
-            : 'opacity-0 translate-y-2 scale-95'
-        }`}
-      />
-
       {/* "Ask Arco" Capsule Pill Button */}
       <button
         onClick={onClick}
         type="button"
-        aria-label="Toggle Arco AI Copilot"
-        className={`relative group p-0.5 rounded-full transition-all duration-300 cursor-pointer focus:outline-none ${
-          isOpen ? 'scale-95' : 'hover:scale-105 active:scale-95'
+        aria-label="Ask Arco — toggle AI Copilot"
+        data-surface="light"
+        className={`relative group p-0.5 rounded-full transition-transform duration-300 cursor-pointer v2-focus-ring ${
+          isOpen ? 'scale-95' : 'hover:-translate-y-0.5 hover:scale-[1.03] active:scale-[0.98]'
         }`}
       >
-        {/* Animated Outer Glow Ring — Luxury Indigo / Purple Aura */}
+        {/* Outer Halo */}
         <div
-          className="absolute -inset-1 rounded-full bg-gradient-to-r from-indigo-500 via-purple-600 to-indigo-500 blur-md opacity-70 group-hover:opacity-100 transition-opacity animate-pulse-slow pointer-events-none"
+          aria-hidden="true"
+          className="absolute -inset-1 rounded-full bg-gradient-to-r from-[#0B53BF]/24 via-[#0EA5E9]/28 to-[#2775CA]/24 blur-md opacity-65 group-hover:opacity-100 transition-opacity duration-300 pointer-events-none"
         />
 
-        {/* Capsule Pill Body — Dark Obsidian Glass Surface */}
+        {/* Capsule Pill Body — USDC Liquid Meridian Daylight Frosted Glass */}
         <div
-          className="relative pl-1.5 pr-4 py-1.5 rounded-full flex items-center gap-2.5 border border-white/[0.12] group-hover:border-indigo-400/50 shadow-2xl transition-all"
+          className="meridian-cta-btn meridian-arco-pill relative pl-1.5 pr-4 py-1.5 rounded-full flex items-center gap-2.5 border border-[#0B53BF]/16 group-hover:border-[#0B53BF]/32 transition-[background-color,border-color,box-shadow] duration-300"
           style={{
-            background: 'linear-gradient(135deg, rgba(22, 25, 42, 0.95) 0%, rgba(15, 17, 26, 0.98) 100%)',
+            fontFamily: "'IBM Plex Sans', 'Inter', system-ui, sans-serif",
+            background:
+              'linear-gradient(135deg, rgba(255, 255, 255, 0.94) 0%, rgba(232, 241, 253, 0.88) 100%)',
             backdropFilter: 'blur(20px)',
             WebkitBackdropFilter: 'blur(20px)',
-            boxShadow: '0 12px 32px rgba(0, 0, 0, 0.75), 0 0 24px rgba(99, 102, 241, 0.2), inset 0 1px 1px rgba(255, 255, 255, 0.15)',
+            boxShadow:
+              '0 18px 40px -14px rgba(11, 83, 191, 0.30), 0 6px 16px -8px rgba(11, 26, 51, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.95)',
           }}
         >
-          {/* Left: Cybernetic Robot Avatar Circle */}
+          {/* Top Luminous Hairline */}
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute top-0 left-4 right-4 h-[1px] bg-gradient-to-r from-transparent via-[#2775CA]/45 to-transparent opacity-70 group-hover:opacity-100 group-hover:via-[#0EA5E9]/85 transition-opacity duration-300"
+          />
+
+          {/* Left: Minted Meridian Medallion Avatar */}
           <div
-            className="relative w-9 h-9 rounded-full flex items-center justify-center border border-indigo-400/40 shadow-sm"
+            className="relative w-9 h-9 rounded-full flex items-center justify-center shrink-0 transition-transform duration-300 group-hover:scale-105"
             style={{
-              background: 'linear-gradient(135deg, #161926 0%, #1e1b4b 100%)',
+              background: 'linear-gradient(145deg, #084196 0%, #0B53BF 52%, #2775CA 100%)',
+              boxShadow:
+                '0 6px 16px -6px rgba(11, 83, 191, 0.58), inset 0 1px 1px rgba(186, 230, 253, 0.65)',
             }}
           >
             <Bot
-              className={`w-5 h-5 text-indigo-300 transition-transform duration-300 ${
-                isAnalyzing ? 'animate-bounce' : 'group-hover:scale-110'
+              aria-hidden="true"
+              className={`w-[18px] h-[18px] text-white transition-transform duration-300 ${
+                isAnalyzing ? 'motion-safe:animate-pulse' : 'group-hover:scale-110'
               }`}
             />
-          </div>
-
-          {/* Right: "Ask Arco" Text & AI Badge */}
-          <div className="flex items-center gap-2">
-            <span className="text-xs md:text-sm font-bold text-white tracking-wide group-hover:text-indigo-200 transition font-display">
-              Ask Arco
+            {/* Subtle Meridian Sky Beacon (pulses only while analyzing) */}
+            <span
+              aria-hidden="true"
+              className="absolute bottom-0 right-0 flex h-2.5 w-2.5 items-center justify-center rounded-full bg-white shadow-[0_0_0_1px_rgba(11,83,191,0.16)]"
+            >
+              {isAnalyzing && (
+                <span className="meridian-live-ping absolute inset-0 rounded-full bg-[#0EA5E9]" />
+              )}
+              <span className="relative h-1.5 w-1.5 rounded-full bg-[#0EA5E9]" />
             </span>
           </div>
+
+          {/* Right: "Ask Arco" Label */}
+          <span className="text-[13px] md:text-sm font-semibold tracking-[-0.01em] text-[#0B1A33] group-hover:text-[#0B53BF] transition-colors duration-200">
+            Ask Arco
+          </span>
         </div>
       </button>
     </div>,

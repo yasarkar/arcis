@@ -17,11 +17,11 @@ import {
   XCircle,
 } from 'lucide-react'
 import { Fragment, type CSSProperties } from 'react'
-import arcisMark from '../../assets/Arc-Icon.svg'
 import type { HistoryItem } from '../../utils/history'
 import { historyDisplayChain, historyDisplayTxHash } from '../../utils/history'
 import { ChainIcon } from '../common/ChainIcon'
 import { Tooltip } from '../common/Tooltip'
+import { PRIVACY_LOCK_LABEL } from '../../types/privacy'
 import {
   formatAddress,
   formatAmountExact,
@@ -43,6 +43,9 @@ import { RenderTokenIcon } from './HistoryTokenIcon'
 
 export { isProviderClaimEntry }
 
+const ARCIS_MARK_PATH =
+  'M23.8574 0C31.0115 0 37.371 6.19775 41.7656 17.4521C44.0513 23.3056 45.7332 30.2603 46.7295 37.8262C46.8186 38.5019 46.8939 39.1888 46.9717 39.874C46.9969 39.9162 47.0119 39.9553 47.0068 39.9873C47.0068 39.9873 47.5924 43.6447 47.7168 50H47.6514C46.7829 49.2873 36.54 41.2389 19.5615 43.5693C19.8177 40.6962 20.1699 37.9004 20.625 35.2207C20.6482 35.0838 20.6755 34.9514 20.6992 34.8154C27.3585 34.6146 33.1876 35.3879 37.6572 36.4014C37.6406 36.2954 37.6263 36.1865 37.6094 36.0811C36.6906 30.3599 35.3355 25.1217 33.5879 20.6455C30.7304 13.3264 27.001 8.77832 23.8574 8.77832C20.7141 8.77863 16.9853 13.3266 14.1279 20.6455C13.4363 22.4157 12.8068 24.3036 12.2422 26.2949C11.4483 29.0854 10.7807 32.0773 10.248 35.2207C9.45968 39.8629 8.96755 44.8418 8.78613 50H0C0.405408 37.7593 2.48104 26.3352 5.9502 17.4521C10.3437 6.19798 16.7036 0.000184295 23.8574 0Z'
+
 export interface HistoryAmountProps {
   item: HistoryItem
   globalPrivate: boolean
@@ -57,13 +60,13 @@ export function HistoryAmount({
 }: HistoryAmountProps) {
   if (globalPrivate || item.isPrivate) {
     return (
-      <Tooltip content="APS Encrypted Transaction" position="top">
-        <span className="font-mono text-white tracking-wider font-semibold cursor-help">{maskSymbol}</span>
+      <Tooltip content={PRIVACY_LOCK_LABEL} position="top" surface="light">
+        <span className="font-mono text-[var(--v2-ink)] tracking-wider font-semibold cursor-help">{maskSymbol}</span>
       </Tooltip>
     )
   }
 
-  const amountClass = 'font-bold text-white font-[var(--fonts--space-grotesk)] tabular-nums flex items-center gap-1.5'
+  const amountClass = 'font-semibold text-[var(--v2-ink)] v2-tabular flex items-center gap-1.5'
   const absRaw = (val?: string) => (val ? val.toString().trim().replace(/^[+-]/, '') : val)
 
   const renderSingleAmount = (raw?: string, symbol?: string, colorClass?: string) => {
@@ -76,6 +79,11 @@ export function HistoryAmount({
     )
   }
 
+  if (item.poolAction && item.poolAction.action !== 'claim_rewards') {
+    const outgoing = item.poolAction.direction === 'out' || item.poolAction.action === 'close_loan'
+    return <span className={amountClass}>{outgoing ? '−' : '+'}{renderSingleAmount(item.amount, item.tokenSymbol)}</span>
+  }
+
   if (item.type === 'swap' && item.amountIn && item.amountOut) {
     const amountIn = absRaw(item.amountIn)
     const amountOut = absRaw(item.amountOut)
@@ -83,7 +91,7 @@ export function HistoryAmount({
       <span className={amountClass}>
         <span title={formatAmountExact(amountIn)}>{formatSubscriptAmount(amountIn)}</span>
         <RenderTokenIcon symbol={item.tokenIn} />
-        <span className="text-[var(--secondary-colors--sky-sync)] text-[10px]">{'→'}</span>
+        <span className="text-[var(--v2-accent)] text-[10px] font-bold">{'→'}</span>
         <span title={formatAmountExact(amountOut)}>{formatSubscriptAmount(amountOut)}</span>
         <RenderTokenIcon symbol={item.tokenOut} />
       </span>
@@ -94,10 +102,10 @@ export function HistoryAmount({
     const amountA = absRaw(item.amount)
     const amountB = absRaw(item.amountB)
     return (
-      <span className="font-bold text-white font-[var(--fonts--space-grotesk)] tabular-nums flex items-center gap-1">
+      <span className="font-semibold text-[var(--v2-ink)] v2-tabular flex items-center gap-1">
         <span title={formatAmountExact(amountA)}>{formatSubscriptAmount(amountA)}</span>
         <RenderTokenIcon symbol={item.tokenSymbol} />
-        <span className="text-slate-400 font-normal text-[11px]">/</span>
+        <span className="text-[var(--v2-ink-muted)] font-normal text-[11px]">/</span>
         <span title={formatAmountExact(amountB)}>{formatSubscriptAmount(amountB)}</span>
         <RenderTokenIcon symbol={item.tokenB} />
       </span>
@@ -106,10 +114,10 @@ export function HistoryAmount({
 
   if (item.type === 'ai_service') {
     const isClaim = isProviderClaimEntry(item)
-    return renderSingleAmount(item.amount, item.tokenSymbol || 'USDC', isClaim ? 'text-emerald-400' : undefined)
+    return renderSingleAmount(item.amount, item.tokenSymbol || 'USDC', isClaim ? 'text-[var(--v2-mainnet-text)]' : undefined)
   }
 
-  if (item.type === 'harvest') {
+  if (item.type === 'harvest' || item.poolAction?.action === 'claim_rewards') {
     if (item.claimedRewards?.length) {
       return (
         <span className={`${amountClass} flex-wrap`}>
@@ -117,7 +125,7 @@ export function HistoryAmount({
             const unsigned = absRaw(r.amount)
             return (
               <Fragment key={`${r.symbol}-${idx}`}>
-                {idx > 0 && <span className="text-slate-400 font-normal">,</span>}
+                {idx > 0 && <span className="text-[var(--v2-ink-muted)] font-normal">,</span>}
                 <span className="inline-flex items-center gap-1">
                   <span title={formatAmountExact(unsigned)}>{formatSubscriptAmount(unsigned)}</span>
                   <RenderTokenIcon symbol={r.symbol} />
@@ -145,21 +153,22 @@ export interface HistoryUsdValueProps {
 /** Transaction-time USD valuation cell (`$1,250.00` or `N/A` for legacy unrecorded non-USDC rows). */
 export function HistoryUsdValue({ item, globalPrivate, maskSymbol, compact = false }: HistoryUsdValueProps) {
   if (globalPrivate || item.isPrivate) {
-    return <span className="font-mono text-slate-400 tracking-wider text-xs font-semibold">{maskSymbol}</span>
+    return <span className="font-mono text-[var(--v2-ink-muted)] tracking-wider text-xs font-semibold">{maskSymbol}</span>
   }
 
   const { value } = resolveHistoricalUsdValue(item)
   if (value === null) {
     if (compact) return null
-    return <span className="text-slate-500 font-mono text-xs">N/A</span>
+    return <span className="text-[var(--v2-ink-muted)] font-mono text-xs">N/A</span>
   }
 
   const formatted = formatHistoricalUsdDisplay(value)
 
   return (
     <span
-      className={`tabular-nums font-[var(--fonts--space-grotesk)] ${compact ? 'text-[11px] text-slate-400 font-medium' : 'text-xs text-slate-200 font-semibold'
-        }`}
+      className={`v2-tabular ${
+        compact ? 'text-[11px] text-[var(--v2-ink-muted)] font-medium' : 'text-xs text-[var(--v2-ink)] font-medium'
+      }`}
     >
       {formatted}
     </span>
@@ -176,53 +185,53 @@ export interface HistoryTypeBadgeProps {
 
 const TYPE_BOX_STYLES: Record<string, CSSProperties> = {
   send: {
-    background: 'rgba(152, 150, 255, 0.12)',
-    borderColor: 'rgba(152, 150, 255, 0.28)',
-    color: 'var(--purple-1)',
+    background: 'var(--v2-accent-soft)',
+    borderColor: 'rgba(11, 83, 191, 0.22)',
+    color: 'var(--v2-accent)',
   },
   swap: {
-    background: 'rgba(152, 150, 255, 0.12)',
-    borderColor: 'rgba(152, 150, 255, 0.28)',
-    color: 'var(--purple-1)',
+    background: 'var(--v2-accent-soft)',
+    borderColor: 'rgba(11, 83, 191, 0.22)',
+    color: 'var(--v2-accent)',
   },
   bridge: {
-    background: 'rgba(152, 150, 255, 0.12)',
-    borderColor: 'rgba(152, 150, 255, 0.28)',
-    color: 'var(--purple-1)',
+    background: 'var(--v2-accent-soft)',
+    borderColor: 'rgba(11, 83, 191, 0.22)',
+    color: 'var(--v2-accent)',
   },
   deposit: {
-    background: 'rgba(152, 150, 255, 0.12)',
-    borderColor: 'rgba(152, 150, 255, 0.28)',
-    color: 'var(--purple-1)',
+    background: 'var(--v2-accent-soft)',
+    borderColor: 'rgba(11, 83, 191, 0.22)',
+    color: 'var(--v2-accent)',
   },
   add_liquidity: {
-    background: 'rgba(1, 208, 98, 0.08)',
-    borderColor: 'rgba(1, 208, 98, 0.22)',
-    color: 'rgba(1, 208, 98, 0.85)',
+    background: 'var(--v2-mainnet-soft)',
+    borderColor: 'rgba(8, 115, 81, 0.22)',
+    color: 'var(--v2-mainnet-text)',
   },
   remove_liquidity: {
-    background: 'rgba(244, 63, 94, 0.08)',
-    borderColor: 'rgba(244, 63, 94, 0.22)',
-    color: 'rgba(251, 113, 133, 0.85)',
+    background: 'var(--v2-danger-soft)',
+    borderColor: 'rgba(200, 30, 30, 0.22)',
+    color: 'var(--v2-danger)',
   },
   harvest: {
-    background: 'rgba(233, 161, 63, 0.10)',
-    borderColor: 'rgba(233, 161, 63, 0.25)',
-    color: 'var(--secondary-colors--blockstream-gold)',
+    background: 'var(--v2-testnet-soft)',
+    borderColor: 'rgba(163, 81, 10, 0.22)',
+    color: 'var(--v2-testnet)',
   },
   ai_service: {
-    background: 'rgba(168, 85, 247, 0.12)',
-    borderColor: 'rgba(168, 85, 247, 0.28)',
-    color: '#c084fc',
+    background: 'var(--v2-surface-subtle)',
+    borderColor: 'rgba(8, 65, 150, 0.26)',
+    color: 'var(--v2-accent-hover)',
   },
   provider_claim: {
-    background: 'rgba(1, 208, 98, 0.10)',
-    borderColor: 'rgba(1, 208, 98, 0.25)',
-    color: 'var(--earned-green)',
+    background: 'var(--v2-mainnet-soft)',
+    borderColor: 'rgba(8, 115, 81, 0.22)',
+    color: 'var(--v2-mainnet-text)',
   },
 }
 
-/** Type icon + label ("Bridge", "x402 AI", "Provider Claim", …) + optional MEMO badge. */
+/** Type icon + label ("Bridge", "x402 AI", "Provider Claim", …) + optional Memo badge. */
 export function HistoryTypeBadge({
   item,
   globalPrivate = false,
@@ -262,7 +271,15 @@ export function HistoryTypeBadge({
                         ? 'Remove LP'
                         : item.type === 'harvest'
                           ? 'Harvest'
-                          : item.type
+                          : item.type === 'send'
+                            ? 'Send'
+                            : item.type === 'swap'
+                              ? 'Swap'
+                              : item.type === 'bridge'
+                                ? 'Bridge'
+                                : item.type === 'deposit'
+                                  ? 'Deposit'
+                                  : item.type
 
   const styleKey = claim
     ? 'provider_claim'
@@ -282,6 +299,7 @@ export function HistoryTypeBadge({
       <div
         className={`${boxClass} flex items-center justify-center shrink-0 border`}
         style={boxStyle}
+        aria-hidden="true"
       >
         {mainnetAction === 'earn_deposit' && <PlusCircle className={iconClass} />}
         {mainnetAction === 'earn_withdraw' && <MinusCircle className={iconClass} />}
@@ -302,23 +320,17 @@ export function HistoryTypeBadge({
         {!mainnetAction && item.type === 'harvest' && <Coins className={iconClass} />}
       </div>
       <span
-        className={`font-semibold text-white uppercase tracking-wide truncate ${size === 'sm' ? 'text-[11px]' : 'text-xs'}`}
-        style={{ fontFamily: 'var(--font-app)' }}
+        className={`font-semibold text-[var(--v2-ink)] truncate ${size === 'sm' ? 'text-[11px]' : 'text-xs'}`}
       >
         {label}
       </span>
       {hasMemo && (
-        <Tooltip content={item.memo!.trim()} position="top" align="start" portal>
+        <Tooltip content={item.memo!.trim()} position="top" align="start" portal surface="light">
           <span
-            className="px-1.5 py-0.5 rounded text-[9px] font-semibold uppercase tracking-wider shrink-0 cursor-help border"
-            style={{
-              background: 'rgba(152, 150, 255, 0.12)',
-              borderColor: 'rgba(152, 150, 255, 0.28)',
-              color: 'var(--purple-1)',
-              fontFamily: 'var(--fonts--space-mono)',
-            }}
+            className="px-1.5 py-0.5 rounded-full text-[9px] font-mono font-semibold uppercase tracking-wider shrink-0 cursor-help border border-[var(--v2-accent)]/25 bg-[var(--v2-accent-soft)] text-[var(--v2-accent-hover)]"
+            style={{ fontFamily: 'var(--v2-font-mono)' }}
           >
-            MEMO
+            Memo
           </span>
         </Tooltip>
       )}
@@ -337,14 +349,14 @@ export function HistoryChainIcons({ item }: HistoryChainIconsProps) {
   if (item.type === 'bridge' && item.destChain) {
     const bridgeTooltip = `${formatChain(item.sourceChain || 'Arc_Testnet')} → ${formatChain(item.destChain)}`
     return (
-      <Tooltip content={bridgeTooltip} position="top" portal>
-        <div className="inline-flex items-center gap-1.5 px-2 py-1.5 rounded-xl bg-white/[0.04] border border-white/[0.08] group-hover:border-white/20 group-hover:bg-white/[0.08] transition-all shadow-sm">
+      <Tooltip content={bridgeTooltip} position="top" portal surface="light">
+        <div className="inline-flex items-center gap-1.5 px-2 py-1.5 rounded-xl bg-[var(--v2-surface-solid)] border border-[var(--v2-border)] group-hover:border-[var(--v2-border-strong)] transition-colors shadow-[0_2px_6px_-2px_rgba(11,26,51,0.08)]">
           <ChainIcon
             chainKeyOrIconId={item.sourceChain || 'arc'}
             size={22}
             className="w-[22px] h-[22px] rounded-full object-contain shrink-0"
           />
-          <span className="text-[var(--secondary-colors--sky-sync)] font-bold text-xs leading-none">→</span>
+          <span className="text-[var(--v2-accent)] font-bold text-xs leading-none" aria-hidden="true">→</span>
           <ChainIcon chainKeyOrIconId={item.destChain} size={22} className="w-[22px] h-[22px] rounded-full object-contain shrink-0" />
         </div>
       </Tooltip>
@@ -352,8 +364,8 @@ export function HistoryChainIcons({ item }: HistoryChainIconsProps) {
   }
 
   return (
-    <Tooltip content={formatChain(chainKey)} position="top" portal>
-      <div className="inline-flex items-center justify-center w-9 h-9 rounded-xl bg-white/[0.04] border border-white/[0.08] group-hover:border-white/20 group-hover:bg-white/[0.08] transition-all shadow-sm">
+    <Tooltip content={formatChain(chainKey)} position="top" portal surface="light">
+      <div className="inline-flex items-center justify-center w-9 h-9 rounded-xl bg-[var(--v2-surface-solid)] border border-[var(--v2-border)] group-hover:border-[var(--v2-border-strong)] transition-colors shadow-[0_2px_6px_-2px_rgba(11,26,51,0.08)]">
         <ChainIcon
           chainKeyOrIconId={chainKey}
           size={22}
@@ -388,12 +400,13 @@ function InlineCopyButton({
       }}
       aria-label={isCopied ? 'Copied' : label}
       title={isCopied ? 'Copied!' : label}
-      className={`p-1 rounded-lg transition-all cursor-pointer shrink-0 ${isCopied
-          ? 'text-[var(--earned-green)] bg-[rgba(1,208,98,0.1)] opacity-100'
-          : 'text-slate-500 hover:text-white hover:bg-white/[0.08] sm:opacity-65 sm:group-hover:opacity-100'
-        }`}
+      className={`p-1 rounded-lg transition-[background-color,color,opacity] duration-150 cursor-pointer shrink-0 v2-focus-ring ${
+        isCopied
+          ? 'text-[var(--v2-mainnet-text)] bg-[var(--v2-mainnet-soft)] opacity-100'
+          : 'text-[var(--v2-ink-muted)] hover:text-[var(--v2-accent)] hover:bg-[var(--v2-accent-soft)] sm:opacity-70 sm:group-hover:opacity-100'
+      }`}
     >
-      {isCopied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+      {isCopied ? <Check className="w-3 h-3" aria-hidden="true" /> : <Copy className="w-3 h-3" aria-hidden="true" />}
     </button>
   )
 }
@@ -401,11 +414,20 @@ function InlineCopyButton({
 function ArcisBrandPrefix({ isMatch = false }: { isMatch?: boolean }) {
   return (
     <span
-      className={`inline-flex items-center gap-1 shrink-0 font-semibold ${isMatch ? 'text-indigo-950' : 'text-white/90'
-        }`}
-      style={{ fontFamily: 'var(--font-app)' }}
+      className={`inline-flex items-center gap-1 shrink-0 font-semibold ${
+        isMatch ? 'text-[var(--v2-accent-hover)]' : 'text-[var(--v2-ink)]'
+      }`}
     >
-      <img src={arcisMark} alt="" aria-hidden="true" className="w-3.5 h-3.5 object-contain shrink-0" />
+      <svg
+        width="14"
+        height="14"
+        viewBox="0 0 48 50"
+        fill="currentColor"
+        aria-hidden="true"
+        className="w-3.5 h-3.5 shrink-0"
+      >
+        <path d={ARCIS_MARK_PATH} />
+      </svg>
       <span>Arcis:</span>
     </span>
   )
@@ -433,12 +455,12 @@ export function HistoryRecipient({
   setHoveredRecipient,
 }: HistoryRecipientProps) {
   if (globalPrivate || item.isPrivate) {
-    return <span className="font-mono text-white tracking-wider font-semibold truncate">*****</span>
+    return <span className="font-mono text-[var(--v2-ink)] tracking-wider font-semibold truncate">*****</span>
   }
 
   if (
     item.poolName &&
-    (item.type === 'add_liquidity' || item.type === 'remove_liquidity' || item.type === 'harvest')
+    (item.type === 'pool_action' || item.type === 'add_liquidity' || item.type === 'remove_liquidity' || item.type === 'harvest')
   ) {
     const targetChain = item.sourceChain || (item.networkMode === 'mainnet' ? 'Arc' : 'Arc_Testnet')
     const explorerUrl = item.recipient ? getAddressExplorerLink(item.recipient, targetChain, item.networkMode) : undefined
@@ -447,7 +469,7 @@ export function HistoryRecipient({
     const content = (
       <>
         <ArcisBrandPrefix isMatch={isMatch} />
-        <span className={`truncate font-sans font-medium ${isMatch ? 'text-indigo-950' : 'text-slate-200'}`}>
+        <span className={`truncate font-sans font-medium ${isMatch ? 'text-[var(--v2-accent-hover)]' : 'text-[var(--v2-ink-muted)]'}`}>
           {item.poolName}
         </span>
       </>
@@ -455,8 +477,8 @@ export function HistoryRecipient({
     const matchClass = isMatch
       ? `px-1.5 -mx-1.5 ${RECIPIENT_MATCH_HIGHLIGHT_CLASS}`
       : explorerUrl
-        ? 'text-slate-300 hover:text-white hover:underline decoration-white/30 underline-offset-4'
-        : 'text-slate-300'
+        ? 'text-[var(--v2-ink-muted)] hover:text-[var(--v2-accent)] hover:underline decoration-[var(--v2-accent)]/40 underline-offset-4 v2-focus-ring'
+        : 'text-[var(--v2-ink-muted)]'
     return (
       <div className="inline-flex items-center gap-1 min-w-0 max-w-full">
         {explorerUrl ? (
@@ -466,7 +488,7 @@ export function HistoryRecipient({
             rel="noopener noreferrer"
             onMouseEnter={() => setHoveredRecipient(hoverKey)}
             onMouseLeave={() => setHoveredRecipient(null)}
-            className={`inline-flex items-center gap-1.5 py-0.5 rounded-md font-mono text-xs transition-all duration-150 group/recip cursor-pointer min-w-0 max-w-full ${matchClass}`}
+            className={`inline-flex items-center gap-1.5 py-0.5 rounded-md font-mono text-xs transition-[background-color,border-color,color,box-shadow] duration-150 group/recip cursor-pointer min-w-0 max-w-full ${matchClass}`}
           >
             {content}
           </a>
@@ -474,7 +496,7 @@ export function HistoryRecipient({
           <span
             onMouseEnter={() => setHoveredRecipient(hoverKey)}
             onMouseLeave={() => setHoveredRecipient(null)}
-            className={`inline-flex items-center gap-1.5 py-0.5 rounded-md font-mono text-xs transition-all duration-150 min-w-0 max-w-full ${matchClass}`}
+            className={`inline-flex items-center gap-1.5 py-0.5 rounded-md font-mono text-xs transition-[background-color,border-color,color,box-shadow] duration-150 min-w-0 max-w-full ${matchClass}`}
           >
             {content}
           </span>
@@ -491,9 +513,10 @@ export function HistoryRecipient({
       <span
         onMouseEnter={() => setHoveredRecipient(hoverKey)}
         onMouseLeave={() => setHoveredRecipient(null)}
-        className={`inline-flex items-center gap-1.5 py-0.5 rounded-md min-w-0 max-w-full font-sans font-medium text-xs transition-all duration-150 ${isMatch ? `px-1.5 -mx-1.5 ${RECIPIENT_MATCH_HIGHLIGHT_CLASS}` : ''
-          }`}
-        style={isMatch ? undefined : { color: isClaim ? 'var(--earned-green)' : 'var(--purple-1)' }}
+        className={`inline-flex items-center gap-1.5 py-0.5 rounded-md min-w-0 max-w-full font-sans font-medium text-xs transition-[background-color,border-color,color,box-shadow] duration-150 ${
+          isMatch ? `px-1.5 -mx-1.5 ${RECIPIENT_MATCH_HIGHLIGHT_CLASS}` : ''
+        }`}
+        style={isMatch ? undefined : { color: isClaim ? 'var(--v2-mainnet-text)' : 'var(--v2-accent-hover)' }}
       >
         <ArcisBrandPrefix isMatch={isMatch} />
         <span className="truncate">{item.serviceName}</span>
@@ -503,7 +526,7 @@ export function HistoryRecipient({
 
   if (item.type === 'bridge' && item.destChain && !item.recipient) {
     return (
-      <span className="bg-[rgba(47,87,140,0.3)] text-[var(--secondary-colors--sky-sync)] border border-[rgba(172,198,233,0.3)] text-[10px] font-bold px-2 py-0.5 rounded font-[var(--fonts--space-mono)]">
+      <span className="bg-[var(--v2-accent-soft)] text-[var(--v2-accent-hover)] border border-[var(--v2-accent)]/22 text-[10px] font-mono font-semibold px-2 py-0.5 rounded-full">
         {formatChain(item.destChain)}
       </span>
     )
@@ -512,12 +535,12 @@ export function HistoryRecipient({
   if (!item.recipient) {
     if (item.destChain) {
       return (
-        <span className="bg-[rgba(47,87,140,0.3)] text-[var(--secondary-colors--sky-sync)] border border-[rgba(172,198,233,0.3)] text-[10px] font-bold px-2 py-0.5 rounded font-[var(--fonts--space-mono)]">
+        <span className="bg-[var(--v2-accent-soft)] text-[var(--v2-accent-hover)] border border-[var(--v2-accent)]/22 text-[10px] font-mono font-semibold px-2 py-0.5 rounded-full">
           {formatChain(item.destChain)}
         </span>
       )
     }
-    return <span className="text-slate-500 font-mono text-xs">-</span>
+    return <span className="text-[var(--v2-ink-muted)] font-mono text-xs">—</span>
   }
 
   const normRecipient = item.recipient.toLowerCase()
@@ -533,10 +556,11 @@ export function HistoryRecipient({
         rel="noopener noreferrer"
         onMouseEnter={() => setHoveredRecipient(normRecipient)}
         onMouseLeave={() => setHoveredRecipient(null)}
-        className={`inline-flex items-center gap-1.5 py-0.5 rounded-md font-mono text-xs transition-all duration-150 select-none group/recip cursor-pointer ${isMatch
+        className={`inline-flex items-center gap-1.5 py-0.5 rounded-md font-mono v2-tabular text-xs transition-[background-color,border-color,color,box-shadow] duration-150 select-none group/recip cursor-pointer v2-focus-ring ${
+          isMatch
             ? `px-1.5 -mx-1.5 ${RECIPIENT_MATCH_HIGHLIGHT_CLASS}`
-            : 'text-slate-300 hover:text-white hover:underline decoration-white/30 underline-offset-4'
-          }`}
+            : 'text-[var(--v2-ink-muted)] hover:text-[var(--v2-accent)] hover:underline decoration-[var(--v2-accent)]/40 underline-offset-4'
+        }`}
       >
         <span>{formatAddress(item.recipient)}</span>
       </a>
@@ -575,12 +599,13 @@ export function HistoryPreviewButton({
       aria-label="Quick preview transaction"
       aria-expanded={isPreviewOpen}
       title="Quick Preview"
-      className={`p-1 rounded-xl transition-all cursor-pointer active:scale-95 ${isPreviewOpen
-          ? 'text-white bg-[rgba(152,150,255,0.25)] ring-1 ring-[rgba(152,150,255,0.45)]'
-          : 'text-slate-400 hover:text-white hover:bg-white/[0.08]'
-        }`}
+      className={`p-1.5 rounded-xl transition-[transform,background-color,color,box-shadow] duration-150 cursor-pointer active:scale-95 v2-focus-ring ${
+        isPreviewOpen
+          ? 'text-[var(--v2-accent-hover)] bg-[var(--v2-accent-soft)] ring-1 ring-[var(--v2-accent)]/35'
+          : 'text-[var(--v2-ink-muted)] hover:text-[var(--v2-accent)] hover:bg-[var(--v2-accent-soft)]'
+      }`}
     >
-      <Eye className="w-3.5 h-3.5" />
+      <Eye className="w-3.5 h-3.5" aria-hidden="true" />
     </button>
   )
 }
@@ -606,14 +631,14 @@ export function HistoryHashActions({
   const hideCopy = Boolean(globalPrivate || item.isPrivate)
 
   return (
-    <div className="inline-flex items-center gap-1 font-mono whitespace-nowrap">
+    <div className="inline-flex items-center gap-1 font-mono v2-tabular whitespace-nowrap">
       <a
         href={getExplorerLink(txHash, chainKey, item.networkMode)}
         target="_blank"
         rel="noopener noreferrer"
-        className="inline-flex items-center text-slate-200 hover:text-white hover:underline decoration-white/30 underline-offset-4 font-medium transition-all group/tx select-none cursor-pointer"
+        className="inline-flex items-center text-[var(--v2-ink)] hover:text-[var(--v2-accent)] hover:underline decoration-[var(--v2-accent)]/40 underline-offset-4 font-medium transition-colors rounded-sm select-none cursor-pointer v2-focus-ring"
       >
-        <span className="group-hover/tx:text-white">{formatAddress(txHash)}</span>
+        <span>{formatAddress(txHash)}</span>
       </a>
 
       {!hideCopy && (
@@ -631,9 +656,9 @@ export function HistoryHashActions({
         onClick={() => onSelectReceipt(item)}
         aria-label="Open transaction receipt"
         title="Full Digital Receipt"
-        className="p-1 rounded-xl text-indigo-300/70 hover:text-white hover:bg-indigo-500/15 active:scale-95 transition-all cursor-pointer"
+        className="p-1 rounded-lg text-[var(--v2-accent)] hover:bg-[var(--v2-accent-soft)] active:scale-95 transition-[transform,background-color,color] duration-150 cursor-pointer v2-focus-ring"
       >
-        <FileText className="w-3.5 h-3.5 text-[var(--purple-1)]" />
+        <FileText className="w-3.5 h-3.5" aria-hidden="true" />
       </button>
     </div>
   )

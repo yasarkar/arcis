@@ -10,6 +10,7 @@ import { TOKEN_ICON_MAP, UsdcIcon } from '../../config/tokenIcons'
 interface TokenIconProps {
   symbol?: string
   className?: string
+  surface?: 'light' | 'dark'
 }
 
 /**
@@ -49,7 +50,7 @@ export function CopilotTokenIcon({ symbol = 'USDC', className = 'w-4 h-4' }: Tok
     return (
       <div className="relative inline-flex items-center justify-center">
         <img src={UsdcIcon} alt="af-USDC" className={`${className} object-contain inline-block`} />
-        <span className="absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full bg-emerald-500 border border-slate-900" />
+        <span className="absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full bg-[var(--v2-mainnet)] border border-[var(--v2-surface-solid)]" />
       </div>
     )
   }
@@ -68,9 +69,7 @@ export function CopilotTokenIcon({ symbol = 'USDC', className = 'w-4 h-4' }: Tok
 
   // Graceful fallback circle with symbol initial
   return (
-    <div
-      className={`${className} rounded-full bg-[#161926] border border-white/[0.08] inline-flex items-center justify-center text-[9px] font-bold text-indigo-200 select-none`}
-    >
+    <div className={`${className} rounded-full inline-flex items-center justify-center text-[9px] font-bold select-none bg-[var(--v2-accent-soft)] border border-[var(--v2-border)] text-[var(--v2-accent)]`}>
       {sym.slice(0, 1).toUpperCase() || '?'}
     </div>
   )
@@ -80,6 +79,7 @@ interface NetworkBadgeProps {
   chainName: string
   className?: string
   iconOnly?: boolean
+  surface?: 'light' | 'dark'
 }
 
 export function CopilotNetworkBadge({ chainName, className = '', iconOnly = false }: NetworkBadgeProps) {
@@ -92,16 +92,14 @@ export function CopilotNetworkBadge({ chainName, className = '', iconOnly = fals
       return <img src={ArcLogo} alt="Arc" className="w-5 h-5 object-contain inline-block" />
     }
     return (
-      <span className="w-5 h-5 rounded-full overflow-hidden inline-flex items-center justify-center bg-slate-900">
+      <span className="w-5 h-5 rounded-full overflow-hidden inline-flex items-center justify-center bg-[var(--v2-surface-solid)] border border-[var(--v2-border)]">
         <ChainIcon chainKeyOrIconId={effectiveChain} size={20} className="w-5 h-5 rounded-full" />
       </span>
     )
   }
 
   return (
-    <span
-      className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-slate-900/90 text-sm font-semibold text-slate-200 select-text ${className}`}
-    >
+    <span className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg text-sm font-semibold select-text bg-[var(--v2-surface-subtle)] border border-[var(--v2-border)] text-[var(--v2-ink)] ${className}`}>
       {isArc ? (
         <img src={ArcLogo} alt="Arc" className="w-5 h-5 object-contain" />
       ) : (

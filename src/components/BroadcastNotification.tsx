@@ -200,9 +200,9 @@ export function ChainIconBadge({
     return (
       <div
         style={{ width: size, height: size }}
-        className={`rounded-full bg-slate-800 flex items-center justify-center shrink-0 ${className}`}
+        className={`rounded-full bg-[var(--v2-surface-subtle)] border border-[var(--v2-border)] flex items-center justify-center shrink-0 ${className}`}
       >
-        <Layers className="w-2.5 h-2.5 text-slate-400" />
+        <Layers className="w-2.5 h-2.5 text-[var(--v2-ink-muted)]" />
       </div>
     )
   }
@@ -308,7 +308,7 @@ export function ExplorerAddressBadge({
 
   if (!isRealAddress) {
     return (
-      <span className={`font-mono text-[11px] text-white font-medium ${className}`} title={trimmed}>
+      <span className={`font-mono text-xs text-[var(--v2-ink)] font-medium ${className}`} title={trimmed}>
         {label ? `${label} (${trimmed})` : trimmed}
       </span>
     )
@@ -319,15 +319,15 @@ export function ExplorerAddressBadge({
       href={explorerUrl}
       target="_blank"
       rel="noopener noreferrer"
-      className={`group/addr inline-flex items-center gap-1 font-mono text-[11px] font-semibold text-white hover:text-indigo-400 transition-colors duration-150 cursor-pointer no-underline ${className}`}
+      className={`group/addr inline-flex items-center gap-1 font-mono text-xs font-medium text-[var(--v2-accent)] hover:text-[var(--v2-accent-hover)] transition-colors duration-150 cursor-pointer no-underline v2-focus-ring rounded-sm ${className}`}
       title={`View ${trimmed} on ${getExplorerName(targetNetwork, effectiveMode)}`}
       onClick={(e) => e.stopPropagation()}
     >
-      <span className="text-white group-hover/addr:text-indigo-400 hover:text-indigo-400 transition-colors duration-150">
+      <span className="text-[var(--v2-accent)] group-hover/addr:text-[var(--v2-accent-hover)] transition-colors duration-150">
         {label ? `${label} (${formattedAddress})` : formattedAddress}
       </span>
       {showExternalIcon && (
-        <ArrowUpRightFromSquare className="w-2.5 h-2.5 text-white group-hover/addr:text-indigo-400 group-hover/addr:translate-x-0.5 group-hover/addr:-translate-y-0.5 transition-all duration-200 shrink-0" />
+        <ArrowUpRightFromSquare className="w-2.5 h-2.5 text-[var(--v2-accent)] group-hover/addr:text-[var(--v2-accent-hover)] group-hover/addr:translate-x-0.5 group-hover/addr:-translate-y-0.5 transition-[transform,color] duration-200 shrink-0" />
       )}
     </a>
   )
@@ -936,12 +936,13 @@ function BroadcastContainer({
 
   const content = (
     <div
+      data-arcis-surface="light"
       aria-live="polite"
       aria-atomic="false"
       role="region"
       aria-label="Transaction and broadcast notifications"
-      className="fixed bottom-6 left-6 z-[100000] flex flex-col-reverse gap-3 w-[calc(100vw-3rem)] sm:w-[460px] md:w-[480px] lg:w-[500px] max-w-[500px] pointer-events-none"
-      style={{ fontFamily: 'var(--fonts--dm-sans, sans-serif)' }}
+      className="fixed bottom-6 left-6 z-[100000] flex flex-col-reverse gap-3 w-[calc(100vw-3rem)] sm:w-[440px] md:w-[460px] max-w-[460px] pointer-events-none"
+      style={{ fontFamily: 'var(--v2-font-sans)' }}
     >
       {broadcasts.map(broadcast => (
         <BroadcastCard key={broadcast.id} broadcast={broadcast} onRemove={onRemove} />
@@ -1046,36 +1047,35 @@ export function BroadcastCard({
 
   return (
     <div
+      data-arcis-surface="light"
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}
-      className="w-full pointer-events-auto animate-slide-in-left relative overflow-hidden rounded-2xl p-4 transition-all duration-300"
+      className="meridian-glass w-full pointer-events-auto animate-slide-in-left relative overflow-hidden rounded-2xl p-4 transition-[transform,opacity,border-color,box-shadow] duration-200"
       style={{
-        background: 'rgba(13, 19, 35, 0.96)',
-        backdropFilter: 'blur(16px)',
-        WebkitBackdropFilter: 'blur(16px)',
-        border: isPending
-          ? '1px solid rgba(56, 189, 248, 0.4)'
+        fontFamily: 'var(--v2-font-sans)',
+        borderColor: isPending
+          ? 'rgba(11, 83, 191, 0.28)'
           : isSuccess
-            ? '1px solid rgba(52, 211, 153, 0.4)'
+            ? 'rgba(12, 138, 97, 0.28)'
             : isCanceled
-              ? '1px solid rgba(245, 158, 11, 0.45)'
+              ? 'rgba(163, 81, 10, 0.30)'
               : isFailed
-                ? '1px solid rgba(248, 113, 113, 0.4)'
-                : '1px solid rgba(148, 163, 184, 0.25)',
+                ? 'rgba(200, 30, 30, 0.28)'
+                : 'var(--v2-border)',
         boxShadow: isPending
-          ? '0 12px 32px -4px rgba(6, 182, 212, 0.25), 0 0 16px rgba(56, 189, 248, 0.15)'
+          ? 'inset 0 1px 0 rgba(255, 255, 255, 0.92), 0 16px 36px -14px rgba(11, 83, 191, 0.24)'
           : isSuccess
-            ? '0 12px 32px -4px rgba(16, 185, 129, 0.25), 0 0 16px rgba(52, 211, 153, 0.15)'
+            ? 'inset 0 1px 0 rgba(255, 255, 255, 0.92), 0 16px 36px -14px rgba(12, 138, 97, 0.20)'
             : isCanceled
-              ? '0 12px 32px -4px rgba(245, 158, 11, 0.25), 0 0 16px rgba(251, 191, 36, 0.15)'
+              ? 'inset 0 1px 0 rgba(255, 255, 255, 0.92), 0 16px 36px -14px rgba(163, 81, 10, 0.20)'
               : isFailed
-                ? '0 12px 32px -4px rgba(239, 68, 68, 0.25), 0 0 16px rgba(248, 113, 113, 0.15)'
-                : '0 12px 32px -4px rgba(0, 0, 0, 0.5)',
+                ? 'inset 0 1px 0 rgba(255, 255, 255, 0.92), 0 16px 36px -14px rgba(200, 30, 30, 0.20)'
+                : 'inset 0 1px 0 rgba(255, 255, 255, 0.92), 0 16px 36px -14px rgba(11, 26, 51, 0.16)',
       }}
     >
-      {/* Pending Animated Glow Line at Top */}
+      {/* Pending Animated Accent Line at Top */}
       {isPending && (
-        <div className="absolute top-0 left-0 right-0 h-[2px] bg-gradient-to-r from-transparent via-cyan-400 to-transparent animate-pulse" />
+        <div className="absolute top-0 left-0 right-0 h-[2px] bg-gradient-to-r from-transparent via-[var(--v2-accent-mid)] to-transparent animate-pulse" />
       )}
 
       {/* TOP ROW: Icon + Title + Badge + Close Button */}
@@ -1084,68 +1084,68 @@ export function BroadcastCard({
           {/* Status Icon */}
           <div className="shrink-0 flex items-center justify-center">
             {isPending && (
-              <div className="w-6 h-6 rounded-full bg-cyan-500/15 border border-cyan-500/40 flex items-center justify-center">
-                <Loader2 className="w-3.5 h-3.5 text-cyan-400 animate-spin" />
+              <div className="w-7 h-7 rounded-full bg-[var(--v2-accent-soft)] border border-[var(--v2-accent)]/25 flex items-center justify-center">
+                <Loader2 className="w-3.5 h-3.5 text-[var(--v2-accent)] animate-spin" aria-hidden="true" />
               </div>
             )}
             {isSuccess && (
-              <div className="w-6 h-6 rounded-full bg-emerald-500/15 border border-emerald-500/40 flex items-center justify-center">
-                <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+              <div className="w-7 h-7 rounded-full bg-[var(--v2-mainnet-soft)] border border-[var(--v2-mainnet)]/25 flex items-center justify-center">
+                <CheckCircle2 className="w-4 h-4 text-[var(--v2-mainnet-text)]" aria-hidden="true" />
               </div>
             )}
             {isCanceled && (
-              <div className="w-6 h-6 rounded-full bg-amber-500/15 border border-amber-500/40 flex items-center justify-center">
-                <Ban className="w-3.5 h-3.5 text-amber-400" />
+              <div className="w-7 h-7 rounded-full bg-[var(--v2-testnet-soft)] border border-[var(--v2-testnet)]/25 flex items-center justify-center">
+                <Ban className="w-4 h-4 text-[var(--v2-testnet)]" aria-hidden="true" />
               </div>
             )}
             {isFailed && (
-              <div className="w-6 h-6 rounded-full bg-rose-500/15 border border-rose-500/40 flex items-center justify-center">
-                <AlertCircle className="w-4 h-4 text-rose-400" />
+              <div className="w-7 h-7 rounded-full bg-[var(--v2-danger-soft)] border border-[var(--v2-danger)]/25 flex items-center justify-center">
+                <AlertCircle className="w-4 h-4 text-[var(--v2-danger)]" aria-hidden="true" />
               </div>
             )}
             {!isPending && !isSuccess && !isFailed && !isCanceled && (
-              <div className="w-6 h-6 rounded-full bg-blue-500/15 border border-blue-500/40 flex items-center justify-center">
-                <div className="w-2 h-2 rounded-full bg-blue-400" />
+              <div className="w-7 h-7 rounded-full bg-[var(--v2-accent-soft)] border border-[var(--v2-border)] flex items-center justify-center">
+                <div className="w-2 h-2 rounded-full bg-[var(--v2-accent)]" aria-hidden="true" />
               </div>
             )}
           </div>
 
           {/* Title */}
-          <span className="text-sm font-semibold text-white truncate tracking-wide">
+          <span className="text-sm font-semibold text-[var(--v2-ink)] truncate tracking-[-0.01em]">
             {title}
           </span>
 
           {/* Status Badge Pill */}
           <span
-            className="shrink-0 px-2 py-0.5 text-[10px] font-bold rounded-full border uppercase tracking-wider"
+            className="shrink-0 px-2.5 py-0.5 text-[11px] font-semibold rounded-full border v2-tabular"
             style={{
               background: isPending
-                ? 'rgba(6, 182, 212, 0.15)'
+                ? 'var(--v2-accent-soft)'
                 : isSuccess
-                  ? 'rgba(16, 185, 129, 0.15)'
+                  ? 'var(--v2-mainnet-soft)'
                   : isCanceled
-                    ? 'rgba(245, 158, 11, 0.15)'
+                    ? 'var(--v2-testnet-soft)'
                     : isFailed
-                      ? 'rgba(239, 68, 68, 0.15)'
-                      : 'rgba(148, 163, 184, 0.15)',
+                      ? 'var(--v2-danger-soft)'
+                      : 'var(--v2-surface-subtle)',
               borderColor: isPending
-                ? 'rgba(6, 182, 212, 0.4)'
+                ? 'rgba(11, 83, 191, 0.22)'
                 : isSuccess
-                  ? 'rgba(16, 185, 129, 0.4)'
+                  ? 'rgba(12, 138, 97, 0.22)'
                   : isCanceled
-                    ? 'rgba(245, 158, 11, 0.4)'
+                    ? 'rgba(163, 81, 10, 0.22)'
                     : isFailed
-                      ? 'rgba(239, 68, 68, 0.4)'
-                      : 'rgba(148, 163, 184, 0.3)',
+                      ? 'rgba(200, 30, 30, 0.22)'
+                      : 'var(--v2-border)',
               color: isPending
-                ? '#38bdf8'
+                ? 'var(--v2-accent)'
                 : isSuccess
-                  ? '#34d399'
+                  ? 'var(--v2-mainnet-text)'
                   : isCanceled
-                    ? '#fbbf24'
+                    ? 'var(--v2-testnet)'
                     : isFailed
-                      ? '#f87171'
-                      : '#cbd5e1',
+                      ? 'var(--v2-danger)'
+                      : 'var(--v2-ink-muted)',
             }}
           >
             {displayBadge}
@@ -1154,11 +1154,12 @@ export function BroadcastCard({
 
         {/* Close Button */}
         <button
+          type="button"
           onClick={() => onRemove(id)}
-          className="shrink-0 p-1 text-slate-400 hover:text-white rounded-lg transition-colors cursor-pointer"
+          className="shrink-0 inline-flex items-center justify-center w-7 h-7 text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] hover:bg-[var(--v2-surface-subtle)] rounded-lg transition-colors cursor-pointer v2-focus-ring"
           aria-label="Close notification"
         >
-          <X className="w-3.5 h-3.5" />
+          <X className="w-3.5 h-3.5" aria-hidden="true" />
         </button>
       </div>
 
@@ -1174,9 +1175,9 @@ export function BroadcastCard({
       {/* ERROR / EXPLANATION MESSAGE */}
       {(isFailed || isCanceled) && message && (
         <p
-          className={`mt-3 text-xs text-left leading-relaxed break-words font-sans p-2.5 rounded-xl border ${isCanceled
-            ? 'text-amber-300/90 bg-amber-500/10 border-amber-500/25'
-            : 'text-rose-300/90 bg-rose-500/10 border-rose-500/20'
+          className={`mt-3 text-xs text-left leading-relaxed break-words p-2.5 rounded-xl border ${isCanceled
+            ? 'text-[var(--v2-testnet)] bg-[var(--v2-testnet-soft)] border-[var(--v2-testnet)]/25'
+            : 'text-[var(--v2-danger)] bg-[var(--v2-danger-soft)] border-[var(--v2-danger)]/25'
             }`}
         >
           {message}
@@ -1241,8 +1242,8 @@ export function BroadcastCard({
               : 'Explorer'
 
             return (
-              <div className="mt-2 pt-2 border-slate-800/70 flex items-center justify-between gap-2 text-[11px] px-2 animate-fade-in">
-                <span className="text-slate-400 font-medium">
+              <div className="mt-2.5 flex items-center justify-between gap-2 text-xs animate-fade-in">
+                <span className="text-[var(--v2-ink-muted)] font-medium">
                   Transaction:
                 </span>
                 <div className="flex items-center gap-1.5">
@@ -1250,12 +1251,12 @@ export function BroadcastCard({
                     href={finalUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="group flex items-center gap-1 text-slate-200 hover:text-white transition-colors cursor-pointer ml-0.5"
+                    className="group flex items-center gap-1 text-[var(--v2-accent)] hover:text-[var(--v2-accent-hover)] transition-colors cursor-pointer v2-focus-ring rounded-sm"
                   >
-                    <span className="font-medium text-[11px] text-slate-200 group-hover:text-indigo-300 transition-colors">
+                    <span className="text-xs font-medium v2-tabular">
                       {explorerLabel}
                     </span>
-                    <ArrowUpRightFromSquare className="w-3 h-3 group-hover:text-indigo-300 transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5" />
+                    <ArrowUpRightFromSquare className="w-3.5 h-3.5 transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5" />
                   </a>
                 </div>
               </div>
@@ -1285,14 +1286,14 @@ export function BroadcastCard({
           }
 
           return (
-            <div className="mt-2 pt-2 border-slate-800/70 flex items-center justify-between gap-2 text-[11px] px-2 animate-fade-in">
-              <span className="text-slate-400 font-medium">
+            <div className="mt-2.5 flex items-center justify-between gap-2 text-xs animate-fade-in">
+              <span className="text-[var(--v2-ink-muted)] font-medium">
                 Transaction:
               </span>
               <div className="flex items-center gap-1.5">
                 {isIndexingPending && (
-                  <span className="inline-flex items-center gap-1.5 text-[10px] text-cyan-300 bg-cyan-950/40 px-2 py-0.5 rounded border border-cyan-500/25 font-mono">
-                    <Loader2 className="w-2.5 h-2.5 animate-spin text-cyan-400" />
+                  <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--v2-accent)] bg-[var(--v2-accent-soft)] px-2 py-0.5 rounded-full border border-[var(--v2-accent)]/25 v2-tabular">
+                    <Loader2 className="w-3 h-3 animate-spin text-[var(--v2-accent)]" />
                     Indexing on-chain...
                   </span>
                 )}
@@ -1301,12 +1302,12 @@ export function BroadcastCard({
                     href={addressUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="group flex items-center gap-1 text-slate-300 hover:text-white transition-colors cursor-pointer ml-1 text-[10px]"
+                    className="group flex items-center gap-1 text-[var(--v2-accent)] hover:text-[var(--v2-accent-hover)] transition-colors cursor-pointer ml-1 text-xs v2-focus-ring rounded-sm"
                   >
-                    <span className="font-medium text-slate-300 group-hover:text-indigo-300 transition-colors">
+                    <span className="text-xs font-medium v2-tabular">
                       {getExplorerName(fallbackChain, effectiveMode)}
                     </span>
-                    <ArrowUpRightFromSquare className="w-2.5 h-2.5 text-indigo-400 group-hover:text-indigo-300" />
+                    <ArrowUpRightFromSquare className="w-3.5 h-3.5 transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5" />
                   </a>
                 )}
               </div>
@@ -1319,26 +1320,19 @@ export function BroadcastCard({
 
       {/* AUTO-CLOSE COUNTDOWN PROGRESS BAR */}
       {autoClose && effectiveDelay > 0 && status !== 'pending' && (
-        <div className="absolute bottom-0 left-0 right-0 h-[3px] bg-slate-800/50 overflow-hidden pointer-events-none">
+        <div className="absolute bottom-0 left-0 right-0 h-[3px] bg-[var(--v2-border)] overflow-hidden pointer-events-none">
           <div
             key={cycleKey}
             className="broadcast-timer-bar h-full origin-left pointer-events-none"
             style={{
               width: '100%',
               background: isSuccess
-                ? 'linear-gradient(90deg, #10b981, #34d399)'
+                ? 'linear-gradient(90deg, #087351, #0C8A61)'
                 : isCanceled
-                  ? 'linear-gradient(90deg, #f59e0b, #fbbf24)'
+                  ? 'linear-gradient(90deg, #A3510A, #D97706)'
                   : isFailed
-                    ? 'linear-gradient(90deg, #ef4444, #f87171)'
-                    : 'linear-gradient(90deg, #06b6d4, #38bdf8)',
-              boxShadow: isSuccess
-                ? '0 0 8px rgba(52, 211, 153, 0.7)'
-                : isCanceled
-                  ? '0 0 8px rgba(251, 191, 36, 0.7)'
-                  : isFailed
-                    ? '0 0 8px rgba(248, 113, 113, 0.7)'
-                    : '0 0 8px rgba(56, 189, 248, 0.7)',
+                    ? 'linear-gradient(90deg, #C81E1E, #DC2626)'
+                    : 'linear-gradient(90deg, #0B53BF, #2775CA)',
               animation: `broadcastTimerShrink ${effectiveDelay}ms linear forwards`,
               animationPlayState: isHovered ? 'paused' : 'running',
             }}
@@ -1362,22 +1356,22 @@ function SendBroadcastContent({ details, mode }: { details?: BroadcastDetails; m
   const network = details.network || getActiveArcKey(mode)
 
   return (
-    <div className="mt-3 pt-2.5 border-t border-slate-800/80 space-y-2">
+    <div className="mt-3 pt-3 border-t border-[var(--v2-border)] space-y-2">
       {/* Top Row: Amount & Network */}
       <div className="flex items-center justify-between gap-2 text-xs">
         {/* Transferred Asset */}
-        <div className="flex items-center gap-1.5 bg-slate-900/80 px-2.5 py-1 rounded-xl border border-slate-800">
+        <div className="flex items-center gap-1.5 bg-[var(--v2-surface-solid)] px-2.5 py-1 rounded-xl border border-[var(--v2-border)]">
           {tokenIconSrc ? (
             <img src={tokenIconSrc} alt={tokenSym} className="w-3.5 h-3.5 object-contain shrink-0" />
           ) : (
-            <div className="w-3.5 h-3.5 rounded-full bg-cyan-500/20 flex items-center justify-center text-[9px] font-bold text-cyan-300">
+            <div className="w-3.5 h-3.5 rounded-full bg-[var(--v2-accent-soft)] flex items-center justify-center text-[9px] font-bold text-[var(--v2-accent)]">
               $
             </div>
           )}
-          <div className="flex items-center gap-1.5 font-bold text-white">
+          <div className="flex items-center gap-1 font-semibold text-[var(--v2-ink)]">
             {sendAmount ? (
               <>
-                <span className="tabular-nums">{formatBroadcastAmount(sendAmount, tokenSym)}</span>
+                <span className="v2-tabular">{formatBroadcastAmount(sendAmount, tokenSym)}</span>
                 <span>{tokenSym}</span>
               </>
             ) : (
@@ -1387,9 +1381,9 @@ function SendBroadcastContent({ details, mode }: { details?: BroadcastDetails; m
         </div>
 
         {/* Network Badge */}
-        <div className="flex items-center gap-1.5 font-medium text-slate-300 bg-slate-900/80 px-2.5 py-1 rounded-xl border border-slate-800 shrink-0">
+        <div className="flex items-center gap-1.5 font-medium text-[var(--v2-ink-muted)] bg-[var(--v2-surface-solid)] px-2.5 py-1 rounded-xl border border-[var(--v2-border)] shrink-0">
           <ChainIconBadge chain={network} size={14} />
-          <span className="truncate max-w-[180px] text-[11px] font-semibold">
+          <span className="truncate max-w-[180px] text-xs font-medium text-[var(--v2-ink)]">
             {getChainDisplayName(network)}
           </span>
         </div>
@@ -1397,9 +1391,9 @@ function SendBroadcastContent({ details, mode }: { details?: BroadcastDetails; m
 
       {/* Recipient Row */}
       {recipientAddr && (
-        <div className="flex items-center justify-between gap-2 text-xs bg-slate-900/50 px-2.5 py-1.5 rounded-xl border border-slate-800/60">
-          <span className="text-[11px] text-slate-400 font-medium flex items-center gap-1 shrink-0">
-            <Wallet className="w-3 h-3 text-slate-400" />
+        <div className="flex items-center justify-between gap-2 text-xs bg-[var(--v2-surface-subtle)]/75 px-2.5 py-1.5 rounded-xl border border-[var(--v2-border)]">
+          <span className="text-xs text-[var(--v2-ink-muted)] font-medium flex items-center gap-1.5 shrink-0">
+            <Wallet className="w-3 h-3 text-[var(--v2-ink-muted)]" aria-hidden="true" />
             To:
           </span>
           <ExplorerAddressBadge address={recipientAddr} network={network} mode={mode} />
@@ -1408,12 +1402,12 @@ function SendBroadcastContent({ details, mode }: { details?: BroadcastDetails; m
 
       {/* Memo row if present */}
       {details.memo && (
-        <div className="flex items-center justify-between gap-2 text-xs pl-2.5 pr-1 pt-0.5 rounded-xl border border-slate-800/60">
-          <span className="text-[11px] text-slate-400 font-medium flex items-center gap-1.5 shrink-0">
-            <FileText className="w-3 h-3 text-slate-400" />
+        <div className="flex items-center justify-between gap-2 text-xs px-2.5 py-1.5 rounded-xl bg-[var(--v2-surface-subtle)]/75 border border-[var(--v2-border)]">
+          <span className="text-xs text-[var(--v2-ink-muted)] font-medium flex items-center gap-1.5 shrink-0">
+            <FileText className="w-3 h-3 text-[var(--v2-ink-muted)]" aria-hidden="true" />
             Memo:
           </span>
-          <span className="text-xs text-slate-200 font-medium truncate max-w-[380px] px-1.5 py-0.5 rounded-lg">
+          <span className="text-xs text-[var(--v2-ink)] font-medium truncate max-w-[340px]">
             {details.memo}
           </span>
         </div>
@@ -1439,17 +1433,17 @@ function BridgeBroadcastContent({ details, status }: { details?: BroadcastDetail
   const destChain = details.destChain || details.toChain
 
   return (
-    <div className="mt-3 pt-2.5 border-t border-slate-800/80 space-y-2.5">
+    <div className="mt-3 pt-3 border-t border-[var(--v2-border)] space-y-2.5">
       {/* Amount Header */}
       {amount && (
         <div className="flex items-center justify-between text-xs">
-          <span className="text-[11px] font-medium text-slate-400 ml-1.5">Bridge Amount</span>
-          <div className="flex items-center gap-1.5 font-bold px-2 py-0.5 rounded-lg border border-slate-800 bg-slate-900/80 text-white">
+          <span className="text-xs font-medium text-[var(--v2-ink-muted)]">Bridge Amount</span>
+          <div className="flex items-center gap-1.5 font-semibold px-2.5 py-1 rounded-xl border border-[var(--v2-border)] bg-[var(--v2-surface-solid)] text-[var(--v2-ink)]">
             {tokenIconSrc ? (
               <img src={tokenIconSrc} alt={tokenSym} className="w-3.5 h-3.5 object-contain shrink-0" />
             ) : null}
-            <div className="flex items-center gap-1.5">
-              <span className="tabular-nums">{formatBroadcastAmount(amount, tokenSym)}</span>
+            <div className="flex items-center gap-1">
+              <span className="v2-tabular">{formatBroadcastAmount(amount, tokenSym)}</span>
               <span>{tokenSym}</span>
             </div>
           </div>
@@ -1457,25 +1451,26 @@ function BridgeBroadcastContent({ details, status }: { details?: BroadcastDetail
       )}
 
       {/* Cross-Chain Route Card */}
-      <div className={`flex items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs border-slate-800 bg-slate-900/60`}>
+      <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl border text-xs border-[var(--v2-border)] bg-[var(--v2-surface-subtle)]/75">
         {/* Source Network */}
         <div className="flex items-center gap-1.5 min-w-0">
           <ChainIconBadge chain={sourceChain} size={18} />
-          <span className="font-semibold text-slate-200 truncate max-w-[180px]" title={getChainDisplayName(sourceChain)}>
+          <span className="font-medium text-[var(--v2-ink)] truncate max-w-[170px]" title={getChainDisplayName(sourceChain)}>
             {getChainDisplayName(sourceChain)}
           </span>
         </div>
 
         {/* Route Arrow */}
-        <div className="flex items-center gap-1 text-slate-500 shrink-0 px-1">
+        <div className="flex items-center gap-1 shrink-0 px-1">
           <ArrowRight
+            aria-hidden="true"
             className={`w-4 h-4 shrink-0 ${isCanceled
-              ? 'text-amber-400'
+              ? 'text-[var(--v2-testnet)]'
               : isFailed
-                ? 'text-rose-400'
+                ? 'text-[var(--v2-danger)]'
                 : isSuccess
-                  ? 'text-emerald-400'
-                  : 'text-cyan-400'
+                  ? 'text-[var(--v2-mainnet-text)]'
+                  : 'text-[var(--v2-accent)]'
               }`}
           />
         </div>
@@ -1484,7 +1479,7 @@ function BridgeBroadcastContent({ details, status }: { details?: BroadcastDetail
         <div className="flex items-center gap-1.5 min-w-0 justify-end">
           <ChainIconBadge chain={destChain} size={18} />
           <span
-            className="font-semibold truncate max-w-[180px] text-white"
+            className="font-semibold truncate max-w-[170px] text-[var(--v2-ink)]"
             title={getChainDisplayName(destChain)}
           >
             {getChainDisplayName(destChain)}
@@ -1518,22 +1513,22 @@ function SwapBroadcastContent({ details, status, mode }: { details?: BroadcastDe
   const isCrossChain = Boolean(toChain && toChain !== fromChain)
 
   return (
-    <div className="mt-3 pt-2.5 border-t border-slate-800/80 space-y-2">
+    <div className="mt-3 pt-3 border-t border-[var(--v2-border)] space-y-2">
       {/* Swap Pair Representation */}
-      <div className="flex items-center justify-between gap-2 p-2 rounded-xl bg-slate-900/70 border border-slate-800 text-xs">
+      <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[var(--v2-surface-subtle)]/75 border border-[var(--v2-border)] text-xs">
         {/* Token In */}
         <div className="flex items-center gap-1.5 min-w-0">
           {fromIcon ? (
             <img src={fromIcon} alt={fromSym} className="w-4 h-4 object-contain shrink-0" />
           ) : (
-            <div className="w-4 h-4 rounded-full bg-slate-700 flex items-center justify-center text-[10px] text-white">
+            <div className="w-4 h-4 rounded-full bg-[var(--v2-accent-soft)] flex items-center justify-center text-[10px] font-semibold text-[var(--v2-accent)]">
               $
             </div>
           )}
-          <div className="flex items-center gap-1.5 font-bold text-white truncate">
+          <div className="flex items-center gap-1 font-semibold text-[var(--v2-ink)] truncate">
             {fromAmount ? (
               <>
-                <span className="tabular-nums">{formatBroadcastAmount(fromAmount, fromSym)}</span>
+                <span className="v2-tabular">{formatBroadcastAmount(fromAmount, fromSym)}</span>
                 <span>{fromSym}</span>
               </>
             ) : (
@@ -1544,16 +1539,16 @@ function SwapBroadcastContent({ details, status, mode }: { details?: BroadcastDe
 
         {/* Swap Icon */}
         <div
-          className={`shrink-0 p-1 rounded-full bg-slate-800 ${isCanceled
-            ? 'text-amber-400'
+          className={`shrink-0 p-1 rounded-full bg-[var(--v2-surface-solid)] border border-[var(--v2-border)] ${isCanceled
+            ? 'text-[var(--v2-testnet)]'
             : isFailed
-              ? 'text-rose-400'
+              ? 'text-[var(--v2-danger)]'
               : isSuccess
-                ? 'text-emerald-400'
-                : 'text-cyan-400'
+                ? 'text-[var(--v2-mainnet-text)]'
+                : 'text-[var(--v2-accent)]'
             }`}
         >
-          <Repeat className="w-3.5 h-3.5" />
+          <Repeat className="w-3.5 h-3.5" aria-hidden="true" />
         </div>
 
         {/* Token Out */}
@@ -1561,14 +1556,14 @@ function SwapBroadcastContent({ details, status, mode }: { details?: BroadcastDe
           {toIcon ? (
             <img src={toIcon} alt={toSym} className="w-4 h-4 object-contain shrink-0" />
           ) : (
-            <div className="w-4 h-4 rounded-full bg-slate-700 flex items-center justify-center text-[10px] text-white">
+            <div className="w-4 h-4 rounded-full bg-[var(--v2-accent-soft)] flex items-center justify-center text-[10px] font-semibold text-[var(--v2-accent)]">
               $
             </div>
           )}
-          <div className="flex items-center gap-1.5 font-bold text-white truncate">
+          <div className="flex items-center gap-1 font-semibold text-[var(--v2-ink)] truncate">
             {toAmount ? (
               <>
-                <span className="tabular-nums">{formatBroadcastAmount(toAmount, toSym)}</span>
+                <span className="v2-tabular">{formatBroadcastAmount(toAmount, toSym)}</span>
                 <span>{toSym}</span>
               </>
             ) : (
@@ -1579,27 +1574,28 @@ function SwapBroadcastContent({ details, status, mode }: { details?: BroadcastDe
       </div>
 
       {/* Network Info */}
-      <div className="flex items-center justify-between text-[12px] text-slate-400 px-0.5">
-        <span className="ml-1.5">Network:</span>
+      <div className="flex items-center justify-between text-xs text-[var(--v2-ink-muted)] px-0.5">
+        <span>Network:</span>
         {isCrossChain ? (
-          <div className="flex items-center gap-1.5 text-slate-300 mr-2">
+          <div className="flex items-center gap-1.5 text-[var(--v2-ink)] font-medium">
             <ChainIconBadge chain={fromChain} size={14} />
             <span>{getChainDisplayName(fromChain)}</span>
             <ArrowRight
+              aria-hidden="true"
               className={`w-3 h-3 ${isCanceled
-                ? 'text-amber-400'
+                ? 'text-[var(--v2-testnet)]'
                 : isFailed
-                  ? 'text-rose-400'
+                  ? 'text-[var(--v2-danger)]'
                   : isSuccess
-                    ? 'text-emerald-400'
-                    : 'text-cyan-400'
+                    ? 'text-[var(--v2-mainnet-text)]'
+                    : 'text-[var(--v2-accent)]'
                 }`}
             />
             <ChainIconBadge chain={toChain} size={14} />
-            <span className="text-white font-medium">{getChainDisplayName(toChain)}</span>
+            <span>{getChainDisplayName(toChain)}</span>
           </div>
         ) : (
-          <div className="flex items-center gap-1.5 font-medium text-slate-200 mr-2">
+          <div className="flex items-center gap-1.5 font-medium text-[var(--v2-ink)]">
             <ChainIconBadge chain={fromChain} size={14} />
             <span>{getChainDisplayName(fromChain)}</span>
           </div>
@@ -1692,58 +1688,58 @@ function PoolBroadcastContent({ details, status, mode }: { details?: BroadcastDe
 
 
   return (
-    <div className="mt-3 pt-2.5 border-t border-slate-800/80 space-y-2">
+    <div className="mt-3 pt-3 border-t border-[var(--v2-border)] space-y-2">
       {/* ── 1. TOP ROW: Amount (Left) & Value (Right) for Cross-Chain Zap, OR Asset & Network Badge ── */}
       {isCrossChainZap && details.sourceChain ? (
-        <div className="flex items-center justify-between gap-2 p-2.5 rounded-2xl border border-slate-800 bg-slate-900/60 text-xs">
-          <span className="text-slate-400 font-medium ml-1.5">
+        <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl border border-[var(--v2-border)] bg-[var(--v2-surface-subtle)]/75 text-xs">
+          <span className="text-[var(--v2-ink-muted)] font-medium">
             Amount:
           </span>
-          <div className="flex items-center gap-1.5 font-bold text-white mr-1.5">
+          <div className="flex items-center gap-1.5 font-semibold text-[var(--v2-ink)]">
             {tokenIconSrc && (
               <img src={tokenIconSrc} alt={tokenSym} className="w-3.5 h-3.5 object-contain shrink-0" />
             )}
-            <span className="tabular-nums">{formatBroadcastAmount(amount, tokenSym)}</span>
+            <span className="v2-tabular">{formatBroadcastAmount(amount, tokenSym)}</span>
             <span>{tokenSym}</span>
           </div>
         </div>
       ) : (
         <div className="flex items-center justify-between gap-2 text-xs">
-          {/* Left: Asset / Amount Pill (Matching SendModal format) */}
+          {/* Left: Asset / Amount Pill */}
           {isDual ? (
-            <div className="flex items-center gap-1.5 bg-slate-900/80 px-2.5 py-1 rounded-xl border border-slate-800 min-w-0">
-              <div className="flex items-center gap-1 font-bold text-white">
+            <div className="flex items-center gap-1.5 bg-[var(--v2-surface-solid)] px-2.5 py-1 rounded-xl border border-[var(--v2-border)] min-w-0">
+              <div className="flex items-center gap-1 font-semibold text-[var(--v2-ink)]">
                 <img src={iconA} alt={symA} className="w-3.5 h-3.5 object-contain shrink-0" />
-                <span className="tabular-nums">{formatBroadcastAmount(amountA, symA)}</span>
-                <span className="text-[11px] text-slate-300 font-semibold">{symA}</span>
+                <span className="v2-tabular">{formatBroadcastAmount(amountA, symA)}</span>
+                <span className="text-xs text-[var(--v2-ink-muted)] font-medium">{symA}</span>
               </div>
-              <span className="text-slate-500 font-bold text-xs">+</span>
-              <div className="flex items-center gap-1 font-bold text-white">
+              <span className="text-[var(--v2-ink-muted)] font-semibold text-xs">+</span>
+              <div className="flex items-center gap-1 font-semibold text-[var(--v2-ink)]">
                 <img src={iconB} alt={symB} className="w-3.5 h-3.5 object-contain shrink-0" />
-                <span className="tabular-nums">{formatBroadcastAmount(amountB, symB)}</span>
-                <span className="text-[11px] text-slate-300 font-semibold">{symB}</span>
+                <span className="v2-tabular">{formatBroadcastAmount(amountB, symB)}</span>
+                <span className="text-xs text-[var(--v2-ink-muted)] font-medium">{symB}</span>
               </div>
             </div>
           ) : isClaim ? (
-            <div className="flex items-center gap-1.5 bg-emerald-950/70 px-2.5 py-1 rounded-xl border border-emerald-500/35 text-emerald-300 font-bold shadow-sm">
-              <Sparkles className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+            <div className="flex items-center gap-1.5 bg-[var(--v2-mainnet-soft)] px-2.5 py-1 rounded-xl border border-[var(--v2-mainnet)]/25 text-[var(--v2-mainnet-text)] font-semibold">
+              <Sparkles className="w-3.5 h-3.5 text-[var(--v2-mainnet-text)] shrink-0" aria-hidden="true" />
               <img src={UsdcIcon} alt="USDC" className="w-3.5 h-3.5 object-contain shrink-0" />
-              <span className="tabular-nums font-mono text-xs">+{amount ? formatBroadcastAmount(amount, 'USDC') : 'Yield'}</span>
-              <span className="text-[11px] text-emerald-200">USDC</span>
+              <span className="v2-tabular text-xs font-medium">+{amount ? formatBroadcastAmount(amount, 'USDC') : 'Yield'}</span>
+              <span className="text-xs">USDC</span>
             </div>
           ) : (
-            <div className="flex items-center gap-1.5 bg-slate-900/80 px-2.5 py-1 rounded-xl border border-slate-800">
+            <div className="flex items-center gap-1.5 bg-[var(--v2-surface-solid)] px-2.5 py-1 rounded-xl border border-[var(--v2-border)]">
               {tokenIconSrc ? (
                 <img src={tokenIconSrc} alt={tokenSym} className="w-3.5 h-3.5 object-contain shrink-0" />
               ) : (
-                <div className="w-3.5 h-3.5 rounded-full bg-cyan-500/20 flex items-center justify-center text-[9px] font-bold text-cyan-300">
+                <div className="w-3.5 h-3.5 rounded-full bg-[var(--v2-accent-soft)] flex items-center justify-center text-[9px] font-bold text-[var(--v2-accent)]">
                   $
                 </div>
               )}
-              <div className="flex items-center gap-1 font-bold text-white">
+              <div className="flex items-center gap-1 font-semibold text-[var(--v2-ink)]">
                 {amount ? (
                   <>
-                    <span className="tabular-nums">{formatBroadcastAmount(amount, tokenSym)}</span>
+                    <span className="v2-tabular">{formatBroadcastAmount(amount, tokenSym)}</span>
                     <span>{tokenSym}</span>
                   </>
                 ) : (
@@ -1753,10 +1749,10 @@ function PoolBroadcastContent({ details, status, mode }: { details?: BroadcastDe
             </div>
           )}
 
-          {/* Right: Network Badge (Matching SendModal & SwapModal exactly) */}
-          <div className="flex items-center gap-1.5 font-medium text-slate-300 bg-slate-900/80 px-2.5 py-1 rounded-xl border border-slate-800 shrink-0">
+          {/* Right: Network Badge */}
+          <div className="flex items-center gap-1.5 font-medium text-[var(--v2-ink)] bg-[var(--v2-surface-solid)] px-2.5 py-1 rounded-xl border border-[var(--v2-border)] shrink-0">
             <ChainIconBadge chain={network} size={14} />
-            <span className="truncate max-w-[180px] text-[11px] font-semibold">
+            <span className="truncate max-w-[180px] text-xs font-medium">
               {getChainDisplayName(network)}
             </span>
           </div>
@@ -1766,84 +1762,81 @@ function PoolBroadcastContent({ details, status, mode }: { details?: BroadcastDe
       {/* ── 2. ROUTE ROW & POOL ROW FOR CROSS-CHAIN ZAP, OR STANDARD POOL ACTION CARD ── */}
       {isCrossChainZap && details.sourceChain ? (
         <>
-          {/* Networks Route Row: Border only around network values & gateway badge */}
+          {/* Networks Route Row */}
           <div className="flex items-center justify-between gap-1.5 text-xs">
             {/* Source Network Badge */}
-            <div className="flex items-center gap-1.5 bg-slate-900/80 px-2.5 py-1.5 rounded-xl border border-slate-800 min-w-0">
+            <div className="flex items-center gap-1.5 bg-[var(--v2-surface-solid)] px-2.5 py-1.5 rounded-xl border border-[var(--v2-border)] min-w-0">
               <ChainIconBadge chain={details.sourceChain} size={14} />
-              <span className="font-semibold text-slate-200 truncate max-w-[150px] text-[11px]" title={getChainDisplayName(details.sourceChain)}>
+              <span className="font-medium text-[var(--v2-ink)] truncate max-w-[150px] text-xs" title={getChainDisplayName(details.sourceChain)}>
                 {getChainDisplayName(details.sourceChain)}
               </span>
             </div>
 
             {/* Route Arrow */}
-            <div className="flex items-center gap-1 text-slate-500 shrink-0 px-1">
+            <div className="flex items-center gap-1 shrink-0 px-1">
               <ArrowRight
+                aria-hidden="true"
                 className={`w-4 h-4 shrink-0 ${isCanceled
-                  ? 'text-amber-400'
+                  ? 'text-[var(--v2-testnet)]'
                   : isFailed
-                    ? 'text-rose-400'
+                    ? 'text-[var(--v2-danger)]'
                     : isSuccess
-                      ? 'text-emerald-400'
-                      : 'text-cyan-400'
+                      ? 'text-[var(--v2-mainnet-text)]'
+                      : 'text-[var(--v2-accent)]'
                   }`}
               />
             </div>
 
             {/* Destination Network Badge */}
-            <div className="flex items-center gap-1.5 bg-slate-900/80 px-2.5 py-1.5 rounded-xl border border-slate-800 min-w-0 justify-end">
+            <div className="flex items-center gap-1.5 bg-[var(--v2-surface-solid)] px-2.5 py-1.5 rounded-xl border border-[var(--v2-border)] min-w-0 justify-end">
               <ChainIconBadge chain={network} size={14} />
-              <span className="font-semibold text-white truncate max-w-[150px] text-[11px]" title={getChainDisplayName(network)}>
+              <span className="font-semibold text-[var(--v2-ink)] truncate max-w-[150px] text-xs" title={getChainDisplayName(network)}>
                 {getChainDisplayName(network)}
               </span>
             </div>
           </div>
 
-          {/* Destination Pool Details: Wrapped in its own border */}
-          <div className="flex items-center justify-between gap-2 p-2.5 rounded-2xl border border-slate-800 bg-slate-900/60 text-xs">
-            {/* Left: Layers Icon + Pool: label */}
-            <span className="text-slate-400 font-medium flex items-center gap-1.5 shrink-0 ml-1.5 text-[11px]">
-              <Layers className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+          {/* Destination Pool Details */}
+          <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl border border-[var(--v2-border)] bg-[var(--v2-surface-subtle)]/75 text-xs">
+            <span className="text-[var(--v2-ink-muted)] font-medium flex items-center gap-1.5 shrink-0 text-xs">
+              <Layers className="w-3.5 h-3.5 text-[var(--v2-ink-muted)] shrink-0" aria-hidden="true" />
               Pool:
             </span>
 
-            {/* Right: Pool Name + Pool APY side-by-side right-aligned */}
-            <div className="flex items-center gap-2 justify-end min-w-0 mr-1.5">
-              <strong className="text-white font-semibold text-xs text-right truncate" title={poolName}>
+            <div className="flex items-center gap-2 justify-end min-w-0">
+              <strong className="text-[var(--v2-ink)] font-semibold text-xs text-right truncate" title={poolName}>
                 {poolName}
               </strong>
               {displayApy && (
-                <div className="flex items-center gap-1 font-bold text-[11px] text-emerald-400 bg-emerald-950/60 px-2 py-0.5 rounded-lg border border-emerald-500/30 shrink-0">
-                  <span className="font-mono">{displayApy}</span>
+                <div className="flex items-center gap-1 font-semibold text-[11px] text-[var(--v2-mainnet-text)] bg-[var(--v2-mainnet-soft)] px-2 py-0.5 rounded-full border border-[var(--v2-mainnet)]/25 shrink-0">
+                  <span className="text-xs font-medium v2-tabular">{displayApy}</span>
                 </div>
               )}
             </div>
           </div>
         </>
       ) : (
-        /* Action Card (Pool: Ad + Rozet side-by-side on the right) */
-        <div className="flex items-center justify-between gap-2 p-2.5 rounded-2xl bg-slate-900/70 border border-slate-800 text-xs">
-          {/* Left: Pool / Pools label */}
-          <span className="text-slate-400 font-medium flex items-center gap-1.5 shrink-0 ml-1.5 text-[11px]">
-            <Layers className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+        /* Action Card */
+        <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[var(--v2-surface-subtle)]/75 border border-[var(--v2-border)] text-xs">
+          <span className="text-[var(--v2-ink-muted)] font-medium flex items-center gap-1.5 shrink-0 text-xs">
+            <Layers className="w-3.5 h-3.5 text-[var(--v2-ink-muted)] shrink-0" aria-hidden="true" />
             {isMultiplePools ? 'Pools:' : 'Pool:'}
           </span>
 
-          {/* Right: Pool Name + Badge */}
-          <div className="flex items-center gap-2 justify-end min-w-0 mr-1.5">
+          <div className="flex items-center gap-2 justify-end min-w-0">
             <strong
-              className="text-white font-semibold text-xs text-right truncate"
+              className="text-[var(--v2-ink)] font-semibold text-xs text-right truncate"
               title={poolName}
             >
               {poolName}
             </strong>
             {displayApy && (
-              <div className="flex items-center gap-1 font-bold text-[11px] text-emerald-400 bg-emerald-950/60 px-2 py-0.5 rounded-lg border border-emerald-500/30 shrink-0">
-                <span className="font-mono">{displayApy}</span>
+              <div className="flex items-center gap-1 font-semibold text-[11px] text-[var(--v2-mainnet-text)] bg-[var(--v2-mainnet-soft)] px-2 py-0.5 rounded-full border border-[var(--v2-mainnet)]/25 shrink-0">
+                <span className="text-xs font-medium v2-tabular">{displayApy}</span>
               </div>
             )}
             {isClaim && !isMultiplePools && (
-              <div className="flex items-center gap-1 font-semibold text-[10px] text-emerald-300 bg-emerald-950/60 px-2 py-0.5 rounded-lg border border-emerald-500/30 shrink-0">
+              <div className="flex items-center gap-1 font-semibold text-[11px] text-[var(--v2-mainnet-text)] bg-[var(--v2-mainnet-soft)] px-2 py-0.5 rounded-full border border-[var(--v2-mainnet)]/25 shrink-0">
                 <span>Direct Payout</span>
               </div>
             )}
@@ -1852,9 +1845,9 @@ function PoolBroadcastContent({ details, status, mode }: { details?: BroadcastDe
       )}
 
       {hasBurnedLp && (
-        <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-slate-900/50 border border-slate-800/70 text-[11px]">
-          <span className="text-slate-400 font-medium">LP Burned:</span>
-          <span className="font-mono font-semibold text-slate-200 tabular-nums">
+        <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-[var(--v2-surface-subtle)]/75 border border-[var(--v2-border)] text-xs">
+          <span className="text-[var(--v2-ink-muted)] font-medium">LP Burned:</span>
+          <span className="text-xs font-medium text-[var(--v2-ink)] v2-tabular">
             {formatBroadcastAmount(details.lpAmount, resolvedLpSymbol)} {resolvedLpSymbol}
           </span>
         </div>
@@ -1878,15 +1871,15 @@ function DepositBroadcastContent({ details, status, mode }: { details?: Broadcas
   const sourceChain = details.sourceChain || details.fromChain || details.network || getActiveArcKey(mode)
 
   return (
-    <div className="mt-3 pt-2.5 border-t border-slate-800/80 space-y-2">
+    <div className="mt-3 pt-3 border-t border-[var(--v2-border)] space-y-2">
       {/* Amount Header */}
       {depositAmount && (
         <div className="flex items-center justify-between text-xs">
-          <span className="text-[11px] font-medium text-slate-400 ml-1.5">Deposit Amount</span>
-          <div className="flex items-center gap-1.5 font-bold text-white bg-slate-900/80 px-2 py-0.5 rounded-lg border border-slate-800">
+          <span className="text-xs font-medium text-[var(--v2-ink-muted)]">Deposit Amount</span>
+          <div className="flex items-center gap-1.5 font-semibold text-[var(--v2-ink)] bg-[var(--v2-surface-solid)] px-2.5 py-1 rounded-xl border border-[var(--v2-border)]">
             <img src={UsdcIcon} alt={tokenSym} className="w-3.5 h-3.5 object-contain shrink-0" />
-            <div className="flex items-center gap-1.5">
-              <span className="tabular-nums">{formatBroadcastAmount(depositAmount, tokenSym)}</span>
+            <div className="flex items-center gap-1">
+              <span className="v2-tabular">{formatBroadcastAmount(depositAmount, tokenSym)}</span>
               <span>{tokenSym}</span>
             </div>
           </div>
@@ -1894,13 +1887,11 @@ function DepositBroadcastContent({ details, status, mode }: { details?: Broadcas
       )}
 
       {/* Deposit Flow: Wallet Chain ➔ Circle Gateway */}
-      <div
-        className={`flex items-center justify-between gap-1.5 p-2 rounded-xl border text-xs border-slate-800 bg-slate-900/60`}
-      >
+      <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl border text-xs border-[var(--v2-border)] bg-[var(--v2-surface-subtle)]/75">
         {/* Source Wallet Chain */}
         <div className="flex items-center gap-1.5 min-w-0">
           <ChainIconBadge chain={sourceChain} size={16} />
-          <span className="font-semibold text-slate-200 truncate max-w-[170px]">
+          <span className="font-medium text-[var(--v2-ink)] truncate max-w-[170px]">
             {getChainDisplayName(sourceChain)}
           </span>
         </div>
@@ -1908,13 +1899,14 @@ function DepositBroadcastContent({ details, status, mode }: { details?: Broadcas
         {/* Route Arrow */}
         <div className="shrink-0 flex items-center justify-center px-1">
           <ArrowRight
+            aria-hidden="true"
             className={`w-3.5 h-3.5 ${isCanceled
-              ? 'text-amber-400'
+              ? 'text-[var(--v2-testnet)]'
               : isFailed
-                ? 'text-rose-400'
+                ? 'text-[var(--v2-danger)]'
                 : isSuccess
-                  ? 'text-emerald-400'
-                  : 'text-cyan-400'
+                  ? 'text-[var(--v2-mainnet-text)]'
+                  : 'text-[var(--v2-accent)]'
               }`}
           />
         </div>
@@ -1922,7 +1914,7 @@ function DepositBroadcastContent({ details, status, mode }: { details?: Broadcas
         {/* Circle Gateway */}
         <div className="flex items-center gap-1.5 min-w-0 justify-end">
           <img src={CircleIcon} alt="Circle Gateway" className="w-4 h-4 object-contain shrink-0" />
-          <span className="font-semibold text-slate-200 truncate max-w-[170px]" title="Circle Gateway">
+          <span className="font-semibold text-[var(--v2-ink)] truncate max-w-[170px]" title="Circle Gateway">
             Circle Gateway
           </span>
         </div>
@@ -1964,11 +1956,11 @@ function SessionBroadcastContent({ details, status, mode }: { details?: Broadcas
 
   const actionPill =
     sessionAction === 'activate'
-      ? { label: 'Activated', cls: 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300' }
+      ? { label: 'Activated', cls: 'bg-[var(--v2-mainnet-soft)] border-[var(--v2-mainnet)]/25 text-[var(--v2-mainnet-text)]' }
       : sessionAction === 'revoke'
-        ? { label: 'Revoked', cls: 'bg-amber-500/15 border-amber-500/30 text-amber-300' }
+        ? { label: 'Revoked', cls: 'bg-[var(--v2-testnet-soft)] border-[var(--v2-testnet)]/25 text-[var(--v2-testnet)]' }
         : sessionAction === 'reset'
-          ? { label: 'Force Reset', cls: 'bg-amber-500/15 border-amber-500/30 text-amber-300' }
+          ? { label: 'Force Reset', cls: 'bg-[var(--v2-testnet-soft)] border-[var(--v2-testnet)]/25 text-[var(--v2-testnet)]' }
           : null
 
   const hasBudgetSummary =
@@ -1989,37 +1981,37 @@ function SessionBroadcastContent({ details, status, mode }: { details?: Broadcas
   }
 
   return (
-    <div className="mt-3 pt-2.5 border-t border-slate-800/80 space-y-2">
+    <div className="mt-3 pt-3 border-t border-[var(--v2-border)] space-y-2">
       {isPolicySummary ? (
-        <div className="flex flex-wrap items-center gap-1.5 text-xs font-mono">
+        <div className="flex flex-wrap items-center gap-1.5 text-xs v2-tabular">
           {actionPill && (
-            <span className={`px-2 py-0.5 rounded-lg border font-semibold ${actionPill.cls}`}>
+            <span className={`px-2 py-0.5 rounded-full border font-semibold ${actionPill.cls}`}>
               {actionPill.label}
             </span>
           )}
           {hasBudgetSummary && (
-            <span className="px-2 py-0.5 rounded-lg bg-slate-900/80 border border-slate-800 text-white font-semibold tabular-nums">
+            <span className="px-2 py-0.5 rounded-full bg-[var(--v2-surface-solid)] border border-[var(--v2-border)] text-[var(--v2-ink)] font-semibold v2-tabular">
               {formatBroadcastAmount(details.budgetUsdc, 'USDC')} USDC
             </span>
           )}
           {details.durationHours !== undefined && (
-            <span className="px-2 py-0.5 rounded-lg bg-slate-900/80 border border-slate-800 text-slate-300">
+            <span className="px-2 py-0.5 rounded-full bg-[var(--v2-surface-solid)] border border-[var(--v2-border)] text-[var(--v2-ink-muted)]">
               {details.durationHours >= 24 ? `${Math.round(details.durationHours / 24)}d` : `${details.durationHours}h`}
             </span>
           )}
           {details.autoExecute !== undefined && (
-            <span className="px-2 py-0.5 rounded-lg bg-indigo-500/15 border border-indigo-500/30 text-indigo-300 font-semibold">
+            <span className="px-2 py-0.5 rounded-full bg-[var(--v2-accent-soft)] border border-[var(--v2-accent)]/20 text-[var(--v2-accent)] font-semibold">
               {details.autoExecute ? 'Zero-Popup' : 'Manual'}
             </span>
           )}
           {details.sessionScope && (
-            <span className="px-2 py-0.5 rounded-lg bg-slate-900/80 border border-slate-800 text-slate-300">
+            <span className="px-2 py-0.5 rounded-full bg-[var(--v2-surface-solid)] border border-[var(--v2-border)] text-[var(--v2-ink-muted)]">
               {details.sessionScope === 'marketplace' ? 'x402 AI Services' : 'Copilot'}
             </span>
           )}
           {enclaveAddr && (
-            <div className="flex items-center gap-1.5 bg-slate-900/80 px-2 py-0.5 rounded-lg border border-slate-800 text-xs">
-              <Key className="w-3 h-3 text-slate-400 shrink-0" />
+            <div className="flex items-center gap-1.5 bg-[var(--v2-surface-solid)] px-2.5 py-0.5 rounded-full border border-[var(--v2-border)] text-xs">
+              <Key className="w-3 h-3 text-[var(--v2-ink-muted)] shrink-0" aria-hidden="true" />
               <ExplorerAddressBadge address={enclaveAddr} network={network} mode={mode} />
             </div>
           )}
@@ -2029,10 +2021,10 @@ function SessionBroadcastContent({ details, status, mode }: { details?: Broadcas
           {/* Top Row: Amount Pill & Network Badge */}
           <div className="flex items-center justify-between gap-2 text-xs">
             {/* Left: Amount Badge */}
-            <div className="flex items-center gap-1.5 bg-slate-900/80 px-2.5 py-1 rounded-xl border border-slate-800">
+            <div className="flex items-center gap-1.5 bg-[var(--v2-surface-solid)] px-2.5 py-1 rounded-xl border border-[var(--v2-border)]">
               <img src={tokenIconSrc} alt={tokenSym} className="w-3.5 h-3.5 object-contain shrink-0" />
-              <div className="flex items-center gap-1.5 font-bold text-white">
-                <span className="tabular-nums font-mono">
+              <div className="flex items-center gap-1 font-semibold text-[var(--v2-ink)]">
+                <span className="v2-tabular font-medium">
                   {(() => {
                     const formatted = formatBroadcastAmount(amount, tokenSym)
                     return isSweep && Number(amount) > 0 ? `+${formatted}` : formatted
@@ -2043,9 +2035,9 @@ function SessionBroadcastContent({ details, status, mode }: { details?: Broadcas
             </div>
 
             {/* Right: Network Badge */}
-            <div className="flex items-center gap-1.5 font-medium text-white bg-slate-900/80 px-2.5 py-1 rounded-xl border border-slate-800 shrink-0">
+            <div className="flex items-center gap-1.5 font-medium text-[var(--v2-ink)] bg-[var(--v2-surface-solid)] px-2.5 py-1 rounded-xl border border-[var(--v2-border)] shrink-0">
               <ChainIconBadge chain={network} size={14} />
-              <span className="truncate max-w-[180px] text-[11px] font-semibold">
+              <span className="truncate max-w-[180px] text-xs font-medium">
                 {getChainDisplayName(network)}
               </span>
             </div>
@@ -2053,14 +2045,13 @@ function SessionBroadcastContent({ details, status, mode }: { details?: Broadcas
 
           {/* Center Matrix Card: Route */}
           {isFundTransfer && enclaveAddr ? (
-            /* Funding Flow: Main Wallet ➔ Enclave EOA */
-            <div className="flex items-center justify-between gap-1.5 p-2 rounded-xl border text-xs border-slate-800 bg-slate-900/60">
+            <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl border text-xs border-[var(--v2-border)] bg-[var(--v2-surface-subtle)]/75">
               <div className="flex items-center gap-1.5 min-w-0">
-                <Wallet className="w-3 h-3 text-slate-400 shrink-0" />
+                <Wallet className="w-3 h-3 text-[var(--v2-ink-muted)] shrink-0" aria-hidden="true" />
                 {isValidBroadcastAddress(userAddr, network) ? (
                   <ExplorerAddressBadge address={userAddr} network={network} mode={mode} />
                 ) : (
-                  <span className="font-semibold text-slate-300 truncate text-[11px]" title={userAddr || 'Main Wallet'}>
+                  <span className="font-medium text-[var(--v2-ink)] truncate text-xs" title={userAddr || 'Main Wallet'}>
                     {userAddr ? shortenAddress(userAddr) : 'Main Wallet'}
                   </span>
                 )}
@@ -2068,49 +2059,50 @@ function SessionBroadcastContent({ details, status, mode }: { details?: Broadcas
 
               <div className="shrink-0 flex items-center justify-center px-1">
                 <ArrowRight
+                  aria-hidden="true"
                   className={`w-3.5 h-3.5 ${isCanceled
-                    ? 'text-amber-400'
+                    ? 'text-[var(--v2-testnet)]'
                     : isFailed
-                      ? 'text-rose-400'
+                      ? 'text-[var(--v2-danger)]'
                       : isSuccess
-                        ? 'text-emerald-400'
-                        : 'text-cyan-400'
+                        ? 'text-[var(--v2-mainnet-text)]'
+                        : 'text-[var(--v2-accent)]'
                     }`}
                 />
               </div>
 
               <div className="flex items-center gap-1.5 min-w-0 justify-end">
-                <Key className="w-3 h-3 text-slate-400 shrink-0" />
+                <Key className="w-3 h-3 text-[var(--v2-ink-muted)] shrink-0" aria-hidden="true" />
                 <ExplorerAddressBadge address={enclaveAddr} network={network} mode={mode} label="Enclave" />
               </div>
             </div>
           ) : isSweep && enclaveAddr ? (
-            /* Sweep Flow: Enclave EOA ➔ Main Wallet */
-            <div className="flex items-center justify-between gap-1.5 p-2 rounded-xl border text-xs border-slate-800 bg-slate-900/60">
+            <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl border text-xs border-[var(--v2-border)] bg-[var(--v2-surface-subtle)]/75">
               <div className="flex items-center gap-1.5 min-w-0">
-                <Key className="w-3 h-3 text-slate-400 shrink-0" />
+                <Key className="w-3 h-3 text-[var(--v2-ink-muted)] shrink-0" aria-hidden="true" />
                 <ExplorerAddressBadge address={enclaveAddr} network={network} mode={mode} label="Enclave" />
               </div>
 
               <div className="shrink-0 flex items-center justify-center px-1">
                 <ArrowRight
+                  aria-hidden="true"
                   className={`w-3.5 h-3.5 ${isCanceled
-                    ? 'text-amber-400'
+                    ? 'text-[var(--v2-testnet)]'
                     : isFailed
-                      ? 'text-rose-400'
+                      ? 'text-[var(--v2-danger)]'
                       : isSuccess
-                        ? 'text-emerald-400'
-                        : 'text-cyan-400'
+                        ? 'text-[var(--v2-mainnet-text)]'
+                        : 'text-[var(--v2-accent)]'
                     }`}
                 />
               </div>
 
               <div className="flex items-center gap-1.5 min-w-0 justify-end">
-                <Wallet className="w-3 h-3 text-slate-400 shrink-0" />
+                <Wallet className="w-3 h-3 text-[var(--v2-ink-muted)] shrink-0" aria-hidden="true" />
                 {isValidBroadcastAddress(userAddr, network) ? (
                   <ExplorerAddressBadge address={userAddr} network={network} mode={mode} />
                 ) : (
-                  <span className="font-semibold text-slate-300 truncate text-[11px]" title={userAddr || 'Main Wallet'}>
+                  <span className="font-medium text-[var(--v2-ink)] truncate text-xs" title={userAddr || 'Main Wallet'}>
                     {userAddr ? shortenAddress(userAddr) : 'Main Wallet'}
                   </span>
                 )}

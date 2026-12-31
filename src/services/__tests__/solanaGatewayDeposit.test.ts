@@ -144,7 +144,7 @@ describe('Solana GatewayWallet deposit instruction & dual-mode config', () => {
 
     expect(html).toContain('Solana')
     expect(html).toContain('45.00 USDC')
-    expect(html).toContain('DEPOSIT USDC TO GATEWAY')
+    expect(html).toContain('Deposit USDC to Gateway')
     expect(html).not.toContain('currently supported on Testnet only')
   })
 

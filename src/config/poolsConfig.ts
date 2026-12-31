@@ -8,50 +8,6 @@ export const POOLS_CHAIN_DEFS = CHAIN_DEFS
 export type PoolCategory = 'liquidity' | 'vault'
 export type PoolRiskLevel = 'Safe' | 'Low' | 'Medium'
 
-export interface RiskLevelConfig {
-  id: PoolRiskLevel
-  label: string
-  shortLabel: string
-  description: string
-  color: string
-  bgColor: string
-  borderColor: string
-  severity: 1 | 2 | 3
-}
-
-export const POOL_RISK_LEVELS: Record<PoolRiskLevel, RiskLevelConfig> = {
-  Safe: {
-    id: 'Safe',
-    label: 'Safe (Stable Pairs)',
-    shortLabel: 'Safe',
-    description: 'Stablecoin pairs with near-zero impermanent loss.',
-    color: '#01d062',
-    bgColor: 'rgba(1, 208, 98, 0.12)',
-    borderColor: 'rgba(1, 208, 98, 0.3)',
-    severity: 1,
-  },
-  Low: {
-    id: 'Low',
-    label: 'Low Risk',
-    shortLabel: 'Low',
-    description: 'Single-asset vault with real USDC yield distribution.',
-    color: '#38bdf8',
-    bgColor: 'rgba(56, 189, 248, 0.12)',
-    borderColor: 'rgba(56, 189, 248, 0.3)',
-    severity: 2,
-  },
-  Medium: {
-    id: 'Medium',
-    label: 'Medium Risk',
-    shortLabel: 'Medium',
-    description: 'Volatile pair (BTC) subject to market fluctuations and impermanent loss.',
-    color: '#fbbf24',
-    bgColor: 'rgba(251, 191, 36, 0.12)',
-    borderColor: 'rgba(251, 191, 36, 0.3)',
-    severity: 3,
-  },
-}
-
 export interface PoolToken {
   symbol: string
   name: string
@@ -225,6 +181,9 @@ export function poolMinLpShares(expectedShares: bigint, slipBps: number): bigint
 
 // Canonical Gateway Constants — deprecated mock values neutralized to 0; all metrics are read live on-chain
 /** @deprecated All liquidity metrics are live on-chain; synthetic base liquidity is disabled */
+/** A hand-set estimate for the Pools page, not a measured rate. Ask Arco does not quote it. */
+export const VAULT_APY_ESTIMATE = 8.42
+
 export const GATEWAY_BASE_LIQUIDITY = 0
 /** @deprecated All APY metrics are live on-chain; synthetic routing APY is disabled */
 export const GATEWAY_ROUTING_APY = 0
@@ -326,9 +285,9 @@ export const ARCIS_POOLS: PoolConfig[] = [
     tokens: [
       { symbol: 'USDC', name: 'USD Coin', address: POOL_CONTRACTS.USDC, iconType: 'usdc', decimals: 6 },
     ],
-    apy: 8.42,
-    apyType: 'APR',
-    apyBadge: '8.42% APR • Real Yield (USDC)',
+    apy: VAULT_APY_ESTIMATE,
+    apyType: 'APY',
+    apyBadge: `${VAULT_APY_ESTIMATE}% APY (Est.)`,
     tvlUsd: 0,
     volume24hUsd: 0,
     lockPeriod: 'Flexible (Unstake Anytime)',

@@ -1,21 +1,27 @@
+import { usePoolIndexing } from '../../../hooks/usePoolIndexing'
+import { poolWallet } from '../../../services/poolWallet'
+import { hasMorphoConsent, MorphoConsent } from './MorphoConsent'
+import { aaveSupplyVault } from './aavePositions'
 // src/components/pools/mainnet/MainnetEarnView.tsx
 // Institutional Arc Mainnet Earn catalog powered by Circle App Kit (Morpho & Veda vaults).
 
-import { useMemo, useState } from 'react'
+import { positionState } from "./PositionStatus"
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { PoolsPrefillIntent } from '../../../types/marketplace'
 import { useQuery } from '@tanstack/react-query'
 import { AlertTriangle, RefreshCw } from 'lucide-react'
 import { formatUnits } from 'viem'
 import { useEarnVaults } from '../../../hooks/useEarnVaults'
 import { useLiveTokenPrices } from '../../../hooks/useLiveTokenPrices'
-import { useWalletTestnetBalances } from '../../../hooks/useWalletTestnetBalances'
-import { fetchAaveUserSupplies, type AaveUserSupply } from '../../../services/aaveV4Service'
+import { useCatalogBalances } from '../../../hooks/useCatalogBalances'
+import { fetchAaveUserPositions, type AaveUserSupply } from '../../../services/aaveV4Service'
 import {
   executeEarnClaimRewards,
   fetchMorphoPositionPerformances,
   type EarnVault,
 } from '../../../services/earnService'
 import { formatBroadcastErrorMessage, normalizeAppError } from '../../../utils/errorNormalizer'
-import { addTransaction } from '../../../utils/history'
+import { recordRewardClaim } from '../../../services/poolReceipt'
 import { useBroadcast } from '../../BroadcastNotification'
 import EarnActionModal from './EarnActionModal'
 import EarnPositionsTable from './EarnPositionsTable'
@@ -23,6 +29,8 @@ import EarnVaultsTable from './EarnVaultsTable'
 import { formatApyPct, resolveUsdValue, type EarnPositionRow } from './earnTableConfig'
 
 export interface MainnetEarnViewProps {
+  initialReserve?: string
+  initialPrefill?: (PoolsPrefillIntent & { nonce: number }) | null
   walletAddress: string
   walletConnected: boolean
   provider?: unknown
@@ -37,31 +45,48 @@ function formatCompactUsd(value: number): string {
   return `$${value.toFixed(2)}`
 }
 
+function vaultKey(vault: EarnVault) {
+  return `${vault.protocol}:${vault.aaveReserveId ?? vault.id ?? vault.vaultAddress}`
+}
+
 export default function MainnetEarnView({
+  initialReserve,
+  initialPrefill,
   walletAddress,
   walletConnected,
   provider,
   authSource,
 }: MainnetEarnViewProps) {
-  const { vaults, positions, isLoadingVaults, isFetchingVaults, lastUpdatedAt, error, refresh } = useEarnVaults(
+  const { personal, vaults, positions, isLoadingVaults, isFetchingVaults, lastUpdatedAt, error, refresh } = useEarnVaults(
     walletAddress,
-    true
+    true,
+    authSource === 'evm' ? provider : undefined
   )
-  const { data: tokenPrices } = useLiveTokenPrices()
-  const { walletBalances } = useWalletTestnetBalances(walletAddress, {
-    tokens: ['USDC', 'EURC'],
-    enabled: walletConnected && Boolean(walletAddress),
-    networkMode: 'mainnet',
-  })
+  const prices = useLiveTokenPrices('Arc')
+  const tokenPrices = prices.data
+  const indexing = usePoolIndexing(walletAddress, 'earn')
+  const balances = useCatalogBalances(walletAddress, walletConnected,
+    vaults.filter(v => v.chain === 'Arc').map(v => ({ address: v.assetAddress, decimals: v.assetDecimals })))
 
   const { addBroadcast, updateBroadcast } = useBroadcast()
-  const [selectedVault, setSelectedVault] = useState<EarnVault | null>(null)
-  const [selectedAction, setSelectedAction] = useState<'deposit' | 'withdraw'>('deposit')
+  const [selection, setSelectedVault] = useState<string | null>(initialReserve ? 'AAVE:' + initialReserve : null)
+  const [session, setSession] = useState({ walletAddress, walletConnected, provider, authSource })
+  useLayoutEffect(() => {
+    if (session.walletAddress !== walletAddress || session.walletConnected !== walletConnected ||
+        session.provider !== provider || session.authSource !== authSource) {
+      setSelectedVault(null)
+      setSession({ walletAddress, walletConnected, provider, authSource })
+    }
+  }, [session, walletAddress, walletConnected, provider, authSource])
+  const [selectedAction, setSelectedAction] = useState<'deposit' | 'withdraw'>(initialReserve ? 'withdraw' : 'deposit')
+  const [prefillAmount, setPrefillAmount] = useState<string | undefined>(undefined)
+  const appliedPrefillNonceRef = useRef<number | null>(null)
+  const [claimConsent, setClaimConsent] = useState(false)
   const [claimingVaultAddress, setClaimingVaultAddress] = useState<string | null>(null)
 
   const aaveSuppliesQuery = useQuery({
-    queryKey: ['aaveUserSupplies', 'mainnet', 'Arc', walletAddress.toLowerCase()],
-    queryFn: () => fetchAaveUserSupplies(walletAddress),
+    queryKey: ['aaveUserPositions', 'mainnet', 'Arc', walletAddress.toLowerCase()],
+    queryFn: () => fetchAaveUserPositions(walletAddress),
     enabled: walletConnected && Boolean(walletAddress),
     staleTime: 15_000,
     refetchInterval: 60_000,
@@ -70,7 +95,7 @@ export default function MainnetEarnView({
 
   const aaveSupplyByReserveId = useMemo(() => {
     const map = new Map<string, AaveUserSupply>()
-    for (const s of aaveSuppliesQuery.data ?? []) {
+    for (const s of aaveSuppliesQuery.data?.supplies ?? []) {
       map.set(s.reserveId, s)
     }
     return map
@@ -82,35 +107,80 @@ export default function MainnetEarnView({
         .filter((v) => {
           if (v.protocol.toUpperCase() !== 'MORPHO') return false
           const pos = positions[v.vaultAddress.toLowerCase()]
-          return Boolean(pos && pos.assetsNumber > 0)
+          return Boolean(pos && (pos.assetsNumber ?? 0) > 0)
         })
         .map((v) => v.vaultAddress.toLowerCase())
         .sort(),
     [vaults, positions]
   )
 
+  const forcePerformance = useRef(false)
+  const performanceIds = [...new Set([...Object.keys(indexing.pending), ...activeMorphoVaultAddresses])].sort()
   const morphoPerfQuery = useQuery({
     queryKey: [
       'morphoPositionPerformance',
       'mainnet',
       'Arc',
       walletAddress.toLowerCase(),
-      activeMorphoVaultAddresses.join(','),
+      performanceIds.join(','),
     ],
-    queryFn: () => fetchMorphoPositionPerformances(walletAddress, activeMorphoVaultAddresses),
-    enabled: walletConnected && Boolean(walletAddress) && activeMorphoVaultAddresses.length > 0,
+    queryFn: () => fetchMorphoPositionPerformances(walletAddress, performanceIds, forcePerformance.current || Object.keys(indexing.pending).length > 0),
+    enabled: walletConnected && Boolean(walletAddress) && performanceIds.length > 0,
     staleTime: 30_000,
-    refetchInterval: 60_000,
+    refetchInterval: Object.keys(indexing.pending).length ? 15000 : 60_000,
     refetchIntervalInBackground: false,
   })
 
   const handleSelectVault = (vault: EarnVault, initialAction: 'deposit' | 'withdraw' = 'deposit') => {
+    setPrefillAmount(undefined)
     setSelectedAction(initialAction)
-    setSelectedVault(vault)
+    setSelectedVault(vaultKey(vault))
   }
+
+  useEffect(() => {
+    if (!initialPrefill || initialPrefill.subTab !== 'earn') return
+    if (appliedPrefillNonceRef.current === initialPrefill.nonce) return
+    if (vaults.length === 0) return
+
+    const targetLower = initialPrefill.targetId?.trim().toLowerCase()
+    const fill = (action: 'deposit' | 'withdraw', key: string) => {
+      appliedPrefillNonceRef.current = initialPrefill.nonce
+      setSelectedAction(action)
+      setPrefillAmount(initialPrefill.amount)
+      setSelectedVault(key)
+    }
+    // A supply can sit on a spoke the catalog does not list; `selected` finds it among the wallet's own rows.
+    if (initialPrefill.mode === 'withdraw' && initialPrefill.protocol === 'AAVE' && initialPrefill.targetId) {
+      fill('withdraw', `AAVE:${initialPrefill.targetId}`)
+      return
+    }
+    const assetLower = initialPrefill.asset?.trim().toLowerCase()
+    const match =
+      (targetLower
+        ? vaults.find(
+            (v) =>
+              v.vaultAddress.toLowerCase() === targetLower ||
+              v.id?.toLowerCase() === targetLower ||
+              v.aaveReserveId?.toLowerCase() === targetLower ||
+              vaultKey(v).toLowerCase() === targetLower
+          )
+        : undefined) ??
+      (assetLower
+        ? [...vaults]
+            .filter((v) => v.asset.toLowerCase() === assetLower && v.canSupply !== false)
+            .sort((a, b) => (b.currentApy || 0) - (a.currentApy || 0))[0]
+        : undefined)
+
+    if (!match) return
+    fill(initialPrefill.mode === 'withdraw' ? 'withdraw' : 'deposit', vaultKey(match))
+  }, [initialPrefill, vaults])
 
   const handleClaimRewards = async (vault: EarnVault) => {
     if (claimingVaultAddress) return
+    if (vault.protocol === 'MORPHO' && !hasMorphoConsent(walletAddress)) {
+      setClaimConsent(true)
+      return
+    }
     if (authSource !== 'evm' || !provider) {
       addBroadcast({
         type: 'pool',
@@ -131,33 +201,31 @@ export default function MainnetEarnView({
     })
     try {
       const res = await executeEarnClaimRewards({
-        provider,
+        provider: poolWallet(provider, walletAddress, vault.protocol),
         vaultAddress: vault.vaultAddress,
         chain: 'Arc',
       })
-      addTransaction({
-        type: 'harvest',
-        txHash: res.txHash,
-        amount: '0',
-        tokenSymbol: vault.asset,
-        sourceChain: 'Arc',
-        poolName: `${vault.name} Rewards`,
-        userAddress: walletAddress,
-        status: 'success',
-      })
+      if (res.status === 'no_rewards') {
+        updateBroadcast(toastId, { status: 'info', badgeText: 'Info', title: 'No rewards to claim', message: 'No transaction was sent.' })
+        await refreshAll()
+        return
+      }
+      const rewards = res.rewards.map(r => r.amount + ' ' + r.symbol).join(', ')
+      await recordRewardClaim(walletAddress, vault, res)
       updateBroadcast(toastId, {
         title: `Claimed ${vault.name} Rewards`,
         status: 'success',
         badgeText: 'Confirmed',
-        message: 'Accrued rewards were sent to your wallet.',
+        message: rewards,
         details: {
-          tokenSymbol: vault.asset,
+          tokenSymbol: 'Rewards',
           poolName: `${vault.name} (${vault.protocol})`,
           network: 'Arc',
           networkMode: 'mainnet',
           ...(res.txHash ? { txHash: res.txHash, explorerUrl: res.explorerUrl } : {}),
         },
       })
+      indexing.confirmed(vault.protocol.toUpperCase() === 'MORPHO' ? vault.vaultAddress : undefined, res.txHash)
       await refreshAll()
     } catch (err: unknown) {
       const normalized = normalizeAppError(err)
@@ -173,57 +241,40 @@ export default function MainnetEarnView({
   }
 
   const refreshAll = async () => {
+    forcePerformance.current = true
     await Promise.allSettled([
       refresh(),
+      prices.refresh(),
+      balances.refetch(),
       walletConnected && walletAddress ? aaveSuppliesQuery.refetch() : Promise.resolve(),
-      walletConnected && walletAddress && activeMorphoVaultAddresses.length > 0
+      walletConnected && walletAddress && performanceIds.length > 0
         ? morphoPerfQuery.refetch()
         : Promise.resolve(),
     ])
+    forcePerformance.current = false
   }
-
-  const walletAssetBalances = useMemo<Record<string, number>>(() => {
-    const arc = walletBalances.Arc
-    if (!arc) return {} as Record<string, number>
-    return {
-      USDC: Number.parseFloat(String(arc.usdc ?? '0')) || 0,
-      EURC: Number.parseFloat(String(arc.eurc ?? '0')) || 0,
-    }
-  }, [walletBalances.Arc])
 
   const positionRows = useMemo<EarnPositionRow[]>(() => {
     if (!walletConnected) return []
     const perfMap = morphoPerfQuery.data ?? {}
     const out: EarnPositionRow[] = []
 
+    for (const aavePos of aaveSupplyByReserveId.values()) {
+      if (aavePos.balance <= 0) continue
+      const v = aaveSupplyVault(aavePos, vaults)
+      out.push({
+        rowKey: `${v.id}:${aavePos.spokeAddress.toLowerCase()}`, vault: v,
+        depositedAmount: aavePos.balance, depositedFormatted: aavePos.balanceFormatted,
+        depositedUsd: aavePos.balanceUsd ?? resolveUsdValue(aavePos.balance, v.asset, tokenPrices, v.assetPriceUsd),
+        earnedAmount: null, earnedFormatted: null, earnedUsd: null, earnedSource: 'unavailable',
+        earnedLastIndexedBlock: null, accruedRewards: [],
+      })
+    }
     for (const v of vaults) {
       const protocolUpper = v.protocol.toUpperCase()
-      if (protocolUpper === 'AAVE') {
-        const aavePos = v.aaveReserveId ? aaveSupplyByReserveId.get(v.aaveReserveId) : undefined
-        if (aavePos && aavePos.balance > 0) {
-          const depositedUsd =
-            aavePos.balanceUsd !== null && Number.isFinite(aavePos.balanceUsd)
-              ? aavePos.balanceUsd
-              : resolveUsdValue(aavePos.balance, v.asset, tokenPrices, v.assetPriceUsd)
-          out.push({
-            rowKey: v.id ?? v.vaultAddress,
-            vault: v,
-            depositedAmount: aavePos.balance,
-            depositedFormatted: aavePos.balanceFormatted,
-            depositedUsd,
-            earnedAmount: null,
-            earnedFormatted: null,
-            earnedUsd: null,
-            earnedSource: 'unavailable',
-            earnedLastIndexedBlock: null,
-            accruedRewards: [],
-          })
-        }
-        continue
-      }
-
+      if (protocolUpper === 'AAVE') continue
       const pos = positions[v.vaultAddress.toLowerCase()]
-      if (!pos || pos.assetsNumber <= 0) continue
+      if (!pos || pos.assetsNumber === null || pos.assetsNumber <= 0) continue
 
       const depositedUsd = resolveUsdValue(pos.assetsNumber, v.asset, tokenPrices, v.assetPriceUsd)
       const perf = protocolUpper === 'MORPHO' ? perfMap[v.vaultAddress.toLowerCase()] : null
@@ -263,15 +314,23 @@ export default function MainnetEarnView({
     return out
   }, [walletConnected, vaults, positions, aaveSupplyByReserveId, tokenPrices, morphoPerfQuery.data])
 
+  const personalReady = positionState(personal) === 'ready' && positionState(aaveSuppliesQuery) === 'ready' && !error
+  const selected = positionRows.find(row => vaultKey(row.vault) === selection)?.vault
+    ?? vaults.find(v => vaultKey(v) === selection)
+  const selectedVault = selected && walletConnected &&
+    positionState(selected.protocol === 'AAVE' ? aaveSuppliesQuery : personal) === 'ready' ? selected : null
+
   const summary = useMemo(() => {
     let totalTvl = 0
+    let missingTvl = 0
     for (const v of vaults) {
       const depositUsd = resolveUsdValue(v.totalDeposits, v.asset, tokenPrices, v.assetPriceUsd)
       if (depositUsd !== null) totalTvl += depositUsd
+      else missingTvl++
     }
 
     let userTotalDeposited = 0
-    let userHasUnpriced = false
+    let userHasUnpriced = positionRows.some(p => p.depositedUsd === null)
     let pricedCount = 0
     for (const row of positionRows) {
       if (row.depositedUsd !== null && Number.isFinite(row.depositedUsd)) {
@@ -282,126 +341,144 @@ export default function MainnetEarnView({
       }
     }
 
-    const topApy = vaults.reduce((max, v) => Math.max(max, v.currentApy), 0)
+    const candidates = vaults.map(v => v.currentApy).filter(Number.isFinite)
+    const topApy = candidates.length ? Math.max(...candidates) : null
 
     return {
-      totalTvl,
+      totalTvl: missingTvl === vaults.length ? null : totalTvl,
+      missingTvl,
       userTotalDeposited,
       userHasUnpriced,
+      missingPositions: positionRows.length - pricedCount,
       hasPricedUserDeposit: pricedCount > 0,
       topApy,
       activePositionsCount: positionRows.length,
     }
-  }, [vaults, positionRows, tokenPrices])
+  }, [vaults, positionRows, tokenPrices, positions])
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6" style={{ fontFamily: 'var(--v2-font-sans)' }}>
       {/* Flagship Overview Hero Card */}
-      <div className="ub-hero-card">
-        <div className="relative z-10">
-          <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4 mb-5">
-            <div>
-              <span className="arc-eyebrow" style={{ color: 'var(--secondary-colors--sky-sync)' }}>
-                ARC MAINNET · EARN &amp; BORROW
-              </span>
-              <h2 className="text-2xl sm:text-3xl font-semibold text-white mt-1 tracking-tight" style={{ fontFamily: 'var(--font-display)' }}>
-                Earn Vaults
-              </h2>
+      <div className="meridian-glass rounded-2xl p-6 sm:p-8">
+        <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4 mb-6">
+          <div>
+            <div className="inline-flex items-center gap-2 text-xs font-medium text-[var(--v2-mainnet-text)]" style={{ fontFamily: 'var(--v2-font-mono)' }}>
+              <span className="w-2 h-2 rounded-full bg-[var(--v2-mainnet)] shrink-0" aria-hidden="true" />
+              <span>Arc Mainnet · Earn &amp; Borrow</span>
             </div>
+            <h2 className="text-2xl sm:text-[2rem] font-semibold text-[var(--v2-ink)] mt-1.5 tracking-[-0.03em] leading-[1.08]">
+              Earn Vaults
+            </h2>
+          </div>
 
-            <div className="flex items-center gap-2.5 sm:ml-auto shrink-0">
-              <span
-                className="text-[11px] tabular-nums"
-                style={{ fontFamily: 'var(--fonts--space-mono)', color: 'var(--fp-4)' }}
-                title={lastUpdatedAt ? `Last synced ${new Date(lastUpdatedAt).toLocaleTimeString()}` : 'Auto-refreshes every 60s while this tab is active'}
-              >
-                Auto · 60s
-              </span>
-              <button
-                type="button"
-                onClick={() => void refreshAll()}
-                disabled={isFetchingVaults || aaveSuppliesQuery.isFetching || morphoPerfQuery.isFetching}
-                className="ub-action-btn inline-flex items-center gap-1.5 text-xs cursor-pointer"
-                aria-label="Refresh Earn vaults"
-                title="Refresh now (bypasses server cache at most once every 15s)"
-              >
-                <RefreshCw
-                  size={13}
-                  className={
-                    isFetchingVaults || aaveSuppliesQuery.isFetching || morphoPerfQuery.isFetching
-                      ? 'arcis-spin'
-                      : ''
-                  }
-                />
-                <span>Sync Vaults</span>
-              </button>
+          <div className="flex items-center gap-2.5 sm:ml-auto shrink-0">
+            <span
+              className="text-xs text-[var(--v2-ink-muted)] v2-tabular"
+              style={{ fontFamily: 'var(--v2-font-mono)' }}
+              title={lastUpdatedAt ? `Last synced ${new Date(lastUpdatedAt).toLocaleTimeString()}` : 'Auto-refreshes every 60s while this tab is active'}
+            >
+              Auto · 60s
+            </span>
+            <button
+              type="button"
+              onClick={() => void refreshAll()}
+              disabled={isFetchingVaults || aaveSuppliesQuery.isFetching || morphoPerfQuery.isFetching}
+              className="meridian-glass-quiet meridian-glass-interactive inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold text-[var(--v2-ink)] transition-[transform,background-color,border-color,color,opacity] duration-150 active:scale-[0.97] cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed v2-focus-ring"
+              aria-label="Refresh Earn vaults"
+              title="Refresh now (bypasses server cache at most once every 15s)"
+            >
+              <RefreshCw
+                size={13}
+                aria-hidden="true"
+                className={
+                  isFetchingVaults || aaveSuppliesQuery.isFetching || morphoPerfQuery.isFetching
+                    ? 'arcis-spin'
+                    : ''
+                }
+              />
+              <span>Sync Vaults</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="meridian-glass-bar rounded-xl border border-[var(--v2-border)] grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-[var(--v2-border)] overflow-hidden">
+          <div className="p-4 sm:p-5">
+            <div className="text-xs font-medium text-[var(--v2-ink-muted)]">
+              Total Vault TVL
+            </div>
+            <div className="text-2xl sm:text-[1.75rem] font-semibold text-[var(--v2-ink)] mt-1 tracking-[-0.025em] v2-tabular">
+              {isLoadingVaults ? '…' : summary.totalTvl === null ? '—' : formatCompactUsd(summary.totalTvl)}
+            </div>
+            {summary.missingTvl > 0 && <small className="text-[11px] text-[var(--v2-ink-muted)] block mt-0.5">Partial · {summary.missingTvl} unpriced</small>}
+          </div>
+
+          <div className="p-4 sm:p-5 max-lg:border-l max-lg:border-[var(--v2-border)]">
+            <div className="text-xs font-medium text-[var(--v2-ink-muted)]">
+              Your Earn Balance
+            </div>
+            <div className="text-2xl sm:text-[1.75rem] font-semibold text-[var(--v2-ink)] mt-1 tracking-[-0.025em] v2-tabular">
+              {!walletConnected
+                ? '—'
+                : !personalReady ? '—'
+                : summary.userHasUnpriced && !summary.hasPricedUserDeposit ? 'Incomplete'
+                : summary.activePositionsCount === 0
+                  ? '$0.00'
+                  : !summary.hasPricedUserDeposit
+                    ? '—'
+                    : `${summary.userHasUnpriced ? '≥ ' : ''}${formatCompactUsd(summary.userTotalDeposited)}`}
+            </div>
+            {summary.missingPositions > 0 && <small className="text-[11px] text-[var(--v2-ink-muted)] block mt-0.5">Partial · {summary.missingPositions} unpriced</small>}
+          </div>
+
+          <div className="p-4 sm:p-5">
+            <div className="text-xs font-medium text-[var(--v2-ink-muted)]">
+              Top Live APY
+            </div>
+            <div className="text-2xl sm:text-[1.75rem] font-semibold text-[var(--v2-mainnet-text)] mt-1 tracking-[-0.025em] v2-tabular">
+              {isLoadingVaults ? '…' : formatApyPct(summary.topApy)}
             </div>
           </div>
 
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="rounded-2xl p-4" style={{ background: 'rgba(255, 255, 255, 0.03)', border: '1px solid rgba(255, 255, 255, 0.06)' }}>
-              <div className="text-[11px] uppercase tracking-wider" style={{ fontFamily: 'var(--fonts--space-mono)', color: 'var(--fp-4)' }}>
-                Total Vault TVL
-              </div>
-              <div className="text-2xl sm:text-3xl font-medium text-white mt-1 tabular-nums" style={{ fontFamily: 'var(--fonts--space-grotesk)' }}>
-                {isLoadingVaults ? '…' : formatCompactUsd(summary.totalTvl)}
-              </div>
+          <div className="p-4 sm:p-5 max-lg:border-l max-lg:border-[var(--v2-border)]">
+            <div className="text-xs font-medium text-[var(--v2-ink-muted)]">
+              Curated Vaults
             </div>
-
-            <div className="rounded-2xl p-4" style={{ background: 'rgba(255, 255, 255, 0.03)', border: '1px solid rgba(255, 255, 255, 0.06)' }}>
-              <div className="text-[11px] uppercase tracking-wider" style={{ fontFamily: 'var(--fonts--space-mono)', color: 'var(--fp-4)' }}>
-                Your Earn Balance
-              </div>
-              <div className="text-2xl sm:text-3xl font-medium text-white mt-1 tabular-nums" style={{ fontFamily: 'var(--fonts--space-grotesk)' }}>
-                {!walletConnected
-                  ? '—'
-                  : summary.activePositionsCount === 0
-                    ? '$0.00'
-                    : !summary.hasPricedUserDeposit
-                      ? '—'
-                      : `${summary.userHasUnpriced ? '≥ ' : ''}${formatCompactUsd(summary.userTotalDeposited)}`}
-              </div>
-            </div>
-
-            <div className="rounded-2xl p-4" style={{ background: 'rgba(255, 255, 255, 0.03)', border: '1px solid rgba(255, 255, 255, 0.06)' }}>
-              <div className="text-[11px] uppercase tracking-wider" style={{ fontFamily: 'var(--fonts--space-mono)', color: 'var(--fp-4)' }}>
-                Top Live APY
-              </div>
-              <div className="text-2xl sm:text-3xl font-medium mt-1 tabular-nums" style={{ fontFamily: 'var(--fonts--space-grotesk)', color: 'var(--earned-green)' }}>
-                {isLoadingVaults ? '…' : formatApyPct(summary.topApy)}
-              </div>
-            </div>
-
-            <div className="rounded-2xl p-4" style={{ background: 'rgba(255, 255, 255, 0.03)', border: '1px solid rgba(255, 255, 255, 0.06)' }}>
-              <div className="text-[11px] uppercase tracking-wider" style={{ fontFamily: 'var(--fonts--space-mono)', color: 'var(--fp-4)' }}>
-                Curated Vaults
-              </div>
-              <div className="text-2xl sm:text-3xl font-medium text-white mt-1 tabular-nums" style={{ fontFamily: 'var(--fonts--space-grotesk)' }}>
-                {isLoadingVaults ? '…' : vaults.length}
-              </div>
+            <div className="text-2xl sm:text-[1.75rem] font-semibold text-[var(--v2-ink)] mt-1 tracking-[-0.025em] v2-tabular">
+              {isLoadingVaults ? '…' : vaults.length}
             </div>
           </div>
         </div>
       </div>
 
+      {vaults.filter(v => positions[v.vaultAddress.toLowerCase()]?.assetsNumber === null).map(v =>
+        <p key={v.vaultAddress} role="status" className="meridian-glass-quiet rounded-2xl p-4 text-xs sm:text-sm text-[var(--v2-ink-muted)]">
+          {v.name} · {positions[v.vaultAddress.toLowerCase()].sharesRaw.toString()} raw share units · Asset value unavailable. Total excludes this position.
+        </p>
+      )}
       {/* Error State */}
       {error && (
         <div
           role="alert"
-          className="flex items-center justify-between gap-3 p-4 rounded-2xl text-xs"
-          style={{ background: 'rgba(239, 68, 68, 0.1)', border: '1px solid rgba(239, 68, 68, 0.3)', color: '#f87171' }}
+          className="flex items-center justify-between gap-3 p-4 rounded-xl text-xs bg-[var(--v2-danger-soft)] border border-[var(--v2-danger)]/25 text-[var(--v2-danger)]"
         >
           <div className="flex items-center gap-2">
-            <AlertTriangle size={15} />
-            <span>Could not load Arc Mainnet Earn vaults: {error}</span>
+            <AlertTriangle size={15} className="shrink-0" aria-hidden="true" />
+            <span>Could not load Earn vaults: {error}</span>
           </div>
-          <button type="button" onClick={() => void refresh()} className="ub-action-btn text-xs cursor-pointer">
+          <button
+            type="button"
+            onClick={() => void refresh()}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--v2-surface-solid)] border border-[var(--v2-danger)]/30 text-[var(--v2-danger)] hover:bg-[var(--v2-danger-soft)] text-xs font-semibold transition-colors cursor-pointer shrink-0 v2-focus-ring"
+          >
             Retry
           </button>
         </div>
       )}
 
       {/* Collapsible Active Vault Positions (shown only when user has >= 1 deposit) */}
+      {claimConsent && walletConnected && (
+        <MorphoConsent key={walletAddress} wallet={walletAddress} onAccept={() => setClaimConsent(false)} />
+      )}
       <EarnPositionsTable
         rows={positionRows}
         allVaults={vaults}
@@ -418,16 +495,25 @@ export default function MainnetEarnView({
         vaults={vaults}
         positions={positions}
         walletConnected={walletConnected}
-        walletAssetBalances={walletAssetBalances}
+        walletAssetBalances={balances.data}
+        walletStatus={balances.status}
+        onRetryBalances={() => void balances.refetch()}
+        catalogError={Boolean(error)}
+        onRefresh={() => void refreshAll()}
         tokenPrices={tokenPrices}
         isLoading={isLoadingVaults}
         onSelectVault={(vault) => handleSelectVault(vault, 'deposit')}
       />
 
       <EarnActionModal
+        key={`${walletAddress}:${authSource}:${selection}:${selectedVault?.protocol}`}
+        aaveReserveState={aaveSuppliesQuery.data?.userReserveStates[`aave:5042:${selectedVault?.aaveReserveId}`]}
+        aaveSpokePosition={aaveSuppliesQuery.data?.spokePositions[selectedVault?.spokeAddress?.toLowerCase() ?? '']}
+        positionUpdatedAt={personal.dataUpdatedAt}
         vault={selectedVault}
         initialAction={selectedAction}
-        position={selectedVault ? positions[selectedVault.vaultAddress.toLowerCase()] : undefined}
+        initialAmount={prefillAmount}
+        position={selectedVault && selectedVault.protocol !== "AAVE" ? positions[selectedVault.vaultAddress.toLowerCase()] : undefined}
         aaveSupplyPosition={
           selectedVault?.protocol.toUpperCase() === 'AAVE' && selectedVault.aaveReserveId
             ? aaveSupplyByReserveId.get(selectedVault.aaveReserveId)
@@ -438,7 +524,10 @@ export default function MainnetEarnView({
         provider={provider}
         authSource={authSource}
         onClose={() => setSelectedVault(null)}
-        onSuccess={() => void refreshAll()}
+        onSuccess={hash => {
+          indexing.confirmed(selectedVault?.protocol.toUpperCase() === 'MORPHO' ? selectedVault.vaultAddress : undefined, hash)
+          void refreshAll()
+        }}
       />
     </div>
   )

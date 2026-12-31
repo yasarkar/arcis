@@ -41,12 +41,20 @@ export function HistoryEmptyState({
     : 'No matches'
 
   return (
-    <div className="flex flex-col items-center justify-center text-center p-6 min-h-[220px]">
-      <Clock className="w-10 h-10 text-slate-600 mb-3" />
-      <h4 className="text-sm font-semibold text-slate-300" style={{ fontFamily: 'var(--font-app)' }}>
+    <div className="flex flex-col items-center justify-center text-center p-6 min-h-[240px]">
+      <div
+        className={`w-12 h-12 rounded-2xl flex items-center justify-center mb-3.5 ${
+          loadFailed
+            ? 'bg-[var(--v2-danger-soft)] text-[var(--v2-danger)]'
+            : 'bg-[var(--v2-accent-soft)] text-[var(--v2-accent)]'
+        }`}
+      >
+        <Clock className="w-5 h-5" aria-hidden="true" />
+      </div>
+      <h4 className="text-sm font-semibold text-[var(--v2-ink)]">
         {heading}
       </h4>
-      <p className="text-xs text-slate-500 max-w-sm mt-1" style={{ fontFamily: 'var(--font-app)' }}>
+      <p className="text-xs text-[var(--v2-ink-muted)] max-w-sm mt-1.5 leading-relaxed">
         {!activeWalletAddress
           ? 'Transactions initiated on this client (Send, Swap, or Cross-chain Bridge) will show up here. Connect your wallet to view your history.'
           : loadFailed
@@ -60,9 +68,9 @@ export function HistoryEmptyState({
         <button
           type="button"
           onClick={onConnectWallet}
-          className="mt-3.5 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold text-white bg-[rgba(152,150,255,0.2)] hover:bg-[rgba(152,150,255,0.3)] border border-[rgba(152,150,255,0.4)] hover:border-[rgba(152,150,255,0.6)] transition-all cursor-pointer shadow-sm"
+          className="meridian-cta-btn mt-4 inline-flex items-center gap-2 px-5 py-2.5 rounded-full text-xs font-semibold text-white bg-[var(--v2-accent)] hover:bg-[var(--v2-accent-hover)] shadow-[0_12px_28px_-10px_rgba(11,83,191,0.48)] transition-[transform,background-color,box-shadow] duration-150 active:scale-[0.97] cursor-pointer v2-focus-ring"
         >
-          <Wallet className="w-3.5 h-3.5" />
+          <Wallet className="w-3.5 h-3.5" aria-hidden="true" />
           <span>Connect Wallet</span>
         </button>
       )}
@@ -71,9 +79,9 @@ export function HistoryEmptyState({
         <button
           type="button"
           onClick={onRetry}
-          className="mt-3.5 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-mono text-rose-200 hover:text-white bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 hover:border-rose-500/40 transition-all cursor-pointer shadow-sm"
+          className="mt-4 inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold text-[var(--v2-danger)] bg-[var(--v2-surface-solid)] hover:bg-[var(--v2-danger-soft)] border border-[var(--v2-danger)]/35 transition-[background-color,border-color,color] duration-150 cursor-pointer v2-focus-ring"
         >
-          <RotateCcw className="w-3 h-3 text-rose-300" />
+          <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
           <span>Retry</span>
         </button>
       )}
@@ -82,9 +90,9 @@ export function HistoryEmptyState({
         <button
           type="button"
           onClick={onClearFilters}
-          className="mt-3.5 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-mono text-indigo-300 hover:text-white bg-indigo-500/10 hover:bg-indigo-500/20 border border-indigo-500/20 hover:border-indigo-500/40 transition-all cursor-pointer shadow-sm"
+          className="mt-4 inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold text-[var(--v2-accent-hover)] bg-[var(--v2-accent-soft)] hover:bg-[var(--v2-accent)] hover:text-white border border-[var(--v2-accent)]/25 transition-[background-color,border-color,color] duration-150 cursor-pointer v2-focus-ring"
         >
-          <RotateCcw className="w-3 h-3 text-indigo-400" />
+          <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
           <span>Clear Active Filters</span>
         </button>
       )}

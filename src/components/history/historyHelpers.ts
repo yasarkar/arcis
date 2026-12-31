@@ -78,9 +78,9 @@ export const formatAddress = (addr?: string, prefix = 6, suffix = 4) => {
   return `${addr.substring(0, prefix)}...${addr.substring(addr.length - suffix)}`
 }
 
-/** Indigo dashed-pill highlight shared between table cells and the Quick Preview popover on hover. */
+/** Cobalt dashed-pill highlight shared between table cells and the Quick Preview popover on hover. */
 export const RECIPIENT_MATCH_HIGHLIGHT_CLASS =
-  'bg-indigo-300 text-indigo-950 border border-dashed border-indigo-500 shadow-[0_0_12px_rgba(99,102,241,0.45)] font-semibold'
+  'bg-[var(--v2-accent-soft)] text-[var(--v2-accent-hover)] border border-dashed border-[var(--v2-accent)] shadow-[0_0_10px_rgba(11,83,191,0.18)] font-semibold'
 
 export const getExplorerLink = (hash: string, chainKey: string, mode?: NetworkMode) => {
   const effectiveMode = mode ?? (getNetwork(chainKey)?.testnet === false ? 'mainnet' : 'testnet')
@@ -183,6 +183,10 @@ export const getItemUsdcValue = (
     return parsed * price
   }
 
+  if (item.poolAction?.action === 'claim_rewards' && item.claimedRewards?.length) {
+    const amounts = item.claimedRewards.map(reward => legValue(reward.amount, reward.symbol))
+    return amounts.some(value => value === null) ? null : amounts.reduce<number>((sum, value) => sum + (value ?? 0), 0)
+  }
   if (item.type === 'swap') {
     const spent = legValue(item.amountIn, item.tokenIn)
     if (spent !== null) return spent
@@ -492,12 +496,13 @@ export function sortHistoryItems(
  * and Mainnet without requiring a backend schema migration.
  */
 export function matchesHistoryActionFilter(
-  item: Pick<HistoryItem, 'type' | 'memo' | 'poolName'>,
+  item: Pick<HistoryItem, 'type' | 'memo' | 'poolName' | 'poolAction'>,
   selected: HistoryFilterType,
   isMainnet = false
 ): boolean {
   if (selected === 'all') return true
   if (selected === 'memo') return Boolean(item.memo)
+  if (item.poolAction) return selected === item.poolAction.action
   if (selected === 'pool') {
     return item.type === 'add_liquidity' || item.type === 'remove_liquidity' || item.type === 'harvest'
   }
@@ -539,9 +544,10 @@ export type HistoryMainnetActionKey =
  * table badge and Action filter share one single source of truth.
  */
 export function resolveHistoryMainnetAction(
-  item: Pick<HistoryItem, 'type' | 'memo' | 'poolName' | 'networkMode' | 'sourceChain' | 'destChain'>
+  item: Pick<HistoryItem, 'type' | 'memo' | 'poolName' | 'poolAction' | 'networkMode' | 'sourceChain' | 'destChain'>
 ): HistoryMainnetActionKey | null {
   if (resolveHistoryItemMode(item) !== 'mainnet') return null
+  if (item.poolAction) return item.poolAction.action
   for (const key of [
     'add_collateral',
     'repay',

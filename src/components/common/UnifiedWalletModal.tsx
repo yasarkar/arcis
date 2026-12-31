@@ -11,6 +11,8 @@ import {
 } from '../../config/walletConfigStore'
 import { useNetworkMode } from '../../context/NetworkModeContext'
 import { useBodyScrollLock } from '../../hooks/useBodyScrollLock'
+import { usePopoverA11y } from '../history/usePopoverA11y'
+import { SegmentedModeSwitch } from '../fintech/SegmentedModeSwitch'
 import {
   findEip6963Provider,
   useEip6963,
@@ -218,12 +220,32 @@ export function formatWalletConnectError(err: unknown): string {
 
   // 3. Network / Chain issue
   if (lowMsg.includes('unsupported chain') || lowMsg.includes('wrong network') || lowMsg.includes('chain not supported')) {
-    return 'Unsupported network. Please switch to Arc Testnet or another supported network.'
+    return 'Unsupported network. Please switch to Arc or another supported network.'
   }
 
   // 4. Clean fallback without technical jargon
   return 'Connection could not be completed. Please ensure your wallet is unlocked and try again.'
 }
+
+const WALLET_ROW_CLASS =
+  'w-full flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl bg-[var(--v2-surface-subtle)]/55 hover:bg-[var(--v2-accent-soft)] border border-[var(--v2-border)] hover:border-[var(--v2-border-strong)] transition-[background-color,border-color,box-shadow] duration-150 cursor-pointer group text-left disabled:opacity-50 disabled:cursor-not-allowed v2-focus-ring'
+
+const WALLET_ICON_FRAME_CLASS =
+  'w-9 h-9 rounded-xl flex items-center justify-center bg-[var(--v2-surface-solid)] border border-[var(--v2-border)] shadow-[0_1px_2px_rgba(11,26,51,0.06)] shrink-0'
+
+const WALLET_ICON_IMG_CLASS = 'w-6 h-6 rounded-lg object-contain shrink-0'
+
+const BADGE_ACCENT_CLASS =
+  'text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-[var(--v2-accent-soft)] text-[var(--v2-accent-hover)] border border-[var(--v2-accent)]/25 whitespace-nowrap'
+
+const BADGE_DETECTED_CLASS =
+  'text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-[var(--v2-mainnet-soft)] text-[var(--v2-mainnet-text)] border border-[var(--v2-mainnet)]/25 whitespace-nowrap'
+
+const BADGE_INSTALL_CLASS =
+  'text-[11px] font-medium text-[var(--v2-ink-muted)] group-hover:text-[var(--v2-ink)] px-2.5 py-0.5 rounded-full bg-[var(--v2-surface-solid)] border border-[var(--v2-border)] group-hover:border-[var(--v2-border-strong)] transition-colors inline-flex items-center gap-1 whitespace-nowrap'
+
+const ICON_BTN_CLASS =
+  'w-8 h-8 rounded-full flex items-center justify-center text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] bg-[var(--v2-surface-subtle)] hover:bg-[var(--v2-accent-soft)] border border-[var(--v2-border)] transition-colors cursor-pointer shrink-0 v2-focus-ring'
 
 // Reusable official wallet icon renderer
 function WalletIcon({ src, alt }: { src: string; alt: string }) {
@@ -231,7 +253,7 @@ function WalletIcon({ src, alt }: { src: string; alt: string }) {
     <img
       src={src}
       alt={alt}
-      className="w-7 h-7 rounded-xl object-contain shrink-0 shadow-sm"
+      className={WALLET_ICON_IMG_CLASS}
       loading="lazy"
     />
   )
@@ -372,21 +394,15 @@ export const UnifiedWalletModal: React.FC<UnifiedWalletModalProps> = ({
     }
   }, [isOpen, isSolanaInstalled, activeTab])
 
-  // Close modal on Escape key (or go back if in subView)
-  useEffect(() => {
-    if (!isOpen) return
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        if (subView === 'other_wallets') {
-          setSubView('main')
-        } else {
-          closeWalletModal()
-        }
-      }
+  // Escape goes back from Other Wallets before closing; traps and restores focus cleanly
+  const handleDismiss = useCallback(() => {
+    if (subView === 'other_wallets') {
+      setSubView('main')
+    } else {
+      closeWalletModal()
     }
-    window.addEventListener('keydown', handleKeyDown)
-    return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [isOpen, subView])
+  }, [subView])
+  const modalCardRef = usePopoverA11y<HTMLDivElement>(isOpen, handleDismiss)
 
   const { mode, isMainnet } = useNetworkMode()
   const targetArcChain = getActiveArcChain(mode)
@@ -775,11 +791,11 @@ export const UnifiedWalletModal: React.FC<UnifiedWalletModalProps> = ({
       icon: <WalletIcon src={walletconnectSvg} alt="WalletConnect" />,
       isInstalled: false,
       badgeIcon: isMobile ? (
-        <span className="text-[10px] font-semibold text-indigo-400 px-2 py-0.5 rounded-lg bg-indigo-500/10 border border-indigo-500/20 tracking-wide uppercase">
+        <span className={BADGE_ACCENT_CLASS}>
           Universal
         </span>
       ) : (
-        <QrCode size={16} className="text-slate-400 group-hover:text-slate-200 transition-colors" />
+        <QrCode size={16} className="text-[var(--v2-ink-muted)] group-hover:text-[var(--v2-accent)] transition-colors" aria-hidden="true" />
       ),
     }),
     [isMobile]
@@ -792,7 +808,7 @@ export const UnifiedWalletModal: React.FC<UnifiedWalletModalProps> = ({
         <img
           src={eipDetail.info.icon}
           alt={eipDetail.info.name || alt || ''}
-          className="w-7 h-7 rounded-xl object-contain shrink-0 shadow-sm"
+          className={WALLET_ICON_IMG_CLASS}
           loading="lazy"
         />
       )
@@ -812,7 +828,7 @@ export const UnifiedWalletModal: React.FC<UnifiedWalletModalProps> = ({
           <img
             src={p.info.icon}
             alt={p.info.name}
-            className="w-7 h-7 rounded-xl object-contain shrink-0 shadow-sm"
+            className={WALLET_ICON_IMG_CLASS}
             loading="lazy"
           />
         ),
@@ -850,10 +866,10 @@ export const UnifiedWalletModal: React.FC<UnifiedWalletModalProps> = ({
     {
       id: 'other',
       name: 'Other Wallets',
-      icon: <Wallet size={20} className="text-slate-300" />,
+      icon: <Wallet size={17} className="text-[var(--v2-accent)]" aria-hidden="true" />,
       isInstalled: false,
       isNavigation: true,
-      badgeIcon: <ChevronRight size={16} className="text-slate-400 group-hover:text-slate-200 transition-colors" />,
+      badgeIcon: <ChevronRight size={16} className="text-[var(--v2-ink-muted)] group-hover:text-[var(--v2-accent)] transition-colors" aria-hidden="true" />,
     },
   ]
 
@@ -1029,51 +1045,45 @@ export const UnifiedWalletModal: React.FC<UnifiedWalletModalProps> = ({
           } else if (isMobile) {
             openMobileWalletDeepLink(wallet.id, installUrl)
           } else if (installUrl) {
-            window.open(installUrl, '_blank')
+            window.open(installUrl, '_blank', 'noopener,noreferrer')
           }
         }}
         disabled={isEvmPending}
-        className="w-full flex items-center justify-between p-3 rounded-2xl bg-white/[0.025] hover:bg-white/[0.06] border border-white/[0.04] hover:border-white/[0.09] transition-all duration-150 cursor-pointer group text-left disabled:opacity-50"
+        className={WALLET_ROW_CLASS}
       >
-        <div className="flex items-center gap-3">
-          <div className="w-8 h-8 rounded-xl flex items-center justify-center bg-transparent shrink-0">
+        <div className="flex items-center gap-3 min-w-0">
+          <div
+            className={
+              wallet.isNavigation
+                ? 'w-9 h-9 rounded-xl flex items-center justify-center bg-[var(--v2-accent-soft)] border border-[var(--v2-border)] shrink-0'
+                : WALLET_ICON_FRAME_CLASS
+            }
+          >
             {wallet.icon}
           </div>
-          <span className="text-[14px] font-semibold text-white group-hover:text-slate-100 transition-colors">
+          <span className="text-sm font-semibold text-[var(--v2-ink)] truncate">
             {wallet.name}
           </span>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1.5 shrink-0">
           {isConnecting ? (
-            <Loader2 size={16} className="text-slate-300 animate-spin" />
+            <Loader2 size={16} className="text-[var(--v2-accent)] animate-spin" aria-label="Connecting" />
           ) : isRecent ? (
-            <span className="text-[12px] font-medium text-slate-300">Recent</span>
+            <span className={BADGE_ACCENT_CLASS}>Recent</span>
           ) : isInstalled ? (
-            <span className="text-[12px] text-slate-400 font-normal">Detected</span>
+            <span className={BADGE_DETECTED_CLASS}>Detected</span>
           ) : wallet.badgeIcon ? (
             wallet.badgeIcon
           ) : isMobile && getWalletMobileDeepLink(wallet.id) ? (
-            <span
-              onClick={(e) => {
-                e.stopPropagation()
-                openMobileWalletDeepLink(wallet.id, installUrl)
-              }}
-              className="text-[11px] font-medium text-indigo-300 hover:text-white px-2 py-0.5 rounded-lg bg-indigo-500/10 hover:bg-indigo-500/20 border border-indigo-500/20 transition-all flex items-center gap-1 cursor-pointer"
-            >
+            <span className={`${BADGE_ACCENT_CLASS} inline-flex items-center gap-1`}>
               <span>Open App</span>
-              <ExternalLink size={10} />
+              <ExternalLink size={10} aria-hidden="true" />
             </span>
           ) : installUrl ? (
-            <span
-              onClick={(e) => {
-                e.stopPropagation()
-                window.open(installUrl, '_blank', 'noopener,noreferrer')
-              }}
-              className="text-[11px] font-medium text-slate-400 hover:text-white px-2 py-0.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.06] transition-all flex items-center gap-1 cursor-pointer"
-            >
+            <span className={BADGE_INSTALL_CLASS}>
               <span>Install</span>
-              <ExternalLink size={10} />
+              <ExternalLink size={10} aria-hidden="true" />
             </span>
           ) : null}
         </div>
@@ -1083,12 +1093,14 @@ export const UnifiedWalletModal: React.FC<UnifiedWalletModalProps> = ({
 
   if (!isOpen) return null
 
+  const ucwMainnetReady = isUcwMainnetConfigured()
+  const circleAuthBlockedOnMainnet = isMainnet && !ucwMainnetReady
+
   const modalContent = (
     <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="unified-wallet-modal-title"
-      className="fixed inset-0 z-[10010] flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-fade-in overscroll-contain touch-none select-text"
+      data-arcis-surface="light"
+      className="fixed inset-0 z-[10010] flex items-center justify-center p-4 backdrop-blur-md animate-fade-in overscroll-contain touch-none select-text"
+      style={{ backgroundColor: 'var(--v2-scrim)' }}
       onClick={(e) => {
         if (e.target === e.currentTarget) {
           closeWalletModal()
@@ -1096,132 +1108,144 @@ export const UnifiedWalletModal: React.FC<UnifiedWalletModalProps> = ({
       }}
     >
       <div
-        className="relative w-full max-w-[390px] sm:max-w-[410px] rounded-[28px] p-5 sm:p-6 shadow-2xl transition-all duration-200 border border-white/[0.08] bg-[#12141a]/98 text-slate-100 overflow-hidden"
-        style={{
-          boxShadow: '0 24px 64px -12px rgba(0, 0, 0, 0.95), 0 0 32px rgba(255, 0, 122, 0.08)',
-        }}
+        ref={modalCardRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="unified-wallet-modal-title"
+        tabIndex={-1}
+        className="relative w-full max-w-[400px] sm:max-w-[420px] max-h-full overflow-y-auto touch-pan-y modal-unzoom-100 rounded-2xl p-5 sm:p-6 bg-[var(--v2-surface-solid)] border border-[var(--v2-border)] shadow-[0_28px_64px_-16px_rgba(11,26,51,0.24)] text-[var(--v2-ink)] focus:outline-none animate-scale-in"
+        style={{ fontFamily: 'var(--v2-font-sans)' }}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header Bar */}
-        {subView === 'other_wallets' ? (
-          <div className="flex items-center justify-between pb-1">
-            <button
-              type="button"
-              onClick={() => setSubView('main')}
-              className="w-8 h-8 rounded-full flex items-center justify-center text-slate-400 hover:text-white bg-white/[0.04] hover:bg-white/[0.08] transition-all cursor-pointer"
-              aria-label="Back to wallets"
-            >
-              <ArrowLeft size={16} />
-            </button>
-            <h2 id="unified-wallet-modal-title" className="text-base font-bold text-white tracking-tight text-center">
-              Other Wallets
-            </h2>
-            <button
-              onClick={closeWalletModal}
-              className="w-8 h-8 rounded-full flex items-center justify-center text-slate-400 hover:text-white bg-white/[0.04] hover:bg-white/[0.08] transition-all cursor-pointer"
-              aria-label="Close"
-            >
-              <X size={16} />
-            </button>
+        <div className="flex items-center justify-between gap-3 pb-3.5 border-b border-[var(--v2-border)]">
+          <div className="flex items-center gap-2.5 min-w-0">
+            {subView === 'other_wallets' ? (
+              <button
+                type="button"
+                onClick={() => setSubView('main')}
+                className={ICON_BTN_CLASS}
+                aria-label="Back to wallets"
+              >
+                <ArrowLeft size={16} aria-hidden="true" />
+              </button>
+            ) : (
+              <div className="w-9 h-9 rounded-xl flex items-center justify-center bg-[var(--v2-accent-soft)] text-[var(--v2-accent)] shrink-0">
+                <Wallet size={17} aria-hidden="true" />
+              </div>
+            )}
+            <div className="min-w-0">
+              <h2
+                id="unified-wallet-modal-title"
+                className="text-base font-semibold text-[var(--v2-ink)] tracking-[-0.015em] truncate"
+              >
+                {subView === 'other_wallets' ? 'Other Wallets' : 'Connect Wallet'}
+              </h2>
+            </div>
           </div>
+
+          <button
+            type="button"
+            onClick={closeWalletModal}
+            className={ICON_BTN_CLASS}
+            aria-label="Close"
+          >
+            <X size={16} aria-hidden="true" />
+          </button>
+        </div>
+
+        {/* EVM vs Solana Segmented Switcher (Visible in main view) */}
+        {subView === 'main' ? (
+          <SegmentedModeSwitch
+            surface="light"
+            className="mt-4 mb-3.5"
+            activeId={activeTab}
+            onChange={(id: 'evm' | 'solana') => setActiveTab(id)}
+            options={[
+              {
+                id: 'evm',
+                label: 'EVM',
+                icon: <PinnedNetworkIcon name="ethereum" size={18} variant="branded" />,
+              },
+              {
+                id: 'solana',
+                label: 'Solana',
+                icon: <PinnedNetworkIcon name="solana" size={18} variant="branded" />,
+              },
+            ]}
+          />
         ) : (
-          <div className="flex items-center justify-between pb-1">
-            <div className="w-8" />
-            <h2 id="unified-wallet-modal-title" className="text-base font-bold text-white tracking-tight text-center">
-              Connect Wallet
-            </h2>
-            <button
-              onClick={closeWalletModal}
-              className="w-8 h-8 rounded-full flex items-center justify-center text-slate-400 hover:text-white bg-white/[0.04] hover:bg-white/[0.08] transition-all cursor-pointer"
-              aria-label="Close"
-            >
-              <X size={16} />
-            </button>
-          </div>
+          <div className="mt-4" />
         )}
-
-        {/* EVM vs Solana Tab Switcher (Visible in main view) */}
-        {subView === 'main' && (
-          <div className="flex p-1 bg-white/[0.04] rounded-2xl border border-white/[0.06] mt-4 mb-3.5">
-            <button
-              type="button"
-              onClick={() => setActiveTab('evm')}
-              className={`flex-1 flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl text-xs font-semibold transition-all cursor-pointer ${activeTab === 'evm'
-                  ? 'bg-white/[0.1] text-white shadow-sm border border-white/[0.08]'
-                  : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.02]'
-                }`}
-            >
-              <PinnedNetworkIcon name="ethereum" size={18} variant="branded" />
-              <span>EVM</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveTab('solana')}
-              className={`flex-1 flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl text-xs font-semibold transition-all cursor-pointer ${activeTab === 'solana'
-                  ? 'bg-white/[0.1] text-white shadow-sm border border-white/[0.08]'
-                  : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.02]'
-                }`}
-            >
-              <PinnedNetworkIcon name="solana" size={18} variant="branded" />
-              <span>Solana</span>
-            </button>
-          </div>
-        )}
-
-        {/* Sub-view Spacing when in Other Wallets view */}
-        {subView === 'other_wallets' && <div className="mt-4 mb-2" />}
 
         {/* EVM Error Display */}
         {activeTab === 'evm' && evmError && (
-          <div className="mb-2 p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/25 flex items-start gap-2 text-rose-300 text-xs">
-            <AlertCircle size={14} className="shrink-0 mt-0.5" />
-            <span className="leading-tight">{formatWalletConnectError(evmError)}</span>
+          <div
+            role="alert"
+            className="mb-3 p-3 rounded-xl bg-[var(--v2-danger-soft)] border border-[var(--v2-danger)]/25 flex items-start gap-2 text-[var(--v2-danger)] text-xs leading-snug"
+          >
+            <AlertCircle size={15} className="shrink-0 mt-0.5" aria-hidden="true" />
+            <span>{formatWalletConnectError(evmError)}</span>
           </div>
         )}
 
         {/* Solana Error Display */}
         {activeTab === 'solana' && solanaError && (
-          <div className="mb-2 p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/25 flex items-start gap-2 text-rose-300 text-xs">
-            <AlertCircle size={14} className="shrink-0 mt-0.5" />
-            <span className="leading-tight">{formatWalletConnectError(solanaError)}</span>
+          <div
+            role="alert"
+            className="mb-3 p-3 rounded-xl bg-[var(--v2-danger-soft)] border border-[var(--v2-danger)]/25 flex items-start gap-2 text-[var(--v2-danger)] text-xs leading-snug"
+          >
+            <AlertCircle size={15} className="shrink-0 mt-0.5" aria-hidden="true" />
+            <span>{formatWalletConnectError(solanaError)}</span>
           </div>
         )}
 
         {/* Solana Already Connected Banner (or Testnet-only pause notice on Mainnet) */}
         {activeTab === 'solana' && solana.isConnected && isSolanaProviderAllowedInMode(solana.providerName, mode) && (
-          <div className="mb-2.5 p-2.5 rounded-2xl bg-purple-500/15 border border-purple-500/30 flex items-center justify-between text-xs text-purple-200">
-            <div className="flex items-center gap-2">
-              <CheckCircle2 size={14} className="text-emerald-400 shrink-0" />
-              <span>
-                Connected: <strong className="font-mono">{solana.address.slice(0, 4)}...{solana.address.slice(-4)}</strong>
+          <div
+            role="status"
+            className="mb-3 p-3 rounded-2xl bg-[var(--v2-mainnet-soft)] border border-[var(--v2-mainnet)]/25 flex items-center justify-between gap-2 text-xs text-[var(--v2-mainnet-text)]"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <CheckCircle2 size={15} className="text-[var(--v2-mainnet)] shrink-0" aria-hidden="true" />
+              <span className="truncate">
+                Connected:{' '}
+                <strong
+                  className="font-semibold v2-tabular"
+                  style={{ fontFamily: 'var(--v2-font-mono)' }}
+                >
+                  {solana.address.slice(0, 4)}...{solana.address.slice(-4)}
+                </strong>
               </span>
             </div>
             <button
               type="button"
               onClick={closeWalletModal}
-              className="px-2 py-0.5 rounded-lg bg-purple-600 hover:bg-purple-500 text-white font-semibold text-[10px] cursor-pointer"
+              className="px-3 py-1 rounded-full bg-[var(--v2-accent)] hover:bg-[var(--v2-accent-hover)] text-white font-semibold text-xs transition-colors cursor-pointer shrink-0 v2-focus-ring"
             >
               Done
             </button>
           </div>
         )}
         {activeTab === 'solana' && solana.isConnected && !isSolanaProviderAllowedInMode(solana.providerName, mode) && (
-          <div className="mb-2.5 p-2.5 rounded-2xl bg-amber-500/10 border border-amber-500/25 flex items-start gap-2 text-xs text-amber-200">
-            <AlertCircle size={14} className="text-amber-400 shrink-0 mt-0.5" />
-            <span className="leading-snug">
+          <div
+            role="status"
+            className="mb-3 p-3 rounded-2xl bg-[var(--v2-testnet-soft)] border border-[var(--v2-testnet)]/25 flex items-start gap-2 text-xs text-[var(--v2-testnet)] leading-snug"
+          >
+            <AlertCircle size={15} className="shrink-0 mt-0.5" aria-hidden="true" />
+            <span>
               Your {solana.providerName} session is paused on Mainnet. Connect Solflare below for Mainnet Solana Unified Balance.
             </span>
           </div>
         )}
         {activeTab === 'solana' && isMainnet && (
-          <p className="mb-2 px-1 text-[11px] text-slate-400 leading-snug">
+          <p className="mb-2.5 px-1 text-xs text-[var(--v2-ink-muted)] leading-snug">
             Mainnet Solana Unified Balance requires Circle Gateway raw message signing, currently supported by Solflare.
           </p>
         )}
 
         {/* WALLETS LIST */}
-        <div className="space-y-1.5 max-h-[300px] overflow-y-auto no-scrollbar">
+        <div className="space-y-1.5 max-h-[300px] overflow-y-auto overscroll-contain pr-0.5">
           {subView === 'other_wallets' ? (
             /* Sub-screen: Other Wallets (Sorted: Recent -> Detected -> Install) */
             sortedOtherWallets.map((wallet) => renderWalletRow(wallet))
@@ -1246,49 +1270,37 @@ export const UnifiedWalletModal: React.FC<UnifiedWalletModalProps> = ({
                     } else if (isMobile) {
                       openMobileWalletDeepLink(wallet.id, installUrl)
                     } else if (installUrl) {
-                      window.open(installUrl, '_blank')
+                      window.open(installUrl, '_blank', 'noopener,noreferrer')
                     }
                   }}
                   disabled={Boolean(solanaConnecting)}
-                  className="w-full flex items-center justify-between p-3 rounded-2xl bg-white/[0.025] hover:bg-white/[0.06] border border-white/[0.04] hover:border-white/[0.09] transition-all duration-150 cursor-pointer group text-left disabled:opacity-50"
+                  className={WALLET_ROW_CLASS}
                 >
-                  <div className="flex items-center gap-3">
-                    <div className="w-8 h-8 rounded-xl flex items-center justify-center bg-transparent shrink-0">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className={WALLET_ICON_FRAME_CLASS}>
                       {wallet.icon}
                     </div>
-                    <span className="text-[14px] font-semibold text-white group-hover:text-slate-100 transition-colors">
+                    <span className="text-sm font-semibold text-[var(--v2-ink)] truncate">
                       {wallet.name}
                     </span>
                   </div>
 
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-1.5 shrink-0">
                     {isConnecting ? (
-                      <Loader2 size={16} className="text-purple-400 animate-spin" />
+                      <Loader2 size={16} className="text-[var(--v2-accent)] animate-spin" aria-label="Connecting" />
                     ) : isRecent ? (
-                      <span className="text-[12px] font-medium text-pink-500">Recent</span>
+                      <span className={BADGE_ACCENT_CLASS}>Recent</span>
                     ) : isInstalled ? (
-                      <span className="text-[12px] text-slate-400 font-normal">Detected</span>
+                      <span className={BADGE_DETECTED_CLASS}>Detected</span>
                     ) : isMobile && getWalletMobileDeepLink(wallet.id) ? (
-                      <span
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          openMobileWalletDeepLink(wallet.id, installUrl)
-                        }}
-                        className="text-[11px] font-medium text-purple-300 hover:text-white px-2 py-0.5 rounded-lg bg-purple-500/10 hover:bg-purple-500/20 border border-purple-500/20 transition-all flex items-center gap-1 cursor-pointer"
-                      >
+                      <span className={`${BADGE_ACCENT_CLASS} inline-flex items-center gap-1`}>
                         <span>Open App</span>
-                        <ExternalLink size={10} />
+                        <ExternalLink size={10} aria-hidden="true" />
                       </span>
                     ) : installUrl ? (
-                      <span
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          window.open(installUrl, '_blank', 'noopener,noreferrer')
-                        }}
-                        className="text-[11px] font-medium text-slate-400 hover:text-white px-2 py-0.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.06] transition-all flex items-center gap-1 cursor-pointer"
-                      >
+                      <span className={BADGE_INSTALL_CLASS}>
                         <span>Install</span>
-                        <ExternalLink size={10} />
+                        <ExternalLink size={10} aria-hidden="true" />
                       </span>
                     ) : null}
                   </div>
@@ -1299,58 +1311,52 @@ export const UnifiedWalletModal: React.FC<UnifiedWalletModalProps> = ({
         </div>
 
         {/* Divider Line: or */}
-        <div className="relative flex items-center justify-center my-3.5">
-          <div className="border-t border-white/[0.08] w-full" />
-          <span className="bg-[#12141a] px-3 text-[11px] text-slate-400 lowercase font-medium">or</span>
-          <div className="border-t border-white/[0.08] w-full" />
+        <div className="relative flex items-center justify-center my-4">
+          <div className="border-t border-[var(--v2-border)] w-full" />
+          <span className="bg-[var(--v2-surface-solid)] px-3 text-xs text-[var(--v2-ink-subtle)] lowercase font-medium shrink-0">
+            or
+          </span>
+          <div className="border-t border-[var(--v2-border)] w-full" />
         </div>
 
         {/* Web2 / Passkey Log In / Sign Up Button (enabled on Mainnet when VITE_CIRCLE_MAINNET_APP_ID is configured) */}
-        {(() => {
-          const ucwMainnetReady = isUcwMainnetConfigured()
-          const circleAuthBlockedOnMainnet = isMainnet && !ucwMainnetReady
-          return (
-            <>
-              <button
-                type="button"
-                disabled={circleAuthBlockedOnMainnet}
-                title={
-                  circleAuthBlockedOnMainnet
-                    ? 'Circle Email & Passkey wallets are currently Testnet-only. Connect an EVM wallet or Solflare above for Mainnet.'
-                    : undefined
-                }
-                onClick={() => {
-                  if (circleAuthBlockedOnMainnet) return
-                  closeWalletModal()
-                  onOpenCircleAuth?.()
-                }}
-                className={`w-full py-3.5 px-6 rounded-full font-semibold text-xs sm:text-sm tracking-wide transition-all duration-200 flex items-center justify-center gap-2 select-none uppercase text-white shadow-lg ${circleAuthBlockedOnMainnet
-                    ? 'opacity-45 cursor-not-allowed'
-                    : 'hover:scale-[1.01] hover:brightness-110 active:scale-[0.98] cursor-pointer'
-                  }`}
-                style={{
-                  fontFamily: 'var(--font-app)',
-                  background: 'linear-gradient(135deg, #9896ff 0%, #7c3aed 100%)',
-                  boxShadow: '0 6px 24px rgba(152, 150, 255, 0.3)',
-                }}
-                aria-label="Log In / Sign Up"
-              >
-                <span>
-                  Log In / Sign Up
-                </span>
-                <ArrowRight className="w-3.5 h-3.5 text-white shrink-0 ml-0.5" />
-              </button>
-              {circleAuthBlockedOnMainnet && (
-                <p className="text-[10px] text-amber-300/85 text-center leading-relaxed mt-2 px-2 font-mono">
-                  Circle Email & Passkey wallets are Testnet-only until Mainnet credentials are enabled. Use an EVM wallet or Solflare above.
-                </p>
-              )}
-            </>
-          )
-        })()}
+        <button
+          type="button"
+          disabled={circleAuthBlockedOnMainnet}
+          title={
+            circleAuthBlockedOnMainnet
+              ? 'Circle Email & Passkey wallets are currently Testnet-only. Connect an EVM wallet or Solflare above for Mainnet.'
+              : undefined
+          }
+          onClick={() => {
+            if (circleAuthBlockedOnMainnet) return
+            closeWalletModal()
+            onOpenCircleAuth?.()
+          }}
+          className={`w-full py-3.5 px-6 rounded-full text-sm font-semibold flex items-center justify-center gap-2 select-none transition-[transform,background-color,box-shadow,color] duration-150 v2-focus-ring ${
+            circleAuthBlockedOnMainnet
+              ? 'bg-[var(--v2-surface-subtle)] text-[var(--v2-ink-subtle)] border border-[var(--v2-border)] cursor-not-allowed'
+              : 'meridian-cta-btn bg-[var(--v2-accent)] hover:bg-[var(--v2-accent-hover)] text-white shadow-[0_14px_32px_-10px_rgba(11,83,191,0.48)] active:scale-[0.97] cursor-pointer'
+          }`}
+          aria-label="Log In / Sign Up"
+        >
+          <span>Log In / Sign Up</span>
+          <ArrowRight className="w-4 h-4 shrink-0" aria-hidden="true" />
+        </button>
+        {circleAuthBlockedOnMainnet && (
+          <div
+            role="status"
+            className="mt-2.5 p-2.5 rounded-xl bg-[var(--v2-testnet-soft)] border border-[var(--v2-testnet)]/25 flex items-start gap-2 text-xs text-[var(--v2-testnet)] leading-snug"
+          >
+            <AlertCircle size={14} className="shrink-0 mt-0.5" aria-hidden="true" />
+            <span>
+              Circle Email &amp; Passkey wallets are Testnet-only until Mainnet credentials are enabled. Use an EVM wallet or Solflare above.
+            </span>
+          </div>
+        )}
 
         {/* Legal Disclaimer */}
-        <p className="text-[11px] text-slate-400 text-center leading-relaxed mt-3.5 px-2">
+        <p className="text-xs text-[var(--v2-ink-subtle)] text-center leading-relaxed mt-4 px-2">
           By connecting a wallet, you agree to Arcis' Terms of Service and Privacy Policy.
         </p>
       </div>

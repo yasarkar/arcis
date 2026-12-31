@@ -63,93 +63,83 @@ export const PoolsTable: React.FC<PoolsTableProps> = ({
 
   return (
     <div
-      className="w-full rounded-[28px] overflow-hidden transition-all duration-300"
-      style={{
-        background: 'linear-gradient(180deg, rgba(16, 20, 36, 0.94) 0%, rgba(11, 14, 25, 0.98) 100%)',
-        backdropFilter: 'blur(24px)',
-        WebkitBackdropFilter: 'blur(24px)',
-        border: '1px solid rgba(255, 255, 255, 0.08)',
-        boxShadow: '0 0 0 1px rgba(255, 255, 255, 0.04), 0 20px 48px -12px rgba(0, 0, 0, 0.6)',
-        fontFamily: 'var(--font-app)',
-      }}
+      className="meridian-glass w-full rounded-2xl overflow-hidden"
+      style={{ fontFamily: 'var(--v2-font-sans)' }}
     >
       <div className="overflow-x-auto">
         <table className="w-full text-left border-collapse min-w-[700px]">
-          {/* ── Table Header Row (Matching Screenshot Columns & Sorting) ── */}
+          {/* ── Table Header Row ── */}
           <thead>
-            <tr
-              className="border-b border-white/[0.08]"
-              style={{ background: 'rgba(255, 255, 255, 0.02)' }}
-            >
+            <tr className="border-b border-[var(--v2-border)] bg-[rgba(244,249,255,0.62)]">
               {/* Pool column */}
-              <th className="py-4 pl-5 sm:pl-7 pr-4 text-xs font-semibold text-[var(--fp-4)] tracking-wide">
+              <th className="py-4 pl-5 sm:pl-7 pr-4 text-xs font-semibold text-[var(--v2-ink-muted)] tracking-wide">
                 Pool
               </th>
 
               {/* Liquidity sortable */}
-              <th className="py-4 px-4 text-xs font-semibold text-[var(--fp-4)] tracking-wide">
+              <th className="py-4 px-4 text-xs font-semibold text-[var(--v2-ink-muted)] tracking-wide">
                 <button
                   type="button"
                   onClick={() => handleHeaderSort('liquidity')}
-                  className="inline-flex items-center gap-1.5 hover:text-white transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1.5 hover:text-[var(--v2-ink)] transition-colors cursor-pointer rounded-sm v2-focus-ring"
                 >
                   <span>Liquidity</span>
                   <ChevronDown
                     size={14}
                     className={`transition-transform duration-200 ${
-                      sortField === 'liquidity' && sortDirection === 'asc' ? 'rotate-180 text-[var(--purple-1)]' : ''
-                    } ${sortField === 'liquidity' ? 'text-white' : 'text-[var(--fp-4)]'}`}
+                      sortField === 'liquidity' && sortDirection === 'asc' ? 'rotate-180 text-[var(--v2-accent)]' : ''
+                    } ${sortField === 'liquidity' ? 'text-[var(--v2-accent)]' : 'text-[var(--v2-ink-muted)]'}`}
                   />
                 </button>
               </th>
 
               {/* 24h Volume sortable */}
-              <th className="py-4 px-4 text-xs font-semibold text-[var(--fp-4)] tracking-wide">
+              <th className="py-4 px-4 text-xs font-semibold text-[var(--v2-ink-muted)] tracking-wide">
                 <button
                   type="button"
                   onClick={() => handleHeaderSort('volume')}
-                  className="inline-flex items-center gap-1.5 hover:text-white transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1.5 hover:text-[var(--v2-ink)] transition-colors cursor-pointer rounded-sm v2-focus-ring"
                 >
                   <span>24h Volume</span>
                   <ChevronDown
                     size={14}
                     className={`transition-transform duration-200 ${
-                      sortField === 'volume' && sortDirection === 'asc' ? 'rotate-180 text-[var(--purple-1)]' : ''
-                    } ${sortField === 'volume' ? 'text-white' : 'text-[var(--fp-4)]'}`}
+                      sortField === 'volume' && sortDirection === 'asc' ? 'rotate-180 text-[var(--v2-accent)]' : ''
+                    } ${sortField === 'volume' ? 'text-[var(--v2-accent)]' : 'text-[var(--v2-ink-muted)]'}`}
                   />
                 </button>
               </th>
 
               {/* 24h Fees sortable */}
-              <th className="py-4 px-4 text-xs font-semibold text-[var(--fp-4)] tracking-wide">
+              <th className="py-4 px-4 text-xs font-semibold text-[var(--v2-ink-muted)] tracking-wide">
                 <button
                   type="button"
                   onClick={() => handleHeaderSort('fees')}
-                  className="inline-flex items-center gap-1.5 hover:text-white transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1.5 hover:text-[var(--v2-ink)] transition-colors cursor-pointer rounded-sm v2-focus-ring"
                 >
                   <span>24h Fees</span>
                   <ChevronDown
                     size={14}
                     className={`transition-transform duration-200 ${
-                      sortField === 'fees' && sortDirection === 'asc' ? 'rotate-180 text-[var(--purple-1)]' : ''
-                    } ${sortField === 'fees' ? 'text-white' : 'text-[var(--fp-4)]'}`}
+                      sortField === 'fees' && sortDirection === 'asc' ? 'rotate-180 text-[var(--v2-accent)]' : ''
+                    } ${sortField === 'fees' ? 'text-[var(--v2-accent)]' : 'text-[var(--v2-ink-muted)]'}`}
                   />
                 </button>
               </th>
 
               {/* APR column */}
-              <th className="py-4 px-4 text-xs font-semibold text-[var(--fp-4)] tracking-wide text-right">
+              <th className="py-4 px-4 text-xs font-semibold text-[var(--v2-ink-muted)] tracking-wide text-right">
                 <button
                   type="button"
                   onClick={() => handleHeaderSort('apr')}
-                  className="inline-flex items-center gap-1.5 hover:text-white transition-colors cursor-pointer ml-auto"
+                  className="inline-flex items-center gap-1.5 hover:text-[var(--v2-ink)] transition-colors cursor-pointer ml-auto rounded-sm v2-focus-ring"
                 >
                   <span>APR</span>
                   <ChevronDown
                     size={14}
                     className={`transition-transform duration-200 ${
-                      sortField === 'apr' && sortDirection === 'asc' ? 'rotate-180 text-[var(--purple-1)]' : ''
-                    } ${sortField === 'apr' ? 'text-white' : 'text-[var(--fp-4)]'}`}
+                      sortField === 'apr' && sortDirection === 'asc' ? 'rotate-180 text-[var(--v2-accent)]' : ''
+                    } ${sortField === 'apr' ? 'text-[var(--v2-accent)]' : 'text-[var(--v2-ink-muted)]'}`}
                   />
                 </button>
               </th>
@@ -160,7 +150,7 @@ export const PoolsTable: React.FC<PoolsTableProps> = ({
           </thead>
 
           {/* ── Table Body ── */}
-          <tbody className="divide-y divide-white/[0.03]">
+          <tbody className="divide-y divide-[var(--v2-border)]">
             {sortedPools.map((pool) => (
               <PoolTableRow
                 key={pool.id}
@@ -175,10 +165,10 @@ export const PoolsTable: React.FC<PoolsTableProps> = ({
 
       {/* Empty State */}
       {sortedPools.length === 0 && (
-        <div className="py-16 px-6 text-center text-[var(--fp-3)]">
-          <Layers size={36} className="mx-auto mb-3 opacity-30 text-white" />
-          <h4 className="text-base font-semibold text-white mb-1">No Pools Found</h4>
-          <p className="text-xs text-[var(--fp-4)] max-w-sm mx-auto">
+        <div className="py-16 px-6 text-center text-[var(--v2-ink-muted)]">
+          <Layers size={36} className="mx-auto mb-3 opacity-35 text-[var(--v2-accent)]" />
+          <h4 className="text-base font-semibold text-[var(--v2-ink)] mb-1">No Pools Found</h4>
+          <p className="text-xs text-[var(--v2-ink-muted)] max-w-sm mx-auto">
             {searchQuery
               ? `No pools matched "${searchQuery}". Try a different token or category.`
               : 'No liquidity pools available currently.'}

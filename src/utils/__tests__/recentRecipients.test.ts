@@ -9,6 +9,7 @@ import {
   isZeroOrDeadAddress,
   MAX_RECENT_RECIPIENTS,
   RECENT_RECIPIENTS_STORAGE_KEY,
+  setRecipientOwner,
 } from '../recentRecipients'
 
 describe('recentRecipients utility', () => {
@@ -37,7 +38,58 @@ describe('recentRecipients utility', () => {
   })
 
   afterEach(() => {
+    setRecipientOwner('')
     vi.unstubAllGlobals()
+  })
+
+  describe('one list per wallet', () => {
+    const [FIRST, SECOND, A, B] = ['0xAb', '0x22', '0x33', '0x44'].map((start) => start + start.slice(2).repeat(19))
+    const listed = () => getSavedRecipients().map(({ address, label }) => [address, label])
+
+    it('keeps the addresses and names of two wallets apart', () => {
+      setRecipientOwner(FIRST)
+      saveRecipient({ address: A, label: 'Yasar' })
+      setRecipientOwner(SECOND)
+      expect(listed()).toEqual([])
+      saveRecipient({ address: B, label: 'Yasar' })
+      expect(listed()).toEqual([[B, 'Yasar']])
+      clearAllSavedRecipients()
+      setRecipientOwner(FIRST.toLowerCase())
+      expect(listed()).toEqual([[A, 'Yasar']])
+      expect(getSavedRecipients('all', undefined, SECOND)).toEqual([])
+    })
+
+    it('gives the old shared list to the first wallet only, and only once', () => {
+      saveRecipient({ address: A, label: 'Yasar' })
+      setRecipientOwner(FIRST)
+      expect(listed()).toEqual([[A, 'Yasar']])
+      setRecipientOwner('')
+      expect(listed()).toEqual([])
+      saveRecipient({ address: B })
+      setRecipientOwner(SECOND)
+      expect(listed()).toEqual([])
+    })
+
+    it('keeps the shared list when the browser refuses the copy', () => {
+      saveRecipient({ address: A, label: 'Yasar' })
+      const setItem = localStorage.setItem
+      localStorage.setItem = () => { throw new Error('full') }
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+      setRecipientOwner(FIRST)
+      logged.mockRestore()
+      localStorage.setItem = setItem
+      expect(store[RECENT_RECIPIENTS_STORAGE_KEY]).toContain('Yasar')
+      setRecipientOwner('')
+      setRecipientOwner(FIRST)
+      expect(listed()).toEqual([[A, 'Yasar']])
+    })
+
+    it('tells open lists that the wallet changed', () => {
+      setRecipientOwner(FIRST)
+      expect(window.dispatchEvent).toHaveBeenCalledTimes(1)
+      setRecipientOwner(FIRST)
+      expect(window.dispatchEvent).toHaveBeenCalledTimes(1)
+    })
   })
 
   describe('detectChainFamily', () => {
@@ -142,6 +194,14 @@ describe('recentRecipients utility', () => {
         saveRecipient({ address: `0x${hex}` })
       }
       expect(getSavedRecipients().length).toBe(MAX_RECENT_RECIPIENTS)
+    })
+
+    it('keeps a named recipient beyond that limit', () => {
+      const named = `0x${'a'.repeat(40)}`
+      saveRecipient({ address: named, label: 'Ahmet' })
+      for (let i = 0; i < MAX_RECENT_RECIPIENTS + 5; i++) saveRecipient({ address: `0x${i.toString(16).padStart(40, '0')}` })
+      expect(getSavedRecipients()).toHaveLength(MAX_RECENT_RECIPIENTS + 1)
+      expect(getSavedRecipients().at(-1)).toMatchObject({ address: named, label: 'Ahmet' })
     })
   })
 

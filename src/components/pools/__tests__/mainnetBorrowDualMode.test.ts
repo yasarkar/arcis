@@ -98,6 +98,10 @@ describe('Mainnet DeFi Step 2: Circle App Kit Borrow (Arc Mainnet Morpho)', () =
       },
     ])
 
+    queryClient.setQueryData(['liveTokenPrices', 'Arc'], [{
+      symbol: 'USDC', address: markets[0].loanAsset.address, chainId: 5042,
+      price: 1, fresh: true, timestamp: Date.now(), source: 'test oracle',
+    }])
     queryClient.setQueryData(borrowMarketsQueryKey('Arc'), markets)
     queryClient.setQueryData(borrowLoansQueryKey(TEST_WALLET, 'Arc'), loans)
 

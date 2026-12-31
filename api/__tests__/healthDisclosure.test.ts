@@ -15,7 +15,7 @@ vi.mock('../_utils/rateLimiter', () => ({
   isRedisConnected: () => false,
 }))
 
-import { GET } from '../health'
+import { GET } from '../_routes/health'
 
 const PUBLIC_ONLY_KEYS = ['relayer', 'integrations', 'environment', 'networkMode']
 

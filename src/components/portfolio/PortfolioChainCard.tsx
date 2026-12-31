@@ -46,57 +46,63 @@ export function PortfolioChainCard({
   const nativeAmount = chainData?.nativeAmount || '0.0000'
   const nativeSymbol = chainData?.nativeSymbol || (isArc ? 'USDC' : 'ETH')
 
+  const tokenRowClass =
+    'p-2 rounded-xl bg-[var(--v2-surface-solid)] border border-[var(--v2-border)] flex items-center justify-between'
+  const quickActionClass =
+    'px-2.5 py-1.5 rounded-lg text-xs font-medium text-[var(--v2-ink-muted)] hover:text-[var(--v2-accent)] bg-[var(--v2-surface-solid)] hover:bg-[var(--v2-accent-soft)] border border-[var(--v2-border)] hover:border-[var(--v2-accent)]/35 transition-[color,background-color,border-color] duration-150 flex items-center gap-1.5 cursor-pointer v2-focus-ring'
+
   return (
     <div
       onClick={onToggle}
-      className={`group relative rounded-2xl transition-all duration-300 border cursor-pointer select-none overflow-hidden ${
+      className={`group relative rounded-2xl transition-[border-color,box-shadow,background-color] duration-200 border cursor-pointer select-none overflow-hidden bg-[var(--v2-surface-solid)] ${
         isExpanded
-          ? 'bg-white/[0.07] border-white/20 shadow-lg'
-          : 'bg-white/[0.03] border-white/[0.06] hover:bg-white/[0.05] hover:border-white/10'
+          ? 'border-[var(--v2-accent)]/40 shadow-[0_12px_28px_-16px_rgba(11,83,191,0.18)]'
+          : 'border-[var(--v2-border)] hover:border-[var(--v2-border-strong)]'
       }`}
     >
       {/* Primary Chain Row */}
       <div className="p-3.5 flex items-center justify-between">
         {/* Left: Chain Icon & Name */}
         <div className="flex items-center gap-3 min-w-0">
-          <div className="relative w-10 h-10 rounded-2xl flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform overflow-hidden shadow-inner">
-            <div className="w-10 h-10 rounded-full overflow-hidden flex items-center justify-center shrink-0 shadow-sm">
-              <ChainIcon
-                chainKeyOrIconId={chainKey}
-                name={chainName}
-                size={36}
-                className="rounded-full overflow-hidden"
-              />
-            </div>
+          <div className="w-10 h-10 rounded-full overflow-hidden flex items-center justify-center shrink-0 border border-[var(--v2-border)] bg-[var(--v2-surface-subtle)]">
+            <ChainIcon
+              chainKeyOrIconId={chainKey}
+              name={chainName}
+              size={36}
+              className="rounded-full overflow-hidden"
+            />
           </div>
 
           <div className="min-w-0">
-            <div className="flex items-center gap-1.5">
-              <span className="text-[14px] font-bold text-white tracking-wide truncate">
-                {chainName}
-              </span>
-            </div>
+            <span className="text-sm font-semibold text-[var(--v2-ink)] tracking-tight truncate block">
+              {chainName}
+            </span>
           </div>
         </div>
 
         {/* Right: Total Chain USD Value */}
         <div className="flex items-center gap-2.5 shrink-0 text-right">
-          <div>
-            <div className="flex items-baseline justify-end gap-1">
-              <span className="font-mono text-[18px] font-bold text-white tracking-tight">
-                {hideBalances
-                  ? '$••••••'
-                  : `$${chainTotalUsd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
-              </span>
-              <span className="text-[12px] font-bold text-white">USD</span>
-            </div>
+          <div className="flex items-baseline justify-end gap-1">
+            <span
+              className="text-base font-semibold text-[var(--v2-ink)] tracking-tight v2-tabular"
+              style={{ fontFamily: 'var(--v2-font-mono)' }}
+            >
+              {hideBalances
+                ? '$••••••'
+                : `$${chainTotalUsd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+            </span>
+            <span className="text-[11px] font-semibold text-[var(--v2-ink-muted)]">USD</span>
           </div>
 
           <ChevronDown
             size={14}
-            className={`text-slate-400 transition-transform duration-300 shrink-0 ${
-              isExpanded ? 'rotate-180 text-white' : 'group-hover:translate-y-0.5'
+            aria-hidden="true"
+            className={`transition-transform duration-200 shrink-0 ${
+              isExpanded
+                ? 'rotate-180 text-[var(--v2-accent)]'
+                : 'text-[var(--v2-ink-subtle)] group-hover:text-[var(--v2-ink)]'
             }`}
+            style={{ transitionTimingFunction: 'cubic-bezier(0.16, 1, 0.3, 1)' }}
           />
         </div>
       </div>
@@ -104,45 +110,41 @@ export function PortfolioChainCard({
       {/* ── Sub-Tokens Accordion (Revealed on Click) ── */}
       <div
         onClick={(e) => e.stopPropagation()}
-        className={`transition-all duration-300 ease-out border-t border-white/[0.06] bg-[#070912]/80 backdrop-blur-md px-3.5 overflow-hidden ${
-          isExpanded ? 'max-h-[760px] py-3 opacity-100' : 'max-h-0 py-0 opacity-0 pointer-events-none'
+        className={`transition-[max-height,opacity,padding] duration-300 ease-out border-t border-[var(--v2-border)] bg-[var(--v2-canvas)] px-3.5 overflow-hidden ${
+          isExpanded ? 'max-h-[760px] py-3 opacity-100' : 'max-h-0 py-0 opacity-0 pointer-events-none border-t-0'
         }`}
       >
         <div className="space-y-2">
           {/* Native Gas Token Row (for Non-Arc Chains with distinct native token like ETH, POL, AVAX, S, SEI) */}
           {!isArc && (
-            <div className="p-2 rounded-xl bg-white/[0.03] border border-white/[0.04] flex items-center justify-between">
+            <div className={tokenRowClass}>
               <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 shadow-sm overflow-hidden">
+                <div className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 overflow-hidden bg-[var(--v2-surface-subtle)] border border-[var(--v2-border)]">
                   {nativeSymbol.toLowerCase() === 's' || iconId === 'sonic' ? (
-                    <PinnedNetworkIcon name="sonic" variant="mono" size={24} className="text-white" />
+                    <PinnedNetworkIcon name="sonic" variant="mono" size={22} className="text-[var(--v2-ink)]" />
                   ) : nativeSymbol.toLowerCase() === 'xpl' || iconId === 'plasma' ? (
-                    <PinnedTokenIcon symbol="xpl" variant="mono" size={24} className="text-white" />
+                    <PinnedTokenIcon symbol="xpl" variant="mono" size={22} className="text-[var(--v2-ink)]" />
                   ) : nativeSymbol.toLowerCase() === 'phrs' || iconId === 'pharos' ? (
                     <img src={PhrsIcon} alt="PHRS" className="w-full h-full object-contain rounded-full" />
                   ) : nativeSymbol.toLowerCase() === 'okb' || iconId === 'x-layer' || iconId === 'xlayer' ? (
-                    <PinnedTokenIcon symbol="okb" variant="mono" size={24} className="text-white" />
+                    <PinnedTokenIcon symbol="okb" variant="mono" size={22} className="text-[var(--v2-ink)]" />
                   ) : (
                     <PinnedTokenIcon
                       symbol={nativeSymbol.toLowerCase() === 'pol' ? 'pol' : nativeSymbol.toLowerCase()}
                       variant="branded"
-                      size={24}
+                      size={22}
                       className="w-full h-full object-contain"
                     />
                   )}
                 </div>
-                <div>
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-s font-semibold text-slate-200">{nativeSymbol}</span>
-                  </div>
-                </div>
+                <span className="text-xs font-semibold text-[var(--v2-ink)]">{nativeSymbol}</span>
               </div>
 
               <div className="text-right">
-                <div className="font-mono text-s font-bold text-white">
+                <div className="text-xs font-semibold text-[var(--v2-ink)] v2-tabular" style={{ fontFamily: 'var(--v2-font-mono)' }}>
                   {hideBalances ? '••••••' : `${nativeAmount} ${nativeSymbol}`}
                 </div>
-                <div className="text-[12px] text-slate-400 font-mono">
+                <div className="text-[11px] text-[var(--v2-ink-muted)] v2-tabular" style={{ fontFamily: 'var(--v2-font-mono)' }}>
                   {hideBalances
                     ? '≈ $••••••'
                     : formatFiatEstimate(nativeAmount, nativeSymbol, prices) ||
@@ -153,21 +155,17 @@ export function PortfolioChainCard({
           )}
 
           {/* USDC Token Row */}
-          <div className="p-2 rounded-xl bg-white/[0.03] border border-white/[0.04] flex items-center justify-between">
+          <div className={tokenRowClass}>
             <div className="flex items-center gap-2.5">
               <img src={UsdcIcon} alt="USDC" className="w-8 h-8 object-contain" />
-              <div>
-                <div className="flex items-center gap-1.5">
-                  <span className="text-s font-semibold text-slate-200">USDC</span>
-                </div>
-              </div>
+              <span className="text-xs font-semibold text-[var(--v2-ink)]">USDC</span>
             </div>
 
             <div className="text-right">
-              <div className="font-mono text-s font-bold text-white">
+              <div className="text-xs font-semibold text-[var(--v2-ink)] v2-tabular" style={{ fontFamily: 'var(--v2-font-mono)' }}>
                 {hideBalances ? '••••••' : `${usdcAmount} USDC`}
               </div>
-              <div className="text-[12px] text-slate-400 font-mono">
+              <div className="text-[11px] text-[var(--v2-ink-muted)] v2-tabular" style={{ fontFamily: 'var(--v2-font-mono)' }}>
                 {hideBalances
                   ? '≈ $••••••'
                   : formatFiatEstimate(usdcAmount, 'USDC', prices) ||
@@ -178,19 +176,17 @@ export function PortfolioChainCard({
 
           {/* EURC Token Row */}
           {hasEurc && (
-            <div className="p-2 rounded-xl bg-white/[0.03] border border-white/[0.04] flex items-center justify-between">
+            <div className={tokenRowClass}>
               <div className="flex items-center gap-2.5">
                 <img src={EurcIcon} alt="EURC" className="w-8 h-8 object-contain" />
-                <div>
-                  <div className="text-s font-semibold text-slate-200">EURC</div>
-                </div>
+                <span className="text-xs font-semibold text-[var(--v2-ink)]">EURC</span>
               </div>
 
               <div className="text-right">
-                <div className="font-mono text-s font-bold text-slate-200">
+                <div className="text-xs font-semibold text-[var(--v2-ink)] v2-tabular" style={{ fontFamily: 'var(--v2-font-mono)' }}>
                   {hideBalances ? '••••••' : `${eurcAmount} EURC`}
                 </div>
-                <div className="text-[12px] text-slate-400 font-mono">
+                <div className="text-[11px] text-[var(--v2-ink-muted)] v2-tabular" style={{ fontFamily: 'var(--v2-font-mono)' }}>
                   {hideBalances
                     ? '≈ $••••••'
                     : formatFiatEstimate(eurcAmount, 'EURC', prices) ||
@@ -202,19 +198,17 @@ export function PortfolioChainCard({
 
           {/* cirBTC Token Row */}
           {hasCirbtc && (
-            <div className="p-2 rounded-xl bg-white/[0.03] border border-white/[0.04] flex items-center justify-between">
+            <div className={tokenRowClass}>
               <div className="flex items-center gap-2.5">
                 <img src={CirBtcIcon} alt="cirBTC" className="w-8 h-8 object-contain" />
-                <div>
-                  <div className="text-s font-semibold text-slate-200">cirBTC</div>
-                </div>
+                <span className="text-xs font-semibold text-[var(--v2-ink)]">cirBTC</span>
               </div>
 
               <div className="text-right">
-                <div className="font-mono text-s font-bold text-white">
+                <div className="text-xs font-semibold text-[var(--v2-ink)] v2-tabular" style={{ fontFamily: 'var(--v2-font-mono)' }}>
                   {hideBalances ? '••••••' : `${cirbtcAmount} cirBTC`}
                 </div>
-                <div className="text-[12px] text-slate-400 font-mono">
+                <div className="text-[11px] text-[var(--v2-ink-muted)] v2-tabular" style={{ fontFamily: 'var(--v2-font-mono)' }}>
                   {hideBalances
                     ? '≈ $••••••'
                     : formatFiatEstimate(cirbtcAmount, 'cirBTC', prices) ||
@@ -226,21 +220,19 @@ export function PortfolioChainCard({
 
           {/* WETH Token Row */}
           {hasWeth && (
-            <div className="p-2 rounded-xl bg-white/[0.03] border border-white/[0.04] flex items-center justify-between">
+            <div className={tokenRowClass}>
               <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 shadow-sm">
-                  <PinnedTokenIcon symbol="eth" variant="branded" size={20} className="w-8 h-8 object-contain" />
+                <div className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 bg-[var(--v2-surface-subtle)] border border-[var(--v2-border)]">
+                  <PinnedTokenIcon symbol="eth" variant="branded" size={20} className="w-6 h-6 object-contain" />
                 </div>
-                <div>
-                  <div className="text-s font-semibold text-slate-200">WETH</div>
-                </div>
+                <span className="text-xs font-semibold text-[var(--v2-ink)]">WETH</span>
               </div>
 
               <div className="text-right">
-                <div className="font-mono text-s font-bold text-white">
+                <div className="text-xs font-semibold text-[var(--v2-ink)] v2-tabular" style={{ fontFamily: 'var(--v2-font-mono)' }}>
                   {hideBalances ? '••••••' : `${wethAmount} WETH`}
                 </div>
-                <div className="text-[12px] text-slate-400 font-mono">
+                <div className="text-[11px] text-[var(--v2-ink-muted)] v2-tabular" style={{ fontFamily: 'var(--v2-font-mono)' }}>
                   {hideBalances
                     ? '≈ $••••••'
                     : formatFiatEstimate(wethAmount, 'WETH', prices) ||
@@ -252,48 +244,46 @@ export function PortfolioChainCard({
         </div>
 
         {/* Quick Action Shortcuts */}
-        <div className="mt-2.5 pt-2 border-t border-white/[0.04] flex items-center justify-start gap-2">
-          {onNavigateToTab && (
-            <>
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation()
-                  onClose()
-                  onNavigateToTab('swap', chainKey)
-                }}
-                className="px-2.5 py-1 rounded-xl text-[12px] font-semibold text-slate-300 hover:text-white bg-white/[0.05] hover:bg-indigo-600/30 border border-white/[0.08] hover:border-indigo-500/40 transition-all flex items-center gap-1 cursor-pointer"
-              >
-                <ArrowRightLeft size={12} />
-                <span>Swap</span>
-              </button>
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation()
-                  onClose()
-                  onNavigateToTab('send', chainKey)
-                }}
-                className="px-2.5 py-1 rounded-xl text-[12px] font-semibold text-slate-300 hover:text-white bg-white/[0.05] hover:bg-blue-600/30 border border-white/[0.08] hover:border-blue-500/40 transition-all flex items-center gap-1 cursor-pointer"
-              >
-                <ArrowUpRight size={12} />
-                <span>Send</span>
-              </button>
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation()
-                  onClose()
-                  onNavigateToTab('bridge', chainKey)
-                }}
-                className="px-2.5 py-1 rounded-xl text-[12px] font-semibold text-slate-300 hover:text-white bg-white/[0.05] hover:bg-purple-600/30 border border-white/[0.08] hover:border-purple-500/40 transition-all flex items-center gap-1 cursor-pointer"
-              >
-                <Globe size={12} />
-                <span>Bridge</span>
-              </button>
-            </>
-          )}
-        </div>
+        {onNavigateToTab && (
+          <div className="mt-2.5 pt-2.5 border-t border-[var(--v2-border)] flex items-center justify-start gap-2">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation()
+                onClose()
+                onNavigateToTab('swap', chainKey)
+              }}
+              className={quickActionClass}
+            >
+              <ArrowRightLeft size={12} aria-hidden="true" />
+              <span>Swap</span>
+            </button>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation()
+                onClose()
+                onNavigateToTab('send', chainKey)
+              }}
+              className={quickActionClass}
+            >
+              <ArrowUpRight size={12} aria-hidden="true" />
+              <span>Send</span>
+            </button>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation()
+                onClose()
+                onNavigateToTab('bridge', chainKey)
+              }}
+              className={quickActionClass}
+            >
+              <Globe size={12} aria-hidden="true" />
+              <span>Bridge</span>
+            </button>
+          </div>
+        )}
       </div>
     </div>
   )

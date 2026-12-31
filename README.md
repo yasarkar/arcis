@@ -1,9 +1,10 @@
 <div align="center">
 
 # 🌊 Arcis Protocol
-### Stablecoin Liquidity, Real-Yield Vaults & x402 AI Services on Arc L1
+### Stablecoin Liquidity, Earn & Borrow, and x402 AI Services on Arc L1
 
 [![Network: Arc Testnet](https://img.shields.io/badge/Network-Arc%20Testnet%20(5042002)-0052FF?style=for-the-badge&logo=ethereum&logoColor=white)](https://testnet.arcscan.app)
+[![Network: Arc Mainnet](https://img.shields.io/badge/Network-Arc%20Mainnet%20(5042)-01D062?style=for-the-badge&logo=ethereum&logoColor=white)](https://explorer.arc.io)
 [![Gas: Native USDC](https://img.shields.io/badge/Gas-Native%20USDC-2775CA?style=for-the-badge&logo=usd-coin&logoColor=white)](https://docs.arc.io)
 [![Standard: ERC--4626 | x402](https://img.shields.io/badge/Standard-ERC--4626%20%7C%20x402%20%7C%20ERC--6900-10B981?style=for-the-badge)](https://eips.ethereum.org)
 [![Solidity: 0.8.24](https://img.shields.io/badge/Solidity-0.8.24-363636?style=for-the-badge&logo=solidity)](https://soliditylang.org)
@@ -19,6 +20,7 @@
   <a href="#core-architecture--mechanisms">Architecture</a> •
   <a href="#smart-contracts--verified-deployments">Smart Contracts</a> •
   <a href="#liquidity-pools--vault-catalog">Pools & Vaults</a> •
+  <a href="#mainnet-earn-borrow--swap">Mainnet</a> •
   <a href="#x402-ai-services-marketplace--copilot">x402 AI Services</a> •
   <a href="#cross-chain-gateway--multi-network-engine">Circle Gateway & CCTP</a> •
   <a href="#getting-started--local-development">Local Setup</a>
@@ -42,7 +44,7 @@
  ┌───────────────┐     ┌───────────────┐       ┌───────────────┐       ┌───────────────┐     ┌───────────────┐
  │ 🌐 Unified    │     │ 💱 Pools V4   │       │ 🏦 Real-Yield │       │ 🤖 x402 AI    │     │ ⚡ Cross-Chain │
  │    Balance    │     │    AMM Suite  │       │    Vault V4   │       │  Marketplace  │     │    Routing    │
- │ (13 Networks) │     │ (Curve / CP)  │       │  (ERC-4626)   │       │  & Copilot    │     │(Gateway/CCTP) │
+ │ (13 per mode) │     │ (Curve / CP)  │       │  (ERC-4626)   │       │  & Copilot    │     │(Gateway/CCTP) │
  └───────────────┘     └───────────────┘       └───────────────┘       └───────────────┘     └───────────────┘
          │                     │                       │                       │                     │
          └─────────────────────┴───────────────────────┴───────────────────────┴─────────────────────┘
@@ -53,15 +55,28 @@
                                   ╚═════════════════════════════════════════╝
 ```
 
-### Key Capabilities
-1. **Native USDC Gas & Sponsored Mode**: All on-chain gas on Arc is paid natively in USDC (`0x3600...0000`) — no ETH required. In addition, an EIP-3009 Gasless Relayer sponsors daily free USDC transfers via off-chain EIP-712 authorizations.
-2. **Pools V4 & Real-Yield ERC-4626 Vault**: Six V4 AMM pools (Curve-style `A=100` StableSwap for `USDC/EURC` plus five Constant-Product pools across `USDC`, `EURC`, `cirBTC`, and `WETH`) with on-chain per-LP fee harvesting (`LpFeeAccounting.sol`), alongside `YieldVaultV4` (ERC-4626 with virtual decimal offset and real USDC yield distribution).
-3. **x402 AI Services Marketplace & Arc Copilot**: Nine official pay-per-call AI & on-chain analytics services priced in micro-USDC (`0.002`–`0.012` USDC) and settled via Circle Gateway EIP-3009 batching, plus a floating AI Copilot drawer (`ArcCopilotDrawer`) powered by OpenRouter with local intent fallback.
-4. **Sub-Second Multi-Chain Gateway & CCTP Bridge**: Unified USDC balance across 13 testnet networks (12 EVM + Solana Devnet) via Circle Gateway, and direct EVM cross-chain bridging across 12 networks via CCTP v2 (USDC/EURC) and CCTP-X (wETH/cirBTC).
-5. **Multi-Auth Wallet Architecture**: Supports external EVM wallets (Wagmi / Viem), Circle User-Controlled Wallets (Social Login & Email OTP created as EOAs), and Circle Modular Smart Contract Accounts (WebAuthn Passkey MSCA + ERC-6900 `SessionKeyModule.sol`).
-6. **On-Chain Memos & Privacy Masking**: Attaches structured on-chain payment memos via Arc's official Memo router (`0x5294...e505`) and supports client-side Arc Privacy Sector (APS) balance masking.
+### Network Modes
+The header switch selects the network at runtime. `VITE_APP_ENV` only sets the default for a first visit.
 
-> **For AI Agents & Contributors:** See [AGENTS.md](./AGENTS.md) for verified repo invariants (CCTP route matrix, x402 payer/treasury rules, `.env` quirks) and [DESIGN.md](./DESIGN.md) for the Arcis UI design system and token rules.
+| | Arc Testnet (`5042002`) | Arc Mainnet (`5042`) |
+|---|---|---|
+| **Funds** | Test tokens | **Real funds** |
+| **Pools tab** | Arcis V4 pools and `YieldVaultV4` | Earn & Borrow (Morpho, Veda, Aave V4) |
+| **Swap** | Arcis V4 pools | LI.FI, Uniswap, De¹ and Circle quotes, signed in the user's wallet |
+| **Gateway / direct bridge** | 13 / 22 networks | 13 / 22 networks |
+| **x402 paid AI Services** | Yes | No |
+| **Wallets** | External EVM, Circle social/email, passkey | External EVM; Circle social/email when configured; no passkey |
+
+### Key Capabilities
+1. **Native USDC Gas**: All on-chain gas on Arc is paid natively in USDC (`0x3600...0000`) — no ETH required. An EIP-3009 gasless relayer is planned but currently disabled (`/api/relayer` answers 503).
+2. **Pools V4 & Real-Yield ERC-4626 Vault (Testnet)**: Six V4 AMM pools (Curve-style `A=100` StableSwap for `USDC/EURC` plus five Constant-Product pools across `USDC`, `EURC`, `cirBTC`, and `WETH`) with on-chain per-LP fee harvesting (`LpFeeAccounting.sol`), alongside `YieldVaultV4` (ERC-4626 with virtual decimal offset and real USDC yield distribution).
+3. **Earn, Borrow & Swap (Mainnet)**: Discover Morpho, Veda and Aave V4 markets, manage positions, and compare swap routes. Transactions are signed only in the user's own wallet. Earn and Borrow filters use Arc Mainnet token contract balances, including eligible collateral across each Aave market. Catalogs display partial source reads and load Morpho performance in batches of 20 vaults.
+4. **x402 AI Services Marketplace & Arc Copilot (paid calls on Testnet)**: Five official pay-per-call on-chain analytics services priced in micro-USDC (`0.003`–`0.005` USDC) and settled via Circle Gateway EIP-3009 batching, plus a floating AI Copilot drawer (`ArcCopilotDrawer`) powered by OpenRouter with local intent fallback.
+5. **Multi-Chain Gateway & CCTP Bridge**: In each mode, a unified USDC balance across 13 networks (12 EVM + Solana) via Circle Gateway, and direct bridging across 22 EVM networks via CCTP v2 (USDC/EURC) and CCTP-X (wETH/cirBTC).
+6. **Multi-Auth Wallet Architecture**: Supports external EVM wallets (Wagmi / Viem), Circle User-Controlled Wallets (Social Login & Email OTP created as EOAs), and Circle Modular Smart Contract Accounts (WebAuthn Passkey MSCA + ERC-6900 `SessionKeyModule.sol`).
+7. **On-Chain Memos & Privacy Masking**: Attaches structured on-chain payment memos via Arc's official Memo router (`0x5294...e505`) and supports client-side Arc Privacy Sector (APS) balance masking.
+
+> **For AI Agents & Contributors:** See [AGENTS.md](./AGENTS.md) for verified repo invariants (network modes, Mainnet safety, CCTP route matrix, x402 payer/treasury rules, `.env` quirks) and [DESIGN.md](./DESIGN.md) for the Arcis UI design system and token rules.
 
 ---
 
@@ -83,7 +98,10 @@ flowchart TB
         X402API["api/x402.ts — Tollgate, Settlement & Provider Ledger"]
         CopilotAPI["api/copilot.ts — OpenRouter Copilot Orchestrator"]
         UCWAPI["api/ucw.ts — Circle UCW Session & Challenges"]
-        RelayerAPI["api/relayer.ts & api/vault.ts — EIP-3009 Relayer & Vault Keeper"]
+        RelayerAPI["api/vault.ts — Testnet Vault Status & Keeper"]
+        DefiAPI["api/earn.ts & api/borrow.ts — Mainnet Markets, Positions & Plans"]
+        SwapAPI["api/swap-quote.ts, swap-routes.ts, circle-swap.ts — Mainnet Quotes"]
+        BridgeAPI["api/bridge.ts + workflows/ — Durable Bridge Delivery Tracking"]
     end
 
     subgraph ArcL1["Arc Testnet Layer-1 (Chain ID: 5042002)"]
@@ -107,10 +125,15 @@ flowchart TB
         end
     end
 
+    subgraph ArcMain["Arc Mainnet (Chain ID: 5042)"]
+        Lending["Morpho, Veda & Aave V4<br/>Earn and Borrow"]
+        MainSwap["LI.FI, Uniswap, De¹ & Circle Swap Routes"]
+    end
+
     subgraph CrossChainLayer["Cross-Chain Interoperability"]
-        Gateway["Circle Gateway (Unified USDC Balance, 13 Testnets)"]
+        Gateway["Circle Gateway (Unified USDC Balance, 13 Networks per Mode)"]
         CCTP["Circle CCTP v2 (USDC/EURC) & CCTP-X (wETH/cirBTC)"]
-        MultiChains[("12 EVM Testnets + Solana Devnet:<br/>Arc, Sepolia, Base, Arbitrum, Optimism,<br/>Polygon Amoy, Fuji, HyperEVM, Sei,<br/>Sonic, Unichain, World Chain, Solana")]
+        MultiChains[("Other EVM Networks + Solana<br/>(Solana: Gateway only)")]
         Gateway <--> MultiChains
         CCTP <--> MultiChains
     end
@@ -119,13 +142,16 @@ flowchart TB
     ClientLayer <--> BackendLayer
     BackendLayer <--> ArcL1
     ArcL1 <==> CrossChainLayer
+    ClientLayer ==> ArcMain
+    BackendLayer --> ArcMain
+    ArcMain <==> CrossChainLayer
 ```
 
 ---
 
 ## Smart Contracts & Verified Deployments
 
-All protocol contracts are compiled with Solidity `0.8.24` (Cancun EVM) via Foundry and deployed to **Arc Testnet (Chain ID: `5042002`)**. Active V4 pool, vault, and router addresses default to the values in `src/config/poolsConfig.ts` and can be overridden via `VITE_TESTNET_POOL_V4_*` in `.env`.
+All protocol contracts are compiled with Solidity `0.8.24` (Cancun EVM) via Foundry and deployed to **Arc Testnet (Chain ID: `5042002`)**. These contracts are not used on Mainnet. Active V4 pool, vault, and router addresses default to the values in `src/config/poolsConfig.ts` and can be overridden via `VITE_TESTNET_POOL_V4_*` in `.env`.
 
 | Contract | Type / Standard | Arc Testnet Address | Explorer |
 |---|---|---|---|
@@ -191,6 +217,19 @@ Configured in `src/config/poolsConfig.ts` across two categories (`liquidity` and
 
 ---
 
+## Mainnet Earn, Borrow & Swap
+
+> **Mainnet moves real funds.** These flows are under active development. Test with small amounts and check the network, token and amount in your wallet before signing.
+
+- **Earn**: deposit into and withdraw from Morpho and Veda vaults through Circle App Kit, or Aave V4 reserves; claim rewards where a vault offers them.
+- **Borrow**: open, repay and close Morpho loans and add collateral; borrow and repay on Aave V4. The app previews the health factor before borrowing.
+- **Swap**: compare LI.FI, Uniswap, De¹ and Circle routes. The server only returns quotes and unsigned calldata; server-side execution (`api/swap.ts`) is deliberately disabled.
+- **Wallets**: Earn and Borrow need an external EVM wallet. Passkey and Circle user-controlled wallets can browse but not transact there.
+
+Code: `src/components/pools/mainnet/`, `src/services/earnService.ts`, `borrowService.ts`, `aaveV4Service.ts`, `mainnetSwapService.ts`. Safety rules for contributors are in [AGENTS.md](./AGENTS.md).
+
+---
+
 ## x402 AI Services Marketplace & Copilot
 
 Arcis implements an HTTP `402 Payment Required` (**x402**) tollgate (`api/x402.ts`) settled in USDC through Circle Gateway's EIP-3009 batching facilitator, alongside an interactive **Arc AI Copilot** drawer (`src/components/copilot/ArcCopilotDrawer.tsx`).
@@ -216,48 +255,48 @@ sequenceDiagram
 ```
 
 ### Official x402 Services (`src/config/x402/manifests/`)
-All 9 official manifests charge a `50 bps` (`0.5%`) protocol fee routed through `X402_TESTNET_TREASURY_ADDRESS`, with providers withdrawing net earnings via signed `ProviderLedgerAuthorization` requests. The four reporting & risk agents share the `arcis.institutional-report/v1` envelope (`src/services/x402/institutionalReport.ts`).
+All 5 official manifests charge a `50 bps` (`0.5%`) protocol fee routed through `X402_TESTNET_TREASURY_ADDRESS`, with providers withdrawing net earnings via signed `ProviderLedgerAuthorization` requests. The portfolio-risk and Gateway-flow services share the `arcis.institutional-report/v1` envelope (`src/services/x402/institutionalReport.ts`).
 
 | Service ID | Name | Category | Price (USDC) |
 |---|---|---|---|
-| `arc-cross-dex-arbitrage-sentinel` | Cross-DEX Arbitrage Sentinel | Arbitrage | `0.005` |
 | `arc-deep-liquidity-slippage-optimizer` | Smart Trade & Execution Advisor | Liquidity & Routing | `0.003` |
-| `arc-flash-loan-yield-radar` | Flash-Loan & Liquidation Radar | Yield & Flash-Loan | `0.008` |
-| `arc-mempool-mev-shield` | Mempool MEV Shield Simulator | MEV & Security | `0.004` |
-| `arc-cross-chain-gateway-flow-indexer` | Cross-Chain Gateway Flow Indexer | Cross-Chain Gateway | `0.003` |
-| `arc-gateway-fee-route-scout` | Gateway vs CCTP Route Scout | Cross-Chain Gateway | `0.003` |
-| `arc-yield-vault-analytics` | USDC Yield Vault Analytics | Yield & Flash-Loan | `0.002` |
-| `arc-portfolio-risk-exposure` | Portfolio Risk & Exposure Engine | Risk & Compliance | `0.004` |
-| `arc-vault-yield-tax-report` | Vault Yield & Tax Reporter | Reporting & Tax | `0.012` |
+| `arc-cross-dex-arbitrage-sentinel` | Arc Pool Spread Scanner | Arbitrage | `0.005` |
+| `arc-gateway-fee-route-scout` | Bridge & Gateway Cost Optimizer | Cross-Chain Gateway | `0.003` |
+| `arc-portfolio-risk-exposure` | Full Portfolio & DeFi Health Auditor | Risk & Compliance | `0.004` |
+| `arc-cross-chain-gateway-flow-indexer` | Cross-Chain Gateway Flow Monitor | Cross-Chain Gateway | `0.003` |
 
 ---
 
 ## Cross-Chain Gateway & Multi-Network Engine
 
-Arcis aggregates a unified USDC balance across **13 testnet networks** (12 EVM chains + Solana Devnet) using **Circle Gateway** (`src/config/gatewayConfig.ts`), and offers EVM cross-chain bridging across **12 selectable chains** (`src/config/bridgeConfig.ts`, `src/config/bridgeRouteMatrix.ts`):
+Each network mode has its own chain set, and a route never mixes the two. The unified USDC balance covers **13 networks** (12 EVM chains + Solana) through **Circle Gateway** (`src/config/gatewayConfig.ts`). The direct bridge covers **22 EVM networks** (`src/config/bridgeConfig.ts`, `src/config/bridgeRouteMatrix.ts`):
 
-- **Gateway Instant (Unified Balance)**: USDC-only burn-and-mint across all 13 Gateway testnets.
-- **Direct Bridge — CCTP v2**: USDC across all 12 selectable EVM chains; EURC between Arc Testnet and Ethereum Sepolia, Base Sepolia, and Avalanche Fuji.
-- **Direct Bridge — CCTP-X**: `wETH` and `cirBTC` between Arc Testnet and Ethereum Sepolia (with mandatory forwarding enabled).
+- **Gateway (Unified Balance)**: USDC-only burn-and-mint across the 13 Gateway networks.
+- **Direct Bridge — CCTP v2**: USDC across all 22 selectable EVM chains.
+- **Direct Bridge — other tokens from Arc**: EURC to and from Ethereum, Base, Avalanche, World Chain and Ink; `wETH` and `cirBTC` to and from Ethereum. On Testnet these are the matching Sepolia and Fuji networks. Circle's forwarding is mandatory for these routes.
+
+Beyond the 12 Gateway EVM networks, the direct USDC bridge also offers Monad, Ink, Linea, Plume, XDC, Codex, Cronos, Edge, Plasma and X Layer.
 
 ### Supported Gateway Testnet Networks & Domain IDs
-Configured in `src/config/networks/networkRegistry.ts`:
+"CCTP v2 / X" marks networks where Circle's CCTP-X service exists; it does not mean every token is available there.
+
+Configured in `src/config/networks/testnetNetworks.ts`; the Mainnet counterparts use the same domain IDs and are in `mainnetNetworks.ts`:
 
 | Network | Domain ID | Bridge Tab | USDC Contract Address |
 |---|---|---|---|
 | **Arc Testnet** | `26` | EVM (CCTP v2 / X) | `0x3600000000000000000000000000000000000000` |
 | **Ethereum Sepolia** | `0` | EVM (CCTP v2 / X) | `0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238` |
-| **Avalanche Fuji** | `1` | EVM (CCTP v2) | `0x5425890298aed601595a70ab815c96711a31bc65` |
-| **Optimism Sepolia** | `2` | EVM (CCTP v2) | `0x5fd84259d66Cd46123540766Be93DFE6D43130D7` |
-| **Arbitrum Sepolia** | `3` | EVM (CCTP v2) | `0x75faf114eafb1BDbe2F0316DF893fd58CE46AA4d` |
+| **Avalanche Fuji** | `1` | EVM (CCTP v2 / X) | `0x5425890298aed601595a70ab815c96711a31bc65` |
+| **Optimism Sepolia** | `2` | EVM (CCTP v2 / X) | `0x5fd84259d66Cd46123540766Be93DFE6D43130D7` |
+| **Arbitrum Sepolia** | `3` | EVM (CCTP v2 / X) | `0x75faf114eafb1BDbe2F0316DF893fd58CE46AA4d` |
 | **Solana Devnet** | `5` | Gateway Only | `4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU` |
-| **Base Sepolia** | `6` | EVM (CCTP v2) | `0x036CbD53842c5426634e7929541eC2318f3dCF7e` |
-| **Polygon PoS Amoy** | `7` | EVM (CCTP v2) | `0x41e94eb019c0762f9bfcf9fb1e58725bfb0e7582` |
+| **Base Sepolia** | `6` | EVM (CCTP v2 / X) | `0x036CbD53842c5426634e7929541eC2318f3dCF7e` |
+| **Polygon PoS Amoy** | `7` | EVM (CCTP v2 / X) | `0x41e94eb019c0762f9bfcf9fb1e58725bfb0e7582` |
 | **Unichain Sepolia** | `10` | EVM (CCTP v2) | `0x31d0220469e10c4E71834a79b1f276d740d3768F` |
 | **Sonic Testnet** | `13` | EVM (CCTP v2) | `0x0BA304580ee7c9a980CF72e55f5Ed2E9fd30Bc51` |
-| **World Chain Sepolia** | `14` | EVM (CCTP v2) | `0x66145f38cBAC35Ca6F1Dfb4914dF98F1614aeA88` |
+| **World Chain Sepolia** | `14` | EVM (CCTP v2 / X) | `0x66145f38cBAC35Ca6F1Dfb4914dF98F1614aeA88` |
 | **Sei Testnet** | `16` | EVM (CCTP v2) | `0x4fCF1784B31630811181f670Aea7A7bEF803eaED` |
-| **HyperEVM Testnet** | `19` | EVM (CCTP v2) | `0x2B3370eE501B4a559b57D449569354196457D8Ab` |
+| **HyperEVM Testnet** | `19` | EVM (CCTP v2 / X) | `0x2B3370eE501B4a559b57D449569354196457D8Ab` |
 
 ---
 
@@ -266,12 +305,12 @@ Configured in `src/config/networks/networkRegistry.ts`:
 | Category | Technology |
 |---|---|
 | **Smart Contracts** | Solidity `0.8.24`, OpenZeppelin Contracts v5, Foundry (`forge`, `cast`) |
-| **Blockchain Target** | Arc Testnet (Chain ID: `5042002`, Native Gas: USDC) |
+| **Blockchain Target** | Arc Testnet (`5042002`) and Arc Mainnet (`5042`), native gas: USDC |
 | **Frontend Framework** | React 19, Vite 6, TypeScript 5.6 |
 | **Web3 Libraries** | Viem v2, Wagmi v3, TanStack React Query v5, `@solana/web3.js` |
 | **Circle & x402 SDKs** | `@circle-fin/app-kit`, `@circle-fin/unified-balance-kit`, `@circle-fin/user-controlled-wallets`, `@circle-fin/w3s-pw-web-sdk`, `@circle-fin/modular-wallets-core`, `@circle-fin/x402-batching`, `@x402/core`, `@x402/evm` |
 | **Styling & UI** | Tailwind CSS v4, Lucide React, `@web3icons/react` |
-| **Backend & Storage** | Express 5 (`server.ts`) + Vercel Serverless (`api/*.ts`), Redis / Upstash KV (`ioredis`) |
+| **Backend & Storage** | Express 5 (`server.ts`) + Vercel Serverless (`api/*.ts`), Redis / Upstash KV (`ioredis`), Vercel Workflow (`workflows/`) |
 | **Testing** | Vitest 5 (`npm test`), Foundry (`forge test`) |
 
 ---
@@ -306,13 +345,16 @@ cp .env.example .env
 
 When upgrading, rename deployment variables to match the template and restart the server. TESTNET and MAINNET credentials are independent. Shared settings appear under TESTNET + MAINNET. The default network selects the fee and treasury settings.
 
+You do not need every key to start: with an empty key the related feature stays disabled or reports that it is not configured. Restart the dev server after adding or removing a key.
+
 Key environment variables (see [`.env.example`](./.env.example) for the complete list):
 - **Core Network**: `VITE_APP_ENV=testnet`, `VITE_ARC_TESTNET_RPC_URL=https://rpc.testnet.arc.io`, `PORT=3000`
 - **Circle Testnet**: `CIRCLE_TESTNET_API_KEY` *(server-only — never prefix with `VITE_`)*, `VITE_CIRCLE_TESTNET_APP_ID`, `VITE_CIRCLE_TESTNET_CLIENT_KEY`, `VITE_CIRCLE_TESTNET_CLIENT_URL`, `CIRCLE_TESTNET_KIT_KEY`
 - **Circle Mainnet**: `CIRCLE_MAINNET_API_KEY` (server only), `VITE_CIRCLE_MAINNET_APP_ID`
-- **AI Copilot & x402 LLM Engine (server-only)**: `OPENROUTER_API_KEY`, `OPENROUTER_MODEL`, `X402_LLM_MAX_OUTPUT_TOKENS=1600`
+- **Arc Mainnet RPC & Swap**: `VITE_ARC_MAINNET_RPC_URL` (optional; public RPCs are the default), `LIFI_MAINNET_API_KEY` and `UNISWAP_MAINNET_SWAP_API_KEY` (optional, server only), `VITE_CIRCLE_MAINNET_SWAP_ENABLED`
+- **AI Copilot (server-only)**: `OPENROUTER_API_KEY`, `OPENROUTER_MODEL`
 - **x402 Settlement & Treasury**: `GATEWAY_TESTNET_SETTLE_ENABLED=false`, `X402_TESTNET_TREASURY_ADDRESS`, `X402_TESTNET_TREASURY_PRIVATE_KEY`, `X402_TESTNET_RECONCILIATION_SECRET`
-- **Relayer & Storage**: `RELAYER_TESTNET_PRIVATE_KEY`, `REDIS_URL` / `KV_REST_API_*`
+- **Vault Signer & Storage**: `RELAYER_TESTNET_PRIVATE_KEY` (signs vault keeper transactions), `REDIS_URL` / `KV_REST_API_*`
 - **Foundry Deployer Key**: Keep `PRIVATE_KEY` in `contracts/.env` (or pass via Foundry CLI) — the Node server never reads it.
 
 ### 4. Run & Verify Locally
@@ -321,13 +363,16 @@ Key environment variables (see [`.env.example`](./.env.example) for the complete
 npm run dev
 # Open http://localhost:3000
 
-# Run full typecheck (app + api) and Vitest test suite
+# Run full typecheck (app + api) and Vitest test suite (offline)
 npm run ci
+
+# Run a single test file while iterating
+npx vitest run src/config/__tests__/bridgeRouteMatrix.test.ts
 
 # Verified production build (typecheck + Vite build + gzip bundle budget check)
 npm run build:verified
 
-# Run standalone Express production server (serves dist/ + all /api/* including /api/vault)
+# Run standalone Express production server (run a build first; serves dist/ + all /api/* including /api/vault)
 npm run start
 
 # Verify live CCTP/CCTP-X route matrix against Circle's sandbox registry
@@ -368,7 +413,7 @@ forge verify-contract <CONTRACT_ADDRESS> src/v4/StableSwapPoolV4.sol:StableSwapP
 
 ```
 arc-mini-app/
-├── AGENTS.md                         # Verified technical invariants for AI agents
+├── AGENTS.md                         # Working rules & verified invariants for AI agents
 ├── DESIGN.md                         # Arcis UI design system & token specification
 ├── .env.example                      # Canonical environment variable template
 ├── server.ts                         # Standalone Express 5 server (SPA + /api/* + keepers)
@@ -378,9 +423,13 @@ arc-mini-app/
 │   ├── copilot.ts                    # AI Copilot orchestrator (OpenRouter + fallback)
 │   ├── x402.ts                       # x402 tollgate, settlement & provider ledger
 │   ├── ucw.ts                        # Circle User-Controlled Wallet auth & challenges
-│   ├── relayer.ts                    # EIP-3009 gasless USDC transfer relayer
+│   ├── relayer.ts                    # Gasless relayer, disabled for now (503)
 │   ├── vault.ts                      # YieldVaultV4 status & keeper endpoint
-│   ├── swap.ts, faucet.ts, cache.ts, history.ts, health.ts
+│   ├── earn.ts, borrow.ts            # Mainnet vaults, markets, positions & unsigned plans
+│   ├── swap-quote.ts, swap-routes.ts, circle-swap.ts  # Mainnet swap quotes (no signing)
+│   ├── bridge.ts, workflow-flow.ts   # Durable bridge delivery tracking
+│   ├── swap.ts                       # Server-side swap, disabled on purpose (503)
+│   ├── faucet.ts, cache.ts, history.ts, health.ts
 │   └── _utils/                       # Redis/KV storage, x402 payout/reconciler/latency, rate limiter
 ├── contracts/                        # Foundry Smart Contract Suite (Solidity 0.8.24)
 │   ├── src/
@@ -392,6 +441,7 @@ arc-mini-app/
 │   │   └── mocks/                    # MockERC20
 │   ├── script/                       # Foundry deployment & ownership scripts
 │   └── test/                         # Unit, audit PoC & invariant test suites
+├── workflows/                        # Bridge delivery workflow (compiled to api/_workflow/)
 ├── scripts/                          # CI, bundle budget, CCTP route & x402 audit scripts
 └── src/
     ├── App.tsx                       # Main shell, lazy-loaded tabs/modals & wallet resolution
@@ -400,12 +450,13 @@ arc-mini-app/
     │   ├── home/                     # HomePage overview
     │   ├── unified/                  # Unified Balance (Circle Gateway) UI
     │   ├── pools/                    # PoolsTab, PoolCard, PoolsTable, YieldCalculator, actions
+    │   │   └── mainnet/              # Earn & Borrow hub, tables and action modals
     │   ├── marketplace/              # x402 AI Services Marketplace & Provider Hub
     │   ├── copilot/                  # ArcCopilotDrawer, CopilotRuntime, SessionKeyModal
     │   ├── bridge/, swap/, fintech/, history/, portfolio/, privacy/, common/
     │   └── Header.tsx, Footer.tsx, SendModal.tsx, SwapModal.tsx, BridgeModal.tsx, CircleAuthModal.tsx
     ├── config/                       # Network registry, poolsConfig, bridgeRouteMatrix, x402 manifests
-    ├── context/                      # Multi-chain wallet & app state providers
+    ├── context/                      # Multi-chain wallet & network mode providers
     ├── hooks/                        # Web3, UCW, Modular Wallet, Pools, Gateway & Copilot hooks
     ├── services/                     # Viem RPC, Gateway, CCTP/CCTP-X, Swap, Memo & x402 engines
     ├── types/                        # Bridge, swap, x402, marketplace & wallet TypeScript types
@@ -423,10 +474,20 @@ arc-mini-app/
 
 ---
 
+## Contributing
+
+1. Read [AGENTS.md](./AGENTS.md) for the rules that protect funds and routes, and [DESIGN.md](./DESIGN.md) before UI work.
+2. Add or update a test for each behavior change, then run `npm run ci`. GitHub runs the same typecheck and tests on `main` and on pull requests.
+3. Run `npm run build:verified` for dependency, bundle or release changes.
+4. Update the documents in the same change when a feature, endpoint, address or token changes.
+
+---
+
 ## Useful Links & Resources
 
 - **Arc Official Documentation**: [docs.arc.io](https://docs.arc.io)
 - **ArcScan Testnet Explorer**: [testnet.arcscan.app](https://testnet.arcscan.app)
+- **Arc Mainnet Explorer**: [explorer.arc.io](https://explorer.arc.io)
 - **Circle Faucet**: [faucet.circle.com](https://faucet.circle.com)
 - **Circle Developer Docs**: [developers.circle.com](https://developers.circle.com)
 - **Foundry Book**: [book.getfoundry.sh](https://book.getfoundry.sh)

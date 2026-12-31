@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { GET, POST } from '../relayer'
+import { GET, POST } from '../_routes/relayer'
 
 describe('gasless relayer safe-off boundary', () => {
   it('does not advertise an eligible sponsored quota while the endpoint is disabled', async () => {

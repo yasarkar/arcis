@@ -1,3 +1,4 @@
+import { currentUsd, readPoolCatalog } from './poolCatalog'
 // src/services/earnService.ts
 // Circle App Kit Earn integration for Arc Mainnet (Morpho & Veda institutional vaults).
 // Read discovery runs via /api/earn (network-specific server-side Circle API key + cache);
@@ -5,6 +6,7 @@
 
 import { AppKit } from '@circle-fin/app-kit'
 import { formatUnits, type Address } from 'viem'
+import { amountUnits } from './poolAmounts'
 import { createViemAdapter } from './sendService'
 import { getResilientPublicClient, resilientMulticall } from './rpc'
 import { getExplorerTxUrl } from '../config/networks/networkRegistry'
@@ -17,7 +19,7 @@ export interface EarnVaultCollateral {
   assetAddress: string
   lltv: number
   supplyUsd: number
-  allocationPct: number
+  allocationPct: number | null
   allocatedAmount?: number | null
   logoUri?: string | null
 }
@@ -34,9 +36,16 @@ export interface EarnVault {
   assetLogoUri?: string | null
   assetPriceUsd?: number | null
   aaveReserveId?: string | null
+  canSupply?: boolean
+  canWithdraw?: boolean
   spokeName?: string | null
   spokeAddress?: string | null
   currentApy: number
+  nativeApy?: number | null
+  rewardShare?: number | null
+  apySource?: string | null
+  totalDepositsExact?: string
+  liquidityExact?: string
   apy7d: number | null
   apy30d: number | null
   totalDeposits: number
@@ -63,7 +72,7 @@ export interface EarnVaultPosition {
   sharesRaw: bigint
   sharesFormatted: string
   assetsFormatted: string
-  assetsNumber: number
+  assetsNumber: number | null
   accruedRewards: Array<{ symbol: string; amount: string }>
 }
 
@@ -80,6 +89,8 @@ export interface MorphoPositionPerformance {
   returnOnCapital: number | null
   accountingMethod: string | null
   lastIndexedBlock: string | null
+  fetchedAt?: number
+  stale?: boolean
 }
 
 /** Fetches realized + unrealized net earnings from Morpho Core REST via /api/earn. */
@@ -95,29 +106,30 @@ export async function fetchMorphoPositionPerformances(
         .map((addr) => addr.trim().toLowerCase())
         .filter((addr) => /^0x[a-f0-9]{40}$/.test(addr))
     )
-  ).slice(0, 20)
+  )
 
   if (!/^0x[a-f0-9]{40}$/.test(validWallet) || uniqueVaults.length === 0) {
     return {}
   }
 
-  const params = new URLSearchParams({
-    action: 'morpho-performance',
-    chain: 'Arc',
-    wallet: validWallet,
-    vaults: uniqueVaults.join(','),
-  })
-  if (forceRefresh) params.set('refresh', 'true')
-
-  const res = await fetch(`/api/earn?${params.toString()}`, {
-    signal: AbortSignal.timeout(10_000),
-    cache: 'no-store',
-  })
-  if (!res.ok) return {}
-  const json = await res.json()
-  return json?.success && json?.performances && typeof json.performances === 'object'
-    ? (json.performances as Record<string, MorphoPositionPerformance | null>)
-    : {}
+  const performances: Record<string, MorphoPositionPerformance | null> = {}
+  for (let start = 0; start < uniqueVaults.length; start += 20) {
+    const batch = uniqueVaults.slice(start, start + 20)
+    const params = new URLSearchParams({
+      action: 'morpho-performance', chain: 'Arc', wallet: validWallet, vaults: batch.join(','),
+    })
+    if (forceRefresh) params.set('refresh', 'true')
+    try {
+      const res = await fetch('/api/earn?' + params, { signal: AbortSignal.timeout(10000), cache: 'no-store' })
+      if (!res.ok) throw new Error('Morpho performance unavailable.')
+      const json = await res.json()
+      if (!json?.success || !json.performances) throw new Error('Incomplete Morpho performance.')
+      for (const address of batch) performances[address] = json.performances[address] ?? null
+    } catch {
+      for (const address of batch) performances[address] = null
+    }
+  }
+  return performances
 }
 
 const ERC4626_READ_ABI = [
@@ -167,14 +179,14 @@ export function normalizeEarnVaults(rawList: unknown[]): EarnVault[] {
     if (!/^0x[a-fA-F0-9]{40}$/.test(addr)) continue
 
     const name = String(v.name || 'Unnamed Vault').trim()
-    const totalDeposits = toFiniteNumber(v.totalDeposits ?? v.liquidityProfile?.totalDeposits, 0)
+    const totalDeposits = toFiniteNumber(v.totalDeposits ?? v.liquidityProfile?.totalDeposits, NaN)
     if (isHiddenEarnVault(addr, name, totalDeposits)) continue
 
     const asset = String(v.asset || 'USDC').toUpperCase()
-    const currentApy = toFiniteNumber(v.apyProfile?.current ?? v.currentApy, 0)
+    const currentApy = toFiniteNumber(v.apyProfile?.current ?? v.currentApy, NaN)
     const apy7d = toNullableFiniteNumber(v.apyProfile?.d7)
     const apy30d = toNullableFiniteNumber(v.apyProfile?.d30)
-    const availableLiquidity = toFiniteNumber(v.liquidityProfile?.available ?? v.liquidity, 0)
+    const availableLiquidity = toFiniteNumber(v.liquidityProfile?.available ?? v.liquidity, NaN)
     const liquidityStatus = String(v.liquidityProfile?.status || v.status || 'active')
 
     const collateral: EarnVaultCollateral[] = Array.isArray(v.collateral)
@@ -185,7 +197,7 @@ export function normalizeEarnVaults(rawList: unknown[]): EarnVault[] {
             assetAddress: String(c.assetAddress || ''),
             lltv: toFiniteNumber(c.lltv, 0),
             supplyUsd: toFiniteNumber(c.supplyUsd, 0),
-            allocationPct: toFiniteNumber(c.allocationPct, 0),
+            allocationPct: toNullableFiniteNumber(c.allocationPct),
             allocatedAmount: toNullableFiniteNumber(c.allocatedAmount),
             logoUri: typeof c.logoUri === 'string' && c.logoUri.startsWith('https://') ? c.logoUri : null,
           }))
@@ -194,7 +206,10 @@ export function normalizeEarnVaults(rawList: unknown[]): EarnVault[] {
     const warnings: string[] = [
       ...(Array.isArray(v.riskSignals?.warnings) ? v.riskSignals.warnings : []),
       ...(Array.isArray(v.riskSignals?.earnKitWarnings) ? v.riskSignals.earnKitWarnings : []),
-    ].map((w) => String(w))
+    ].map(w => {
+      if (typeof w === 'string') return w
+      return [w?.level, w?.type, w?.description ?? w?.message].filter(Boolean).join(' · ')
+    }).filter(Boolean)
 
     out.push({
       ...(typeof v.id === 'string' && v.id.trim() ? { id: v.id.trim() } : {}),
@@ -207,14 +222,19 @@ export function normalizeEarnVaults(rawList: unknown[]): EarnVault[] {
       assetDecimals:
         typeof v.assetDecimals === 'number' && Number.isInteger(v.assetDecimals) && v.assetDecimals >= 0
           ? v.assetDecimals
-          : 6, // USDC and EURC on Arc both use 6 ERC-20 decimals
+          : ['USDC', 'EURC'].includes(asset) ? 6 : -1,
       assetLogoUri:
         typeof v.assetLogoUri === 'string' && v.assetLogoUri.startsWith('https://') ? v.assetLogoUri : null,
-      assetPriceUsd: toNullableFiniteNumber(v.assetPriceUsd),
+      assetPriceUsd: currentUsd(toNullableFiniteNumber(v.assetPriceUsd), v.priceExpiresAt),
       aaveReserveId: typeof v.aaveReserveId === 'string' && v.aaveReserveId.trim() ? v.aaveReserveId.trim() : null,
       spokeName: typeof v.spokeName === 'string' && v.spokeName.trim() ? v.spokeName.trim() : null,
       spokeAddress: typeof v.spokeAddress === 'string' && v.spokeAddress.trim() ? v.spokeAddress.trim() : null,
       currentApy,
+      nativeApy: toNullableFiniteNumber(v.apyProfile?.native ?? v.nativeApy),
+      rewardShare: toNullableFiniteNumber(v.apyProfile?.rewardShare),
+      apySource: v.apyProfile?.source ?? null,
+      totalDepositsExact: String(v.totalDeposits ?? v.liquidityProfile?.totalDeposits ?? ''),
+      liquidityExact: String(v.liquidityProfile?.available ?? v.liquidity ?? ''),
       apy7d,
       apy30d,
       totalDeposits,
@@ -223,8 +243,8 @@ export function normalizeEarnVaults(rawList: unknown[]): EarnVault[] {
       performanceFee: toNullableFiniteNumber(v.fee?.performance ?? v.vaultFee),
       managementFee: toNullableFiniteNumber(v.fee?.management),
       curatorName: String(
-        v.manager?.name ||
-          v.curatorDisplayName ||
+        v.curatorDisplayName ||
+          v.manager?.name ||
           (String(v.protocol).toUpperCase() === 'VEDA' ? 'Veda Curator' : 'Morpho Curator')
       ),
       curatorImage:
@@ -235,7 +255,7 @@ export function normalizeEarnVaults(rawList: unknown[]): EarnVault[] {
       warnings,
       collateral,
       status: String(v.status || 'active'),
-      asOf: v.asOf ? String(v.asOf) : null,
+      asOf: v.apyProfile?.asOf ?? v.asOf ?? null,
       creationTimestamp: (() => {
         const ts = toNullableFiniteNumber(v.creationTimestamp)
         return ts !== null && ts > 0 ? Math.floor(ts) : null
@@ -247,28 +267,11 @@ export function normalizeEarnVaults(rawList: unknown[]): EarnVault[] {
   return out
 }
 
-/** Fetches live Arc Mainnet Earn vaults through /api/earn (with direct AppKit fallback). */
-export async function fetchEarnVaults(chain: 'Arc' = 'Arc', forceRefresh = false): Promise<EarnVault[]> {
-  try {
-    const params = new URLSearchParams({ chain, sortBy: 'tvl' })
-    if (forceRefresh) params.set('refresh', 'true')
-    const res = await fetch(`/api/earn?${params.toString()}`, {
-      signal: AbortSignal.timeout(10_000),
-      ...(forceRefresh ? { cache: 'no-store' } : {}),
-    })
-    if (res.ok) {
-      const json = await res.json()
-      if (json?.success && Array.isArray(json.vaults)) {
-        return normalizeEarnVaults(json.vaults)
-      }
-    }
-  } catch {
-    // Fall through to direct browser SDK call (works without API key under shared rate limits).
-  }
-
-  const kit = getBrowserKit()
-  const result = await kit.earn.exploreVaults({ chain: chain as any, sortBy: 'tvl' })
-  return normalizeEarnVaults(Array.isArray(result?.vaults) ? result.vaults : [])
+/** Fetches live Arc Mainnet Earn vaults through /api/earn. */
+export async function fetchEarnVaults(
+  chain: 'Arc' = 'Arc', forceRefresh = false, stage: 'base' | 'details' = 'details', signal?: AbortSignal
+) {
+  return readPoolCatalog('vaults', chain, forceRefresh, stage, normalizeEarnVaults, signal)
 }
 
 /**
@@ -277,18 +280,19 @@ export async function fetchEarnVaults(chain: 'Arc' = 'Arc', forceRefresh = false
  */
 export async function fetchEarnPositionsOnchain(
   walletAddress: string,
-  vaults: readonly EarnVault[]
-): Promise<Record<string, EarnVaultPosition>> {
+  vaults: readonly EarnVault[],
+  provider?: unknown
+): Promise<Record<string, EarnVaultPosition> & { failedVaults?: string[] }> {
   const result: Record<string, EarnVaultPosition> = {}
-  const erc4626Vaults = vaults.filter((v) => v.protocol.toUpperCase() !== 'AAVE')
-  if (!walletAddress || !/^0x[a-fA-F0-9]{40}$/.test(walletAddress) || erc4626Vaults.length === 0) {
+  const shareVaults = vaults.filter((v) => v.protocol.toUpperCase() !== 'AAVE')
+  if (!walletAddress || !/^0x[a-fA-F0-9]{40}$/.test(walletAddress) || shareVaults.length === 0) {
     return result
   }
 
   const client = getResilientPublicClient('Arc')
   const owner = walletAddress as Address
 
-  const shareCalls = erc4626Vaults.map((vault) => ({
+  const shareCalls = shareVaults.map((vault) => ({
     address: vault.vaultAddress as Address,
     abi: ERC4626_READ_ABI,
     functionName: 'balanceOf' as const,
@@ -297,6 +301,9 @@ export async function fetchEarnPositionsOnchain(
 
   const shareResults = await resilientMulticall<bigint>(client, shareCalls, { allowFailure: true })
 
+  const failedVaults = shareVaults.filter((_, i) =>
+    shareResults[i]?.status !== 'success' || typeof shareResults[i].result !== 'bigint'
+  ).map(vault => vault.vaultAddress.toLowerCase())
   const nonZeroIndices: number[] = []
   const nonZeroShares: bigint[] = []
 
@@ -307,55 +314,63 @@ export async function fetchEarnPositionsOnchain(
     }
   })
 
-  if (nonZeroIndices.length === 0) return result
+  if (nonZeroIndices.length === 0) return Object.assign(result, { failedVaults })
 
-  const assetCalls = nonZeroIndices.map((vaultIdx, i) => ({
-    address: erc4626Vaults[vaultIdx].vaultAddress as Address,
+  const convertible = nonZeroIndices.filter(idx => shareVaults[idx].protocol.toUpperCase() === 'MORPHO')
+  const assetCalls = convertible.map((vaultIdx) => ({
+    address: shareVaults[vaultIdx].vaultAddress as Address,
     abi: ERC4626_READ_ABI,
     functionName: 'convertToAssets' as const,
-    args: [nonZeroShares[i]] as const,
+    args: [nonZeroShares[nonZeroIndices.indexOf(vaultIdx)]] as const,
   }))
 
-  const assetResults = await resilientMulticall<bigint>(client, assetCalls, { allowFailure: true })
+  const assetResults = !assetCalls.length ? [] : await resilientMulticall<bigint>(client, assetCalls, { allowFailure: true })
 
-  nonZeroIndices.forEach((vaultIdx, i) => {
-    const vault = erc4626Vaults[vaultIdx]
+  await Promise.all(nonZeroIndices.map(async (vaultIdx, i) => {
+    const vault = shareVaults[vaultIdx]
     const sharesRaw = nonZeroShares[i]
-    const assetRes = assetResults[i]
-    const assetsRaw =
-      assetRes.status === 'success' && typeof assetRes.result === 'bigint' ? assetRes.result : null
-    const assetsFormatted =
-      assetsRaw !== null ? formatUnits(assetsRaw, vault.assetDecimals) : formatUnits(sharesRaw, 18)
-    const assetsNumber = Number.parseFloat(assetsFormatted) || 0
+    const assetRes = assetResults[convertible.indexOf(vaultIdx)]
+    const converted = vault.assetDecimals >= 0 && assetRes?.status === 'success' && typeof assetRes.result === 'bigint'
+      ? formatUnits(assetRes.result, vault.assetDecimals) : null
+    const detail = converted === null && provider
+      ? await fetchDetailedEarnPosition(provider, vault.vaultAddress, 'Arc', walletAddress) : null
+    const assetsFormatted = converted ?? detail?.assetsFormatted ?? ''
+    const assetsNumber = assetsFormatted ? Number(assetsFormatted) : null
 
+    if (assetsNumber === null) failedVaults.push(vault.vaultAddress.toLowerCase())
     result[vault.vaultAddress.toLowerCase()] = {
       vaultAddress: vault.vaultAddress,
       sharesRaw,
-      sharesFormatted: formatUnits(sharesRaw, 18),
+      sharesFormatted: detail?.sharesFormatted ?? sharesRaw.toString() + ' raw units',
       assetsFormatted,
       assetsNumber,
-      accruedRewards: [],
+      accruedRewards: detail?.accruedRewards ?? [],
     }
-  })
+  }))
 
-  return result
+  return Object.assign(result, { failedVaults })
 }
 
 /** Fetches SDK-level position details (including accrued rewards) for a single vault via connected wallet adapter. */
 export async function fetchDetailedEarnPosition(
   provider: unknown,
   vaultAddress: `0x${string}`,
-  chain: 'Arc' = 'Arc'
+  chain: 'Arc' = 'Arc',
+  wallet?: string
 ): Promise<EarnVaultPosition | null> {
   if (!provider) return null
   try {
-    const adapter = await createViemAdapter(provider)
+    const adapter = await createViemAdapter(provider, 'earn')
     const kit = getBrowserKit()
+    const matches = async () => !wallet || (await (provider as any).request({ method: 'eth_accounts' }))?.[0]?.toLowerCase() === wallet.toLowerCase()
+    if (!(await matches())) return null
     const pos = await kit.earn.getPosition({
       from: { adapter, chain: chain as any },
       vaultAddress,
     })
-    const assetsFormatted = String(pos.currentBalance || '0')
+    if (!(await matches())) return null
+    if (!/^\d+(\.\d+)?$/.test(pos.currentBalance) || !Number.isFinite(Number(pos.currentBalance))) return null
+    const assetsFormatted = pos.currentBalance
     const sharesFormatted = String(pos.shares || '0')
     const accruedRewards = Array.isArray(pos.accruedRewards)
       ? pos.accruedRewards
@@ -384,15 +399,18 @@ export async function executeEarnDeposit(params: {
   provider: unknown
   vaultAddress: `0x${string}`
   amount: string
+  decimals?: number
+  assetAddress?: string
+  assetSymbol?: string
   chain?: 'Arc'
 }): Promise<EarnActionResult> {
   const { provider, vaultAddress, amount, chain = 'Arc' } = params
   if (!provider) throw new Error('Connect an EVM browser wallet (MetaMask / Rabby / Coinbase) to deposit on Arc Mainnet.')
-  if (!/^\d+(?:\.\d{1,6})?$/.test(amount.trim()) || Number.parseFloat(amount) <= 0) {
-    throw new Error('Deposit amount must be greater than zero with up to 6 decimals.')
+  if (!(amountUnits(amount.trim(), params.decimals ?? 6) ?? 0n)) {
+    throw new Error('Deposit amount must be positive and fit the asset precision.')
   }
 
-  const adapter = await createViemAdapter(provider)
+  const adapter = await createViemAdapter(provider, 'earn')
   const kit = getBrowserKit()
   const outcome = await kit.earn.deposit({
     from: { adapter, chain: chain as any },
@@ -409,7 +427,7 @@ export async function executeEarnDeposit(params: {
     txHash,
     explorerUrl,
     vaultAddress,
-    amount: amount.trim(),
+    amount: outcome.amount,
   }
 }
 
@@ -418,16 +436,28 @@ export async function executeEarnWithdraw(params: {
   provider: unknown
   vaultAddress: `0x${string}`
   amount: string
+  decimals?: number
+  assetAddress?: string
+  assetSymbol?: string
   chain?: 'Arc'
 }): Promise<EarnActionResult> {
   const { provider, vaultAddress, amount, chain = 'Arc' } = params
   if (!provider) throw new Error('Connect an EVM browser wallet to withdraw from Arc Mainnet vaults.')
-  if (!/^\d+(?:\.\d{1,6})?$/.test(amount.trim()) || Number.parseFloat(amount) <= 0) {
-    throw new Error('Withdrawal amount must be greater than zero with up to 6 decimals.')
+  if (!(amountUnits(amount.trim(), params.decimals ?? 6) ?? 0n)) {
+    throw new Error('Withdrawal amount must be positive and fit the asset precision.')
   }
 
-  const adapter = await createViemAdapter(provider)
+  const adapter = await createViemAdapter(provider, 'earn')
   const kit = getBrowserKit()
+  if (params.assetAddress && params.assetSymbol) {
+    const quote = await kit.earn.getWithdrawalQuote({ from: { adapter, chain }, vaultAddress, amount })
+    const max = quote.maxWithdrawable
+    if ((max.address && max.address.toLowerCase() !== params.assetAddress.toLowerCase()) ||
+        max.symbol.toLowerCase() !== params.assetSymbol.toLowerCase() ||
+        (amountUnits(max.amount, params.decimals ?? 6) ?? 0n) < (amountUnits(amount, params.decimals ?? 6) ?? 0n)) {
+      throw new Error('Withdrawal quote changed. Refresh the available amount.')
+    }
+  }
   const outcome = await kit.earn.withdraw({
     from: { adapter, chain: chain as any },
     vaultAddress,
@@ -442,34 +472,33 @@ export async function executeEarnWithdraw(params: {
     txHash,
     explorerUrl,
     vaultAddress,
-    amount: amount.trim(),
+    amount: outcome.amount,
   }
 }
 
 /** Claims accrued rewards for an Earn vault on Arc Mainnet via the user's connected EVM wallet. */
+const activeClaims = new Set<string>()
+
 export async function executeEarnClaimRewards(params: {
   provider: unknown
   vaultAddress: `0x${string}`
   chain?: 'Arc'
-}): Promise<EarnActionResult> {
+}) {
   const { provider, vaultAddress, chain = 'Arc' } = params
   if (!provider) throw new Error('Connect an EVM browser wallet to claim Earn rewards.')
 
-  const adapter = await createViemAdapter(provider)
+  const adapter = await createViemAdapter(provider, 'earn')
   const kit = getBrowserKit()
-  const outcome = await kit.earn.claimRewards({
-    from: { adapter, chain: chain as any },
-    vaultAddress,
-  })
-
-  const txHash = String((outcome as any)?.txHash || '')
-  const explorerUrl =
-    (outcome as any)?.explorerUrl || (txHash ? getExplorerTxUrl(chain, txHash, 'mainnet') : '')
-
-  return {
-    txHash,
-    explorerUrl,
-    vaultAddress,
-    amount: '0',
+  const key = vaultAddress.toLowerCase()
+  if (activeClaims.has(key)) throw new Error('Claim already in progress.')
+  activeClaims.add(key)
+  try {
+    const outcome = await kit.earn.claimRewards({ from: { adapter, chain }, vaultAddress })
+    if (outcome.status === 'claimed' && (!/^0x[0-9a-f]{64}$/i.test(outcome.txHash) || !outcome.rewards.length)) {
+      throw new Error('Missing claim receipt. Check your wallet before retrying.')
+    }
+    return outcome
+  } finally {
+    activeClaims.delete(key)
   }
 }

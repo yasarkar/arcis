@@ -1,7 +1,9 @@
 import {
   AlertTriangle,
   ArrowDownRight,
+  ArrowRight,
   Ban,
+  Check,
   ChevronDown,
   Fuel,
   Info,
@@ -32,6 +34,7 @@ import {
 import { setAutoSwitchPaused } from '../../hooks/useAutoSwitchArcChain'
 import type { ExecuteContractCallParams } from '../../hooks/useUserControlledWallet'
 import type { WalletBalancesRecord } from '../../hooks/useWalletTestnetBalances'
+import type { GatewayPrefill } from '../../types/marketplace'
 import type { SolanaWalletProvider } from '../../types/multiChainWallet'
 import { ensureHealthyWalletRpc, ensureNetwork } from '../../services/chainSwitchService'
 import {
@@ -57,6 +60,7 @@ import {
   type DepositFee,
   type DepositOutcome,
 } from '../../utils/depositFlow'
+import { gatewayPrefillProblem } from '../../utils/copilotGatewayCard'
 import { normalizeAppError } from '../../utils/errorNormalizer'
 import { useBroadcast } from '../BroadcastNotification'
 
@@ -107,6 +111,9 @@ interface DepositPanelProps {
   onRefetchWalletBalances: () => void
   onClose: () => void
   onSuccess: (outcome: DepositOutcome) => void
+  /** Network and amount asked for in Ask Arco; reported back once read, so it fills the form only once. */
+  gatewayPrefill?: GatewayPrefill | null
+  onGatewayPrefillConsumed?: () => void
 }
 
 export default function DepositPanel({
@@ -129,6 +136,8 @@ export default function DepositPanel({
   onRefetchWalletBalances,
   onClose,
   onSuccess,
+  gatewayPrefill,
+  onGatewayPrefillConsumed,
 }: DepositPanelProps) {
   const { mode: contextMode } = useNetworkMode()
   const effectiveMode = networkMode ?? contextMode
@@ -274,6 +283,19 @@ export default function DepositPanel({
       },
     }
   }, [walletBalances, hasSolanaWallet, activeSolanaChainKey, solanaBalances])
+
+  // A running deposit keeps its own values: the request is dropped, not queued behind it.
+  useEffect(() => {
+    if (!gatewayPrefill) return
+    onGatewayPrefillConsumed?.()
+    if (depositing) return
+    const problem = gatewayPrefillProblem(gatewayPrefill, { networkMode: effectiveMode, authSource: activeAuthSource, walletAddress })
+    setMaxReserveNotice(null)
+    setIsCanceledError(false)
+    setDepositError(problem ?? null)
+    setDepositAmount(problem ? '' : gatewayPrefill.amount ?? '')
+    if (!problem) setDepositChain(gatewayPrefill.chainKey)
+  }, [gatewayPrefill, onGatewayPrefillConsumed, depositing, effectiveMode, activeAuthSource, walletAddress])
 
   // Clamp depositChain whenever connected wallet or network mode changes
   useEffect(() => {
@@ -447,6 +469,30 @@ export default function DepositPanel({
     arcGasReserveState.chainKey === depositChain &&
     (arcGasReserveState.status === 'ready' || arcGasReserveState.status === 'fallback')
 
+  const handleQuickPercent = (pct: 25 | 50 | 75) => {
+    const balanceUnits = parseFlooredUnits(selectedWalletTokenBalance, 6)
+    if (balanceUnits <= 0n) return
+    const isArcGas = Boolean(selectedWalletItem?.nativeToken?.isArcGas) || isArcChainKey(depositChain)
+    let capUnits = balanceUnits
+    if (isArcGas && isArcReserveCurrent) {
+      const nativeDec = arcGasReserveState.nativeDecimals
+      const barrier = computeGasReserveBarrier({
+        balanceUnits,
+        decimals: 6,
+        paysGasFromAsset: true,
+        nativeBalanceUnits: parseFlooredUnits(selectedWalletTokenBalance, nativeDec),
+        nativeDecimals: nativeDec,
+        gasReserveUnits: arcGasReserveState.reserveUnits,
+        marginBps: 0,
+      })
+      capUnits = barrier.maxSpendableUnits
+    }
+    const nextUnits = (capUnits * BigInt(pct)) / 100n
+    setMaxReserveNotice(null)
+    setDepositAmount(formatBarrierUnits(nextUnits, 6))
+    resetDepositError()
+  }
+
   const handleMax = async () => {
     const isArcGas = Boolean(selectedWalletItem?.nativeToken?.isArcGas) || isArcChainKey(depositChain)
     if (!isArcGas) {
@@ -534,6 +580,7 @@ export default function DepositPanel({
     const amountCheck = validateDepositAmount(depositAmount, selectedWalletTokenBalance)
     if (!amountCheck.ok) {
       setDepositError(amountCheck.error || 'Please enter a valid deposit amount')
+      amountInputRef.current?.focus()
       return
     }
     const normalizedAmount = depositAmount.trim()
@@ -856,36 +903,32 @@ export default function DepositPanel({
     isAuthSourceBlockedForMode ||
     (!isWrongDepositChain && isInsufficientWalletBalance)
   const amountErrorVisible = Boolean(depositError) && !isCanceledError && !isInsufficientWalletBalance
+  const quickAmountDisabled =
+    depositing ||
+    isBalanceLoading ||
+    Number.parseFloat(selectedWalletTokenBalance) <= 0 ||
+    (isArcChainKey(depositChain) && isArcGasReserveLoading)
 
   return (
     <div
       id="ub-deposit-panel"
-      className="ub-asset-card"
-      style={{ marginBottom: 24, animation: 'arc-reveal 0.3s var(--ease-out-smooth)' }}
+      className="meridian-glass rounded-2xl p-6 sm:p-7"
     >
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 20, gap: 12, flexWrap: 'wrap' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <div
-            style={{
-              width: 42,
-              height: 42,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              color: 'var(--purple-1)',
-            }}
-          >
-            <ArrowDownRight size={18} aria-hidden="true" />
+      <div className="flex items-center justify-between gap-3 flex-wrap pb-5 mb-5 border-b border-[var(--v2-border)]">
+        <div className="flex items-center gap-3">
+          <div className="w-9 h-9 rounded-xl bg-[var(--v2-accent-soft)] text-[var(--v2-accent)] flex items-center justify-center shrink-0">
+            <ArrowDownRight size={17} aria-hidden="true" />
           </div>
-          <span className="arc-eyebrow" style={{ fontSize: 15, color: 'var(--base-colors--white)', fontWeight: 600 }}>
-            DEPOSIT
-          </span>
+          <h2 className="text-base sm:text-lg font-semibold tracking-[-0.02em] text-[var(--v2-ink)] m-0">
+            Deposit USDC
+          </h2>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+        <div className="flex items-center gap-2.5">
           {(walletBalancesLoading || walletBalancesFetching) && (
-            <span style={{ fontSize: 11, color: 'var(--secondary-colors--sky-sync)', display: 'flex', alignItems: 'center', gap: 6, fontFamily: 'var(--font-app)' }}>
-              <RefreshCw size={11} className="arcis-spin" aria-hidden="true" /> Refreshing Wallet Balances...
+            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--v2-accent)]">
+              <RefreshCw size={12} className="arcis-spin" aria-hidden="true" />
+              <span>Refreshing balances…</span>
             </span>
           )}
           <button
@@ -893,24 +936,23 @@ export default function DepositPanel({
             onClick={onClose}
             aria-label="Close deposit panel"
             title="Close deposit panel"
-            className="ub-action-btn"
-            style={{ padding: '6px 10px' }}
+            className="inline-flex items-center justify-center w-10 h-10 sm:w-9 sm:h-9 rounded-lg border border-[var(--v2-border)] bg-[var(--v2-surface-solid)] hover:bg-[var(--v2-surface-subtle)] hover:border-[var(--v2-border-strong)] text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] transition-colors cursor-pointer v2-focus-ring"
           >
             <X size={14} aria-hidden="true" />
           </button>
         </div>
       </div>
 
-      <form onSubmit={handleDeposit} className="space-y-4">
+      <form onSubmit={handleDeposit} className="flex flex-col gap-5">
         {/* Chain selector with balances */}
         {/* While open the field raises its stacking order so the dropdown always paints above
             the fields that follow it in the form. */}
         <div
-          style={{ position: 'relative', zIndex: showChainDropdown ? 40 : undefined }}
+          className={`relative ${showChainDropdown ? 'z-40' : ''}`}
           ref={dropdownRef}
         >
           <label id="ub-deposit-network-label" className="ub-form-label" htmlFor="ub-deposit-network-trigger">
-            NETWORK
+            Network
           </label>
           <button
             ref={chainTriggerRef}
@@ -921,7 +963,7 @@ export default function DepositPanel({
             aria-expanded={showChainDropdown}
             aria-controls="ub-deposit-network-listbox"
             aria-labelledby="ub-deposit-network-label ub-deposit-network-trigger"
-            className="ub-select-trigger"
+            className="ub-select-trigger v2-focus-ring"
             onClick={() => {
               setShowChainDropdown((prev) => {
                 const next = !prev
@@ -939,25 +981,23 @@ export default function DepositPanel({
               }
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
+            <div className="flex items-center gap-3 min-w-0">
               <ChainIcon
                 chainKeyOrIconId={depositChain}
                 name={getChainDisplayName(depositChain)}
                 size={24}
+                className="rounded-full shrink-0"
               />
-              <span style={{ fontWeight: 500, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+              <span className="font-medium text-[var(--v2-ink)] whitespace-nowrap overflow-hidden text-ellipsis">
                 {getChainDisplayName(depositChain)}
               </span>
             </div>
             <ChevronDown
               size={16}
               aria-hidden="true"
-              style={{
-                transition: 'transform 0.25s var(--ease-out-smooth)',
-                transform: showChainDropdown ? 'rotate(180deg)' : 'rotate(0deg)',
-                color: 'var(--fp-3)',
-                flexShrink: 0,
-              }}
+              className={`shrink-0 text-[var(--v2-ink-muted)] transition-transform duration-200 ${
+                showChainDropdown ? 'rotate-180' : 'rotate-0'
+              }`}
             />
           </button>
 
@@ -990,50 +1030,39 @@ export default function DepositPanel({
                     onClick={() => {
                       setDepositChain(c)
                       setShowChainDropdown(false)
+                      chainTriggerRef.current?.focus()
                     }}
                     className="ub-select-option"
                   >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
+                    <div className="flex items-center gap-3 min-w-0">
                       <ChainIcon
                         chainKeyOrIconId={c}
                         name={getChainDisplayName(c)}
                         size={22}
+                        className="rounded-full shrink-0"
                       />
-                      <span style={{ fontWeight: isSelected ? 600 : 400, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                      <span
+                        className={`whitespace-nowrap overflow-hidden text-ellipsis ${
+                          isSelected ? 'font-semibold text-[var(--v2-ink)]' : 'font-medium'
+                        }`}
+                      >
                         {getChainDisplayName(c)}
                       </span>
                     </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0, marginLeft: 8 }}>
+                    <div className="flex items-center gap-2 shrink-0 ml-2">
                       <span
-                        style={{
-                          fontSize: 12,
-                          fontFamily: 'var(--fonts--space-grotesk)',
-                          fontWeight: 500,
-                          color: isSelected ? '#fff' : 'rgba(255, 255, 255, 0.65)',
-                        }}
+                        className={`text-xs font-medium v2-tabular ${
+                          isSelected ? 'text-[var(--v2-ink)]' : 'text-[var(--v2-ink-muted)]'
+                        }`}
                       >
                         {isChainLoading ? (
-                          <span style={{ opacity: 0.6 }}>...</span>
+                          <span className="opacity-60">…</span>
                         ) : (
                           `${chainUsdcBalance} USDC`
                         )}
                       </span>
                       {isSelected && (
-                        <span
-                          style={{
-                            fontSize: 10,
-                            fontFamily: 'var(--font-app)',
-                            color: 'var(--purple-1)',
-                            background: 'rgba(152, 150, 255, 0.15)',
-                            border: '1px solid rgba(152, 150, 255, 0.3)',
-                            padding: '2px 6px',
-                            borderRadius: 6,
-                            fontWeight: 600,
-                            letterSpacing: '0.3px',
-                          }}
-                        >
-                          SELECTED
-                        </span>
+                        <Check size={14} className="shrink-0 text-[var(--v2-accent)]" aria-hidden="true" />
                       )}
                     </div>
                   </button>
@@ -1043,48 +1072,21 @@ export default function DepositPanel({
           )}
         </div>
 
-        {/* Amount input with available balance & MAX */}
+        {/* Amount input with available balance & quick-amount presets */}
         <div>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6, gap: 12 }}>
-            <label className="ub-form-label" htmlFor="ub-deposit-amount" style={{ marginBottom: 0 }}>
-              AMOUNT
+          <div className="flex justify-between items-center mb-1.5 gap-3 flex-wrap">
+            <label className="ub-form-label !mb-0" htmlFor="ub-deposit-amount">
+              Amount
             </label>
-            <div style={{ fontSize: 12, fontFamily: 'var(--font-app)', color: 'var(--fp-3)', display: 'flex', alignItems: 'center', gap: 8 }}>
-              <span id="ub-deposit-amount-available">
-                Available:{' '}
-                <strong style={{ color: isBalanceLoading ? 'var(--fp-3)' : '#fff', fontWeight: 600 }}>
-                  {isBalanceLoading ? 'Loading...' : `${selectedWalletTokenBalance} USDC`}
-                </strong>
-              </span>
-              <button
-                type="button"
-                onClick={() => { void handleMax() }}
-                disabled={
-                  depositing ||
-                  isBalanceLoading ||
-                  Number.parseFloat(selectedWalletTokenBalance) <= 0 ||
-                  (isArcChainKey(depositChain) && isArcGasReserveLoading)
-                }
-                aria-label="Set maximum deposit amount"
-                style={{
-                  background: 'rgba(152, 150, 255, 0.12)',
-                  border: '1px solid rgba(152, 150, 255, 0.3)',
-                  color: 'var(--purple-1)',
-                  padding: '3px 10px',
-                  borderRadius: 99,
-                  fontSize: 10,
-                  fontWeight: 700,
-                  cursor: (depositing || isBalanceLoading || Number.parseFloat(selectedWalletTokenBalance) <= 0) ? 'not-allowed' : 'pointer',
-                  opacity: (depositing || isBalanceLoading || Number.parseFloat(selectedWalletTokenBalance) <= 0) ? 0.5 : 1,
-                  transition: 'all 0.15s ease',
-                }}
-              >
-                MAX
-              </button>
-            </div>
+            <span id="ub-deposit-amount-available" className="text-xs text-[var(--v2-ink-muted)] v2-tabular">
+              Available:{' '}
+              <strong className={isBalanceLoading ? 'text-[var(--v2-ink-muted)] font-medium' : 'text-[var(--v2-ink)] font-semibold'}>
+                {isBalanceLoading ? 'Loading…' : `${selectedWalletTokenBalance} USDC`}
+              </strong>
+            </span>
           </div>
 
-          <div style={{ position: 'relative' }}>
+          <div className="relative">
             <input
               ref={amountInputRef}
               id="ub-deposit-amount"
@@ -1100,32 +1102,40 @@ export default function DepositPanel({
               aria-describedby={amountErrorVisible || isInsufficientWalletBalance ? 'ub-deposit-amount-error' : 'ub-deposit-amount-available'}
               className="ub-amount-input"
             />
-            <div
-              style={{
-                position: 'absolute',
-                right: 14,
-                top: '50%',
-                transform: 'translateY(-50%)',
-                display: 'flex',
-                alignItems: 'center',
-                gap: 6,
-                pointerEvents: 'none',
-              }}
-            >
-              <img src={UsdcIcon} alt="USDC" style={{ width: 22, height: 22, objectFit: 'contain' }} />
+            <div className="absolute right-3.5 top-1/2 -translate-y-1/2 flex items-center gap-1.5 pointer-events-none">
+              <img src={UsdcIcon} alt="USDC" className="w-5 h-5 object-contain rounded-full" />
             </div>
+          </div>
+
+          <div className="mt-2.5 flex items-center justify-end gap-2 flex-wrap" role="group" aria-label="Quick deposit amounts">
+            {([25, 50, 75] as const).map((pct) => (
+              <button
+                key={pct}
+                type="button"
+                onClick={() => handleQuickPercent(pct)}
+                disabled={quickAmountDisabled}
+                aria-label={`Set ${pct}% of available balance`}
+                className="inline-flex items-center justify-center min-h-[28px] min-w-[56px] bg-[var(--v2-surface-subtle)] border border-[var(--v2-border)] text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] hover:border-[var(--v2-border-strong)] px-3.5 py-1.5 rounded-full text-xs font-semibold v2-tabular transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed v2-focus-ring"
+              >
+                {pct}%
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={() => { void handleMax() }}
+              disabled={quickAmountDisabled}
+              aria-label="Set maximum deposit amount"
+              className="inline-flex items-center justify-center min-h-[28px] min-w-[56px] bg-[var(--v2-accent-soft)] border border-[var(--v2-accent)]/20 text-[var(--v2-accent)] hover:bg-[var(--v2-accent)]/15 px-3.5 py-1.5 rounded-full text-xs font-semibold transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed v2-focus-ring"
+            >
+              Max
+            </button>
           </div>
           {depositAmount && maxReserveNotice && (
             <div
               role="status"
-              className="mt-2 flex items-center gap-2 px-3 py-2 rounded-xl text-[11px]"
-              style={{
-                background: 'rgba(152, 150, 255, 0.08)',
-                border: '1px solid rgba(152, 150, 255, 0.22)',
-                color: 'var(--fp-2)',
-              }}
+              className="mt-2 flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-xs bg-[var(--v2-accent-soft)]/80 border border-[var(--v2-border)] text-[var(--v2-ink-muted)]"
             >
-              <Info size={13} className="shrink-0" style={{ color: 'var(--purple-1)' }} />
+              <Info size={14} className="shrink-0 text-[var(--v2-accent)]" aria-hidden="true" />
               <span>{maxReserveNotice}</span>
             </div>
           )}
@@ -1135,20 +1145,9 @@ export default function DepositPanel({
           <div
             id="ub-deposit-amount-error"
             role="alert"
-            style={
-              { 
-                padding: '10px 14px', 
-                background: 'rgba(239, 68, 68, 0.1)', 
-                border: '1px solid rgba(239, 68, 68, 0.25)', 
-                borderRadius: 12, 
-                fontSize: 12, 
-                color: '#f87171', 
-                fontFamily: 'var(--font-app)', 
-                display: 'flex', 
-                alignItems: 'center', 
-                gap: 8 }}
+            className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs bg-[var(--v2-danger-soft)] border border-[var(--v2-danger)]/25 text-[var(--v2-danger)] leading-relaxed"
           >
-            <AlertTriangle size={14} style={{ flexShrink: 0 }} aria-hidden="true" />
+            <AlertTriangle size={14} className="shrink-0" aria-hidden="true" />
             <span>Deposit amount ({depositAmount} USDC) exceeds your wallet balance of {selectedWalletTokenBalance} USDC on {getChainDisplayName(depositChain)}.</span>
           </div>
         )}
@@ -1157,20 +1156,9 @@ export default function DepositPanel({
           <div
             id="ub-deposit-amount-error"
             role="alert"
-            style={{
-              padding: '10px 14px',
-              background: 'rgba(239, 68, 68, 0.1)',
-              border: '1px solid rgba(239, 68, 68, 0.25)',
-              borderRadius: 12,
-              fontSize: 12,
-              color: '#f87171',
-              fontFamily: 'var(--font-app)',
-              display: 'flex',
-              alignItems: 'center',
-              gap: 8,
-            }}
+            className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs bg-[var(--v2-danger-soft)] border border-[var(--v2-danger)]/25 text-[var(--v2-danger)] leading-relaxed"
           >
-            <AlertTriangle size={14} style={{ flexShrink: 0, color: '#f87171' }} aria-hidden="true" />
+            <AlertTriangle size={14} className="shrink-0" aria-hidden="true" />
             <span>{depositError}</span>
           </div>
         )}
@@ -1178,20 +1166,9 @@ export default function DepositPanel({
         {isCanceledError && depositError && (
           <div
             role="status"
-            style={{
-              padding: '10px 14px',
-              background: 'rgba(245, 158, 11, 0.1)',
-              border: '1px solid rgba(245, 158, 11, 0.25)',
-              borderRadius: 12,
-              fontSize: 12,
-              color: '#fcd34d',
-              fontFamily: 'var(--font-app)',
-              display: 'flex',
-              alignItems: 'center',
-              gap: 8,
-            }}
+            className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs bg-[var(--v2-testnet-soft)] border border-[var(--v2-testnet)]/25 text-[var(--v2-testnet)] leading-relaxed"
           >
-            <Ban size={14} style={{ flexShrink: 0, color: '#fbbf24' }} aria-hidden="true" />
+            <Ban size={14} className="shrink-0" aria-hidden="true" />
             <span>{depositError}</span>
           </div>
         )}
@@ -1199,20 +1176,9 @@ export default function DepositPanel({
         {isAuthSourceBlockedForMode && (
           <div
             role="alert"
-            style={{
-              padding: '10px 14px',
-              background: 'rgba(239, 68, 68, 0.1)',
-              border: '1px solid rgba(239, 68, 68, 0.25)',
-              borderRadius: 12,
-              fontSize: 12,
-              color: '#f87171',
-              fontFamily: 'var(--font-app)',
-              display: 'flex',
-              alignItems: 'center',
-              gap: 8,
-            }}
+            className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs bg-[var(--v2-danger-soft)] border border-[var(--v2-danger)]/25 text-[var(--v2-danger)] leading-relaxed"
           >
-            <AlertTriangle size={14} style={{ flexShrink: 0 }} aria-hidden="true" />
+            <AlertTriangle size={14} className="shrink-0" aria-hidden="true" />
             <span>{authSourceBlockedMessage}</span>
           </div>
         )}
@@ -1220,83 +1186,52 @@ export default function DepositPanel({
         {showNativeGasWarning && nativeGasToken && (
           <div
             role="status"
-            style={{
-              padding: '10px 14px',
-              background: 'rgba(245, 158, 11, 0.08)',
-              border: '1px solid rgba(245, 158, 11, 0.22)',
-              borderRadius: 12,
-              fontSize: 12,
-              color: '#fcd34d',
-              fontFamily: 'var(--font-app)',
-              display: 'flex',
-              alignItems: 'center',
-              gap: 8,
-            }}
+            className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs bg-[var(--v2-testnet-soft)] border border-[var(--v2-testnet)]/25 text-[var(--v2-testnet)] leading-relaxed"
           >
-            <Fuel size={14} style={{ flexShrink: 0, color: '#fbbf24' }} aria-hidden="true" />
+            <Fuel size={14} className="shrink-0" aria-hidden="true" />
             <span>
               No {nativeGasToken.symbol} available on {getChainDisplayName(depositChain)} for network fees. Add a small amount of {nativeGasToken.symbol} before depositing.
             </span>
           </div>
         )}
 
-        {/* Gateway settlement info */}
-        <div
-          style={{
-            padding: '8px 12px',
-            background: 'rgba(152, 150, 255, 0.05)',
-            border: '1px solid rgba(152, 150, 255, 0.15)',
-            borderRadius: 12,
-            fontSize: 11,
-            color: 'var(--fp-3)',
-            fontFamily: 'var(--font-app)',
-            display: 'flex',
-            alignItems: 'center',
-            gap: 7,
-            lineHeight: 1.4,
-          }}
-        >
-          <Info size={13} style={{ color: 'var(--purple-1)', flexShrink: 0 }} aria-hidden="true" />
-          <span>Deposited funds may take up to 60 seconds to reflect in your Gateway balance. Your unified total updates instantly.</span>
+        {/* Gateway 2-step settlement indicator */}
+        <div className="flex items-center gap-2.5 flex-wrap px-3.5 py-2.5 rounded-xl text-xs bg-[var(--v2-surface-subtle)]/80 border border-[var(--v2-border)] text-[var(--v2-ink-muted)]">
+          <span className="inline-flex items-center gap-1.5 font-medium text-[var(--v2-ink)]">
+            <span className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-[var(--v2-accent-soft)] text-[var(--v2-accent)] font-semibold v2-tabular">
+              1
+            </span>
+            <span>On-chain deposit · instant</span>
+          </span>
+          <ArrowRight size={12} className="shrink-0 text-[var(--v2-ink-subtle)]" aria-hidden="true" />
+          <span className="inline-flex items-center gap-1.5">
+            <span className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-[var(--v2-surface-solid)] border border-[var(--v2-border)] text-[var(--v2-ink-muted)] font-semibold v2-tabular">
+              2
+            </span>
+            <span>Gateway indexing · ~30–60s</span>
+          </span>
         </div>
 
         <button
           type="submit"
           disabled={submitDisabled}
-          style={{
-            width: '100%',
-            padding: '14px 0',
-            borderRadius: 99,
-            border: 'none',
-            background: submitDisabled
-              ? 'rgba(152, 150, 255, 0.3)'
-              : isWrongDepositChain
-                ? 'linear-gradient(135deg, #4f46e5 0%, #6366f1 100%)'
-                : 'linear-gradient(135deg, #9896ff 0%, #7c3aed 100%)',
-            color: '#fff',
-            fontSize: 14,
-            fontFamily: 'var(--font-app)',
-            fontWeight: 600,
-            cursor: submitDisabled ? 'not-allowed' : 'pointer',
-            boxShadow: submitDisabled ? 'none' : '0 6px 24px rgba(152, 150, 255, 0.3)',
-            transition: 'all 0.2s var(--ease-out-smooth)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: 8,
-          }}
+          className={`w-full py-3.5 px-6 rounded-full text-sm font-semibold inline-flex items-center justify-center gap-2 transition-[transform,background-color,box-shadow,color] duration-150 v2-focus-ring ${
+            submitDisabled
+              ? 'bg-[var(--v2-surface-subtle)] text-[var(--v2-ink-subtle)] border border-[var(--v2-border)] cursor-not-allowed'
+              : 'meridian-cta-btn bg-[var(--v2-accent)] hover:bg-[var(--v2-accent-hover)] text-white shadow-[0_14px_32px_-10px_rgba(11,83,191,0.48)] active:scale-[0.98] cursor-pointer'
+          }`}
         >
           {isSwitchingNetwork ? (
             <>
               <RefreshCw size={15} className="arcis-spin" aria-hidden="true" />
-              <span>SWITCHING TO {getChainDisplayName(depositChain).toUpperCase()} IN WALLET...</span>
+              <span>Switching to {getChainDisplayName(depositChain)} in wallet…</span>
             </>
           ) : isWrongDepositChain ? (
-            <span>SWITCH TO {getChainDisplayName(depositChain).toUpperCase()} &amp; DEPOSIT</span>
+            <span>Switch to {getChainDisplayName(depositChain)} &amp; deposit</span>
           ) : depositing ? (
-            'DEPOSITING...'
+            'Depositing…'
           ) : (
-            'DEPOSIT USDC TO GATEWAY'
+            'Deposit USDC to Gateway'
           )}
         </button>
       </form>

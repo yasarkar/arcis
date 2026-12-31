@@ -2,41 +2,64 @@ import {
   AlertCircle,
   ArrowRight,
   ArrowRightLeft,
+  ArrowUpDown,
   ArrowUpRight,
   ArrowUpRightFromSquare,
   Bot,
   Check,
+  ChevronDown,
+  ChevronRight,
   Coins,
   Copy,
+  Filter,
   Globe,
   Layers,
   Loader2,
   RotateCw,
   Settings,
+  SlidersHorizontal,
   Sparkles,
 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { formatUnits } from 'viem'
+import { getCopilotBridgeFee } from '../../config/fees'
+import { findNetworkKey, getActiveArcKey, getNetwork, type NetworkMode } from '../../config/networks/networkRegistry'
 import { getExplorerName, getExplorerTxUrl } from '../../config/sendConfig'
 import { formatFiatEstimate } from '../../hooks/useLiveTokenPrices'
 import { arcTransferFeeFallbackUsdc } from '../../services/arcGasService'
+import { SessionCustodyNotice } from './SessionCustodyNotice'
 import { reconcileCopilotReservation } from '../../services/copilotExecutionService'
 import { playSound } from '../../services/soundService'
 import { getLiveTokenPrices, type TokenPriceMap } from '../../services/tokenPriceService'
-import type { CopilotActionPayload, CopilotMessage } from '../../types/marketplace'
+import { toTurkishCardTitle } from '../../config/copilotRepliesTr'
+import { poolsPrefillFor } from '../../utils/copilotLending'
+import { bridgePrefillFor, bridgePrefillProblem } from '../../utils/copilotBridgeCard'
+import { gatewayPrefillFor, gatewayPrefillProblem } from '../../utils/copilotGatewayCard'
+import { contactNameFor, getContacts } from '../../utils/copilotContacts'
+import { sendPrefillProblem, sendPrefillsFor } from '../../utils/copilotTransferList'
+import type { CopilotActionPayload, CopilotMessage, NextStepOffer, PaidReportOffer, TabNavigationOptions } from '../../types/marketplace'
 import type { InlineExecutionReceipt } from '../../types/sessionKey'
 import { numberToExactDecimal } from '../../utils/copilotAmount'
 import { isCanceledReceipt } from '../../utils/errorUtils'
 import { formatSubscriptZero } from '../../utils/formatNumber'
+import { formatFeeDecimals } from '../../utils/tokenUtils'
+import { getBridgeEtaBaseline } from '../../utils/bridgeAmountUtils'
 import { addTransaction } from '../../utils/history'
 import { logger } from '../../utils/logger'
-import { getSavedRecipients } from '../../utils/recentRecipients'
+import { areAddressesEqual, getSavedRecipients } from '../../utils/recentRecipients'
 import { copilotSlippageBps } from '../../utils/swapSlippage'
 import { ChainIcon } from '../common/ChainIcon'
+import { Tooltip } from '../common/Tooltip'
+import { ProtocolIcon } from '../pools/mainnet/ProtocolIcon'
+import { FilterPanel } from '../pools/mainnet/FilterPanel'
+import CircleIcon from '../../assets/swap-routers/circle.svg'
+import { summarizeBridgeFees } from '../../utils/copilotBridgeFeeSummary'
+import type { EarnVaultOption } from '../../services/copilot/copilotMainnetPoolsPreview'
 import CopilotSuccessReceipt from './CopilotSuccessReceipt'
 import { CopilotTokenIcon } from './CopilotTokenIcon'
 // ARC-025: pre-confirmation risk warnings (new recipient, large share of balance, wide slippage).
 import {
+  bridgeActionWarnings,
   depositActionWarnings,
   highSlippageWarning,
   lpDepositActionWarnings,
@@ -49,23 +72,14 @@ import {
 /** Scoped logger: skipped best-effort work must be traceable without raw console noise. */
 const log = logger.createScope('InlineActionCard')
 
-const PRIMARY_ACTION_GRADIENT_STYLE: React.CSSProperties = {
-  background: 'linear-gradient(135deg, #9896ff 0%, #7c3aed 100%)',
-  boxShadow: '0 6px 24px rgba(152, 150, 255, 0.3)',
-}
-
-const SESSION_ACTION_GRADIENT_STYLE: React.CSSProperties = {
-  background: 'linear-gradient(135deg, #9896ff 0%, #7c3aed 100%)',
-  boxShadow: '0 6px 24px rgba(152, 150, 255, 0.3)',
-}
-
 /**
  * Reconstructs the canonical chat command from a completed receipt or action payload
  * so clicking "Send Again" (or action again) repeats the operation seamlessly.
  */
 export function buildActionAgainCommand(
   receipt?: InlineExecutionReceipt | null,
-  actionPayload?: CopilotActionPayload | null
+  actionPayload?: CopilotActionPayload | null,
+  networkMode?: NetworkMode
 ): string | null {
   const actionType =
     receipt?.actionType ||
@@ -77,9 +91,9 @@ export function buildActionAgainCommand(
           ? 'deposit'
           : actionPayload?.type === 'interactive_claim_fees'
             ? 'claim'
-            : actionPayload?.type === 'interactive_lp_remove'
+            : actionPayload?.type === 'interactive_lp_remove' || actionPayload?.type === 'interactive_vault_withdraw'
               ? 'withdraw'
-              : actionPayload?.type === 'interactive_send' || actionPayload?.type === 'interactive_batch_send'
+              : actionPayload?.type === 'interactive_send'
             ? 'send'
             : undefined)
 
@@ -103,15 +117,21 @@ export function buildActionAgainCommand(
   }
 
   if (actionType === 'swap') {
+    const effectiveMode: NetworkMode = networkMode ?? receipt?.networkMode ?? 'testnet'
     const amountValue = receipt?.amountIn ?? actionPayload?.data?.amount
     const amount = typeof amountValue === 'number' && amountValue > 0 ? numberToExactDecimal(amountValue) : null
     const fromTok = receipt?.fromToken ?? actionPayload?.data?.fromToken ?? 'USDC'
     const toTok = receipt?.toToken ?? actionPayload?.data?.toToken ?? 'EURC'
+    const swapChain = receipt?.fromChain ?? actionPayload?.data?.network ?? actionPayload?.data?.chain
+    const chainSuffix =
+      effectiveMode === 'mainnet' && swapChain && !/^arc/i.test(String(swapChain))
+        ? ` on ${String(swapChain).replace(/_/g, ' ')}`
+        : ''
     if (amount) {
-      if (!actionPayload?.data) return `swap ${amount} ${fromTok} to ${toTok}`
+      if (!actionPayload?.data) return `swap ${amount} ${fromTok} to ${toTok}${chainSuffix}`
       try {
         const bps = copilotSlippageBps(actionPayload.data)
-        return `swap ${amount} ${fromTok} to ${toTok} slippage ${bps / 100}%`
+        return `swap ${amount} ${fromTok} to ${toTok}${chainSuffix} slippage ${bps / 100}%`
       } catch {
         return null
       }
@@ -120,12 +140,14 @@ export function buildActionAgainCommand(
   }
 
   if (actionType === 'bridge') {
+    const effectiveMode: NetworkMode = networkMode ?? receipt?.networkMode ?? 'testnet'
     const amountValue = receipt?.amountIn ?? actionPayload?.data?.amount
     const amount = typeof amountValue === 'number' && amountValue > 0 ? numberToExactDecimal(amountValue) : null
-    const fromChain = receipt?.fromChain ?? actionPayload?.data?.fromChain ?? 'Arc Testnet'
-    const toChain = receipt?.toChain ?? actionPayload?.data?.toChain ?? 'Ethereum Sepolia'
+    const fromChain = receipt?.fromChain ?? actionPayload?.data?.fromChain ?? (effectiveMode === 'mainnet' ? 'Arc' : 'Arc Testnet')
+    const toChain = receipt?.toChain ?? actionPayload?.data?.toChain ?? (effectiveMode === 'mainnet' ? 'Base' : 'Ethereum Sepolia')
+    const recipient = actionPayload?.data ? actionPayload.data.recipient : receipt?.recipient
     if (amount) {
-      return `bridge ${amount} USDC from ${fromChain} to ${toChain}`
+      return `bridge ${amount} USDC from ${fromChain} to ${toChain}${recipient ? ` to ${recipient}` : ''}`
     }
     return null
   }
@@ -162,6 +184,14 @@ export function buildActionAgainCommand(
     return null
   }
 
+  if (actionType === 'withdraw' && (receipt?.poolId === 'usdc-yield-vault' || actionPayload?.type === 'interactive_vault_withdraw')) {
+    const { withdrawMode, withdrawValue } = actionPayload?.data || {}
+    if (withdrawMode === 'percent' && withdrawValue) return `withdraw ${withdrawValue}% from vault`
+    if (withdrawMode === 'shares' && withdrawValue) return `withdraw ${withdrawValue} af-USDC from vault`
+    const usdc = withdrawValue ?? receipt?.receivedAmountA
+    return usdc ? `withdraw ${usdc} USDC from vault` : null
+  }
+
   if (actionType === 'withdraw') {
     const poolName = receipt?.poolName ?? actionPayload?.data?.poolName
     const removeMode = actionPayload?.data?.removeMode
@@ -193,31 +223,63 @@ export function buildActionAgainCommand(
   return null
 }
 
+/** Transfers of a list that were already opened in the Send tab, so the next button never offers one twice. Kept while the page is open. */
+const openedTransfers = new Set<string>()
+
 interface InlineActionCardProps {
   message: CopilotMessage
   onExecuteInline: (messageId: string, actionPayload: CopilotActionPayload) => Promise<void>
-  onNavigateToTab?: (tab: string) => void
+  onNavigateToTab?: (tab: string, options?: TabNavigationOptions) => void
+  onSwitchNetwork?: (mode: NetworkMode) => void
   onOpenSessionSettings?: () => void
   onOpenExecutionSettings?: () => void
   onCloseDrawer: () => void
   onSendMessage?: (content: string) => Promise<void> | void
   /** Connected wallet whose liquid balances back the "large share of balance" warning. */
   walletAddress?: string
+  networkMode?: NetworkMode
+  /** How the wallet signs; it decides whether a bridge pays the platform fee. */
+  authSource?: 'passkey' | 'ucw' | 'evm' | null
+  surface?: 'light' | 'dark'
 }
 
 export default function InlineActionCard({
   message,
   onExecuteInline,
   onNavigateToTab,
+  onSwitchNetwork,
   onOpenSessionSettings,
   onOpenExecutionSettings,
   onCloseDrawer,
   onSendMessage,
   walletAddress,
+  networkMode = 'testnet',
+  authSource,
+  surface = 'light',
 }: InlineActionCardProps) {
+  const inkText = 'text-[var(--v2-ink)]'
+  const bodyText = 'text-[var(--v2-ink)]'
+  const valueText = 'text-[var(--v2-ink-muted)]'
+  const mutedText = 'text-[var(--v2-ink-muted)]'
+  const accentIcon = 'text-[var(--v2-accent)]'
+  const accentText = 'text-[var(--v2-accent)]'
+  const mainnetText = 'text-[var(--v2-mainnet-text)]'
+  const warnText = 'text-[var(--v2-testnet)]'
+  const dividerCls = 'bg-[var(--v2-border)]'
+  const chainIconWrapCls = 'rounded-full overflow-hidden inline-flex items-center justify-center bg-[var(--v2-surface-solid)] border border-[var(--v2-border)] shrink-0'
+  const plusChipCls = 'w-4 h-4 rounded-full bg-[var(--v2-accent-soft)] border border-[var(--v2-border)] flex items-center justify-center text-[10px] font-bold text-[var(--v2-accent)] shrink-0 select-none'
+  const primaryBtnGradient = 'meridian-cta-btn bg-[var(--v2-accent)] hover:bg-[var(--v2-accent-hover)] text-white shadow-[0_10px_24px_-10px_rgba(11,83,191,0.48)] v2-focus-ring'
+  const primaryBtnStyle: React.CSSProperties | undefined = undefined
+  const primaryBtnIcon = 'text-white'
+  const eyebrowCls = 'text-[11px] text-[var(--v2-ink-muted)] font-semibold'
+  const monoMutedCls = 'text-[11px] font-mono text-[var(--v2-ink-muted)] v2-tabular'
   const { actionPayload, receipt: initialReceipt, isExecutingInline, executionState } = message
   const [localReceipt, setLocalReceipt] = useState<InlineExecutionReceipt | null>(null)
   const receipt = localReceipt || initialReceipt
+  const effectiveMode: NetworkMode = receipt?.networkMode ?? networkMode
+  const defaultArcKey = getActiveArcKey(effectiveMode)
+  const defaultBridgeDestKey = effectiveMode === 'mainnet' ? 'Base' : 'Ethereum_Sepolia'
+  const defaultBridgeDestLabel = effectiveMode === 'mainnet' ? 'Base' : 'Ethereum Sepolia'
   const [isPollingDestination, setIsPollingDestination] = useState<boolean>(false)
 
   // ── DYNAMIC CONTINUOUS PROGRESS BAR STATE FOR INLINE EXECUTION ──
@@ -259,6 +321,33 @@ export default function InlineActionCard({
     }
   }
 
+  const renderRecipientValue = (address: string, display: string) => (
+    <span className="inline-flex items-center justify-end gap-1.5 select-text">
+      <span className="select-text cursor-text truncate max-w-[200px]" title={address || undefined}>
+        {display || '—'}
+      </span>
+      {address && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation()
+            void handleCopyRecipient(address)
+          }}
+          aria-label={copyError || (copiedRecipient ? 'Recipient address copied to clipboard' : 'Copy recipient address')}
+          className="p-0.5 rounded-md cursor-pointer flex items-center justify-center transition-colors text-[var(--v2-ink-muted)] hover:text-[var(--v2-accent)] hover:bg-[var(--v2-surface-subtle)] v2-focus-ring"
+        >
+          {copiedRecipient ? (
+            <Check className={`w-3.5 h-3.5 ${mainnetText}`} />
+          ) : copyError ? (
+            <AlertCircle className="w-3.5 h-3.5 text-[var(--v2-danger)]" />
+          ) : (
+            <Copy className="w-3.5 h-3.5" />
+          )}
+        </button>
+      )}
+    </span>
+  )
+
   const isPollingRef = useRef<boolean>(false)
 
   // ── AUTOMATIC & MANUAL CCTP DESTINATION SETTLEMENT POLLER ──
@@ -272,8 +361,8 @@ export default function InlineActionCard({
     setIsPollingDestination(true)
     try {
       const { pollCctpDestinationTx } = await import('../../services/bridgeUcwService')
-      const sourceChain = receipt.fromChain || 'Arc_Testnet'
-      const destChain = receipt.toChain || 'Ethereum_Sepolia'
+      const sourceChain = receipt.fromChain || defaultArcKey
+      const destChain = receipt.toChain || defaultBridgeDestKey
       const recipientAddress = receipt.recipient || ''
       const amount = receipt.amountIn ? String(receipt.amountIn) : undefined
 
@@ -289,7 +378,7 @@ export default function InlineActionCard({
       })
 
       if (res.status === 'confirmed' && res.destTxHash) {
-        const destExplorerUrl = getExplorerTxUrl(destChain, res.destTxHash)
+        const destExplorerUrl = getExplorerTxUrl(destChain, res.destTxHash, effectiveMode)
         const updated: InlineExecutionReceipt = {
           ...receipt,
           status: 'SUCCESS',
@@ -316,6 +405,7 @@ export default function InlineActionCard({
           recipient: recipientAddress,
           userAddress: receipt.userAddress || receipt.sender || recipientAddress,
           status: 'success',
+          networkMode: effectiveMode,
         })
       }
     } catch (err) {
@@ -338,28 +428,95 @@ export default function InlineActionCard({
     }
   }, [receipt?.status, receipt?.actionType, receipt?.sourceTxHash, receipt?.txHash])
 
+  // ── PENDING SEND / SWAP / DEPOSIT: READ-ONLY OUTCOME CHECK ──
+  // Mainnet reads the transaction itself; Testnet settles the session budget reservation behind the card.
+  const canCheckPending = Boolean(
+    receipt?.status === 'PENDING' && actionPayload &&
+    (effectiveMode === 'mainnet'
+      ? receipt.actionType === 'send' || receipt.actionType === 'swap'
+      : receipt.actionType !== 'bridge' && receipt.reservationId && receipt.reservationWallet) && /^0x[a-fA-F0-9]{64}$/.test(receipt.txHash)
+  )
+  const [isCheckingPending, setIsCheckingPending] = useState<boolean>(false)
+  const pendingCheckRef = useRef<boolean>(false)
+  const checkPendingStatus = async (signal?: AbortSignal): Promise<boolean> => {
+    if (!receipt || !actionPayload || pendingCheckRef.current) return false
+    pendingCheckRef.current = true
+    setIsCheckingPending(true)
+    try {
+      let settled: InlineExecutionReceipt | undefined
+      if (effectiveMode === 'mainnet') {
+        const { settleMainnetPendingReceipt } = await import('../../services/copilot/copilotMainnetStatus')
+        settled = await settleMainnetPendingReceipt(actionPayload, receipt, walletAddress)
+      } else {
+        settled = await reconcileCopilotReservation(receipt.reservationWallet!, receipt.reservationId!)
+      }
+      if (!settled || settled.status === 'PENDING' || signal?.aborted) return false
+      setLocalReceipt(settled)
+      if (settled.status === 'SUCCESS') {
+        playSound('success')
+        window.dispatchEvent(new CustomEvent('arcis_portfolio_updated'))
+      }
+      return true
+    } catch (err) {
+      log.warn('Could not check the pending transaction; it stays pending.', err)
+      return false
+    } finally {
+      pendingCheckRef.current = false
+      setIsCheckingPending(false)
+    }
+  }
+
+  useEffect(() => {
+    if (!canCheckPending) return
+    const controller = new AbortController()
+    void (async () => {
+      for (let attempt = 0; attempt < 10 && !controller.signal.aborted; attempt++) {
+        if (await checkPendingStatus(controller.signal)) return
+        await new Promise((resolve) => setTimeout(resolve, 10_000))
+      }
+    })()
+    return () => controller.abort()
+  }, [canCheckPending, receipt?.txHash])
+
   // ── ARC-025: LIQUID BALANCES FOR THE PRE-CONFIRM WARNINGS ──
   // The same cached snapshot the copilot reasoned about (15s TTL), so the card and the assistant
   // cannot disagree about what is available. Dynamic import keeps this out of the card's base path.
   const pendingActionType = actionPayload?.type
+  const balanceKey = effectiveMode === 'mainnet'
+    ? [actionPayload?.data?.chain, actionPayload?.data?.fromChain, actionPayload?.data?.fromToken, actionPayload?.data?.tokenSymbol].join(':')
+    : ''
   const needsBalance = Boolean(
     actionPayload?.data &&
     typeof pendingActionType === 'string' &&
     [
       'interactive_send',
       'send',
-      'interactive_batch_send',
       'interactive_swap',
       'trade',
       'interactive_deposit',
       'interactive_lp_deposit',
       'view_pool',
+      // The Testnet snapshot holds Arc balances only; a Mainnet card reads its own source chain.
+      ...(effectiveMode === 'mainnet' ? ['interactive_bridge', 'bridge'] : []),
     ].includes(pendingActionType)
   )
 
   useEffect(() => {
+    // A balance read for another card, wallet or network must never back this card's warning.
+    setAvailableBalances(null)
     if (!walletAddress || !needsBalance) return
     let active = true
+    if (effectiveMode === 'mainnet') {
+      import('../../services/copilot/copilotMainnetStatus')
+        .then((mod) => mod.readMainnetCardBalance(actionPayload!, walletAddress))
+        .then((balances) => {
+          if (active) setAvailableBalances(balances)
+        })
+        .catch((err) => log.debug('Mainnet balance unavailable for copilot risk warnings:', err))
+      return () => {
+        active = false
+      }
+    }
     import('../../services/portfolioContextService')
       .then(async (mod) => {
         const snapshot = await mod.getLivePortfolioSnapshot(walletAddress)
@@ -379,7 +536,7 @@ export default function InlineActionCard({
     return () => {
       active = false
     }
-  }, [walletAddress, needsBalance])
+  }, [walletAddress, needsBalance, effectiveMode, balanceKey])
 
   useEffect(() => {
     let active = true
@@ -445,25 +602,26 @@ export default function InlineActionCard({
   // ── 1. ACTIVE INLINE EXECUTION PROGRESS BANNER ──
   if (isExecutingInline || (executionState && executionState !== 'confirmed' && executionState !== 'idle' && !receipt)) {
     return (
-      <div className="mt-3 p-3.5 rounded-2xl bg-[#0f111a]/95 border border-indigo-500/40 space-y-2.5 shadow-xl shadow-indigo-500/10 animate-fade-in select-text selection:bg-indigo-500/30 selection:text-white">
+      <div className="mt-3 p-3.5 rounded-2xl border space-y-2.5 animate-fade-in select-text bg-[var(--v2-surface-solid)] border-[var(--v2-accent)]/25 shadow-[0_12px_28px_-18px_rgba(11,83,191,0.22)] selection:bg-[#0B53BF]/15 selection:text-[var(--v2-ink)]">
         <div className="flex items-center justify-between select-text">
-          <div className="flex items-center gap-2 text-xs font-bold text-indigo-300 select-text cursor-text">
-            <Loader2 className="w-4 h-4 text-indigo-400 animate-spin select-none" />
+          <div className="flex items-center gap-2 text-xs font-bold select-text cursor-text text-[var(--v2-accent)]">
+            <Loader2 className={`w-4 h-4 animate-spin select-none ${accentIcon}`} />
             <span className="select-text">
               {executionState === 'routing' && 'Analysing liquidity and price impact...'}
-              {executionState === 'signing' && 'Signing with Session Key...'}
-              {executionState === 'broadcasting' && 'Submitting to Arc Testnet...'}
+              {executionState === 'signing' && (effectiveMode === 'mainnet' || actionPayload?.type === 'interactive_vault_withdraw' ? 'Waiting for your wallet approval...' : 'Signing with Session Key...')}
+              {executionState === 'broadcasting' && 'Submitting to Arc...'}
               {!executionState && 'Processing transaction...'}
             </span>
           </div>
         </div>
 
         {/* Dynamic Smooth Progress Bar */}
-        <div className="w-full h-1.5 rounded-full bg-slate-900 overflow-hidden relative select-none">
+        <div className="w-full h-1.5 rounded-full overflow-hidden relative select-none bg-[var(--v2-accent-soft)]">
           <div
-            className="h-full bg-gradient-to-r from-indigo-500 via-purple-500 to-indigo-400 rounded-full transition-all duration-300 ease-out"
+            className="h-full rounded-full ease-out transition-[width] duration-300"
             style={{
               width: `${Math.max(10, Math.min(98, execProgress))}%`,
+              background: 'linear-gradient(90deg, #084196 0%, #0B53BF 55%, #2775CA 100%)',
             }}
           />
         </div>
@@ -473,61 +631,76 @@ export default function InlineActionCard({
 
   if (receipt && receipt.status === 'PENDING') {
     const isBridge = receipt.actionType === 'bridge'
-    const sourceChain = receipt.fromChain || 'Arc_Testnet'
+    const sourceChain = receipt.fromChain || defaultArcKey
     const sourceHash = receipt.sourceTxHash || receipt.txHash
-    const explorerUrl = receipt.explorerUrl || (sourceHash ? getExplorerTxUrl(sourceChain, sourceHash) : '#')
-    const explorerName = getExplorerName(sourceChain)
+    const explorerUrl = receipt.explorerUrl || (sourceHash ? getExplorerTxUrl(sourceChain, sourceHash, effectiveMode) : '#')
+    const explorerName = getExplorerName(sourceChain, effectiveMode)
     const pendingMessage =
       receipt.subtitle ||
       receipt.errorMessage ||
       'Transaction was submitted but its successful on-chain receipt has not been confirmed. No success history or session spend has been recorded.'
 
     return (
-      <div className="p-3.5 rounded-2xl bg-slate-950/95 border border-amber-500/40 space-y-2.5 shadow-xl animate-fade-in select-text">
-        <div className="flex items-center gap-2 text-xs font-bold text-amber-300">
-          <Loader2 className="w-4 h-4 animate-spin text-amber-400 shrink-0" />
+      <div className="p-3.5 rounded-2xl border space-y-2.5 animate-fade-in select-text bg-[var(--v2-surface-solid)] border-[var(--v2-testnet)]/30 shadow-[0_12px_28px_-18px_rgba(163,81,10,0.18)]">
+        <div className={`flex items-center gap-2 text-xs font-bold ${warnText}`}>
+          <Loader2 className="w-4 h-4 animate-spin shrink-0 text-[var(--v2-testnet)]" />
           <span>{receipt.title || 'Transaction pending confirmation'}</span>
         </div>
-        <p className="text-xs text-slate-300 leading-relaxed">{pendingMessage}</p>
+        <p className="text-xs leading-relaxed text-[var(--v2-ink-muted)]">{pendingMessage}</p>
 
         {sourceHash && sourceHash.startsWith('0x') ? (
-          <div className="flex items-center justify-between text-slate-400 text-xs pt-2 border-t border-white/[0.06]">
+          <div className={`flex items-center justify-between text-xs pt-2 border-t ${mutedText} border-[var(--v2-border)]`}>
             <span>{isBridge ? 'Source Burn Tx:' : 'Transaction:'}</span>
             <div className="flex items-center gap-1.5">
               <a
                 href={explorerUrl}
                 target="_blank"
                 rel="noreferrer"
-                className="group flex items-center gap-1 text-slate-200 hover:text-white transition-colors cursor-pointer select-text ml-0.5"
+                className="group flex items-center gap-1 transition-colors cursor-pointer select-text ml-0.5 text-[var(--v2-ink)] hover:text-[var(--v2-accent)] rounded-sm v2-focus-ring"
               >
-                <span className="font-medium text-[11px] text-slate-200 group-hover:text-indigo-400 transition-colors">
+                <span className="font-medium text-[11px] transition-colors text-[var(--v2-ink)] group-hover:text-[var(--v2-accent)]">
                   View on {explorerName}
                 </span>
-                <ArrowUpRightFromSquare className="w-3 h-3 text-slate-400 hover:text-indigo-400 transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5" />
+                <ArrowUpRightFromSquare className="w-3 h-3 transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5 text-[var(--v2-ink-muted)] group-hover:text-[var(--v2-accent)]" />
               </a>
             </div>
           </div>
         ) : receipt.txHash ? (
-          <p className="text-[10px] font-mono text-slate-400 break-all">{receipt.txHash}</p>
+          <p className={`text-[10px] font-mono break-all ${mutedText}`}>{receipt.txHash}</p>
         ) : null}
 
+        {canCheckPending && (
+          <div className={`flex items-center justify-between text-[11px] pt-2 border-t ${mutedText} border-[var(--v2-border)]`}>
+            <span className={`font-medium ${valueText}`}>{isCheckingPending ? 'Checking the network...' : 'Awaiting confirmation'}</span>
+            <button
+              type="button"
+              onClick={() => void checkPendingStatus()}
+              disabled={isCheckingPending}
+              className="px-3 py-1 rounded-full bg-[var(--v2-surface-subtle)] hover:bg-[var(--v2-accent-soft)] border border-[var(--v2-border)] hover:border-[var(--v2-border-strong)] text-[11px] font-semibold text-[var(--v2-ink)] transition-colors flex items-center gap-1 cursor-pointer disabled:opacity-50 v2-focus-ring"
+            >
+              <RotateCw className={`w-3 h-3 ${isCheckingPending ? 'animate-spin' : ''}`} />
+              <span>{isCheckingPending ? 'Checking...' : 'Check Status'}</span>
+            </button>
+          </div>
+        )}
+
         {isBridge && (
-          <div className="flex items-center justify-between text-[11px] text-slate-400 pt-2 border-t border-white/[0.06]">
+          <div className={`flex items-center justify-between text-[11px] pt-2 border-t ${mutedText} border-[var(--v2-border)]`}>
             <div className="flex items-center gap-2">
               <span className="relative flex h-2 w-2 items-center justify-center shrink-0">
                 <span
-                  className={`absolute inline-flex h-full w-full rounded-full opacity-75 animate-ping ${isPollingDestination ? 'bg-amber-400' : 'bg-emerald-400'
-                    }`}
+                  className={`absolute inline-flex h-full w-full rounded-full opacity-75 meridian-live-ping ${
+                    isPollingDestination ? 'bg-[var(--v2-testnet)]' : 'bg-[var(--v2-mainnet)]'
+                  }`}
                   style={{ animationDuration: '2s' }}
                 />
                 <span
-                  className={`relative inline-flex h-2 w-2 rounded-full animate-pulse ${isPollingDestination
-                    ? 'bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.8)]'
-                    : 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]'
-                    }`}
+                  className={`relative inline-flex h-2 w-2 rounded-full animate-pulse ${
+                    isPollingDestination ? 'bg-[var(--v2-testnet)]' : 'bg-[var(--v2-mainnet)]'
+                  }`}
                 />
               </span>
-              <span className="text-slate-300 font-medium">
+              <span className={`font-medium ${valueText}`}>
                 {isPollingDestination ? 'Checking Circle CCTP...' : 'Listening for mint...'}
               </span>
             </div>
@@ -535,9 +708,13 @@ export default function InlineActionCard({
               type="button"
               onClick={() => void checkDestinationStatus()}
               disabled={isPollingDestination}
-              className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700/80 hover:border-slate-600 text-[11px] font-semibold text-slate-300 hover:text-white transition flex items-center gap-1 cursor-pointer disabled:opacity-50"
+              className="px-3 py-1 rounded-full bg-[var(--v2-surface-subtle)] hover:bg-[var(--v2-accent-soft)] border border-[var(--v2-border)] hover:border-[var(--v2-border-strong)] text-[11px] font-semibold text-[var(--v2-ink)] transition-colors flex items-center gap-1 cursor-pointer disabled:opacity-50 v2-focus-ring"
             >
-              <RotateCw className={`w-3 h-3 ${isPollingDestination ? 'animate-spin text-amber-400' : 'text-slate-400'}`} />
+              <RotateCw
+                className={`w-3 h-3 ${
+                  isPollingDestination ? 'animate-spin text-[var(--v2-testnet)]' : mutedText
+                }`}
+              />
               <span>{isPollingDestination ? 'Checking...' : 'Check Status'}</span>
             </button>
           </div>
@@ -561,7 +738,8 @@ export default function InlineActionCard({
   if (receipt && receipt.status === 'SUCCESS') {
     return (
       <div className="animate-fade-in">
-        <CopilotSuccessReceipt receipt={receipt} onActionAgain={handleActionAgain} />
+        <CopilotSuccessReceipt receipt={receipt} onActionAgain={handleActionAgain} networkMode={effectiveMode} surface={surface} />
+        {receipt.sessionCustody && <SessionCustodyNotice custody={receipt.sessionCustody} owner={walletAddress} surface={surface} />}
       </div>
     )
   }
@@ -579,42 +757,50 @@ export default function InlineActionCard({
 
     return (
       <div
-        className={`p-3.5 rounded-2xl bg-slate-950/95 border space-y-2.5 shadow-xl select-text selection:bg-rose-500/30 selection:text-white ${isCanceled
-          ? 'border-amber-500/40 shadow-amber-500/5'
-          : 'border-rose-500/50 shadow-rose-500/10'
-          }`}
+        className={`p-3.5 rounded-2xl border space-y-2.5 select-text ${
+          isCanceled
+            ? 'bg-[var(--v2-testnet-soft)]/60 border-[var(--v2-testnet)]/30 selection:bg-[#0B53BF]/15 selection:text-[var(--v2-ink)]'
+            : 'bg-[var(--v2-danger-soft)]/60 border-[var(--v2-danger)]/25 selection:bg-[#C81E1E]/15 selection:text-[var(--v2-ink)]'
+        }`}
       >
         <div
-          className={`flex items-center justify-between text-xs font-bold ${isCanceled ? 'text-amber-300' : 'text-rose-300'
-            }`}
+          className={`flex items-center justify-between text-xs font-bold ${
+            isCanceled ? 'text-[var(--v2-testnet)]' : 'text-[var(--v2-danger)]'
+          }`}
         >
           <div className="flex items-center gap-1.5 select-text cursor-text">
-            <AlertCircle className={`w-4 h-4 select-none ${isCanceled ? 'text-amber-400' : 'text-rose-400'}`} />
+            <AlertCircle
+              className={`w-4 h-4 select-none ${
+                isCanceled ? 'text-[var(--v2-testnet)]' : 'text-[var(--v2-danger)]'
+              }`}
+            />
             <span className="select-text">{receipt.title || (isCanceled ? 'Transaction canceled' : 'Transaction Failed')}</span>
           </div>
         </div>
-        <p className={`text-xs leading-relaxed select-text cursor-text ${isCanceled ? 'text-slate-300' : 'text-rose-200/90'}`}>
+        <p className="text-xs leading-relaxed select-text cursor-text text-[var(--v2-ink-muted)]">
           {receipt.errorMessage || 'An unexpected error occurred.'}
         </p>
-        {isBridgeFailure ? (
+        {receipt.sessionCustody && <SessionCustodyNotice custody={receipt.sessionCustody} owner={walletAddress} surface={surface} />}
+        {receipt.fundsMoved ? null : isBridgeFailure ? (
           <button
             type="button"
             onClick={() => {
               if (onNavigateToTab) onNavigateToTab('bridge')
               onCloseDrawer()
             }}
-            className="w-full py-2.5 px-3 rounded-xl border text-xs font-bold transition cursor-pointer flex items-center justify-center gap-1.5 select-none bg-rose-950/80 hover:bg-rose-900 border-rose-700/80 hover:border-rose-600 text-rose-200 shadow-lg shadow-rose-950/40 hover:brightness-110 active:scale-[0.99]"
+            className="w-full py-2.5 px-3 rounded-full border text-xs font-semibold transition-colors cursor-pointer flex items-center justify-center gap-1.5 select-none bg-[var(--v2-surface-solid)] hover:bg-[var(--v2-danger-soft)] border-[var(--v2-danger)]/35 text-[var(--v2-danger)] active:scale-[0.99] v2-focus-ring"
           >
             <span>Open Bridge Page</span>
-            <ArrowRight className="w-3.5 h-3.5 text-rose-300" />
+            <ArrowRight className="w-3.5 h-3.5 text-[var(--v2-danger)]" />
           </button>
         ) : actionPayload ? (
           <button
             onClick={() => onExecuteInline(message.id, actionPayload)}
-            className={`w-full py-2 px-3 rounded-xl border text-xs font-bold transition cursor-pointer flex items-center justify-center gap-1.5 select-none group ${isCanceled
-              ? 'bg-slate-900 hover:bg-slate-850 border-slate-700/80 hover:border-amber-500/40 text-amber-300'
-              : 'bg-rose-950/80 hover:bg-rose-900 border-rose-700/80 text-rose-200'
-              }`}
+            className={`w-full py-2 px-3 rounded-full border text-xs font-semibold transition-colors cursor-pointer flex items-center justify-center gap-1.5 select-none group v2-focus-ring ${
+              isCanceled
+                ? 'bg-[var(--v2-surface-solid)] hover:bg-[var(--v2-testnet-soft)] border-[var(--v2-testnet)]/35 text-[var(--v2-testnet)]'
+                : 'bg-[var(--v2-surface-solid)] hover:bg-[var(--v2-danger-soft)] border-[var(--v2-danger)]/35 text-[var(--v2-danger)]'
+            }`}
           >
             <RotateCw className="w-3.5 h-3.5 group-hover:rotate-180 transition-transform duration-500" />
             <span>Try Again</span>
@@ -630,7 +816,7 @@ export default function InlineActionCard({
   const data = actionPayload.data
 
   return (
-    <div className="mt-3 pt-2 border-t border-slate-800 space-y-2.5 select-text selection:bg-indigo-500/30 selection:text-white">
+    <div className="mt-3 pt-2 border-t space-y-2.5 select-text border-[var(--v2-border)] selection:bg-[#0B53BF]/15 selection:text-[var(--v2-ink)]">
       {/* 4.1 SWAP ACTION CARD */}
       {(actionPayload.type === 'interactive_swap' || actionPayload.type === 'trade') && (() => {
         const amount = Number(data.amount)
@@ -668,55 +854,65 @@ export default function InlineActionCard({
           balances: availableBalances,
         })
 
+        const isMainnetSwap = effectiveMode === 'mainnet' || data.networkMode === 'mainnet'
+        const swapChainLabel = String(data.network || data.chain || 'Arc')
+        const mainnetGasLabel = typeof data.gasLabel === 'string' && data.gasLabel.trim()
+          ? data.gasLabel.trim()
+          : null
         return (
           <ActionCardShell
-            accentColor="indigo"
+            surface={surface}
+            language={message.language}
+            accentColor="sky"
             warnings={warnings}
             header={{
-              icon: <ArrowRightLeft className="w-4 h-4 text-indigo-400" />,
+              icon: <ArrowRightLeft className={`w-4 h-4 ${accentIcon}`} />,
               title: 'Token Swap',
-              subtitle: 'Arc Testnet AMM • Instant On-Chain Liquidity',
+              subtitle: isMainnetSwap
+                ? `${swapChainLabel} DEX Aggregator • Non-Custodial`
+                : 'Arc AMM • Instant On-Chain Liquidity',
             }}
             hero={
-              <div className="flex items-center justify-between gap-2 text-xs">
+              // Sized by content and wrapping: a long amount moves to its own line, it is never cut.
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                 {/* Left: Pay */}
-                <div className="flex-1 min-w-0 select-text cursor-text">
-                  <span className="text-[10px] text-slate-400 uppercase font-semibold block mb-2 select-text">
-                    You Pay
+                <div className="flex-auto max-w-full select-text cursor-text">
+                  <span className={`${eyebrowCls} block mb-2 select-text`}>
+                    You pay
                   </span>
-                  <div className="font-bold text-white text-sm flex items-center gap-1.5 select-text">
-                    <CopilotTokenIcon symbol={fromTok} className="w-5 h-5 shrink-0" />
-                    <span className="truncate">
+                  <div className={`font-bold ${inkText} text-sm flex items-center gap-1.5 select-text v2-tabular`}>
+                    <CopilotTokenIcon surface={surface} symbol={fromTok} className="w-5 h-5 shrink-0" />
+                    <span className="min-w-0 break-all">
                       {hasValidAmount ? formatSubscriptZero(data.amount) : '—'}
                     </span>
-                    <span className="text-white font-bold">{fromTok}</span>
+                    <span className={`${inkText} font-bold`}>{fromTok}</span>
                   </div>
                   {fromFiat && (
-                    <span className="text-[11px] font-mono text-slate-400 block mt-0.5">
+                    <span className={`${monoMutedCls} block mt-0.5`}>
                       {fromFiat}
                     </span>
                   )}
                 </div>
 
                 {/* Center Conversion Icon */}
-                <div className="w-7 h-7 rounded-full flex items-center justify-center shrink-0 text-indigo-400 select-none shadow-sm">
+                <div className="w-7 h-7 rounded-full flex items-center justify-center shrink-0 select-none bg-[var(--v2-surface-solid)] border border-[var(--v2-border)] text-[var(--v2-accent)]">
                   <ArrowRight className="w-3.5 h-3.5" />
                 </div>
 
                 {/* Right: Receive */}
-                <div className="flex-1 min-w-0 text-right select-text cursor-text">
-                  <span className="text-[10px] text-slate-400 uppercase font-semibold block mb-2 select-text">
-                    You Receive
+                <div className="flex-auto max-w-full text-right select-text cursor-text">
+                  <span className={`${eyebrowCls} block mb-2 select-text`}>
+                    You receive
                   </span>
-                  <div className="font-bold text-slate-200 text-sm flex items-center justify-end gap-1.5 select-text">
-                    <CopilotTokenIcon symbol={toTok} className="w-5 h-5 shrink-0" />
-                    <span className="truncate">
+                  <div className={`font-bold ${bodyText} text-sm flex items-center justify-end gap-1.5 select-text v2-tabular`}>
+                    <CopilotTokenIcon surface={surface} symbol={toTok} className="w-5 h-5 shrink-0" />
+                    <span className="min-w-0 break-all">
                       {hasLiveQuote ? `~${formatSubscriptZero(estimatedOut)}` : 'Quote required'}
                     </span>
-                    <span className="text-white font-bold">{toTok}</span>
+                    <span className={`${inkText} font-bold`}>{toTok}</span>
                   </div>
                   {toFiat && (
-                    <span className="text-[11px] font-mono text-slate-400 block mt-0.5">
+                    <span className={`${monoMutedCls} block mt-0.5`}>
                       {toFiat}
                     </span>
                   )}
@@ -727,17 +923,20 @@ export default function InlineActionCard({
               <>
                 {exchangeRate && (
                   <DetailRow
+                    surface={surface}
                     label="Exchange Rate"
                     value={`1 ${fromTok} ≈ ${exchangeRate} ${toTok}`}
                   />
                 )}
                 {hasLiveQuote && hasMinimum && (
                   <DetailRow
+                    surface={surface}
                     label="Minimum Received"
                     value={`${data.minReceived} ${toTok}`}
                   />
                 )}
                 <DetailRow
+                  surface={surface}
                   label="Slippage Tolerance"
                   value={
                     <span className="inline-flex items-center gap-1.5 select-text">
@@ -746,13 +945,25 @@ export default function InlineActionCard({
                   }
                 />
                 <DetailRow
+                  surface={surface}
                   label="Network Fee"
                   value={
-                    hasFeeEstimate
-                      ? `~${estimatedFee.toFixed(5)} USDC`
-                      : 'Live estimate unavailable'
+                    <span className="inline-flex items-center justify-end gap-1.5 select-text">
+                      <span className={`w-4 h-4 ${chainIconWrapCls}`} title={swapChainLabel}>
+                        <ChainIcon chainKeyOrIconId={swapChainLabel} size={16} className="w-4 h-4" />
+                      </span>
+                      <span>
+                        {isMainnetSwap
+                          ? mainnetGasLabel
+                            ? mainnetGasLabel.startsWith('~') ? mainnetGasLabel : `~${mainnetGasLabel}`
+                            : 'Paid in native gas'
+                          : hasFeeEstimate
+                            ? `~${estimatedFee.toFixed(5)} USDC`
+                            : 'Live estimate unavailable'}
+                      </span>
+                    </span>
                   }
-                  valueClassName={hasFeeEstimate ? 'text-slate-200' : 'text-amber-300'}
+                  valueClassName={isMainnetSwap || hasFeeEstimate ? undefined : warnText}
                 />
               </>
             }
@@ -761,8 +972,8 @@ export default function InlineActionCard({
               icon: <ArrowRightLeft className="w-4 h-4" />,
               onClick: () => onExecuteInline(message.id, actionPayload),
               disabled: !hasLiveQuote || !hasValidAmount || !hasMinimum || slippageBps === undefined,
-              gradient: 'hover:brightness-110 text-white shadow-purple-500/20',
-              style: PRIMARY_ACTION_GRADIENT_STYLE,
+              gradient: primaryBtnGradient,
+              style: primaryBtnStyle,
             }}
             secondaryAction={{
               label: 'Swap Page',
@@ -780,54 +991,52 @@ export default function InlineActionCard({
         const depositAmount = Number(data.amount)
         const hasValidDepositAmount = Number.isFinite(depositAmount) && depositAmount > 0
         const depositToken = String(data.tokenSymbol || data.token || 'USDC')
-        const yearlyYield = Number(data.estimatedYieldUsdcYearly)
-        const hasYieldEstimate = hasValidDepositAmount && Number.isFinite(yearlyYield) && yearlyYield > 0
         const fiat = formatFiatEstimate(data.amount, depositToken, tokenPrices)
         const warnings = depositActionWarnings({ amount: depositAmount, balances: availableBalances })
 
         return (
           <ActionCardShell
-            accentColor="indigo"
+            surface={surface}
+            language={message.language}
+            accentColor="sky"
             warnings={warnings}
             header={{
-              icon: <Coins className="w-4 h-4 text-indigo-400" />,
+              icon: <Coins className={`w-4 h-4 ${accentIcon}`} />,
               title: 'Yield Vault Deposit',
-              subtitle: 'Arcis YieldVault • Continuous Compounding',
+              subtitle: 'Arcis YieldVault • USDC only',
             }}
             hero={
               <div className="flex items-center justify-between gap-3 text-xs select-text">
                 <div className="flex-1 min-w-0 select-text cursor-text">
-                  <span className="text-[10px] text-slate-400 uppercase font-semibold block mb-0.5 select-text">
+                  <span className={`${eyebrowCls} block mb-0.5 select-text`}>
                     Deposit Amount
                   </span>
-                  <div className="font-bold text-white text-base flex items-center gap-1.5 select-text">
-                    <CopilotTokenIcon symbol={depositToken} className="w-4 h-4 shrink-0" />
+                  <div className={`font-bold ${inkText} text-base flex items-center gap-1.5 select-text v2-tabular`}>
+                    <CopilotTokenIcon surface={surface} symbol={depositToken} className="w-4 h-4 shrink-0" />
                     <span>
                       {hasValidDepositAmount ? formatSubscriptZero(data.amount) : '—'}
                     </span>
-                    <span className="text-[12px] text-white font-bold">{depositToken}</span>
+                    <span className={`text-[12px] ${inkText} font-bold`}>{depositToken}</span>
                   </div>
                   {fiat && (
-                    <span className="text-[11px] font-mono text-slate-400 block mt-0.5">
+                    <span className={`${monoMutedCls} block mt-0.5`}>
                       {fiat}
                     </span>
                   )}
                 </div>
 
-                <div className="h-9 w-px bg-slate-800/80 shrink-0" />
+                <div className={`h-9 w-px shrink-0 ${dividerCls}`} />
 
                 <div className="flex-1 min-w-0 text-right select-text cursor-text">
-                  <span className="text-[10px] text-slate-400 uppercase font-semibold block mb-0.5 select-text">
-                    Est. 1Y Yield
+                  <span className={`${eyebrowCls} block mb-0.5 select-text`}>
+                    Yield
                   </span>
-                  <div className="font-bold text-white text-base flex items-center justify-end gap-1.5 select-text">
-                    {hasYieldEstimate && <span>+</span>}
-                    <CopilotTokenIcon symbol="USDC" className="w-4 h-4 shrink-0" />
-                    <span>{hasYieldEstimate ? yearlyYield.toFixed(2) : '—'}</span>
-                    <span className="text-[12px] text-white font-bold">USDC</span>
+                  <div className={`font-bold ${inkText} text-base flex items-center justify-end gap-1.5 select-text`}>
+                    <CopilotTokenIcon surface={surface} symbol="USDC" className="w-4 h-4 shrink-0" />
+                    <span>Variable</span>
                   </div>
-                  <span className="text-[11px] font-mono text-slate-400 block mt-0.5">
-                    Variable APY (~8.4%)
+                  <span className={`${monoMutedCls} block mt-0.5`}>
+                    Paid in USDC
                   </span>
                 </div>
               </div>
@@ -835,25 +1044,27 @@ export default function InlineActionCard({
             details={
               <>
                 <DetailRow
+                  surface={surface}
                   label="Vault Strategy"
                   value="USDC Yield Vault"
-                  valueClassName="text-slate-200"
                 />
                 <DetailRow
-                  label="APY"
-                  value="Variable (Simulated ~8.4%)"
-                  valueClassName="text-slate-300"
+                  surface={surface}
+                  label="Yield Rate"
+                  value="Not fixed or guaranteed"
                 />
                 <DetailRow
-                  label="Compounding"
-                  value="Continuous (Per-Block)"
+                  surface={surface}
+                  label="Yield Source"
+                  value="USDC paid into the vault"
                 />
                 <DetailRow
+                  surface={surface}
                   label="Lockup Period"
                   value="None (Instant Liquidity)"
-                  valueClassName="text-slate-300"
                 />
                 <DetailRow
+                  surface={surface}
                   label="Network Fee"
                   value={
                     data.estimatedFeeUsdc
@@ -862,17 +1073,16 @@ export default function InlineActionCard({
                         : `~${data.estimatedFeeUsdc} USDC`
                       : '~0.00053 USDC'
                   }
-                  valueClassName="text-slate-200"
                 />
               </>
             }
             primaryAction={{
               label: hasValidDepositAmount ? 'Confirm Deposit' : 'Amount Required',
-              icon: <Coins className="w-3.5 h-3.5 text-indigo-200" />,
+              icon: <Coins className={`w-3.5 h-3.5 ${primaryBtnIcon}`} />,
               onClick: () => onExecuteInline(message.id, actionPayload),
               disabled: !hasValidDepositAmount,
-              gradient: 'hover:brightness-110 text-white shadow-purple-500/20',
-              style: PRIMARY_ACTION_GRADIENT_STYLE,
+              gradient: primaryBtnGradient,
+              style: primaryBtnStyle,
             }}
             secondaryAction={{
               label: 'Pool Page',
@@ -934,83 +1144,85 @@ export default function InlineActionCard({
 
         return (
           <ActionCardShell
-            accentColor="indigo"
+            surface={surface}
+            language={message.language}
+            accentColor="sky"
             dynamicWidth={lpMode === 'dual'}
             warnings={warnings}
             header={{
-              icon: <Layers className="w-4 h-4 text-indigo-400" />,
+              icon: <Layers className={`w-4 h-4 ${accentIcon}`} />,
               title: `${poolName} Pool`,
               subtitle: `${lpMode === 'zap' ? '1-Click Zap • Auto 50/50 Split' : 'Dual-Asset Liquidity'}${feeTier ? ` • ${feeTier} Fee` : ''}`,
             }}
             hero={
               <div className="flex items-center justify-between gap-3 text-xs select-text overflow-x-auto">
                 <div className={`${lpMode === 'dual' ? 'shrink-0' : 'flex-1 min-w-0'} space-y-1.5 select-text cursor-text`}>
-                  <span className="text-[10px] text-slate-400 uppercase font-semibold block select-text">
+                  <span className={`${eyebrowCls} block select-text`}>
                     {lpMode === 'zap' ? 'Zap Input' : 'You Supply'}
                   </span>
                   {lpMode === 'dual' ? (
                     <div className="flex items-start gap-2.5 flex-nowrap">
                       <div className="whitespace-nowrap shrink-0">
-                        <div className="font-bold text-white text-sm flex items-center gap-1.5 select-text tabular-nums">
-                          <CopilotTokenIcon symbol={tokenA} className="w-4 h-4 shrink-0" />
+                        <div className={`font-bold ${inkText} text-sm flex items-center gap-1.5 select-text tabular-nums v2-tabular`}>
+                          <CopilotTokenIcon surface={surface} symbol={tokenA} className="w-4 h-4 shrink-0" />
                           <span>
                             {hasValidA ? formatSubscriptZero(data.amountADecimal ?? amountA) : '—'}
                           </span>
-                          <span className="text-[12px] text-white font-bold">{tokenA}</span>
+                          <span className={`text-[12px] ${inkText} font-bold`}>{tokenA}</span>
                         </div>
                         {fiatA && (
-                          <span className="text-[10px] font-mono text-slate-400 block mt-0.5">{fiatA}</span>
+                          <span className={`text-[10px] font-mono ${mutedText} block mt-0.5 v2-tabular`}>{fiatA}</span>
                         )}
                       </div>
 
                       <span
                         aria-hidden="true"
-                        className="mt-0.5 w-4 h-4 rounded-full bg-slate-800/90 border border-slate-700/70 flex items-center justify-center text-[10px] font-bold text-indigo-300 shrink-0 select-none"
+                        className={`mt-0.5 ${plusChipCls}`}
                       >
                         +
                       </span>
 
                       <div className="whitespace-nowrap shrink-0">
-                        <div className="font-bold text-white text-sm flex items-center gap-1.5 select-text tabular-nums">
-                          <CopilotTokenIcon symbol={tokenB} className="w-4 h-4 shrink-0" />
+                        <div className={`font-bold ${inkText} text-sm flex items-center gap-1.5 select-text tabular-nums v2-tabular`}>
+                          <CopilotTokenIcon surface={surface} symbol={tokenB} className="w-4 h-4 shrink-0" />
                           <span>
                             {Number.isFinite(amountB) && amountB > 0
                               ? formatSubscriptZero(data.amountBDecimal ?? amountB)
                               : '—'}
                           </span>
-                          <span className="text-[12px] text-white font-bold">{tokenB}</span>
+                          <span className={`text-[12px] ${inkText} font-bold`}>{tokenB}</span>
                         </div>
                         {fiatB && (
-                          <span className="text-[10px] font-mono text-slate-400 block mt-0.5">{fiatB}</span>
+                          <span className={`text-[10px] font-mono ${mutedText} block mt-0.5 v2-tabular`}>{fiatB}</span>
                         )}
                       </div>
                     </div>
                   ) : (
                     <div>
-                      <div className="font-bold text-white text-sm flex items-center gap-1.5 select-text tabular-nums">
-                        <CopilotTokenIcon symbol={tokenA} className="w-4 h-4 shrink-0" />
+                      <div className={`font-bold ${inkText} text-sm flex items-center gap-1.5 select-text tabular-nums v2-tabular`}>
+                        <CopilotTokenIcon surface={surface} symbol={tokenA} className="w-4 h-4 shrink-0" />
                         <span className="truncate">
                           {hasValidA ? formatSubscriptZero(data.amountADecimal ?? amountA) : '—'}
                         </span>
-                        <span className="text-[12px] text-white font-bold">{tokenA}</span>
+                        <span className={`text-[12px] ${inkText} font-bold`}>{tokenA}</span>
                       </div>
                       {fiatA && (
-                        <span className="text-[10px] font-mono text-slate-400 block mt-0.5">{fiatA}</span>
+                        <span className={`text-[10px] font-mono ${mutedText} block mt-0.5 v2-tabular`}>{fiatA}</span>
                       )}
                     </div>
                   )}
                 </div>
 
-                <div className="h-10 w-px bg-slate-800/80 shrink-0" />
+                <div className={`h-10 w-px shrink-0 ${dividerCls}`} />
 
                 <div className={`${lpMode === 'dual' ? 'shrink-0 whitespace-nowrap' : 'flex-1 min-w-0'} text-right select-text cursor-text`}>
-                  <span className="text-[10px] text-slate-400 uppercase font-semibold block mb-1 select-text">
+                  <span className={`${eyebrowCls} block mb-1 select-text`}>
                     Est. LP Output
                   </span>
-                  <div className="font-bold text-white text-sm tabular-nums">
+                  <div className={`font-bold ${inkText} text-sm tabular-nums v2-tabular`}>
                     {estimatedLpOut ? `~${formatSubscriptZero(estimatedLpOut)}` : 'Quote required'}
                   </div>
-                  <span className="text-[11px] font-mono text-indigo-300 block mt-0.5">
+                  <span className={`text-[11px] font-mono ${accentText} block mt-0.5`}>
                     {lpTokenSymbol}
                   </span>
                 </div>
@@ -1019,43 +1231,39 @@ export default function InlineActionCard({
             details={
               <>
                 <DetailRow
+                  surface={surface}
                   label="Deposit Mode"
                   value={lpMode === 'zap' ? '1-Click Zap (USDC → 50/50)' : 'Dual-Asset'}
-                  valueClassName="text-slate-200"
                 />
-                {data.apy && (
-                  <DetailRow
-                    label="Est. Pool Yield"
-                    value={String(data.apy)}
-                    valueClassName="text-emerald-300"
-                  />
-                )}
                 {minLpShares && (
                   <DetailRow
+                    surface={surface}
                     label="Min. LP Received"
                     value={`${formatSubscriptZero(minLpShares)} ${lpTokenSymbol}`}
-                    valueClassName="text-slate-200"
                   />
                 )}
                 <DetailRow
+                  surface={surface}
                   label="Slippage Tolerance"
                   value={slippageBps === undefined ? 'Quote required' : `${slippageBps / 100}%`}
                 />
                 {data.impermanentLossRisk && (
                   <DetailRow
+                    surface={surface}
                     label="IL Risk"
                     value={String(data.impermanentLossRisk)}
                     valueClassName={
                       String(data.impermanentLossRisk).toLowerCase().includes('zero')
-                        ? 'text-emerald-300'
-                        : 'text-amber-300'
+                        ? mainnetText
+                        : warnText
                     }
                   />
                 )}
                 <DetailRow
+                  surface={surface}
                   label="Network Fee"
                   value={hasFeeEstimate ? `~${estimatedFee.toFixed(5)} USDC` : 'Live estimate unavailable'}
-                  valueClassName={hasFeeEstimate ? 'text-slate-200' : 'text-amber-300'}
+                  valueClassName={hasFeeEstimate ? undefined : warnText}
                 />
               </>
             }
@@ -1067,11 +1275,11 @@ export default function InlineActionCard({
                   : lpMode === 'zap'
                     ? 'Confirm 1-Click Zap'
                     : 'Confirm LP Deposit',
-              icon: <Layers className="w-3.5 h-3.5 text-indigo-200" />,
+              icon: <Layers className={`w-3.5 h-3.5 ${primaryBtnIcon}`} />,
               onClick: () => onExecuteInline(message.id, actionPayload),
               disabled: !canConfirm,
-              gradient: 'hover:brightness-110 text-white shadow-purple-500/20',
-              style: PRIMARY_ACTION_GRADIENT_STYLE,
+              gradient: primaryBtnGradient,
+              style: primaryBtnStyle,
             }}
             secondaryAction={{
               label: 'Pools Page',
@@ -1137,17 +1345,19 @@ export default function InlineActionCard({
 
         return (
           <ActionCardShell
-            accentColor="indigo"
+            surface={surface}
+            language={message.language}
+            accentColor="sky"
             dynamicWidth={aggregatedCoins.length >= 2}
             header={{
-              icon: <Sparkles className="w-4 h-4 text-indigo-400" />,
+              icon: <Sparkles className={`w-4 h-4 ${accentIcon}`} />,
               title: isSingleScope ? `${claimPools[0].poolName} Fee Harvest` : 'Claim All Fees',
               subtitle: `${poolCount} ${poolCount === 1 ? 'Pool' : 'Pools'} Ready • Principal Stays Staked`,
             }}
             hero={
               <div className="text-xs select-text overflow-x-auto">
                 <div className="select-text cursor-text">
-                  <span className="text-[10px] text-slate-400 uppercase font-semibold block mb-1.5 select-text">
+                  <span className={`${eyebrowCls} block mb-1.5 select-text`}>
                     Total Claimable
                   </span>
                   {aggregatedCoins.length > 0 ? (
@@ -1157,25 +1367,25 @@ export default function InlineActionCard({
                           {idx > 0 && (
                             <span
                               aria-hidden="true"
-                              className="w-4 h-4 rounded-full bg-slate-800/90 border border-slate-700/70 flex items-center justify-center text-[10px] font-bold text-indigo-300 shrink-0 select-none"
+                              className={plusChipCls}
                             >
                               +
                             </span>
                           )}
-                          <div className="font-bold text-white text-sm flex items-center gap-1.5 whitespace-nowrap select-text tabular-nums">
-                            <CopilotTokenIcon symbol={coin.symbol} className="w-4 h-4 shrink-0" />
+                          <div className={`font-bold ${inkText} text-sm flex items-center gap-1.5 whitespace-nowrap select-text tabular-nums v2-tabular`}>
+                            <CopilotTokenIcon surface={surface} symbol={coin.symbol} className="w-4 h-4 shrink-0" />
                             <span>{formatSubscriptZero(coin.decimal)}</span>
-                            <span className="text-[12px] text-white font-bold">{coin.symbol}</span>
+                            <span className={`text-[12px] ${inkText} font-bold`}>{coin.symbol}</span>
                           </div>
                         </div>
                       ))}
                     </div>
                   ) : (
-                    <div className="font-bold text-slate-200 text-base tabular-nums">
+                    <div className={`font-bold ${bodyText} text-base tabular-nums v2-tabular`}>
                       {formattedTotalUsd} USD
                     </div>
                   )}
-                  <span className="text-[10px] font-mono text-slate-200 block mt-1.5 tabular-nums">
+                  <span className={`text-[10px] font-mono ${bodyText} block mt-1.5 tabular-nums v2-tabular`}>
                     ≈ {formattedTotalUsd} USD
                   </span>
                 </div>
@@ -1183,9 +1393,10 @@ export default function InlineActionCard({
             }
             details={
               <DetailRow
+                surface={surface}
                 label="Network Fee"
                 value={hasFeeEstimate ? `~${estimatedFee.toFixed(5)} USDC` : 'Live estimate unavailable'}
-                valueClassName={hasFeeEstimate ? 'text-slate-200' : 'text-amber-300'}
+                valueClassName={hasFeeEstimate ? undefined : warnText}
               />
             }
             primaryAction={{
@@ -1195,11 +1406,11 @@ export default function InlineActionCard({
                   : poolCount === 1
                     ? 'Confirm Claim Fees'
                     : `Confirm Claim All (${poolCount})`,
-              icon: <Sparkles className="w-3.5 h-3.5 text-indigo-200" />,
+              icon: <Sparkles className={`w-3.5 h-3.5 ${primaryBtnIcon}`} />,
               onClick: () => onExecuteInline(message.id, actionPayload),
               disabled: poolCount === 0,
-              gradient: 'hover:brightness-110 text-white shadow-purple-500/20',
-              style: PRIMARY_ACTION_GRADIENT_STYLE,
+              gradient: primaryBtnGradient,
+              style: primaryBtnStyle,
             }}
             secondaryAction={{
               label: 'Pools Page',
@@ -1250,55 +1461,57 @@ export default function InlineActionCard({
 
         return (
           <ActionCardShell
-            accentColor="indigo"
+            surface={surface}
+            language={message.language}
+            accentColor="sky"
             dynamicWidth
             warnings={warnings}
             header={{
-              icon: <Layers className="w-4 h-4 text-indigo-400" />,
+              icon: <Layers className={`w-4 h-4 ${accentIcon}`} />,
               title: `${poolName} Remove LP`,
               subtitle: `${pctLabel} of Position • ${lpTokenSymbol}`,
             }}
             hero={
               <div className="flex items-center justify-between gap-3 text-xs select-text overflow-x-auto">
                 <div className="shrink-0 space-y-1.5 select-text cursor-text">
-                  <span className="text-[10px] text-slate-400 uppercase font-semibold block select-text">
+                  <span className={`${eyebrowCls} block select-text`}>
                     You Receive
                   </span>
                   <div className="flex items-center gap-2 flex-nowrap">
-                    <div className="font-bold text-white text-sm flex items-center gap-1.5 whitespace-nowrap tabular-nums">
-                      <CopilotTokenIcon symbol={tokenA} className="w-4 h-4 shrink-0" />
+                    <div className={`font-bold ${inkText} text-sm flex items-center gap-1.5 whitespace-nowrap tabular-nums v2-tabular`}>
+                      <CopilotTokenIcon surface={surface} symbol={tokenA} className="w-4 h-4 shrink-0" />
                       <span>{estOutA ? formatSubscriptZero(estOutA) : '—'}</span>
-                      <span className="text-[12px] text-white font-bold">{tokenA}</span>
+                      <span className={`text-[12px] ${inkText} font-bold`}>{tokenA}</span>
                     </div>
                     <span
                       aria-hidden="true"
-                      className="w-4 h-4 rounded-full bg-slate-800/90 border border-slate-700/70 flex items-center justify-center text-[10px] font-bold text-indigo-300 shrink-0 select-none"
+                      className={plusChipCls}
                     >
                       +
                     </span>
-                    <div className="font-bold text-white text-sm flex items-center gap-1.5 whitespace-nowrap tabular-nums">
-                      <CopilotTokenIcon symbol={tokenB} className="w-4 h-4 shrink-0" />
+                    <div className={`font-bold ${inkText} text-sm flex items-center gap-1.5 whitespace-nowrap tabular-nums v2-tabular`}>
+                      <CopilotTokenIcon surface={surface} symbol={tokenB} className="w-4 h-4 shrink-0" />
                       <span>{estOutB ? formatSubscriptZero(estOutB) : '—'}</span>
-                      <span className="text-[12px] text-white font-bold">{tokenB}</span>
+                      <span className={`text-[12px] ${inkText} font-bold`}>{tokenB}</span>
                     </div>
                   </div>
                   {hasEstUsd && (
-                    <span className="text-[10px] font-mono text-slate-400 block tabular-nums">
+                    <span className={`text-[10px] font-mono ${mutedText} block tabular-nums v2-tabular`}>
                       ≈ ${estUsd.toFixed(2)} USD
                     </span>
                   )}
                 </div>
 
-                <div className="h-10 w-px bg-slate-800/80 shrink-0" />
+                <div className={`h-10 w-px shrink-0 ${dividerCls}`} />
 
                 <div className="shrink-0 whitespace-nowrap text-right select-text cursor-text">
-                  <span className="text-[10px] text-slate-400 uppercase font-semibold block mb-1 select-text">
+                  <span className={`${eyebrowCls} block mb-1 select-text`}>
                     You Remove
                   </span>
-                  <div className="font-bold text-white text-sm tabular-nums">
+                  <div className={`font-bold ${inkText} text-sm tabular-nums v2-tabular`}>
                     {lpAmountDecimal ? formatSubscriptZero(lpAmountDecimal) : '—'}
                   </div>
-                  <span className="text-[10px] font-mono text-indigo-300 block mt-0.5">
+                  <span className={`text-[10px] font-mono ${accentText} block mt-0.5`}>
                     {lpTokenSymbol} ({pctLabel})
                   </span>
                 </div>
@@ -1308,29 +1521,120 @@ export default function InlineActionCard({
               <>
                 {minOutA && minOutB && (
                   <DetailRow
+                    surface={surface}
                     label="Min. Received"
                     value={`${formatSubscriptZero(minOutA)} ${tokenA} + ${formatSubscriptZero(minOutB)} ${tokenB}`}
-                    valueClassName="text-slate-200 tabular-nums"
                   />
                 )}
                 <DetailRow
+                  surface={surface}
                   label="Slippage Tolerance"
                   value={slippageBps === undefined ? 'Quote required' : `${slippageBps / 100}%`}
                 />
                 <DetailRow
+                  surface={surface}
                   label="Network Fee"
                   value={hasFeeEstimate ? `~${estimatedFee.toFixed(5)} USDC` : 'Live estimate unavailable'}
-                  valueClassName={hasFeeEstimate ? 'text-slate-200' : 'text-amber-300'}
+                  valueClassName={hasFeeEstimate ? undefined : warnText}
                 />
               </>
             }
             primaryAction={{
               label: !hasValidLpRaw ? 'Amount Required' : !hasValidMinGuards ? 'Quote Required' : 'Confirm Remove LP',
-              icon: <Layers className="w-3.5 h-3.5 text-indigo-200" />,
+              icon: <Layers className={`w-3.5 h-3.5 ${primaryBtnIcon}`} />,
               onClick: () => onExecuteInline(message.id, actionPayload),
               disabled: !canConfirm,
-              gradient: 'hover:brightness-110 text-white shadow-purple-500/20',
-              style: PRIMARY_ACTION_GRADIENT_STYLE,
+              gradient: primaryBtnGradient,
+              style: primaryBtnStyle,
+            }}
+            secondaryAction={{
+              label: 'Pools Page',
+              onClick: () => {
+                if (onNavigateToTab) onNavigateToTab('pools')
+                onCloseDrawer()
+              },
+            }}
+          />
+        )
+      })()}
+
+      {/* 4.2e YIELD VAULT WITHDRAW CARD */}
+      {actionPayload.type === 'interactive_vault_withdraw' && (() => {
+        const isPositiveRaw = (value: unknown) => typeof value === 'string' && /^\d+$/.test(value) && BigInt(value) > 0n
+        const hasQuote = isPositiveRaw(data.sharesRaw) && isPositiveRaw(data.minAssetsRaw)
+        const slippageBps = Number.isFinite(data.slippageBps) ? Number(data.slippageBps) : undefined
+        const slipWarn = highSlippageWarning(slippageBps)
+        const estimatedFee = Number(data.estimatedFeeUsdc)
+        const hasFeeEstimate = Number.isFinite(estimatedFee) && estimatedFee > 0
+
+        return (
+          <ActionCardShell
+            surface={surface}
+            language={message.language}
+            accentColor="sky"
+            warnings={slipWarn ? [slipWarn] : []}
+            header={{
+              icon: <Coins className={`w-4 h-4 ${accentIcon}`} />,
+              title: 'Yield Vault Withdrawal',
+              subtitle: 'Arc • To your connected wallet',
+            }}
+            hero={
+              <div className="flex items-center justify-between gap-3 text-xs select-text">
+                <div className="flex-1 min-w-0 select-text cursor-text">
+                  <span className={`${eyebrowCls} block mb-1 select-text`}>
+                    You Receive
+                  </span>
+                  <div className={`font-bold ${inkText} text-sm flex items-center gap-1.5 tabular-nums v2-tabular`}>
+                    <CopilotTokenIcon surface={surface} symbol="USDC" className="w-4 h-4 shrink-0" />
+                    <span className="truncate">{hasQuote ? `~${formatSubscriptZero(data.amountDecimal)}` : 'Quote required'}</span>
+                    <span className={`text-[12px] ${inkText} font-bold`}>USDC</span>
+                  </div>
+                </div>
+                <div className={`h-9 w-px shrink-0 ${dividerCls}`} />
+                <div className="flex-1 min-w-0 text-right select-text cursor-text">
+                  <span className={`${eyebrowCls} block mb-1 select-text`}>
+                    Shares Redeemed
+                  </span>
+                  <div className={`font-bold ${inkText} text-sm tabular-nums v2-tabular truncate`}>
+                    {hasQuote ? formatSubscriptZero(data.sharesDecimal) : '—'}
+                  </div>
+                  <span className={`text-[10px] font-mono ${accentText} block mt-0.5`}>af-USDC</span>
+                </div>
+              </div>
+            }
+            details={
+              <>
+                {hasQuote && (
+                  <>
+                    <DetailRow
+                      surface={surface}
+                      label="Vault Position"
+                      value={`${formatSubscriptZero(data.positionUsdc)} USDC`}
+                    />
+                    <DetailRow surface={surface} label="Share of Position" value={`${data.withdrawPercent}%`} />
+                    <DetailRow
+                      surface={surface}
+                      label="Minimum Received"
+                      value={`${formatSubscriptZero(data.minAssets)} USDC`}
+                    />
+                  </>
+                )}
+                <DetailRow surface={surface} label="Slippage Tolerance" value={slippageBps === undefined ? 'Quote required' : `${slippageBps / 100}%`} />
+                <DetailRow
+                  surface={surface}
+                  label="Network Fee"
+                  value={hasFeeEstimate ? `~${estimatedFee.toFixed(5)} USDC` : 'Live estimate unavailable'}
+                  valueClassName={hasFeeEstimate ? undefined : warnText}
+                />
+              </>
+            }
+            primaryAction={{
+              label: hasQuote && slippageBps !== undefined ? 'Confirm Withdrawal' : 'Quote Required',
+              icon: <Coins className={`w-3.5 h-3.5 ${primaryBtnIcon}`} />,
+              onClick: () => onExecuteInline(message.id, actionPayload),
+              disabled: !hasQuote || slippageBps === undefined,
+              gradient: primaryBtnGradient,
+              style: primaryBtnStyle,
             }}
             secondaryAction={{
               label: 'Pools Page',
@@ -1347,36 +1651,79 @@ export default function InlineActionCard({
       {(actionPayload.type === 'interactive_bridge' || actionPayload.type === 'bridge') && (() => {
         const bridgeAmount = Number(data.amount)
         const hasValidBridgeAmount = Number.isFinite(bridgeAmount) && bridgeAmount > 0
-        const fromChain = data.fromChain || 'Arc Testnet'
-        const toChain = data.toChain || 'Ethereum Sepolia'
+        const fromChain = data.fromChain || 'Arc'
+        const toChain = data.toChain || defaultBridgeDestLabel
         const bridgeToken = String(data.tokenSymbol || data.token || data.fromToken || 'USDC')
         const fiat = formatFiatEstimate(data.amount, bridgeToken, tokenPrices)
+        // Without a named recipient the bridge pays the connected wallet; the card says which one it is.
+        const bridgeRecipient = String(data.recipient || walletAddress || '')
+        const paysOwnWallet =
+          !data.recipient || bridgeRecipient.toLowerCase() === String(walletAddress || '').toLowerCase()
+        const shortRecipient = bridgeRecipient ? `${bridgeRecipient.slice(0, 8)}...${bridgeRecipient.slice(-6)}` : ''
+        const sourceKey = findNetworkKey(String(fromChain), effectiveMode)
+        const sourceGasAmount =
+          typeof data.sourceGasAmount === 'number' && Number.isFinite(data.sourceGasAmount) && data.sourceGasAmount > 0
+            ? data.sourceGasAmount
+            : null
+        const sourceGasLabel =
+          typeof data.sourceGasLabel === 'string' && data.sourceGasLabel.trim()
+            ? data.sourceGasLabel.trim()
+            : null
+        const forwardingFeeUsdc =
+          typeof data.forwardingFeeUsdc === 'string' && data.forwardingFeeUsdc.trim()
+            ? data.forwardingFeeUsdc.trim()
+            : null
+        const bridgeFee = getCopilotBridgeFee({
+          amount: bridgeAmount,
+          sourceIsArcTestnet: sourceKey === 'Arc_Testnet',
+          authSource,
+          networkMode: effectiveMode,
+        })
+        const sourceNativeSymbol = (sourceKey ? getNetwork(sourceKey)?.nativeCurrency?.symbol : undefined) || 'USDC'
+        const bridgeFeeSummary = summarizeBridgeFees({
+          sourceGasLabel,
+          sourceGasAmount,
+          sourceNativeSymbol,
+          forwardingFeeUsdc,
+          protocolFeeUsdc: bridgeFee.usdc,
+          protocolFeeCertain: bridgeFee.certain,
+          hasValidAmount: hasValidBridgeAmount,
+        })
+        const warnings = bridgeActionWarnings({
+          recipient: paysOwnWallet ? undefined : bridgeRecipient,
+          savedAddresses: getSavedRecipients('all', undefined, walletAddress).map((entry) => entry.address),
+          amount: Number(data.amount),
+          balances: availableBalances,
+        })
 
         return (
           <ActionCardShell
-            accentColor="indigo"
+            surface={surface}
+            language={message.language}
+            accentColor="sky"
+            warnings={warnings}
             header={{
-              icon: <Globe className="w-4 h-4 text-indigo-400" />,
+              icon: <Globe className={`w-4 h-4 ${accentIcon}`} />,
               title: 'Cross-Chain Bridge',
-              subtitle: 'Circle Gateway • Instant Finality Route',
+              subtitle: 'Circle CCTP • Burn & Mint Route',
             }}
             hero={
               <div className="flex items-center justify-between gap-2 select-text">
                 <div className="select-text">
-                  <span className="text-[12px] text-slate-400 uppercase font-semibold block select-text">
+                  <span className={`${eyebrowCls} block select-text`}>
                     Bridge Amount
                   </span>
                 </div>
                 <div className="text-right select-text cursor-text">
-                  <div className="flex items-center justify-end gap-1.5 select-text">
-                    <CopilotTokenIcon symbol={bridgeToken} className="w-4 h-4 shrink-0" />
-                    <span className="font-bold text-white text-[12px] tracking-tight select-text">
+                  <div className="flex items-center justify-end gap-1.5 select-text v2-tabular">
+                    <CopilotTokenIcon surface={surface} symbol={bridgeToken} className="w-4 h-4 shrink-0" />
+                    <span className={`font-bold ${inkText} text-[12px] tracking-tight select-text`}>
                       {hasValidBridgeAmount ? formatSubscriptZero(data.amount) : 'Amount unavailable'}
                     </span>
-                    <span className="text-[12px] font-bold text-white select-text">{bridgeToken}</span>
+                    <span className={`text-[12px] font-bold ${inkText} select-text`}>{bridgeToken}</span>
                   </div>
                   {fiat && (
-                    <span className="text-[11px] font-mono text-slate-400 block mt-0.5 select-text">
+                    <span className={`${monoMutedCls} block mt-0.5 select-text`}>
                       {fiat}
                     </span>
                   )}
@@ -1386,48 +1733,88 @@ export default function InlineActionCard({
             details={
               <>
                 <DetailRow
+                  surface={surface}
                   label="Bridge Route"
                   value={
-                    <span className="inline-flex items-center gap-1.5 select-text font-sans">
+                    <span className="inline-flex items-center gap-1.5 select-text">
                       <span className="inline-flex items-center gap-1 select-text">
-                        <span className="w-3.5 h-3.5 rounded-full overflow-hidden inline-flex items-center justify-center bg-slate-900 shrink-0">
-                          <ChainIcon chainKeyOrIconId={fromChain} size={14} className="w-3.5 h-3.5" />
+                        <span className={`w-3.5 h-3.5 ${chainIconWrapCls}`}>
+                          <ChainIcon chainKeyOrIconId={fromChain} size={20} className="w-4 h-4" />
                         </span>
                         <span>{fromChain}</span>
                       </span>
-                      <span className="text-indigo-400 select-none">➔</span>
+                      <span className={`${accentIcon} select-none`}>➔</span>
                       <span className="inline-flex items-center gap-1 select-text">
-                        <span className="w-3.5 h-3.5 rounded-full overflow-hidden inline-flex items-center justify-center bg-slate-900 shrink-0">
-                          <ChainIcon chainKeyOrIconId={toChain} size={14} className="w-3.5 h-3.5" />
+                        <span className={`w-3.5 h-3.5 ${chainIconWrapCls}`}>
+                          <ChainIcon chainKeyOrIconId={toChain} size={20} className="w-4 h-4" />
                         </span>
                         <span>{toChain}</span>
                       </span>
                     </span>
                   }
-                  valueClassName="text-slate-200"
                 />
                 <DetailRow
+                  surface={surface}
+                  label="Recipient"
+                  value={renderRecipientValue(bridgeRecipient, shortRecipient)}
+                />
+                <DetailRow
+                  surface={surface}
                   label="Transfer Speed"
-                  value="< 30s"
-                  valueClassName="text-slate-300"
+                  // Both wallet routes ask Circle for a Fast Transfer; how long that takes depends on the source.
+                  value={sourceKey ? getBridgeEtaBaseline({ mode: 'direct', speed: 'FAST', sourceChain: sourceKey }).label : '—'}
                 />
                 <DetailRow
-                  label="Protocol Fee"
-                  value="0 USDC"
-                  valueClassName="text-slate-300"
+                  surface={surface}
+                  label="Total Fee"
+                  value={
+                    <Tooltip
+                      portal
+                      surface={surface}
+                      position="top"
+                      align="end"
+                      maxWidth={260}
+                      content={
+                        <div className="min-w-[190px] space-y-1.5 text-left">
+                          {bridgeFeeSummary.rows.map((row) => (
+                            <div
+                              key={row.label}
+                              className="flex items-center justify-between gap-4 text-[11px] font-medium text-[var(--v2-ink-muted)]"
+                            >
+                              <span className="shrink-0">{row.label}</span>
+                              <span className="text-[var(--v2-ink)] v2-tabular">
+                                {row.value}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      }
+                    >
+                      <span
+                        tabIndex={0}
+                        className="inline-flex items-center justify-end gap-1.5 select-text cursor-help rounded-sm border-b border-dotted border-current/40 v2-focus-ring"
+                      >
+                        <span className={`w-4 h-4 ${chainIconWrapCls}`}>
+                          <ChainIcon chainKeyOrIconId={fromChain} size={16} className="w-4 h-4" />
+                        </span>
+                        <span>{bridgeFeeSummary.totalLabel}</span>
+                      </span>
+                    </Tooltip>
+                  }
+                  valueClassName={bridgeFeeSummary.totalLabel === 'Unavailable' ? warnText : undefined}
                 />
               </>
             }
             primaryAction={{
               label: hasValidBridgeAmount ? 'Confirm Bridge' : 'Amount Required',
-              icon: <Globe className="w-3.5 h-3.5 text-indigo-200" />,
+              icon: <Globe className={`w-3.5 h-3.5 ${primaryBtnIcon}`} />,
               onClick: () => onExecuteInline(message.id, actionPayload),
               disabled: !hasValidBridgeAmount,
               title: !hasValidBridgeAmount
                 ? 'A valid explicit amount is required before confirming this bridge.'
                 : undefined,
-              gradient: 'hover:brightness-110 text-white shadow-purple-500/20',
-              style: PRIMARY_ACTION_GRADIENT_STYLE,
+              gradient: primaryBtnGradient,
+              style: primaryBtnStyle,
             }}
             secondaryAction={{
               label: 'Bridge Page',
@@ -1441,7 +1828,7 @@ export default function InlineActionCard({
       })()}
 
       {/* 4.4 SEND ACTION CARD */}
-      {(actionPayload.type === 'interactive_send' || actionPayload.type === 'send' || actionPayload.type === 'interactive_batch_send') && (() => {
+      {(actionPayload.type === 'interactive_send' || actionPayload.type === 'send') && (() => {
         const sendAmount = Number(data.amount)
         const hasValidSendAmount = Number.isFinite(sendAmount) && sendAmount > 0
         const tokenSymbol = data.tokenSymbol || data.token || 'USDC'
@@ -1451,10 +1838,14 @@ export default function InlineActionCard({
           ? `${fullRecipient.slice(0, 8)}...${fullRecipient.slice(-6)}`
           : fullRecipient
         const hasMemo = Boolean(data.memo && String(data.memo).trim().length > 0)
-        const networkName = String(data.network || data.chain || 'Arc Testnet')
+        const networkName = String(data.network || data.chain || 'Arc')
         const isArc = !data.network || /arc/i.test(networkName)
 
-        const feeString = data.estimatedFeeUsdc
+        const feeString = data.networkFee
+          ? String(data.networkFee)
+          : !isArc
+          ? 'Shown in your wallet'
+          : data.estimatedFeeUsdc
           ? String(data.estimatedFeeUsdc).startsWith('~')
             ? String(data.estimatedFeeUsdc)
             : `~${data.estimatedFeeUsdc} USDC`
@@ -1466,38 +1857,43 @@ export default function InlineActionCard({
           amount: sendAmount,
           tokenSymbol,
           recipient: fullRecipient,
-          savedAddresses: getSavedRecipients('all').map((entry) => entry.address),
-          balances: availableBalances,
+          savedAddresses: getSavedRecipients('all', undefined, walletAddress).map((entry) => entry.address),
+          // On Testnet the known balances are Arc's, which say nothing about a transfer on another chain.
+          balances: isArc || effectiveMode === 'mainnet' ? availableBalances : null,
         })
 
         return (
           <ActionCardShell
-            accentColor="indigo"
+            surface={surface}
+            language={message.language}
+            accentColor="sky"
             warnings={warnings}
             header={{
-              icon: <ArrowUpRight className="w-4 h-4 text-indigo-400" />,
+              icon: <ArrowUpRight className={`w-4 h-4 ${accentIcon}`} />,
               title: 'Token Transfer',
-              subtitle: 'Arc Testnet • Gas Abstracted Transfer',
+              // Outside Arc the sender pays gas in that chain's own coin, and finality is that chain's.
+              // Passkey wallets may have gas sponsored by Circle, so no payer is claimed for them.
+              subtitle: authSource === 'passkey' ? networkName : `${networkName} • ${isArc ? 'Network gas paid in USDC' : 'You pay network gas'}`,
             }}
             hero={
               <div className="flex items-center justify-between gap-2 select-text">
                 <div className="select-text">
-                  <span className="text-[12px] text-slate-400 uppercase font-semibold block select-text">
+                  <span className={`${eyebrowCls} block select-text`}>
                     Send Amount
                   </span>
                 </div>
                 <div className="text-right select-text cursor-text">
-                  <div className="flex items-center justify-end gap-1.5 select-text">
-                    <CopilotTokenIcon symbol={tokenSymbol} className="w-4 h-4 shrink-0" />
-                    <span className="font-bold text-white text-[12px] tracking-tight select-text">
+                  <div className="flex items-center justify-end gap-1.5 select-text v2-tabular">
+                    <CopilotTokenIcon surface={surface} symbol={tokenSymbol} className="w-4 h-4 shrink-0" />
+                    <span className={`font-bold ${inkText} text-[12px] tracking-tight select-text`}>
                       {hasValidSendAmount ? formatSubscriptZero(data.amount) : 'Amount unavailable'}
                     </span>
-                    <span className="text-[12px] font-bold text-white select-text">
+                    <span className={`text-[12px] font-bold ${inkText} select-text`}>
                       {tokenSymbol}
                     </span>
                   </div>
                   {fiat && (
-                    <span className="text-[11px] font-mono text-slate-400 block mt-0.5 select-text">
+                    <span className={`${monoMutedCls} block mt-0.5 select-text`}>
                       {fiat}
                     </span>
                   )}
@@ -1506,66 +1902,35 @@ export default function InlineActionCard({
             }
             details={
               <>
-                <div className="flex items-center justify-between text-xs py-0.5 select-text">
-                  <span className="text-slate-400 text-[11px] font-medium select-text">
-                    Recipient
-                  </span>
-                  <div className="flex items-center gap-1.5 select-text">
-                    <span
-                      className="font-mono text-slate-300 font-bold text-[12px] select-text cursor-text truncate max-w-[200px]"
-                    >
-                      {displayRecipient || '—'}
-                    </span>
-                    {fullRecipient && (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          void handleCopyRecipient(fullRecipient)
-                        }}
-                        aria-label={copyError || (copiedRecipient ? 'Recipient address copied to clipboard' : 'Copy recipient address')}
-                        className="p-1 rounded-md text-slate-400 hover:text-indigo-300 hover:bg-slate-800/80 transition cursor-pointer flex items-center justify-center"
-                      >
-                        {copiedRecipient ? (
-                          <Check className="w-3.5 h-3.5 text-emerald-400" />
-                        ) : copyError ? (
-                          <AlertCircle className="w-3.5 h-3.5 text-rose-400" />
-                        ) : (
-                          <Copy className="w-3.5 h-3.5" />
-                        )}
-                      </button>
-                    )}
-                  </div>
-                </div>
+                <DetailRow
+                  surface={surface}
+                  label="Recipient"
+                  value={renderRecipientValue(fullRecipient, displayRecipient)}
+                />
 
                 {hasMemo && (
                   <DetailRow
+                    surface={surface}
                     label="Memo"
                     value={`"${data.memo}"`}
-                    valueClassName="text-slate-300 italic font-sans"
                   />
                 )}
                 <DetailRow
-                  label="Network"
+                  surface={surface}
+                  label="Network Fee"
                   value={
-                    <span className="inline-flex items-center gap-1.5 select-text">
-                      <span className="w-4 h-4 rounded-full overflow-hidden inline-flex items-center justify-center bg-slate-900 shrink-0">
+                    <span className="inline-flex items-center justify-end gap-1.5 select-text">
+                      <span className={`w-4 h-4 ${chainIconWrapCls}`} title={networkName}>
                         <ChainIcon chainKeyOrIconId={networkName} size={16} className="w-4 h-4" />
                       </span>
-                      <span className='font-bold text-slate-300 text-[12px]'>{networkName}</span>
+                      <span>{feeString}</span>
                     </span>
                   }
-                  valueClassName="text-slate-300"
                 />
                 <DetailRow
-                  label="Network Fee"
-                  value={`${feeString}`}
-                  valueClassName="text-slate-200"
-                />
-                <DetailRow
+                  surface={surface}
                   label="Finality"
-                  value="Instant (< 1s)"
-                  valueClassName="text-slate-300"
+                  value={isArc ? 'Instant (< 1s)' : 'Unknown (varies by network)'}
                 />
               </>
             }
@@ -1574,8 +1939,8 @@ export default function InlineActionCard({
               icon: <ArrowUpRight className="w-4 h-4" />,
               onClick: () => onExecuteInline(message.id, actionPayload),
               disabled: isExecutingInline || !hasValidSendAmount,
-              gradient: 'hover:brightness-110 text-white shadow-purple-500/20',
-              style: PRIMARY_ACTION_GRADIENT_STYLE,
+              gradient: primaryBtnGradient,
+              style: primaryBtnStyle,
             }}
             secondaryAction={{
               label: 'Send Page',
@@ -1591,9 +1956,11 @@ export default function InlineActionCard({
       {/* 4.5 CONFIGURE SESSION SETTINGS CARD */}
       {actionPayload.type === 'configure_session' && (
         <ActionCardShell
-          accentColor="indigo"
+          surface={surface}
+          language={message.language}
+          accentColor="sky"
           header={{
-            icon: <Settings className="w-4 h-4 text-indigo-400" />,
+            icon: <Settings className={`w-4 h-4 ${accentIcon}`} />,
             title: 'Session Key Authorization',
             subtitle: 'Smart Account Policy • Autonomous Limits',
           }}
@@ -1607,8 +1974,7 @@ export default function InlineActionCard({
                 window.dispatchEvent(new CustomEvent('arcis_open_session_modal'))
               }
             },
-            gradient: 'hover:brightness-110 text-white shadow-indigo-500/20',
-            style: SESSION_ACTION_GRADIENT_STYLE,
+            gradient: primaryBtnGradient,
           }}
         />
       )}
@@ -1617,38 +1983,46 @@ export default function InlineActionCard({
       {actionPayload.type === 'unsupported_bridge' && (() => {
         const tokenName = data.token || 'Asset'
         return (
-          <div
-            className="p-3.5 rounded-2xl bg-slate-950/95 border border-rose-500/50 space-y-2.5 shadow-xl shadow-rose-500/10 select-text selection:bg-rose-500/30 selection:text-white"
-          >
-            <div className="flex items-center justify-between text-xs font-bold text-rose-300">
+          <div className="p-3.5 rounded-2xl border space-y-2.5 select-text bg-[var(--v2-danger-soft)]/55 border-[var(--v2-danger)]/25 selection:bg-[#C81E1E]/15 selection:text-[var(--v2-ink)]">
+            <div className="flex items-center justify-between text-xs font-bold text-[var(--v2-danger)]">
               <div className="flex items-center gap-1.5 select-text cursor-text">
-                <AlertCircle className="w-4 h-4 select-none text-rose-400 shrink-0" />
+                <AlertCircle className="w-4 h-4 select-none shrink-0 text-[var(--v2-danger)]" />
                 <span className="select-text">{actionPayload.title || 'Unsupported Bridge Asset'}</span>
               </div>
-              <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-rose-950/80 border border-rose-500/30 text-rose-300 uppercase">
+              <span className="text-[10px] font-mono px-2 py-0.5 rounded uppercase border bg-[var(--v2-danger-soft)] border-[var(--v2-danger)]/25 text-[var(--v2-danger)]">
                 USDC ONLY
               </span>
             </div>
 
-            <div className="rounded-xl bg-slate-900/90 border border-rose-500/20 p-2.5 space-y-1 text-xs">
-              <div className="flex items-center justify-between">
-                <span className="text-slate-400">Requested Asset:</span>
-                <span className="font-mono font-bold text-white flex items-center gap-1.5">
-                  <CopilotTokenIcon symbol={tokenName} className="w-3.5 h-3.5 object-contain inline-block" />
-                  {tokenName}
-                </span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span className="text-slate-400">Copilot Protocol:</span>
-                <span className="font-mono text-rose-300">Circle Gateway (USDC Only)</span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span className="text-slate-400">Multi-Asset Route:</span>
-                <span className="font-mono text-emerald-400">CCTP-X (Manual Bridge Tab)</span>
-              </div>
+            <div
+              className="rounded-xl border px-3 divide-y bg-[var(--v2-surface-solid)] border-[var(--v2-border)] divide-[var(--v2-border)]"
+              style={{ fontFamily: 'var(--v2-font-sans)' }}
+            >
+              <DetailRow
+                surface={surface}
+                label="Requested Asset"
+                value={
+                  <span className="inline-flex items-center gap-1.5">
+                    <CopilotTokenIcon surface={surface} symbol={tokenName} className="w-3.5 h-3.5 object-contain inline-block" />
+                    {tokenName}
+                  </span>
+                }
+              />
+              <DetailRow
+                surface={surface}
+                label="Copilot Protocol"
+                value="Circle CCTP (USDC Only)"
+                valueClassName="text-[var(--v2-danger)]"
+              />
+              <DetailRow
+                surface={surface}
+                label="Multi-Asset Route"
+                value="CCTP-X (Manual Bridge Tab)"
+                valueClassName={mainnetText}
+              />
             </div>
 
-            <p className="text-xs leading-relaxed select-text cursor-text text-rose-200/90">
+            <p className="text-xs leading-relaxed select-text cursor-text text-[var(--v2-ink-muted)]">
               {data.reason || `Ask Arco currently supports bridging for USDC only. To bridge ${tokenName}, please use the manual Bridge tab.`}
             </p>
 
@@ -1658,21 +2032,589 @@ export default function InlineActionCard({
                 if (onNavigateToTab) onNavigateToTab('bridge')
                 onCloseDrawer()
               }}
-              className="w-full py-2.5 px-3 rounded-xl border text-xs font-bold transition cursor-pointer flex items-center justify-center gap-1.5 select-none bg-rose-950/80 hover:bg-rose-900 border-rose-700/80 hover:border-rose-600 text-rose-200 shadow-lg shadow-rose-950/40 hover:brightness-110 active:scale-[0.99]"
+              className="w-full py-2.5 px-3 rounded-full border text-xs font-semibold transition-colors cursor-pointer flex items-center justify-center gap-1.5 select-none bg-[var(--v2-surface-solid)] hover:bg-[var(--v2-danger-soft)] border-[var(--v2-danger)]/35 text-[var(--v2-danger)] active:scale-[0.99] v2-focus-ring"
             >
               <span>Open Bridge Page</span>
-              <ArrowRight className="w-3.5 h-3.5 text-rose-300" />
+              <ArrowRight className="w-3.5 h-3.5 text-[var(--v2-danger)]" />
             </button>
           </div>
         )
       })()}
 
-      {/* 4.7 AI SERVICES MARKETPLACE ACTION CARD */}
+      {/* 4.7 MAINNET EARN PREVIEW CARD (Read-only deep-link to official Earn modal) */}
+      {actionPayload.type === 'interactive_earn_preview' && (() => {
+        const asset = String(data.asset || 'USDC')
+        const protocol = String(data.protocol || 'Vault').toUpperCase()
+        const mode = data.mode === 'withdraw' ? 'withdraw' : 'deposit'
+        const apyPct = Number(data.apyPct)
+        const amountStr = typeof data.amountDecimal === 'string' && data.amountDecimal
+          ? data.amountDecimal
+          : data.amount != null
+            ? String(data.amount)
+            : undefined
+        const vaultOptions = Array.isArray(data.vaultOptions)
+          ? (data.vaultOptions as EarnVaultOption[])
+          : []
+        if (mode === 'deposit' && vaultOptions.length > 1) {
+          return (
+            <EarnVaultPickerCard
+              surface={surface}
+              language={message.language}
+              title={actionPayload.title || `Choose ${asset} Earn Vault`}
+              asset={asset}
+              amountStr={amountStr}
+              options={vaultOptions}
+              primaryBtnGradient={primaryBtnGradient}
+              primaryBtnStyle={primaryBtnStyle}
+              onSelectVault={(opt) => {
+                onNavigateToTab?.('pools', {
+                  poolsPrefill: {
+                    subTab: 'earn',
+                    mode: 'deposit',
+                    targetId: opt.targetId,
+                    protocol: opt.protocol.toUpperCase() || undefined,
+                    asset: opt.asset,
+                    amount: amountStr,
+                  },
+                })
+                onCloseDrawer()
+              }}
+              onBrowseAll={() => {
+                onNavigateToTab?.('pools', {
+                  poolsPrefill: {
+                    subTab: 'earn',
+                    mode: 'deposit',
+                    asset,
+                    amount: amountStr,
+                  },
+                })
+                onCloseDrawer()
+              }}
+            />
+          )
+        }
+        const estYearly = Number(data.estimatedYieldYearly)
+        const hasValidApy = data.apyPct != null && Number.isFinite(apyPct)
+        const isCircleGuarded = Boolean(data.circleGuarded || data.circleSentinel)
+        const networkFeeLabel =
+          typeof data.networkFeeLabel === 'string' && data.networkFeeLabel.trim()
+            ? data.networkFeeLabel.trim()
+            : null
+        const fiat = amountStr ? formatFiatEstimate(amountStr, asset, tokenPrices) : undefined
+        return (
+          <ActionCardShell
+            surface={surface}
+            language={message.language}
+            accentColor="emerald"
+            header={{
+              icon: <Sparkles className={`w-4 h-4 ${mainnetText}`} />,
+              title: String(data.vaultName || actionPayload.title || 'Earn'),
+              ...(isCircleGuarded
+                ? {
+                    titleBadge: (
+                      <span title="Circle Sentinel Guarded" className="inline-flex shrink-0">
+                        <img
+                          src={CircleIcon}
+                          alt="Circle Sentinel Guarded"
+                          className="w-3.5 h-3.5 object-contain"
+                        />
+                      </span>
+                    ),
+                  }
+                : {}),
+              subtitle: `${protocol} • Vault Preview`,
+            }}
+            hero={
+              <div className="flex items-center justify-between gap-2 select-text">
+                <div className="select-text">
+                  <span className={`${eyebrowCls} block select-text`}>
+                    {mode === 'withdraw' ? 'Withdraw Amount' : 'Deposit Amount'}
+                  </span>
+                </div>
+                <div className="text-right select-text cursor-text">
+                  <div className="flex items-center justify-end gap-1.5 select-text v2-tabular">
+                    <CopilotTokenIcon surface={surface} symbol={asset} className="w-4 h-4 shrink-0" />
+                    <span className={`font-bold ${inkText} text-[12px] tracking-tight select-text`}>
+                      {amountStr ? formatSubscriptZero(amountStr) : asset}
+                    </span>
+                    {amountStr && (
+                      <span className={`text-[12px] font-bold ${inkText} select-text`}>
+                        {asset}
+                      </span>
+                    )}
+                  </div>
+                  {fiat && (
+                    <span className={`${monoMutedCls} block mt-0.5 select-text`}>
+                      {fiat}
+                    </span>
+                  )}
+                </div>
+              </div>
+            }
+            details={
+              <>
+                <DetailRow
+                  surface={surface}
+                  label="Protocol"
+                  value={
+                    <span className="inline-flex items-center justify-end gap-1.5 select-text">
+                      <ProtocolIcon protocol={protocol} size={12} className="shrink-0" />
+                      <span>{EARN_PROTOCOL_LABELS[protocol] ?? protocol}</span>
+                    </span>
+                  }
+                />
+                <DetailRow
+                  surface={surface}
+                  label="TVL"
+                  value={formatCompactUsd(typeof data.totalDepositsUsd === 'number' ? data.totalDepositsUsd : undefined)}
+                />
+                <DetailRow
+                  surface={surface}
+                  label="APY"
+                  value={hasValidApy ? `${apyPct.toFixed(2)}% variable` : 'Unavailable'}
+                  valueClassName={hasValidApy ? mainnetText : undefined}
+                />
+                {data.positionFormatted && <DetailRow surface={surface} label="Your position" value={`${data.positionFormatted} ${asset}`} />}
+                {data.onlyCollateral && <DetailRow surface={surface} label="Loan safety" value="Health Factor checked in the window" />}
+                {Number.isFinite(estYearly) && estYearly > 0 && (
+                  <DetailRow surface={surface} label="Est. yearly native yield" value={`+${estYearly.toLocaleString("en-US", { maximumSignificantDigits: 6 })} ${asset}`} valueClassName={mainnetText} />
+                )}
+                <DetailRow
+                  surface={surface}
+                  label="Network Fee"
+                  value={
+                    <span className="inline-flex items-center justify-end gap-1.5 select-text">
+                      <span className={`w-4 h-4 ${chainIconWrapCls}`} title="Arc">
+                        <ChainIcon chainKeyOrIconId="Arc" size={16} className="w-4 h-4" />
+                      </span>
+                      <span>{networkFeeLabel ?? 'Unavailable'}</span>
+                    </span>
+                  }
+                  valueClassName={networkFeeLabel ? undefined : warnText}
+                />
+              </>
+            }
+            primaryAction={{
+              label: mode === 'withdraw' ? 'Open in Earn (Withdraw)' : 'Open in Earn',
+              icon: <ArrowRight className="w-4 h-4" />,
+              onClick: () => {
+                onNavigateToTab?.('pools', { poolsPrefill: poolsPrefillFor(actionPayload) })
+                onCloseDrawer()
+              },
+              gradient: primaryBtnGradient,
+              style: primaryBtnStyle,
+            }}
+          />
+        )
+      })()}
+
+      {/* 4.8 MAINNET BORROW PREVIEW CARD (Read-only deep-link to official Borrow modal) */}
+      {actionPayload.type === 'interactive_borrow_preview' && (() => {
+        const asset = String(data.asset || 'USDC')
+        const collateral = data.collateral ? String(data.collateral) : undefined
+        const protocol = String(data.protocol || 'Market').toUpperCase()
+        const mode = data.mode === 'repay' ? 'repay' : 'borrow'
+        const borrowAprPct = Number(data.borrowAprPct)
+        const hasApr = Number.isFinite(borrowAprPct)
+        const lltvPct = Number(data.lltvPct)
+        const addsCollateral = Boolean(data.addsCollateral)
+        const collateralAmount = typeof data.collateralAmount === 'string' ? data.collateralAmount : undefined
+        const amountStr = data.amount != null ? String(data.amount) : undefined
+        const heroToken = addsCollateral ? collateral ?? 'Collateral' : asset
+        const heroAmount = addsCollateral ? collateralAmount : amountStr
+        return (
+          <ActionCardShell
+            surface={surface}
+            language={message.language}
+            accentColor="sky"
+            header={{
+              icon: <Layers className={`w-4 h-4 ${accentIcon}`} />,
+              title: String(actionPayload.title || `${collateral ? `${collateral} / ` : ''}${asset} Borrow`),
+              subtitle: `${protocol} • Market Preview`,
+            }}
+            hero={
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <div className="flex items-center gap-2">
+                  {(!addsCollateral || collateral) && <CopilotTokenIcon surface={surface} symbol={heroToken} className="w-5 h-5 shrink-0" />}
+                  <span className={`font-bold ${inkText} text-sm v2-tabular`}>
+                    {heroAmount ? `${heroAmount} ${heroToken}` : heroToken}
+                  </span>
+                </div>
+                <span className={`font-mono font-bold ${accentText} tabular-nums v2-tabular`}>
+                  {/* Collateral earns nothing here: the rate is what a later loan costs. */}
+                  {hasApr ? `${borrowAprPct.toFixed(2)}% ${addsCollateral ? 'loan APY' : 'variable APY'}` : 'APY unavailable'}
+                </span>
+              </div>
+            }
+            details={
+              <>
+                <DetailRow surface={surface} label="Protocol" value={protocol} />
+                {data.spokeName && <DetailRow surface={surface} label="Spoke" value={String(data.spokeName)} />}
+                {collateral && !addsCollateral && (
+                  <DetailRow surface={surface} label="Collateral" value={collateralAmount ? `${collateralAmount} ${collateral}` : collateral} />
+                )}
+                {addsCollateral && !collateral && <DetailRow surface={surface} label="Accepted" value={String(data.acceptedCollateral || '')} />}
+                {addsCollateral && <DetailRow surface={surface} label="Market" value={`${asset} loans`} />}
+                {addsCollateral && <DetailRow surface={surface} label="In the window" value="1. Collateral  2. Loan (optional)" />}
+                {!addsCollateral && mode === 'borrow' && amountStr && (
+                  <DetailRow surface={surface} label="Loan size" value="Set by the collateral you enter" />
+                )}
+                {Number.isFinite(lltvPct) && lltvPct > 0 && (
+                  <DetailRow surface={surface} label="LLTV" value={`${lltvPct.toFixed(1)}%`} />
+                )}
+                {data.liquidityFormatted && (
+                  <DetailRow surface={surface} label="Available Liquidity" value={String(data.liquidityFormatted)} />
+                )}
+                <DetailRow
+                  surface={surface}
+                  label="Risk & Signing"
+                  value="Health Factor & signature in Borrow modal"
+                />
+              </>
+            }
+            primaryAction={{
+              label: mode === 'repay' ? 'Open in Borrow (Repay)' : addsCollateral ? 'Open in Borrow (Collateral)' : 'Open in Borrow',
+              icon: <ArrowRight className="w-4 h-4" />,
+              onClick: () => {
+                onNavigateToTab?.('pools', { poolsPrefill: poolsPrefillFor(actionPayload) })
+                onCloseDrawer()
+              },
+              gradient: primaryBtnGradient,
+              style: primaryBtnStyle,
+            }}
+          />
+        )
+      })()}
+
+      {/* 4.9 GATEWAY CARD: the button opens the tab with the form filled in; the user signs there */}
+      {actionPayload.type === 'gateway_preview' && (() => {
+        const { tab, gatewayPrefill } = gatewayPrefillFor(actionPayload)
+        const isSpend = gatewayPrefill.action === 'spend'
+        const recipient = gatewayPrefill.recipient
+        const network = String(data.network || gatewayPrefill.chainKey)
+        const problem = gatewayPrefillProblem(gatewayPrefill, { networkMode: networkMode ?? gatewayPrefill.networkMode, authSource, walletAddress })
+        const newRecipient = isSpend && !gatewayPrefill.toOwnWallet
+          ? sendActionWarnings({ recipient, savedAddresses: getSavedRecipients('all', undefined, walletAddress).map((entry) => entry.address), balances: null })
+          : []
+        return (
+          <ActionCardShell
+            surface={surface}
+            language={message.language}
+            accentColor="sky"
+            header={{
+              icon: <Layers className={`w-4 h-4 ${accentIcon}`} />,
+              title: actionPayload.title,
+              subtitle: 'Circle Gateway • Arc',
+            }}
+            hero={
+              <div className="flex items-center gap-2">
+                <CopilotTokenIcon surface={surface} symbol="USDC" className="w-5 h-5 shrink-0" />
+                <span className={`font-bold ${inkText} text-sm tabular-nums v2-tabular`}>
+                  {gatewayPrefill.amount ? `${gatewayPrefill.amount} USDC` : 'USDC'}
+                </span>
+              </div>
+            }
+            details={
+              <>
+                {!gatewayPrefill.amount && <DetailRow surface={surface} label="Amount" value={`Enter it in the ${isSpend ? 'Send' : 'Unified Balance'} tab`} />}
+                <DetailRow surface={surface} label="From" value={isSpend ? 'Gateway balance' : `Your wallet on ${network}`} />
+                <DetailRow surface={surface} label="To" value={isSpend ? network : 'Gateway balance'} />
+                {recipient && (
+                  <DetailRow
+                    surface={surface}
+                    label={gatewayPrefill.toOwnWallet ? 'Your wallet' : 'Recipient'}
+                    value={<span title={recipient}>{`${recipient.slice(0, 6)}...${recipient.slice(-4)}`}</span>}
+                  />
+                )}
+                <DetailRow surface={surface} label="Fee" value="Shown in the tab before you sign" />
+                {!isSpend && <DetailRow surface={surface} label="Usable" value="After the network confirms the deposit" />}
+              </>
+            }
+            warnings={problem ? [{ code: 'gateway-blocked', message: problem }] : newRecipient}
+            primaryAction={{
+              label: isSpend ? 'Open in Send' : 'Open in Unified Balance',
+              icon: <ArrowRight className="w-4 h-4" />,
+              onClick: () => {
+                onNavigateToTab?.(tab, { gatewayPrefill })
+                onCloseDrawer()
+              },
+              disabled: Boolean(problem),
+              gradient: primaryBtnGradient,
+              style: primaryBtnStyle,
+            }}
+          />
+        )
+      })()}
+
+      {/* 4.10 EURC / WETH / cirBTC BRIDGE CARD: the button opens the Bridge tab filled in; the user signs there */}
+      {actionPayload.type === 'bridge_preview' && (() => {
+        const bridgePrefill = bridgePrefillFor(actionPayload)
+        const { token, amount, recipient } = bridgePrefill
+        const problem = bridgePrefillProblem(bridgePrefill, { networkMode: networkMode ?? bridgePrefill.networkMode, authSource })
+        const paysOwnWallet = !recipient || recipient.toLowerCase() === String(walletAddress || '').toLowerCase()
+        const paidAddress = recipient || (authSource === 'passkey' ? '' : walletAddress)
+        const newRecipient = paysOwnWallet
+          ? []
+          : sendActionWarnings({ recipient, savedAddresses: getSavedRecipients('all', undefined, walletAddress).map((entry) => entry.address), balances: null })
+        return (
+          <ActionCardShell
+            surface={surface}
+            language={message.language}
+            accentColor="sky"
+            header={{
+              icon: <Globe className={`w-4 h-4 ${accentIcon}`} />,
+              title: actionPayload.title,
+              subtitle: 'Circle CCTP • Arc',
+            }}
+            hero={
+              <div className="flex items-center gap-2">
+                <CopilotTokenIcon surface={surface} symbol={token} className="w-5 h-5 shrink-0" />
+                <span className={`font-bold ${inkText} text-sm tabular-nums v2-tabular`}>{amount ? `${amount} ${token}` : token}</span>
+              </div>
+            }
+            details={
+              <>
+                {!amount && <DetailRow surface={surface} label="Amount" value="Enter it in the Bridge tab" />}
+                <DetailRow surface={surface} label="From" value={String(data.fromChain)} />
+                <DetailRow surface={surface} label="To" value={String(data.toChain)} />
+                {token === 'ETH' && <DetailRow surface={surface} label="Arrives as" value="WETH (wrapped first)" />}
+                {paidAddress ? (
+                  <DetailRow
+                    surface={surface}
+                    label={paysOwnWallet ? 'Your wallet' : 'Recipient'}
+                    value={<span title={paidAddress}>{`${paidAddress.slice(0, 6)}...${paidAddress.slice(-4)}`}</span>}
+                  />
+                ) : (
+                  <DetailRow surface={surface} label="Recipient" value={authSource === 'passkey' ? 'Enter it in the Bridge tab' : 'Your wallet, once connected'} />
+                )}
+                <DetailRow surface={surface} label="Fee" value="Shown in the tab before you sign" />
+              </>
+            }
+            warnings={problem ? [{ code: 'bridge-blocked', message: problem }] : newRecipient}
+            primaryAction={{
+              label: 'Open in Bridge',
+              icon: <ArrowRight className="w-4 h-4" />,
+              onClick: () => {
+                onNavigateToTab?.('bridge', { bridgePrefill })
+                onCloseDrawer()
+              },
+              disabled: Boolean(problem),
+              gradient: primaryBtnGradient,
+              style: primaryBtnStyle,
+            }}
+          />
+        )
+      })()}
+
+      {/* 4.11 TRANSFER LIST: every recipient with its own amount; each opens the Send tab filled in and is signed there */}
+      {actionPayload.type === 'transfer_list' && (() => {
+        const prefills = sendPrefillsFor(actionPayload)
+        const token = String(data.tokenSymbol)
+        const openedKey = (recipient: string) => `${message.id}:${recipient.toLowerCase()}`
+        const isOpened = (recipient: string) => openedTransfers.has(openedKey(recipient))
+        const next = prefills.findIndex((prefill) => !isOpened(prefill.recipient))
+        const problem = prefills
+          .map((prefill) => sendPrefillProblem(prefill, { networkMode: networkMode ?? prefill.networkMode, authSource, walletAddress }))
+          .find(Boolean)
+        const saved = getSavedRecipients('all', undefined, walletAddress)
+        const newCount = prefills.filter(({ recipient }) => !saved.some((entry) => areAddressesEqual(entry.address, recipient))).length
+        const open = (index: number) => {
+          openedTransfers.add(openedKey(prefills[index].recipient))
+          onNavigateToTab?.('send', { sendPrefill: prefills[index] })
+          onCloseDrawer()
+        }
+        return (
+          <ActionCardShell
+            surface={surface}
+            language={message.language}
+            accentColor="sky"
+            header={{
+              icon: <ArrowUpRight className={`w-4 h-4 ${accentIcon}`} />,
+              title: actionPayload.title,
+              subtitle: `${prefills.length} transfers • ${data.network}`,
+            }}
+            hero={
+              <div className="flex items-center justify-between gap-2">
+                <span className={`text-[11px] font-medium ${mutedText}`}>Total</span>
+                <span className="flex items-center gap-1.5">
+                  <CopilotTokenIcon surface={surface} symbol={token} className="w-5 h-5 shrink-0" />
+                  <span className={`font-bold ${inkText} text-sm tabular-nums v2-tabular`}>{`${data.totalDecimal} ${token}`}</span>
+                </span>
+              </div>
+            }
+            details={
+              <>
+                {prefills.map((prefill, index) => {
+                  const { recipient, amount } = prefill
+                  const short = `${recipient.slice(0, 8)}...${recipient.slice(-6)}`
+                  const name = contactNameFor(recipient, getContacts(walletAddress))
+                  return (
+                    <div
+                      key={recipient}
+                      className="flex items-center justify-between gap-3 py-3 text-xs font-medium text-[var(--v2-ink-muted)]"
+                    >
+                      <div className="min-w-0">
+                        {name && <span className="block truncate text-[var(--v2-ink)]">{name}</span>}
+                        <span className="block truncate" title={recipient}>{short}</span>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="text-xs font-medium text-[var(--v2-ink)] v2-tabular">{`${amount} ${token}`}</span>
+                        <button
+                          type="button"
+                          onClick={() => open(index)}
+                          disabled={Boolean(problem)}
+                          aria-label={`Open the transfer to ${name || short} in Send`}
+                          className="px-2.5 py-1 rounded-full border border-[var(--v2-border)] bg-[var(--v2-surface-subtle)] text-[var(--v2-ink)] hover:bg-[var(--v2-accent-soft)] hover:border-[var(--v2-border-strong)] font-semibold transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed v2-focus-ring"
+                        >
+                          {isOpened(recipient) ? 'Open again' : 'Open'}
+                        </button>
+                      </div>
+                    </div>
+                  )
+                })}
+                <DetailRow surface={surface} label="Network Fee" value="Paid for each transfer" />
+              </>
+            }
+            warnings={problem
+              ? [{ code: 'list-blocked', message: problem }]
+              : newCount > 0
+                ? [{ code: 'new-recipient', message: `Not among your recent recipients: ${newCount} of ${prefills.length}. Check every character before you sign.` }]
+                : []}
+            primaryAction={{
+              label: next < 0 ? 'All opened: check History before you repeat one' : `Open ${next + 1} of ${prefills.length} in Send`,
+              icon: <ArrowRight className="w-4 h-4" />,
+              onClick: () => open(next),
+              disabled: Boolean(problem) || next < 0,
+              gradient: primaryBtnGradient,
+              style: primaryBtnStyle,
+            }}
+          />
+        )
+      })()}
+
+      {/* 4.7 PAID REPORT OFFER: the price and the paying account, before anything is requested or signed */}
+      {actionPayload.type === 'paid_report' && (() => {
+        const offer = data as PaidReportOffer
+        const answer = (choice: PaidReportOffer['choice']) =>
+          void onExecuteInline(message.id, { ...actionPayload, data: { ...offer, choice } })
+        if (offer.choice) {
+          return (
+            <p className={`text-xs ${mutedText}`} role="status">
+              {offer.choice === 'buy'
+                ? `You approved ${offer.priceUsdc} USDC for this report.`
+                : offer.choice === 'free'
+                  ? 'You chose the free summary. Nothing was charged.'
+                  : 'Report declined. Nothing was charged.'}
+            </p>
+          )
+        }
+        const shorten = (address: string) => `${address.slice(0, 6)}...${address.slice(-4)}`
+        const fromSession = offer.payerKind === 'session_eoa'
+        return (
+          <ActionCardShell
+            surface={surface}
+            language={message.language}
+            accentColor="sky"
+            header={{
+              icon: <Bot className={`w-4 h-4 ${accentIcon}`} />,
+              title: offer.serviceName,
+              subtitle: 'Paid report • Arc Testnet',
+            }}
+            details={
+              <>
+                <DetailRow surface={surface} label="Price" value={`${offer.priceUsdc} USDC`} />
+                <DetailRow surface={surface} label="Paid by" value={`${fromSession ? 'Session account' : 'Your wallet'} ${shorten(offer.payerAddress)}`} />
+                <DetailRow surface={surface} label="Paid from" value="Circle Gateway balance" />
+                <DetailRow surface={surface} label="Wallet prompt" value={fromSession ? 'None: the session account signs' : 'You sign the payment'} />
+                {offer.request.kind === 'portfolio' && <DetailRow surface={surface} label="Wallet analysed" value={shorten(offer.request.address)} />}
+                {offer.request.kind === 'gateway-flow' && <DetailRow surface={surface} label="Period" value={`Last ${offer.request.timeWindow}`} />}
+              </>
+            }
+            primaryAction={{
+              label: `Buy report · ${offer.priceUsdc} USDC`,
+              onClick: () => answer('buy'),
+              gradient: primaryBtnGradient,
+              style: primaryBtnStyle,
+            }}
+            secondaryAction={
+              offer.freeSummary
+                ? { label: 'Free summary', onClick: () => answer('free') }
+                : { label: 'Not now', onClick: () => answer('dismiss') }
+            }
+          />
+        )
+      })()}
+
+      {/* 4.74 NEXT STEP: prepares the card of the following step; that card has its own confirmation */}
+      {actionPayload.type === 'next_step' && (() => {
+        const offer = data as NextStepOffer
+        return (
+          <ActionCardShell
+            surface={surface}
+            language={message.language}
+            accentColor="sky"
+            header={{
+              icon: <Layers className={`w-4 h-4 ${accentIcon}`} />,
+              title: actionPayload.title,
+              subtitle: `Step ${offer.number} of ${offer.total}`,
+            }}
+            details={
+              <>
+                <DetailRow surface={surface} label="You wrote" value={offer.text} />
+                {offer.received && <DetailRow surface={surface} label="Amount" value={offer.received} />}
+                <DetailRow surface={surface} label="Wallet prompt" value="None yet: this only opens the card" />
+              </>
+            }
+            primaryAction={{
+              label: `Prepare step ${offer.number}`,
+              icon: <ArrowRight className="w-4 h-4" />,
+              onClick: () => void onExecuteInline(message.id, actionPayload),
+              gradient: primaryBtnGradient,
+              style: primaryBtnStyle,
+            }}
+          />
+        )
+      })()}
+
+      {/* 4.75 NETWORK SWITCH: the button changes the app's mode; a passkey wallet has no Mainnet, as in the header */}
+      {actionPayload.type === 'switch_network' && (() => {
+        const target: NetworkMode = data.networkMode === 'mainnet' ? 'mainnet' : 'testnet'
+        const name = target === 'mainnet' ? 'Arc Mainnet' : 'Arc Testnet'
+        if (target === networkMode) {
+          return <p className={`text-xs ${mutedText}`} role="status">{`You are on ${name}.`}</p>
+        }
+        const isBlocked = target === 'mainnet' && authSource === 'passkey'
+        return (
+          <ActionCardShell
+            surface={surface}
+            language={message.language}
+            accentColor="sky"
+            header={{
+              icon: <Layers className={`w-4 h-4 ${accentIcon}`} />,
+              title: actionPayload.title,
+              subtitle: target === 'mainnet' ? 'Real funds' : 'Free test tokens',
+            }}
+            details={isBlocked ? <DetailRow surface={surface} label="Passkey wallet" value="Testnet only" /> : undefined}
+            primaryAction={{
+              label: actionPayload.title,
+              icon: <ArrowRight className="w-4 h-4" />,
+              onClick: () => onSwitchNetwork?.(target),
+              disabled: isBlocked || !onSwitchNetwork,
+              gradient: primaryBtnGradient,
+              style: primaryBtnStyle,
+            }}
+          />
+        )
+      })()}
+
+      {/* 4.8 AI SERVICES MARKETPLACE ACTION CARD */}
       {(actionPayload.type === 'ai-services' || actionPayload.type === 'marketplace') && (
         <ActionCardShell
-          accentColor="indigo"
+          surface={surface}
+          language={message.language}
+          accentColor="sky"
           header={{
-            icon: <Bot className="w-4 h-4 text-indigo-400" />,
+            icon: <Bot className={`w-4 h-4 ${accentIcon}`} />,
             title: actionPayload.title || 'AI Services Marketplace',
             subtitle: 'x402 Nanopayments • Autonomous Intelligence',
           }}
@@ -1683,8 +2625,8 @@ export default function InlineActionCard({
               if (onNavigateToTab) onNavigateToTab('ai-services')
               onCloseDrawer()
             },
-            gradient: 'hover:brightness-110 text-white shadow-indigo-500/20',
-            style: PRIMARY_ACTION_GRADIENT_STYLE,
+            gradient: primaryBtnGradient,
+            style: primaryBtnStyle,
           }}
         />
       )}
@@ -1696,17 +2638,369 @@ export default function InlineActionCard({
 // 5. UNIFIED INSTITUTIONAL ACTION CARD SUB-COMPONENTS
 // ─────────────────────────────────────────────────────────────────────────────
 
+function formatCompactUsd(value?: number): string {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return '—'
+  if (value >= 1_000_000) return `$${(value / 1_000_000).toFixed(1)}M`
+  if (value >= 1_000) return `$${(value / 1_000).toFixed(1)}K`
+  return `$${value.toFixed(0)}`
+}
+
+const EARN_PROTOCOL_LABELS: Record<string, string> = {
+  AAVE: 'Aave V4',
+  MORPHO: 'Morpho',
+  VEDA: 'Veda',
+}
+
+const EARN_SORT_OPTIONS: Array<{ id: 'apy_desc' | 'apy_asc' | 'tvl_desc' | 'tvl_asc'; label: string }> = [
+  { id: 'apy_desc', label: 'APY: High to Low' },
+  { id: 'apy_asc', label: 'APY: Low to High' },
+  { id: 'tvl_desc', label: 'TVL: High to Low' },
+  { id: 'tvl_asc', label: 'TVL: Low to High' },
+]
+
+function EarnVaultPickerCard({
+  surface,
+  language,
+  title,
+  asset,
+  amountStr,
+  options,
+  primaryBtnGradient,
+  primaryBtnStyle,
+  onSelectVault,
+  onBrowseAll,
+}: {
+  surface: 'light' | 'dark'
+  language?: CopilotMessage['language']
+  title: string
+  asset: string
+  amountStr?: string
+  options: EarnVaultOption[]
+  primaryBtnGradient: string
+  primaryBtnStyle?: React.CSSProperties
+  onSelectVault: (opt: EarnVaultOption) => void
+  onBrowseAll: () => void
+}) {
+  const toolbarRef = useRef<HTMLDivElement>(null)
+  const [openPopover, setOpenPopover] = useState<'protocol' | 'advanced' | 'sort' | null>(null)
+  const [selectedProtocols, setSelectedProtocols] = useState<string[]>([])
+  const [guardedOnly, setGuardedOnly] = useState(false)
+  const [sortBy, setSortBy] = useState<'apy_desc' | 'apy_asc' | 'tvl_desc' | 'tvl_asc'>('apy_desc')
+
+  const protocolCounts = options.reduce<Record<string, number>>((acc, opt) => {
+    const key = String(opt.protocol || '').toUpperCase() || 'OTHER'
+    acc[key] = (acc[key] ?? 0) + 1
+    return acc
+  }, {})
+  const protocols = Object.keys(protocolCounts)
+  const hasGuardedOption = options.some((opt) => opt.circleGuarded)
+  const toggleProtocol = (proto: string) =>
+    setSelectedProtocols((prev) => (prev.includes(proto) ? prev.filter((p) => p !== proto) : [...prev, proto]))
+  const clearFilters = () => {
+    setSelectedProtocols([])
+    setGuardedOnly(false)
+  }
+
+  const visible = options
+    .filter((opt) => selectedProtocols.length === 0 || selectedProtocols.includes(String(opt.protocol || '').toUpperCase()))
+    .filter((opt) => !guardedOnly || Boolean(opt.circleGuarded))
+    .sort((a, b) => {
+      if (sortBy === 'apy_asc') return (a.apyPct || 0) - (b.apyPct || 0)
+      if (sortBy === 'tvl_desc' || sortBy === 'tvl_asc') {
+        const aMissing = typeof a.totalDepositsUsd !== 'number' || !Number.isFinite(a.totalDepositsUsd)
+        const bMissing = typeof b.totalDepositsUsd !== 'number' || !Number.isFinite(b.totalDepositsUsd)
+        if (aMissing && bMissing) return 0
+        if (aMissing) return 1
+        if (bMissing) return -1
+        return sortBy === 'tvl_desc'
+          ? b.totalDepositsUsd! - a.totalDepositsUsd!
+          : a.totalDepositsUsd! - b.totalDepositsUsd!
+      }
+      return (b.apyPct || 0) - (a.apyPct || 0)
+    })
+
+  const pillStyle = (active: boolean): React.CSSProperties => ({
+    color: active ? 'var(--v2-accent-hover)' : 'var(--v2-ink-muted)',
+    background: active ? 'var(--v2-accent-soft)' : 'var(--v2-surface-solid)',
+    border: active ? '1px solid rgba(11, 83, 191, 0.25)' : '1px solid var(--v2-border)',
+  })
+
+  const pillCls = (_active: boolean) =>
+    'v2-focus-ring inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium transition-[background-color,border-color,color] duration-150 cursor-pointer hover:border-[var(--v2-border-strong)]'
+
+  return (
+    <ActionCardShell
+      surface={surface}
+      language={language}
+      accentColor="emerald"
+      dynamicWidth
+      header={{
+        icon: <Sparkles className="w-4 h-4 text-[var(--v2-mainnet-text)]" />,
+        title,
+        subtitle: `${amountStr ? `${amountStr} ${asset} • ` : ''}${options.length} eligible vaults`,
+      }}
+      hero={
+        <div ref={toolbarRef} className="flex flex-wrap items-center gap-1.5">
+          {/* Protocol multi-select (matches EarnVaultsTable FilterPanel pattern) */}
+          {protocols.length > 0 && (
+            <div className="relative">
+              <button
+                type="button"
+                aria-haspopup="dialog"
+                aria-expanded={openPopover === 'protocol'}
+                onClick={() => setOpenPopover((p) => (p === 'protocol' ? null : 'protocol'))}
+                className={pillCls(selectedProtocols.length > 0)}
+                style={pillStyle(selectedProtocols.length > 0)}
+              >
+                <Filter size={11} className="text-[var(--v2-ink-muted)]" />
+                <span>Protocol{selectedProtocols.length > 0 ? ` (${selectedProtocols.length})` : ''}</span>
+                <ChevronDown size={11} className={openPopover === 'protocol' ? 'rotate-180 transition-transform' : 'transition-transform'} />
+              </button>
+
+              {openPopover === 'protocol' && (
+                <FilterPanel anchor={toolbarRef} label="Filter by protocol" width={172} compact close={() => setOpenPopover(null)}>
+                  <div className="p-1.5 space-y-0.5">
+                    {protocols.map((proto) => {
+                      const checked = selectedProtocols.includes(proto)
+                      return (
+                        <button
+                          key={proto}
+                          type="button"
+                          role="checkbox"
+                          aria-checked={checked}
+                          onClick={() => toggleProtocol(proto)}
+                          className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-[11px] text-[var(--v2-ink)] hover:bg-[var(--v2-surface-subtle)] cursor-pointer transition-colors"
+                        >
+                          <span className="inline-flex items-center gap-1.5">
+                            <ProtocolIcon protocol={proto} size={10} />
+                            <span>{EARN_PROTOCOL_LABELS[proto] ?? proto}</span>
+                            <span className="text-[10px] v2-tabular text-[var(--v2-ink-muted)]">{protocolCounts[proto]}</span>
+                          </span>
+                          <span
+                            className="w-3 h-3 rounded border flex items-center justify-center text-[9px] shrink-0"
+                            style={{
+                              borderColor: checked ? 'var(--v2-accent)' : 'var(--v2-control-border)',
+                              background: checked ? 'var(--v2-accent)' : 'var(--v2-surface-solid)',
+                              color: '#fff',
+                            }}
+                          >
+                            {checked ? '✓' : ''}
+                          </span>
+                        </button>
+                      )
+                    })}
+                    {selectedProtocols.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedProtocols([])}
+                        className="w-full text-left px-2 pt-1.5 pb-0.5 text-[10px] border-t border-[var(--v2-border)] text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] cursor-pointer"
+                      >
+                        Clear protocol
+                      </button>
+                    )}
+                  </div>
+                </FilterPanel>
+              )}
+            </div>
+          )}
+
+          {/* Advanced filter (Guarded only switch, matching EarnVaultsTable) */}
+          {hasGuardedOption && (
+            <div className="relative">
+              <button
+                type="button"
+                aria-haspopup="dialog"
+                aria-expanded={openPopover === 'advanced'}
+                onClick={() => setOpenPopover((p) => (p === 'advanced' ? null : 'advanced'))}
+                className={pillCls(guardedOnly)}
+                style={pillStyle(guardedOnly)}
+              >
+                <SlidersHorizontal size={11} className="text-[var(--v2-ink-muted)]" />
+                <span>Advanced{guardedOnly ? ' (1)' : ''}</span>
+              </button>
+
+              {openPopover === 'advanced' && (
+                <FilterPanel anchor={toolbarRef} label="Advanced vault filters" width={208} compact close={() => setOpenPopover(null)}>
+                  <div className="p-3">
+                    <div className="flex items-center justify-between gap-2.5">
+                      <span className="text-xs font-medium text-[var(--v2-ink)]">Guarded only</span>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={guardedOnly}
+                        aria-label="Show Circle Sentinel guarded vaults only"
+                        onClick={() => setGuardedOnly((prev) => !prev)}
+                        className="relative inline-flex h-4 w-7 shrink-0 items-center rounded-full p-0.5 transition-colors cursor-pointer"
+                        style={{
+                          background: guardedOnly ? 'var(--v2-accent)' : 'rgba(100, 125, 155, 0.35)',
+                          border: guardedOnly ? '1px solid var(--v2-accent)' : '1px solid rgba(11, 83, 191, 0.16)',
+                        }}
+                      >
+                        <span
+                          className="block w-3 h-3 rounded-full bg-white shadow-sm transition-transform duration-200"
+                          style={{ transform: guardedOnly ? 'translateX(12px)' : 'translateX(0)' }}
+                        />
+                      </button>
+                    </div>
+                  </div>
+                </FilterPanel>
+              )}
+            </div>
+          )}
+
+          {/* Sort dialog button (matches FilterPanel pattern) */}
+          <div className="relative ml-auto">
+            <button
+              type="button"
+              aria-haspopup="dialog"
+              aria-expanded={openPopover === 'sort'}
+              onClick={() => setOpenPopover((p) => (p === 'sort' ? null : 'sort'))}
+              className={pillCls(sortBy !== 'apy_desc')}
+              style={pillStyle(sortBy !== 'apy_desc')}
+            >
+              <ArrowUpDown size={11} className="text-[var(--v2-ink-muted)]" />
+              <span>Sort</span>
+              <ChevronDown size={11} className={openPopover === 'sort' ? 'rotate-180 transition-transform' : 'transition-transform'} />
+            </button>
+
+            {openPopover === 'sort' && (
+              <FilterPanel anchor={toolbarRef} label="Sort vaults" width={176} compact close={() => setOpenPopover(null)}>
+                <div className="p-1.5 space-y-0.5" role="radiogroup" aria-label="Sort vaults">
+                  {EARN_SORT_OPTIONS.map((option) => {
+                    const selected = sortBy === option.id
+                    return (
+                      <button
+                        key={option.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={selected}
+                        onClick={() => setSortBy(option.id)}
+                        className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-[11px] text-[var(--v2-ink)] hover:bg-[var(--v2-surface-subtle)] cursor-pointer transition-colors"
+                      >
+                        <span className={selected ? 'font-semibold' : 'font-medium'}>{option.label}</span>
+                        <span
+                          className="w-3 h-3 rounded-full border flex items-center justify-center shrink-0"
+                          style={{
+                            borderColor: selected ? 'var(--v2-accent)' : 'var(--v2-control-border)',
+                            background: selected ? 'var(--v2-accent)' : 'var(--v2-surface-solid)',
+                          }}
+                        >
+                          {selected && <span className="w-1 h-1 rounded-full bg-white" />}
+                        </span>
+                      </button>
+                    )
+                  })}
+                </div>
+              </FilterPanel>
+            )}
+          </div>
+        </div>
+      }
+      details={
+        <div className="max-h-[192px] overflow-y-auto divide-y divide-[var(--v2-border)]">
+          {visible.length === 0 ? (
+            <div className="py-4 text-center space-y-1.5">
+              <p className="text-[11px] text-[var(--v2-ink-muted)]">No matching vaults</p>
+              <button
+                type="button"
+                onClick={clearFilters}
+                className="text-[11px] font-semibold cursor-pointer v2-focus-ring rounded-sm text-[var(--v2-accent)] hover:text-[var(--v2-accent-hover)]"
+              >
+                Clear filters
+              </button>
+            </div>
+          ) : visible.map((opt) => {
+            const protoKey = String(opt.protocol || '').toUpperCase()
+            const protoLabel = EARN_PROTOCOL_LABELS[protoKey] ?? protoKey
+            const hasReward = typeof opt.rewardSharePct === 'number' && opt.rewardSharePct > 0
+            const hasWarning = Boolean(opt.warnings?.length)
+            return (
+              <div
+                key={opt.targetId}
+                className="flex items-center justify-between gap-2 py-2 select-text"
+              >
+                <div className="flex items-center gap-2 min-w-0 flex-1">
+                  <ProtocolIcon protocol={protoKey} size={12} className="shrink-0" />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1 min-w-0">
+                      <span className="text-[11px] font-medium truncate text-[var(--v2-ink)]" title={opt.name}>
+                        {opt.name}
+                      </span>
+                      {opt.circleGuarded && (
+                        <span title="Circle Sentinel Guarded" className="inline-flex shrink-0">
+                          <img
+                            src={CircleIcon}
+                            alt="Circle Sentinel Guarded"
+                            className="w-3 h-3 object-contain"
+                          />
+                        </span>
+                      )}
+                      {hasWarning && (
+                        <span
+                          title={opt.warnings!.join(' · ')}
+                          className="shrink-0 px-1.5 py-0.5 rounded-full text-[9px] font-medium leading-none bg-[var(--v2-testnet-soft)] text-[var(--v2-testnet)]"
+                        >
+                          Notice
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1 text-[10px] mt-0.5 truncate text-[var(--v2-ink-muted)]">
+                      <span>{protoLabel}</span>
+                      <span className="v2-tabular tabular-nums">· TVL {formatCompactUsd(opt.totalDepositsUsd)}</span>
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <div className="text-right">
+                    <div className="text-[11px] font-medium v2-tabular tabular-nums text-[var(--v2-mainnet-text)]">
+                      {Number.isFinite(opt.apyPct) ? `${opt.apyPct.toFixed(2)}%` : '—'}
+                    </div>
+                    {hasReward && opt.nativeApyPct !== undefined && (
+                      <div className="text-[9px] v2-tabular tabular-nums text-[var(--v2-ink-muted)]">
+                        Native {opt.nativeApyPct.toFixed(2)}%
+                      </div>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onSelectVault(opt)}
+                    aria-label={`Open ${opt.name} in Earn`}
+                    className="inline-flex items-center justify-center w-6 h-6 rounded-full text-[var(--v2-ink-muted)] hover:text-[var(--v2-accent)] hover:bg-[var(--v2-accent-soft)] transition-colors cursor-pointer v2-focus-ring"
+                  >
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      }
+      primaryAction={{
+        label: 'Browse All in Earn',
+        icon: <ArrowRight className="w-4 h-4" />,
+        onClick: onBrowseAll,
+        gradient: primaryBtnGradient,
+        style: primaryBtnStyle,
+      }}
+    />
+  )
+}
+
 interface DetailRowProps {
   label: string
   value: React.ReactNode
   valueClassName?: string
+  surface?: 'light' | 'dark'
 }
 
-function DetailRow({ label, value, valueClassName = 'text-slate-200' }: DetailRowProps) {
+function DetailRow({ label, value, valueClassName }: DetailRowProps) {
+  const rowCls = 'flex items-center justify-between gap-3 py-3 text-xs font-medium text-[var(--v2-ink-muted)] select-text'
+  const baseValueCls = 'text-xs font-medium v2-tabular'
+  const resolvedValueColor = valueClassName ?? 'text-[var(--v2-ink)]'
   return (
-    <div className="flex items-center justify-between text-xs py-0.5 select-text">
-      <span className="text-slate-400 text-[11px] font-medium select-text">{label}</span>
-      <span className={`text-[11px] font-semibold font-mono select-text cursor-text ${valueClassName}`}>
+    <div className={rowCls}>
+      <span className="shrink-0 select-text">{label}</span>
+      <span className={`text-right select-text cursor-text ${baseValueCls} ${resolvedValueColor}`}>
         {value}
       </span>
     </div>
@@ -1714,12 +3008,15 @@ function DetailRow({ label, value, valueClassName = 'text-slate-200' }: DetailRo
 }
 
 interface ActionCardShellProps {
-  accentColor: 'cyan' | 'sky' | 'indigo' | 'emerald' | 'amber'
+  /** The heading follows the user's language; everything else on the card is in English, like the app. */
+  language?: CopilotMessage['language']
+  accentColor: 'cyan' | 'sky' | 'emerald' | 'amber'
   /** Expands card width dynamically beyond 390px for multi-column templates (e.g. Dual-Asset LP). */
   dynamicWidth?: boolean
   header: {
     icon: React.ReactNode
     title: string
+    titleBadge?: React.ReactNode
     subtitle: string
   }
   hero?: React.ReactNode
@@ -1739,9 +3036,11 @@ interface ActionCardShellProps {
     label: string
     onClick: () => void
   }
+  surface?: 'light' | 'dark'
 }
 
 function ActionCardShell({
+  language,
   accentColor,
   dynamicWidth = false,
   header,
@@ -1752,46 +3051,44 @@ function ActionCardShell({
   secondaryAction,
 }: ActionCardShellProps) {
   const borderStyles = {
-    cyan: 'border-indigo-500/40 shadow-indigo-500/10',
-    sky: 'border-sky-500/40 shadow-sky-500/10',
-    indigo: 'border-indigo-500/40 shadow-indigo-500/10',
-    emerald: 'border-emerald-500/40 shadow-emerald-500/10',
-    amber: 'border-amber-500/40 shadow-amber-500/10',
-  }
-
-  const badgeStyles = {
-    cyan: 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30',
-    sky: 'bg-sky-500/15 text-sky-300 border-sky-500/30',
-    indigo: 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30',
-    emerald: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
-    amber: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
+    cyan: 'border-[var(--v2-border)] shadow-[0_14px_34px_-22px_rgba(11,83,191,0.2)]',
+    sky: 'border-[var(--v2-border)] shadow-[0_14px_34px_-22px_rgba(11,83,191,0.2)]',
+    emerald: 'border-[var(--v2-mainnet)]/25 shadow-[0_14px_34px_-22px_rgba(12,138,97,0.2)]',
+    amber: 'border-[var(--v2-testnet)]/25 shadow-[0_14px_34px_-22px_rgba(163,81,10,0.18)]',
   }
 
   const iconBgStyles = {
-    cyan: 'bg-indigo-500/10 border-indigo-500/25 text-indigo-300',
-    sky: 'bg-sky-500/10 border-sky-500/25 text-sky-300',
-    indigo: 'bg-indigo-500/10 border-indigo-500/25 text-indigo-300',
-    emerald: 'bg-emerald-500/10 border-emerald-500/25 text-emerald-300',
-    amber: 'bg-amber-500/10 border-amber-500/25 text-amber-300',
+    cyan: 'bg-[var(--v2-accent-soft)] border-[var(--v2-accent)]/15 text-[var(--v2-accent)]',
+    sky: 'bg-[var(--v2-accent-soft)] border-[var(--v2-accent)]/15 text-[var(--v2-accent)]',
+    emerald: 'bg-[var(--v2-mainnet-soft)] border-[var(--v2-mainnet)]/20 text-[var(--v2-mainnet-text)]',
+    amber: 'bg-[var(--v2-testnet-soft)] border-[var(--v2-testnet)]/20 text-[var(--v2-testnet)]',
   }
 
   return (
     <div
-      className={`w-full ${dynamicWidth ? 'min-w-[min(100%,390px)] max-w-[620px]' : 'max-w-[390px]'} mx-auto p-3.5 rounded-2xl bg-[#0f111a]/95 border space-y-3 shadow-xl animate-fade-in select-text selection:bg-indigo-500/30 selection:text-white ${borderStyles[accentColor]}`}
+      className={`w-full ${dynamicWidth ? 'min-w-[min(100%,390px)] max-w-[620px]' : 'max-w-[390px]'} mx-auto p-3.5 rounded-2xl border space-y-3 animate-fade-in select-text bg-[var(--v2-surface-solid)] selection:bg-[#0B53BF]/15 selection:text-[var(--v2-ink)] ${borderStyles[accentColor]}`}
+      style={{ fontFamily: 'var(--v2-font-sans)' }}
     >
       {/* Header */}
-      <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-white/[0.06]">
+      <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-[var(--v2-border)]">
         <div className="flex items-center gap-2.5 min-w-0">
-          <div
-            className={`w-8 h-8 rounded-xl flex items-center justify-center border shadow-inner shrink-0 ${iconBgStyles[accentColor]}`}
-          >
+          <div className={`w-8 h-8 rounded-xl flex items-center justify-center border shrink-0 ${iconBgStyles[accentColor]}`}>
             {header.icon}
           </div>
           <div className="min-w-0 select-text">
-            <h4 className="text-xs font-bold text-white tracking-wide truncate select-text cursor-text">
-              {header.title}
-            </h4>
-            <p className="text-[10px] text-slate-400 truncate leading-tight mt-0.5 select-text">
+            {header.titleBadge ? (
+              <div className="flex items-center gap-1.5 min-w-0">
+                <h4 className="text-xs font-semibold tracking-tight truncate select-text cursor-text text-[var(--v2-ink)]">
+                  {language === 'tr' ? toTurkishCardTitle(header.title) : header.title}
+                </h4>
+                {header.titleBadge}
+              </div>
+            ) : (
+              <h4 className="text-xs font-semibold tracking-tight truncate select-text cursor-text text-[var(--v2-ink)]">
+                {language === 'tr' ? toTurkishCardTitle(header.title) : header.title}
+              </h4>
+            )}
+            <p className="text-[10px] truncate leading-tight mt-0.5 select-text text-[var(--v2-ink-muted)]">
               {header.subtitle}
             </p>
           </div>
@@ -1800,14 +3097,14 @@ function ActionCardShell({
 
       {/* Hero Panel */}
       {hero && (
-        <div className="rounded-xl bg-slate-900/90 border border-slate-800/80 p-3 shadow-inner select-text">
+        <div className="rounded-xl border p-3 select-text bg-[var(--v2-surface-subtle)]/75 border-[var(--v2-border)]">
           {hero}
         </div>
       )}
 
       {/* Details Table */}
       {details && (
-        <div className="rounded-xl bg-slate-900/50 border border-slate-800/60 p-2.5 space-y-1.5 text-xs select-text">
+        <div className="rounded-xl border px-3 text-left select-text bg-[var(--v2-surface-solid)] border-[var(--v2-border)] divide-y divide-[var(--v2-border)]">
           {details}
         </div>
       )}
@@ -1817,14 +3114,14 @@ function ActionCardShell({
         <div
           role="note"
           aria-label="Pre-confirmation warnings"
-          className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-2.5 space-y-1.5 select-text"
+          className="rounded-xl border p-2.5 space-y-1.5 select-text border-[var(--v2-testnet)]/25 bg-[var(--v2-testnet-soft)]"
         >
           {warnings.map((warning) => (
             <p
               key={warning.code}
-              className="flex items-start gap-1.5 text-[10px] leading-relaxed text-amber-200 select-text"
+              className="flex items-start gap-1.5 text-[11px] leading-relaxed select-text text-[var(--v2-testnet)]"
             >
-              <AlertCircle className="w-3.5 h-3.5 shrink-0 text-amber-400 mt-[1px]" />
+              <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-[1px] text-[var(--v2-testnet)]" />
               <span className="select-text">{warning.message}</span>
             </p>
           ))}
@@ -1840,7 +3137,7 @@ function ActionCardShell({
           type="button"
           onClick={primaryAction.onClick}
           disabled={primaryAction.disabled}
-          className={`w-full py-2.5 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer shadow-lg active:scale-[0.99] disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:brightness-100 hover:brightness-110 ${primaryAction.gradient}`}
+          className={`w-full py-2.5 px-3 font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer active:scale-[0.99] disabled:opacity-50 disabled:cursor-not-allowed rounded-full transition-[transform,background-color,box-shadow] duration-150 ${primaryAction.gradient}`}
           style={primaryAction.style}
         >
           {primaryAction.icon}
@@ -1851,10 +3148,10 @@ function ActionCardShell({
           <button
             type="button"
             onClick={secondaryAction.onClick}
-            className="w-full py-2.5 px-3 rounded-xl bg-slate-900 hover:bg-slate-850 border border-slate-700/80 hover:border-slate-600 text-slate-300 hover:text-white text-xs font-semibold flex items-center justify-center gap-1 transition cursor-pointer"
+            className="w-full py-2.5 px-3 rounded-full bg-[var(--v2-surface-subtle)] hover:bg-[var(--v2-accent-soft)] border border-[var(--v2-border)] hover:border-[var(--v2-border-strong)] text-[var(--v2-ink)] text-xs font-semibold flex items-center justify-center gap-1 transition-colors cursor-pointer v2-focus-ring group"
           >
             <span>{secondaryAction.label}</span>
-            <ArrowRight className="w-3.5 h-3.5 text-slate-400 group-hover:translate-x-0.5 transition-transform" />
+            <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform text-[var(--v2-ink-muted)]" />
           </button>
         )}
       </div>

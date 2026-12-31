@@ -19,6 +19,7 @@ export interface SendSuccessReceiptProps {
   onSendAgain: () => void
   onClose?: () => void
   isInline?: boolean
+  surface?: 'light' | 'dark'
 }
 
 export const SendSuccessReceipt: React.FC<SendSuccessReceiptProps> = ({
@@ -39,10 +40,12 @@ export const SendSuccessReceipt: React.FC<SendSuccessReceiptProps> = ({
   onSendAgain,
   onClose,
   isInline = false,
+  surface = 'light',
 }) => {
   return (
     <UnifiedSuccessReceipt
       type="send"
+      surface={surface}
       amount={amount}
       tokenSymbol={tokenSymbol}
       tokenIcon={tokenIcon}

@@ -41,6 +41,13 @@ export type ExecutionProgressState =
   | 'confirmed'
   | 'failed'
 
+/** Tokens a session-key action left in the session account because the transfer to the owner did not confirm. */
+export interface SessionCustody {
+  sessionAddress: string
+  tokenAddress: string
+  tokenSymbol: string
+}
+
 export interface InlineExecutionReceipt {
   id: string
   actionType: 'swap' | 'deposit' | 'withdraw' | 'claim' | 'bridge' | 'send' | 'faucet' | 'ai_service'
@@ -48,6 +55,12 @@ export interface InlineExecutionReceipt {
   subtitle?: string
   status: 'SUCCESS' | 'PENDING' | 'FAILED' | 'CANCELED'
   txHash: string
+  /** Set when the pending hash is only a token approval: the spend itself was never submitted. */
+  pendingStage?: 'approval'
+  /** Tokens still held by the session account; the card offers to move them to the owner. */
+  sessionCustody?: SessionCustody
+  /** A FAILED action that still spent funds on-chain (an unfinished Zap): never offered as "Try Again". */
+  fundsMoved?: true
   /** Bundler operation identifier when an ERC-4337 operation is still awaiting inclusion. */
   userOpHash?: string
   /** Durable wallet-scoped budget reservation; never a signing credential. */
@@ -62,6 +75,8 @@ export interface InlineExecutionReceipt {
   toToken?: string
   amountIn?: number
   amountOut?: number
+  /** `amountOut` is the quote, not what arrived: it may be shown, never spent by a next step. */
+  isAmountOutQuoted?: true
   rate?: number
   apy?: string
   // LP Pool Deposit specific receipt fields
@@ -91,6 +106,7 @@ export interface InlineExecutionReceipt {
   txCount?: number
   fromChain?: string
   toChain?: string
+  networkMode?: 'testnet' | 'mainnet'
   recipient?: string
   userAddress?: string
   sender?: string

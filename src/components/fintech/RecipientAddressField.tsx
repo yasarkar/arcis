@@ -20,6 +20,7 @@ export interface RecipientAddressFieldProps {
   connectedAddress?: string
   autoSaveValidOnBlur?: boolean
   showRecentDropdown?: boolean
+  surface?: 'light' | 'dark'
 }
 
 export const RecipientAddressField: React.FC<RecipientAddressFieldProps> = ({
@@ -112,22 +113,22 @@ export const RecipientAddressField: React.FC<RecipientAddressFieldProps> = ({
     <div ref={containerRef} className={`relative w-full ${className}`}>
       {/* Main Input Box */}
       <div
-        className={`p-4 sm:p-5 transition-all duration-200 ${
+        className={`p-4 sm:p-5 ${
           isDropdownAttached ? 'rounded-t-2xl rounded-b-none' : 'rounded-2xl'
-        } ${
+        } transition-[border-color,background-color,box-shadow] duration-150 ${
           error
-            ? 'bg-rose-500/[0.06] border border-rose-500/30'
+            ? 'bg-[var(--v2-danger-soft)]/45 border border-[var(--v2-danger)]/60 focus-within:border-[var(--v2-danger)] focus-within:ring-2 focus-within:ring-[var(--v2-danger)]/12'
             : isValid
-            ? 'bg-[#121626]/85 hover:bg-[#15192c]/90 focus-within:bg-[#15192c] border border-indigo-500/30 focus-within:border-indigo-500/50'
-            : 'bg-[#121626]/85 hover:bg-[#15192c]/90 focus-within:bg-[#15192c] border border-white/[0.06] hover:border-white/[0.12] focus-within:border-indigo-500/40'
+              ? 'bg-[var(--v2-surface-solid)] border border-[var(--v2-mainnet)]/40 focus-within:border-[var(--v2-mainnet)]/70 focus-within:ring-2 focus-within:ring-[var(--v2-mainnet)]/12 shadow-[0_1px_2px_rgba(11,26,51,0.025)]'
+              : 'bg-[var(--v2-surface-solid)] border border-[var(--v2-border)] hover:border-[var(--v2-border-strong)] focus-within:border-[var(--v2-accent)]/55 focus-within:ring-2 focus-within:ring-[var(--v2-accent)]/12 shadow-[0_1px_2px_rgba(11,26,51,0.025)]'
         }`}
       >
         {/* Header */}
         <div className="flex items-center justify-between gap-2 mb-2.5">
           <div className="flex items-center gap-2">
             <span
-              className="text-[12px] font-semibold tracking-wider text-slate-400 uppercase"
-              style={{ fontFamily: 'var(--font-app)' }}
+              className="text-xs font-semibold text-[var(--v2-ink-muted)]"
+              style={{ fontFamily: 'var(--v2-font-sans)' }}
             >
               {label}
             </span>
@@ -137,10 +138,10 @@ export const RecipientAddressField: React.FC<RecipientAddressFieldProps> = ({
             {rightBadge}
             {isValid && !error && (
               <span
-                className="text-[11px] text-indigo-300/90 font-medium flex items-center gap-1 animate-fade-in"
+                className="text-[11px] font-medium flex items-center gap-1 animate-fade-in text-[var(--v2-mainnet-text)]"
                 title="Verified Address"
               >
-                <Check className="w-3.5 h-3.5 text-indigo-400" />
+                <Check className="w-3.5 h-3.5 text-[var(--v2-mainnet-text)]" />
               </span>
             )}
             {value ? (
@@ -149,7 +150,8 @@ export const RecipientAddressField: React.FC<RecipientAddressFieldProps> = ({
                 onClick={handleClear}
                 disabled={disabled}
                 title="Clear address"
-                className="text-xs text-slate-400 hover:text-red-400 transition-colors flex items-center gap-1 cursor-pointer active:scale-95"
+                aria-label="Clear address"
+                className="text-xs transition-colors flex items-center gap-1 cursor-pointer active:scale-95 text-[var(--v2-ink-muted)] hover:text-[var(--v2-danger)] p-1 rounded-md v2-focus-ring"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -158,7 +160,9 @@ export const RecipientAddressField: React.FC<RecipientAddressFieldProps> = ({
                 type="button"
                 onClick={handlePaste}
                 disabled={disabled}
-                className="text-xs font-medium text-indigo-400 hover:text-indigo-300 transition-colors flex items-center gap-1 cursor-pointer active:scale-95"
+                aria-label="Paste recipient address"
+                title="Paste address"
+                className="text-xs font-medium transition-colors flex items-center gap-1 cursor-pointer active:scale-95 text-[var(--v2-accent)] hover:text-[var(--v2-accent-hover)] p-1 rounded-md v2-focus-ring"
               >
                 <Clipboard className="w-3.5 h-3.5" />
               </button>
@@ -193,41 +197,37 @@ export const RecipientAddressField: React.FC<RecipientAddressFieldProps> = ({
             autoComplete="off"
             autoCorrect="off"
             spellCheck="false"
-            className="w-full bg-transparent border-0 p-0 font-mono text-sm sm:text-base text-white placeholder-slate-600 focus:outline-none"
+            className="w-full bg-transparent border-0 p-0 font-mono text-base sm:text-sm text-[var(--v2-ink)] placeholder:text-[var(--v2-ink-subtle)] focus:outline-none"
           />
         </div>
 
         {/* Footer Error Status (if any) */}
         {error && (
-          <div className="mt-2.5 pt-1.5 border-t border-white/[0.04] flex items-center gap-1.5 text-xs text-rose-400 animate-fade-in">
+          <div
+            role="alert"
+            className="mt-2.5 pt-2 border-t flex items-center gap-1.5 text-xs animate-fade-in border-[var(--v2-danger)]/20 text-[var(--v2-danger)]"
+          >
             <AlertCircle className="w-3.5 h-3.5 shrink-0" />
             <span>{error}</span>
           </div>
         )}
       </div>
 
-      {/* Attached Droplist (Bitişik Dropdown) */}
+      {/* Attached Droplist */}
       {isDropdownAttached && (
         <div
-          className="absolute left-0 right-0 top-full rounded-b-2xl overflow-hidden z-50 transition-all duration-150 animate-fade-in"
+          className="absolute left-0 right-0 top-full rounded-b-2xl overflow-hidden z-50 animate-fade-in bg-[var(--v2-surface-solid)] border border-t-0 shadow-[0_20px_44px_-12px_rgba(11,26,51,0.16),0_4px_12px_-4px_rgba(11,83,191,0.08)]"
           style={{
-            marginTop: '-1px', // Seamless connection to input bottom border
-            background: 'linear-gradient(180deg, rgba(16, 20, 36, 0.98) 0%, rgba(12, 15, 28, 0.99) 100%)',
-            backdropFilter: 'blur(24px)',
-            WebkitBackdropFilter: 'blur(24px)',
-            borderWidth: '1px',
-            borderStyle: 'solid',
+            marginTop: '-1px',
             borderColor: error
-              ? 'rgba(244, 63, 94, 0.3)'
+              ? 'rgba(200, 30, 30, 0.6)'
               : isValid
-              ? 'rgba(99, 102, 241, 0.4)'
-              : 'rgba(99, 102, 241, 0.3)',
-            borderTop: 'none',
-            boxShadow: '0 20px 40px -8px rgba(0, 0, 0, 0.9), 0 0 20px rgba(99, 102, 241, 0.12)',
+                ? 'rgba(12, 138, 97, 0.4)'
+                : 'rgba(11, 83, 191, 0.28)',
           }}
         >
           {/* Items List */}
-          <div className="max-h-52 overflow-y-auto custom-scrollbar divide-y divide-white/[0.04]">
+          <div className="max-h-52 overflow-y-auto custom-scrollbar divide-y divide-[var(--v2-border)]">
             {filteredRecipients.map((item) => {
               const isSelected = value.trim().toLowerCase() === item.address.toLowerCase()
               return (
@@ -238,23 +238,25 @@ export const RecipientAddressField: React.FC<RecipientAddressFieldProps> = ({
                     onChange(item.address)
                     setIsDropdownOpen(false)
                   }}
-                  className={`w-full flex items-center justify-between px-4 py-2.5 text-xs transition cursor-pointer group ${
+                  className={`w-full flex items-center justify-between px-4 py-2.5 text-xs transition-colors cursor-pointer group ${
                     isSelected
-                      ? 'bg-indigo-500/15 text-indigo-300 font-medium'
-                      : 'text-slate-200 hover:bg-white/[0.06] hover:text-white'
+                      ? 'bg-[var(--v2-accent-soft)] text-[var(--v2-accent)] font-medium'
+                      : 'text-[var(--v2-ink-muted)] hover:bg-[var(--v2-surface-subtle)] hover:text-[var(--v2-ink)]'
                   }`}
                 >
                   <div className="flex items-center gap-2.5 min-w-0 pr-2">
                     <div className="flex flex-col min-w-0">
                       <span
-                        className="font-mono text-xs text-slate-200 group-hover:text-white truncate"
+                        className={`font-mono text-xs truncate ${
+                          isSelected ? 'text-[var(--v2-accent)]' : 'text-[var(--v2-ink)]'
+                        }`}
                         title={item.address}
                       >
-                      {item.address}
+                        {item.address}
                       </span>
-                      <div className="flex items-center gap-2 text-[10px] text-slate-500">
+                      <div className="flex items-center gap-2 text-[10px] text-[var(--v2-ink-muted)]">
                         {item.label && (
-                          <span className="text-indigo-400/90 font-medium truncate max-w-[120px]">
+                          <span className="text-[var(--v2-accent)] font-medium truncate max-w-[120px]">
                             {item.label}
                           </span>
                         )}

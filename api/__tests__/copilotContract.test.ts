@@ -3,14 +3,14 @@
 // If either side drifts — serialized field names, or the chat-history role mapping — these fail.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { POST } from '../copilot'
+import { POST } from '../_routes/copilot'
 import { formatPortfolioForPrompt } from '../../src/utils/portfolioPrompt'
 import {
   formatPortfolioForPrompt as serviceFormatPortfolioForPrompt,
   type PortfolioSnapshot,
 } from '../../src/services/portfolioContextService'
 
-const WALLET = '0xAbCd000000000000000000000000000000001234'
+const WALLET = '0xAbcd000000000000000000000000000000001234'
 
 /** A populated snapshot in exactly the shape the browser sends. */
 const POPULATED_PORTFOLIO: PortfolioSnapshot = {
@@ -20,8 +20,6 @@ const POPULATED_PORTFOLIO: PortfolioSnapshot = {
   liquidWeth: 0.25,
   liquidCirBtc: 0.0013,
   vaultStakedUsdc: 108.42,
-  vaultApy: 8.42,
-  estimatedYearlyYieldUsdc: 9.13,
   gatewayTotalUsdc: 40,
   gatewayBreakdown: [{ domain: 3, chainName: 'Domain 3', balanceUsdc: 40 }],
   totalNetWorthUsd: 166.26,
@@ -62,6 +60,7 @@ async function captureUpstreamRequest(payload: Record<string, unknown>) {
   const [, init] = fetchSpy.mock.calls[0] as unknown as [string, any]
   const body = JSON.parse(init.body as string) as {
     messages: Array<{ role: string; content: string }>
+    tools?: any[]; tool_choice?: string
   }
   return { res, body }
 }
@@ -95,6 +94,8 @@ describe('portfolio prompt contract', () => {
     expect(text).toContain('108.42 USDC allocated')
     expect(text).toContain('Total Net Worth: 166.26 USD')
     expect(text).not.toContain('0.00 USDC (0% idle yield)')
+    // No live source measures the vault rate, so none reaches the model.
+    expect(text).not.toMatch(/APY|APR|\/year/)
   })
 
   it('delivers those non-zero values into the system prompt the model receives', async () => {
@@ -112,6 +113,62 @@ describe('portfolio prompt contract', () => {
     expect(system.content).toContain('108.42 USDC allocated')
     expect(system.content).toContain('Total Net Worth: 166.26 USD')
     expect(system.content).toContain('Circle Gateway Omnichain USDC: 40.00 USDC (Domain 3: 40)')
+    expect(system.content).toContain('Never state an APY, APR or projected earnings')
+    expect(JSON.stringify(body)).not.toMatch(/\d(?:\.\d+)?% AP[YR]/)
+  })
+
+  it('never offers the bridge tool for a Gateway balance: it moves wallet USDC over CCTP', async () => {
+    const { body } = await captureUpstreamRequest({ userPrompt: 'analyse my portfolio', portfolio: POPULATED_PORTFOLIO })
+    expect(body.messages[0].content).toMatch(/Gateway unified balance.*Do NOT call execute_bridge for it/)
+    const bridge = body.tools!.find((t: any) => t.function.name === 'execute_bridge')
+    expect(bridge.function.description).toContain('Circle CCTP')
+    expect(bridge.function.description).not.toContain('Gateway')
+  })
+
+  it('lets the model prepare an action for a request, never for a question', async () => {
+    const choice = async (userPrompt: string) =>
+      (await captureUpstreamRequest({ userPrompt, portfolio: POPULATED_PORTFOLIO })).body.tool_choice
+    expect(await choice('deposit 5 USDC')).toBe('auto')
+    // Every tool is refused without a command, so offering one here cost the user the whole answer.
+    for (const text of ['portföyümü analiz et', 'strateji öner', 'portföyümün riski nedir?', 'What is EURC?']) expect(await choice(text)).toBe('none')
+  })
+
+  it('asks the model for advice as text, not as a tool call', async () => {
+    const { body } = await captureUpstreamRequest({ userPrompt: 'strateji öner', portfolio: POPULATED_PORTFOLIO })
+    expect(body.messages[0].content).toContain('Never call a tool for advice')
+    expect(body.messages[0].content).not.toContain('and call execute_deposit_yield')
+  })
+
+  it.each(['testnet', 'mainnet'] as const)('tells the model to answer in the language of the conversation (%s)', async (networkMode) => {
+    const system = async (userPrompt: string, chatHistory: unknown[] = []) =>
+      (await captureUpstreamRequest({ userPrompt, networkMode, chatHistory })).body.messages[0].content
+    expect(await system('Arcis nedir?')).toContain('Write the whole reply in Turkish')
+    expect(await system('What is EURC?')).toContain('Reply in the language the user writes in')
+    const chip = 'Analyze my wallet portfolio and propose the optimal DeFi yield strategy.'
+    expect(await system(chip)).not.toContain('Write the whole reply in Turkish')
+    expect(await system(chip, [{ role: 'user', content: 'merhaba, bakiyem ne kadar?' }])).toContain('Write the whole reply in Turkish')
+  })
+
+  it('offers only the read-only previews on Mainnet when there is no command', async () => {
+    const names = async (userPrompt: string) =>
+      (await captureUpstreamRequest({ userPrompt, networkMode: 'mainnet' })).body.tools!.map((t: any) => t.function.name)
+    expect(await names('strateji öner')).toEqual(['recommend_earn', 'recommend_borrow'])
+    expect(await names('swap 5 USDC to EURC')).toContain('execute_swap')
+  })
+
+  it.each(['testnet', 'mainnet'] as const)('keeps the written advice when the model calls a tool anyway (%s)', async (networkMode) => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ choices: [{ message: {
+      content: 'Keep 50 USDC liquid.',
+      tool_calls: [{ function: { name: 'execute_swap', arguments: '{"fromToken":"USDC","toToken":"EURC","amount":900}' } }],
+    } }] })))
+    const res = await POST(new Request('http://localhost/api/copilot', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'x-forwarded-for': nextIp() },
+      body: JSON.stringify({ userPrompt: 'strateji öner', networkMode }),
+    }))
+    const data = await res.json()
+    expect(data.message).toContain('Keep 50 USDC liquid.')
+    expect(data.message).toContain('No transaction prepared')
+    expect(data.actionPayload).toBeUndefined()
   })
 
   it('builds the block server-side rather than trusting a client-supplied string', async () => {
@@ -123,6 +180,21 @@ describe('portfolio prompt contract', () => {
 
     expect(body.messages[0].content).not.toContain('INJECTED PORTFOLIO TEXT')
     expect(body.messages[0].content).toContain('- Liquid USDC (Arc Testnet): 12.34 USDC')
+  })
+
+  it('gives the Mainnet model the live Mainnet balances, and only those', async () => {
+    const ask = async (portfolio: object) =>
+      (await captureUpstreamRequest({ userPrompt: 'portföyümü analiz et', networkMode: 'mainnet', portfolio })).body.messages[0].content
+    const live = await ask({ ...POPULATED_PORTFOLIO, networkMode: 'mainnet', unreadable: ['liquidEurc'] })
+    expect(live).toContain('- Liquid USDC (Arc Mainnet): 12.34 USDC')
+    expect(live).toContain('- Liquid EURC (Arc Mainnet): unavailable')
+    expect(live).toContain('never report it as zero')
+    // A Testnet snapshot or the placeholder of a missing wallet says nothing about Mainnet holdings.
+    for (const other of [POPULATED_PORTFOLIO, { ...POPULATED_PORTFOLIO, networkMode: 'mainnet', walletAddress: '0xDemo...Wallet' }]) {
+      const prompt = await ask(other)
+      expect(prompt).toContain('(Wallet not connected)')
+      expect(prompt).not.toContain('12.34')
+    }
   })
 
   it('falls back to the not-connected placeholder when no snapshot is sent', async () => {
@@ -251,7 +323,7 @@ describe('transaction tool amount validation', () => {
 })
 
 describe('A01 locale-safe user amounts', () => {
-  it.each(['1.000', '1,000', '1.2.3', '-1,5'])('refuses %s before contacting the provider', async amount => {
+  it.each(['1.234', '1,234', '1.2.3', '-1,5'])('refuses %s before contacting the provider', async amount => {
     const fetchSpy = stubProvider({ content: 'Prepared', tool_calls: [{ function: { name: 'execute_send', arguments: JSON.stringify({ amount: 1000, recipient: WALLET, token: 'USDC' }) } }] })
     const res = await POST(new Request('http://localhost/api/copilot', {
       method: 'POST', headers: { 'Content-Type': 'application/json', 'x-forwarded-for': nextIp() },
@@ -271,6 +343,81 @@ describe('A01 locale-safe user amounts', () => {
     }))
     const body = await res.json()
     expect(body.actionPayload?.data?.amount).toBe(1.5)
+  })
+})
+
+describe('the user\'s words decide recipient, token, amount and target', () => {
+  const ask = async (userPrompt: string, networkMode: 'testnet' | 'mainnet') => {
+    const res = await POST(new Request('http://localhost/api/copilot', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'x-forwarded-for': nextIp() },
+      body: JSON.stringify({ userPrompt, networkMode }),
+    }))
+    return res.json()
+  }
+
+  it('opens the card of a Mainnet command although the model answers with words alone', async () => {
+    stubProvider({ content: 'Gönderim talebi alındı. Onay kartı açılıyor.' })
+    const body = await ask(`send 5 USDC to ${WALLET}`, 'mainnet')
+    expect(body.actionPayload).toMatchObject({ type: 'interactive_send', revision: 1, data: { amount: 5, recipient: WALLET, chain: 'Arc' } })
+    expect(body.message).not.toContain('açılıyor')
+  })
+
+  it('tells the model on Mainnet that a message which is no command opens no card', async () => {
+    const system = async (userPrompt: string) =>
+      (await captureUpstreamRequest({ userPrompt, networkMode: 'mainnet' })).body.messages[0].content
+    expect(await system('portföyümü analiz et')).toContain('no transaction card opens for it')
+    expect(await system(`send 5 USDC to ${WALLET}`)).not.toContain('no transaction card opens for it')
+  })
+
+  it('keeps the recipient named in a bridge command', async () => {
+    stubProvider({ content: '', tool_calls: [{ function: { name: 'execute_bridge', arguments: JSON.stringify({ amount: 5 }) } }] })
+    const body = await ask(`bridge 5 USDC to Base to ${WALLET}`, 'mainnet')
+    expect(body.actionPayload?.data).toMatchObject({ amount: 5, toChain: 'Base', recipient: WALLET })
+  })
+
+  it('does not read the Ethereum network as the ETH token', async () => {
+    stubProvider({ content: '', tool_calls: [{ function: { name: 'execute_send', arguments: JSON.stringify({ amount: 50, token: 'WETH', recipient: WALLET }) } }] })
+    const body = await ask(`send 50 USDC to ${WALLET} on Ethereum`, 'mainnet')
+    expect(body.actionPayload?.data).toMatchObject({ amount: 50, tokenSymbol: 'USDC', chain: 'Ethereum' })
+  })
+
+  it.each(['ETH', 'WETH'])('sends %s on Ethereum when that was written, whatever the model says', async (written) => {
+    const other = written === 'ETH' ? 'WETH' : 'ETH'
+    stubProvider({ content: '', tool_calls: [{ function: { name: 'execute_send', arguments: JSON.stringify({ amount: 0.001, token: other, recipient: WALLET }) } }] })
+    const body = await ask(`send 0.001 ${written} to ${WALLET} on Ethereum`, 'mainnet')
+    expect(body.actionPayload?.data).toMatchObject({ amount: 0.001, tokenSymbol: written, chain: 'Ethereum' })
+  })
+
+  it.each(['testnet', 'mainnet'] as const)('refuses an over-long send address before calling the provider (%s)', async mode => {
+    const fetchSpy = stubProvider({ content: '', tool_calls: [{ function: { name: 'execute_send', arguments: JSON.stringify({ amount: 5, token: 'USDC', recipient: WALLET }) } }] })
+    const body = await ask(`${WALLET}44 adresine 5 USDC gönder`, mode)
+    expect(body.actionPayload).toBeUndefined()
+    expect(body.message).toContain('Geçersiz alıcı')
+    expect(fetchSpy).not.toHaveBeenCalled()
+  })
+
+  it.each(['testnet', 'mainnet'] as const)('asks which of two send addresses to pay before calling the provider (%s)', async mode => {
+    const fetchSpy = stubProvider({ content: '', tool_calls: [{ function: { name: 'execute_send', arguments: JSON.stringify({ amount: 5, token: 'USDC', recipient: WALLET }) } }] })
+    const body = await ask(`send 5 USDC to ${WALLET} and 0x3333333333333333333333333333333333333333`, mode)
+    expect(body.actionPayload).toBeUndefined()
+    expect(body.message).toContain('Hangi alıcı')
+    expect(fetchSpy).not.toHaveBeenCalled()
+  })
+
+  it.each(['testnet', 'mainnet'] as const)('never turns an EURC bridge into a USDC bridge (%s)', async mode => {
+    const fetchSpy = vi.fn()
+    vi.stubGlobal('fetch', fetchSpy)
+    const body = await ask("50 EURC'yi Base'e köprüle", mode)
+    expect(body.actionPayload).toMatchObject({ type: 'bridge_preview', data: { tokenSymbol: 'EURC', amountDecimal: '50', networkMode: mode } })
+    expect((await ask('bridge 1 WETH to Base', mode)).actionPayload).toBeUndefined()
+    expect(fetchSpy.mock.calls.filter(([url]) => String(url).includes('openrouter.ai'))).toHaveLength(0)
+  })
+
+  it.each(['testnet', 'mainnet'] as const)('never turns a Gateway deposit into a vault or Earn card (%s)', async mode => {
+    const fetchSpy = stubProvider({ content: '', tool_calls: [{ function: { name: mode === 'mainnet' ? 'recommend_earn' : 'execute_deposit_yield', arguments: JSON.stringify({ amount: 50 }) } }] })
+    const body = await ask("gateway'e 50 USDC yatır", mode)
+    expect(body.actionPayload).toMatchObject({ type: 'gateway_preview', data: { action: 'deposit', amountDecimal: '50', networkMode: mode } })
+    expect(fetchSpy).not.toHaveBeenCalled()
   })
 })
 
@@ -346,6 +493,7 @@ describe('cirBTC token contract', () => {
     expect(JSON.stringify(body.tools)).toContain('execute_add_liquidity')
     expect(JSON.stringify(body.tools)).toContain('execute_claim_fees')
     expect(JSON.stringify(body.tools)).toContain('execute_remove_liquidity')
+    expect(JSON.stringify(body.tools)).toContain('execute_withdraw_yield')
     expect(JSON.stringify(body.tools)).not.toContain('execute_faucet')
     expect(JSON.stringify(body.tools)).not.toContain('Solana Devnet')
     // Arc has no WBTC deployment, so the send tool must not list it as sendable.
@@ -377,7 +525,7 @@ describe('cirBTC token contract', () => {
     const body = await res.json()
 
     expect(body.actionPayload).toBeUndefined()
-    expect(body.message).toContain('WBTC is not available on Arc Testnet')
+    expect(body.message).toContain('WBTC is not available on Arc.')
     expect(body.message).toContain('cirBTC')
   })
 

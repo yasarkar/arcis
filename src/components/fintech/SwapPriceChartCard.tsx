@@ -5,53 +5,30 @@ import {
   TrendingUp,
 } from 'lucide-react'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import CirBtcIcon from '../../assets/Token-Icon/cirBTC Token.svg'
-import CircleIcon from '../../assets/Token-Icon/CIRCLE Token.svg'
-import EurcIcon from '../../assets/Token-Icon/EURC Token.svg'
-import UsdcIcon from '../../assets/Token-Icon/USDC Token.svg'
-import { WethIcon, SonicIcon, PhrsIcon, XplIcon, OkbIcon } from '../../config/tokenIcons'
+import { CircleIcon, getTokenIcon } from '../../config/tokenIcons'
 import { usePairChartData } from '../../hooks/usePairChartData'
 import { type ChartCandlePoint } from '../../services/chartDataService'
 import { Tooltip } from '../common/Tooltip'
 
-const TOKEN_ICON_MAP: Record<string, string> = {
-  USDC: UsdcIcon,
-  EURC: EurcIcon,
-  CIRBTC: CirBtcIcon || CircleIcon,
-  BTC: CirBtcIcon || CircleIcon,
-  WBTC: CirBtcIcon || CircleIcon,
-  WETH: WethIcon,
-  ETH: WethIcon,
-  S: SonicIcon,
-  SONIC: SonicIcon,
-  PHRS: PhrsIcon,
-  PHAROS: PhrsIcon,
-  XPL: XplIcon,
-  PLASMA: XplIcon,
-  OKB: OkbIcon,
-  XLAYER: OkbIcon,
-  'X-LAYER': OkbIcon,
-}
-
-const TOKEN_COLOR_MAP: Record<string, string> = {
-  BTC: '#F7931A',
-  CIRBTC: '#F7931A',
-  WBTC: '#F7931A',
-  ETH: '#627EEA',
-  WETH: '#627EEA',
-  EURC: '#06B6D4',
-  SOL: '#14F195',
-  AVAX: '#E84142',
-  USDC: '#2775CA',
-  S: '#FFFFFF',
-  SONIC: '#FFFFFF',
-  PHRS: '#0007B9',
-  PHAROS: '#0007B9',
-  XPL: '#FFFFFF',
-  PLASMA: '#FFFFFF',
-  OKB: '#FFFFFF',
-  XLAYER: '#FFFFFF',
-  'X-LAYER': '#FFFFFF',
+const LIGHT_TOKEN_COLOR_MAP: Record<string, string> = {
+  BTC: '#C26D0E',
+  CIRBTC: '#C26D0E',
+  WBTC: '#C26D0E',
+  ETH: '#3B5BDB',
+  WETH: '#3B5BDB',
+  EURC: '#0B7490',
+  SOL: '#087351',
+  AVAX: '#C81E1E',
+  USDC: '#0B53BF',
+  S: '#0B53BF',
+  SONIC: '#0B53BF',
+  PHRS: '#0B53BF',
+  PHAROS: '#0B53BF',
+  XPL: '#0B53BF',
+  PLASMA: '#0B53BF',
+  OKB: '#0B53BF',
+  XLAYER: '#0B53BF',
+  'X-LAYER': '#0B53BF',
 }
 
 interface SwapPriceChartCardProps {
@@ -59,6 +36,7 @@ interface SwapPriceChartCardProps {
   tokenOut: string
   isInline?: boolean
   className?: string
+  surface?: 'light' | 'dark'
 }
 
 export const SwapPriceChartCard: React.FC<SwapPriceChartCardProps> = ({
@@ -97,7 +75,7 @@ export const SwapPriceChartCard: React.FC<SwapPriceChartCardProps> = ({
   const baseSymbol = chartData?.baseSymbol || activeChartToken
   const quoteSymbol = chartData?.quoteSymbol || (isReversed ? tokenIn : tokenOut)
 
-  const accentColor = TOKEN_COLOR_MAP[baseSymbol.toUpperCase()] || '#F7931A'
+  const accentColor = LIGHT_TOKEN_COLOR_MAP[baseSymbol.toUpperCase()] || '#0B53BF'
 
   const toggleChartOrder = () => {
     setIsReversed((prev) => !prev)
@@ -307,10 +285,8 @@ export const SwapPriceChartCard: React.FC<SwapPriceChartCardProps> = ({
     setHoverPosition(null)
   }
 
-  const baseIcon = TOKEN_ICON_MAP[baseSymbol.toUpperCase()] || CirBtcIcon || CircleIcon
-  const quoteIcon = TOKEN_ICON_MAP[quoteSymbol.toUpperCase()] || UsdcIcon
-  const tokenInIcon = TOKEN_ICON_MAP[tokenIn.toUpperCase()] || CirBtcIcon || CircleIcon
-  const tokenOutIcon = TOKEN_ICON_MAP[tokenOut.toUpperCase()] || UsdcIcon
+  const tokenInIcon = getTokenIcon(tokenIn) || CircleIcon
+  const tokenOutIcon = getTokenIcon(tokenOut) || CircleIcon
 
   const firstToken = isReversed ? tokenOut : tokenIn
   const secondToken = isReversed ? tokenIn : tokenOut
@@ -320,33 +296,21 @@ export const SwapPriceChartCard: React.FC<SwapPriceChartCardProps> = ({
   return (
     <div
       ref={containerRef}
-      className={`relative w-full arc-animate-reveal flex flex-col justify-between transition-all duration-300 ${className}`}
+      className={`relative w-full arc-animate-reveal flex flex-col justify-between meridian-glass rounded-2xl transition-[border-color,box-shadow] duration-200 ${
+        isInline ? 'p-6 sm:p-8' : 'p-5 sm:p-7'
+      } ${className}`}
       style={{
         maxWidth: isInline ? '600px' : '520px',
-        minHeight: isInline ? '680px' : undefined,
-        padding: isInline ? '32px 32px 32px 32px' : '28px 26px 30px 26px',
-        borderRadius: '32px',
-        background: 'linear-gradient(180deg, rgba(14, 17, 30, 0.96) 0%, rgba(10, 12, 22, 0.98) 100%)',
-        backdropFilter: 'blur(24px)',
-        WebkitBackdropFilter: 'blur(24px)',
-        border: '1px solid rgba(255, 255, 255, 0.08)',
-        boxShadow: '0 0 0 1px rgba(255, 255, 255, 0.05), 0 28px 56px -12px rgba(0, 0, 0, 0.7)',
-        fontFamily: 'var(--font-app)',
+        minHeight: isInline ? '540px' : undefined,
+        fontFamily: 'var(--v2-font-sans)',
       }}
     >
-      {/* Ambient Top Glow */}
-      <div
-        className="pointer-events-none absolute -top-24 left-1/2 -translate-x-1/2 w-64 h-32 rounded-full blur-3xl opacity-25"
-        style={{
-          background: `radial-gradient(ellipse at center, ${accentColor} 0%, rgba(99, 102, 241, 0.15) 70%, transparent 100%)`,
-        }}
-      />
-
       {/* Card Header (Interactive Route Button & Close) */}
-      <div className="relative z-20 flex items-center justify-between pb-3.5 mb-2 border-b border-white/[0.06]">
+      <div className="relative z-20 flex items-center justify-between pb-4 mb-3 border-b border-[var(--v2-border)]">
         {/* Interactive Swap Route Toggle Button */}
         <div className="flex items-center gap-2">
           <Tooltip
+            surface="light"
             content={`Click to switch order: ${secondToken} ⇄ ${firstToken}`}
             position="bottom"
             align="start"
@@ -354,26 +318,24 @@ export const SwapPriceChartCard: React.FC<SwapPriceChartCardProps> = ({
             <button
               type="button"
               onClick={toggleChartOrder}
-              className="group relative flex items-center gap-2 px-3 py-1.5 rounded-2xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] hover:border-white/[0.18] shadow-inner transition-all duration-300 cursor-pointer select-none active:scale-95"
+              className="group relative flex items-center gap-2 px-3.5 py-1.5 border cursor-pointer select-none active:scale-95 rounded-full bg-[var(--v2-surface-subtle)] hover:bg-[var(--v2-accent-soft)] border-[var(--v2-border)] hover:border-[var(--v2-border-strong)] transition-[transform,background-color,border-color] duration-150 v2-focus-ring"
             >
               {/* First Token */}
               <div
                 key={`first-${firstToken}`}
-                className="flex items-center gap-1.5 transition-all duration-300 ease-out transform animate-fade-in"
+                className="flex items-center gap-1.5 animate-fade-in"
               >
                 <img
                   src={firstIcon}
                   alt={firstToken}
                   className="w-4 h-4 rounded-full object-contain transition-transform duration-300 group-hover:scale-105"
                 />
-                <span className="text-xs font-semibold text-white tracking-wide">{firstToken}</span>
+                <span className="text-xs font-semibold tracking-wide text-[var(--v2-ink)]">{firstToken}</span>
               </div>
 
               {/* Direction Switch Arrow Icon */}
               <div
-                className={`w-4 h-4 flex items-center justify-center text-slate-400 group-hover:text-white transition-transform duration-500 ease-in-out ${
-                  isReversed ? 'rotate-180' : 'rotate-0'
-                }`}
+                className={`w-4 h-4 flex items-center justify-center transition-transform duration-500 ease-in-out text-[var(--v2-ink-muted)] group-hover:text-[var(--v2-accent)] ${isReversed ? 'rotate-180' : 'rotate-0'}`}
               >
                 <ArrowRightLeft className="w-3.5 h-3.5" />
               </div>
@@ -381,14 +343,14 @@ export const SwapPriceChartCard: React.FC<SwapPriceChartCardProps> = ({
               {/* Second Token */}
               <div
                 key={`second-${secondToken}`}
-                className="flex items-center gap-1.5 transition-all duration-300 ease-out transform animate-fade-in"
+                className="flex items-center gap-1.5 animate-fade-in"
               >
                 <img
                   src={secondIcon}
                   alt={secondToken}
                   className="w-4 h-4 rounded-full object-contain transition-transform duration-300 group-hover:scale-105"
                 />
-                <span className="text-xs font-semibold text-slate-300 tracking-wide">{secondToken}</span>
+                <span className="text-xs font-semibold tracking-wide text-[var(--v2-ink-muted)]">{secondToken}</span>
               </div>
             </button>
           </Tooltip>
@@ -397,34 +359,37 @@ export const SwapPriceChartCard: React.FC<SwapPriceChartCardProps> = ({
       </div>
 
       {/* Hero Price & 24h Change */}
-      <div className="relative z-10 my-2 space-y-1">
+      <div className="relative z-10 my-2 space-y-1.5">
         <div className="flex items-baseline gap-3 flex-wrap">
-          <span className="text-3xl sm:text-4xl font-extrabold text-white tracking-tight">
-            {formatPrice(activePrice)}
+          <span className="text-3xl sm:text-4xl tracking-tight font-semibold text-[var(--v2-ink)] v2-tabular">
+            {activePrice <= 0 ? '—' : formatPrice(activePrice)}
           </span>
 
-          <span
-            className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold border ${isPositive
-                ? 'text-emerald-400 bg-emerald-500/10 border-emerald-500/25'
-                : 'text-rose-400 bg-rose-500/10 border-rose-500/25'
+          {!isLoading && !isError && points.length > 0 && (
+            <span
+              className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold border v2-tabular ${
+                isPositive
+                  ? 'text-[var(--v2-mainnet-text)] bg-[var(--v2-mainnet-soft)] border-[var(--v2-mainnet)]/25'
+                  : 'text-[var(--v2-danger)] bg-[var(--v2-danger-soft)] border-[var(--v2-danger)]/25'
               }`}
-          >
-            {isPositive ? <TrendingUp className="w-3.5 h-3.5" /> : <TrendingDown className="w-3.5 h-3.5" />}
-            {isPositive ? '+' : ''}
-            {priceChangePercent.toFixed(2)}%
-          </span>
+            >
+              {isPositive ? <TrendingUp className="w-3.5 h-3.5" /> : <TrendingDown className="w-3.5 h-3.5" />}
+              {isPositive ? '+' : ''}
+              {priceChangePercent.toFixed(2)}%
+            </span>
+          )}
         </div>
 
         {/* 24h High / Low Stats */}
-        <div className="flex items-center gap-3 text-[11px] text-slate-400 font-medium">
+        <div className="flex items-center gap-3 text-xs font-medium text-[var(--v2-ink-muted)]">
           {chartData?.highPrice && (
             <span>
-              24h High: <span className="text-slate-200 font-mono">{formatPrice(chartData.highPrice)}</span>
+              24h High: <span className="font-mono text-[var(--v2-ink)] v2-tabular">{formatPrice(chartData.highPrice)}</span>
             </span>
           )}
           {chartData?.lowPrice && (
             <span>
-              24h Low: <span className="text-slate-200 font-mono">{formatPrice(chartData.lowPrice)}</span>
+              24h Low: <span className="font-mono text-[var(--v2-ink)] v2-tabular">{formatPrice(chartData.lowPrice)}</span>
             </span>
           )}
         </div>
@@ -433,9 +398,17 @@ export const SwapPriceChartCard: React.FC<SwapPriceChartCardProps> = ({
       {/* Interactive Chart Canvas (SVG) */}
       <div className="relative z-10 w-full my-auto py-2">
         {isLoading && points.length === 0 ? (
-          <div className="w-full h-[260px] flex flex-col items-center justify-center gap-3 rounded-2xl bg-white/[0.02] border border-white/[0.04]">
-            <Activity className="w-6 h-6 text-indigo-400 animate-spin" />
-            <span className="text-xs text-slate-400">Fetching live market data...</span>
+          <div className="w-full aspect-[460/260] flex flex-col items-center justify-center gap-3 rounded-2xl border bg-[var(--v2-surface-subtle)]/70 border-[var(--v2-border)]">
+            <Activity className="w-6 h-6 animate-spin text-[var(--v2-accent)]" />
+            <span className="text-xs text-[var(--v2-ink-muted)]">Fetching live market data...</span>
+          </div>
+        ) : isError || points.length === 0 ? (
+          <div
+            role="status"
+            className="w-full aspect-[460/260] flex flex-col items-center justify-center gap-1.5 rounded-2xl border border-[var(--v2-border)] bg-[var(--v2-surface-subtle)]/60 text-center px-4"
+          >
+            <span className="text-sm font-semibold text-[var(--v2-ink)]">Price history unavailable</span>
+            <span className="text-xs text-[var(--v2-ink-muted)]">Market chart data could not be loaded right now.</span>
           </div>
         ) : (
           <div className="relative w-full select-none">
@@ -459,14 +432,14 @@ export const SwapPriceChartCard: React.FC<SwapPriceChartCardProps> = ({
 
                 {/* Area Gradient */}
                 <linearGradient id="chartAreaGradient" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor={accentColor} stopOpacity="0.45" />
-                  <stop offset="60%" stopColor={accentColor} stopOpacity="0.10" />
+                  <stop offset="0%" stopColor={accentColor} stopOpacity="0.26" />
+                  <stop offset="60%" stopColor={accentColor} stopOpacity="0.07" />
                   <stop offset="100%" stopColor={accentColor} stopOpacity="0.00" />
                 </linearGradient>
 
                 {/* Subtle Glow Filter for Line */}
                 <filter id="lineGlow" x="-20%" y="-20%" width="140%" height="140%">
-                  <feDropShadow dx="0" dy="2" stdDeviation="3" floodColor={accentColor} floodOpacity="0.35" />
+                  <feDropShadow dx="0" dy="2" stdDeviation="3" floodColor={accentColor} floodOpacity="0.22" />
                 </filter>
               </defs>
 
@@ -478,7 +451,7 @@ export const SwapPriceChartCard: React.FC<SwapPriceChartCardProps> = ({
                   y1={tick.y}
                   x2={chartGeometry.svgWidth - chartGeometry.padding.right}
                   y2={tick.y}
-                  stroke="rgba(255, 255, 255, 0.05)"
+                  stroke="rgba(11, 83, 191, 0.09)"
                   strokeWidth="1"
                   strokeDasharray="4 4"
                 />
@@ -492,7 +465,7 @@ export const SwapPriceChartCard: React.FC<SwapPriceChartCardProps> = ({
                   y1={chartGeometry.padding.top}
                   x2={tick.x}
                   y2={chartGeometry.svgHeight - chartGeometry.padding.bottom}
-                  stroke="rgba(255, 255, 255, 0.03)"
+                  stroke="rgba(11, 83, 191, 0.06)"
                   strokeWidth="1"
                   strokeDasharray="4 4"
                 />
@@ -504,9 +477,9 @@ export const SwapPriceChartCard: React.FC<SwapPriceChartCardProps> = ({
                   key={`y-tick-${i}`}
                   x={chartGeometry.svgWidth - chartGeometry.padding.right + 8}
                   y={tick.y + 3.5}
-                  fill="rgba(148, 163, 184, 0.75)"
+                  fill="rgba(58, 80, 110, 0.85)"
                   fontSize="9.5"
-                  fontFamily="monospace"
+                  fontFamily="var(--v2-font-mono)"
                   textAnchor="start"
                 >
                   {formatYAxisTick(tick.price)}
@@ -538,7 +511,7 @@ export const SwapPriceChartCard: React.FC<SwapPriceChartCardProps> = ({
                 <g>
                   {chartGeometry.pointCoords.map((coord, i) => {
                     const isGreen = coord.point.close >= coord.point.open
-                    const candleColor = isGreen ? '#10B981' : '#EF4444'
+                    const candleColor = isGreen ? '#0C8A61' : '#C81E1E'
                     const bodyTop = Math.min(coord.openY, coord.closeY)
                     const bodyHeight = Math.max(2, Math.abs(coord.closeY - coord.openY))
                     const barWidth = Math.max(3, Math.min(10, chartGeometry.plotWidth / points.length - 2))
@@ -578,7 +551,7 @@ export const SwapPriceChartCard: React.FC<SwapPriceChartCardProps> = ({
                     y1={chartGeometry.padding.top}
                     x2={hoverPosition.x}
                     y2={chartGeometry.svgHeight - chartGeometry.padding.bottom}
-                    stroke="rgba(255, 255, 255, 0.4)"
+                    stroke="rgba(11, 83, 191, 0.35)"
                     strokeWidth="1"
                     strokeDasharray="3 3"
                   />
@@ -588,7 +561,7 @@ export const SwapPriceChartCard: React.FC<SwapPriceChartCardProps> = ({
                     y1={hoverPosition.y}
                     x2={chartGeometry.svgWidth - chartGeometry.padding.right}
                     y2={hoverPosition.y}
-                    stroke="rgba(255, 255, 255, 0.4)"
+                    stroke="rgba(11, 83, 191, 0.35)"
                     strokeWidth="1"
                     strokeDasharray="3 3"
                   />
@@ -610,9 +583,9 @@ export const SwapPriceChartCard: React.FC<SwapPriceChartCardProps> = ({
                   key={`x-tick-${i}`}
                   x={tick.x}
                   y={chartGeometry.svgHeight - 10}
-                  fill="rgba(148, 163, 184, 0.65)"
+                  fill="rgba(58, 80, 110, 0.85)"
                   fontSize="9.5"
-                  fontFamily="var(--font-app)"
+                  fontFamily="var(--v2-font-sans)"
                   textAnchor="middle"
                 >
                   {tick.label}
@@ -623,16 +596,13 @@ export const SwapPriceChartCard: React.FC<SwapPriceChartCardProps> = ({
             {/* Floating Tooltip Pill */}
             {hoveredPoint && hoverPosition && (
               <div
-                className="pointer-events-none absolute z-30 transform -translate-x-1/2 -translate-y-full px-3 py-1.5 rounded-xl border shadow-xl backdrop-blur-md space-y-0.5 animate-fade-in"
+                className="pointer-events-none absolute z-30 transform -translate-x-1/2 -translate-y-full px-3 py-1.5 rounded-xl border space-y-0.5 animate-fade-in bg-[var(--v2-surface-solid)] border-[var(--v2-border)] shadow-[0_14px_32px_-12px_rgba(11,26,51,0.2)]"
                 style={{
                   left: `${(hoverPosition.x / chartGeometry.svgWidth) * 100}%`,
                   top: `${Math.max(10, (hoverPosition.y / chartGeometry.svgHeight) * 100 - 10)}%`,
-                  background: 'rgba(15, 18, 32, 0.95)',
-                  borderColor: 'rgba(255, 255, 255, 0.12)',
-                  boxShadow: '0 8px 24px -4px rgba(0, 0, 0, 0.8)',
                 }}
               >
-                <div className="text-[10px] text-slate-400 font-mono">
+                <div className="text-[10px] font-mono text-[var(--v2-ink-muted)]">
                   {new Date(hoveredPoint.time).toLocaleString('en-US', {
                     month: 'short',
                     day: 'numeric',
@@ -640,11 +610,11 @@ export const SwapPriceChartCard: React.FC<SwapPriceChartCardProps> = ({
                     minute: '2-digit',
                   })}
                 </div>
-                <div className="text-xs font-bold text-white font-mono">
+                <div className="text-xs font-mono font-semibold text-[var(--v2-ink)] v2-tabular">
                   {formatPrice(hoveredPoint.close)}
                 </div>
                 {chartMode === 'candles' && (
-                  <div className="text-[9px] text-slate-400 flex items-center gap-2 pt-0.5">
+                  <div className="text-[9px] flex items-center gap-2 pt-0.5 text-[var(--v2-ink-muted)] v2-tabular">
                     <span>O: {formatYAxisTick(hoveredPoint.open)}</span>
                     <span>H: {formatYAxisTick(hoveredPoint.high)}</span>
                     <span>L: {formatYAxisTick(hoveredPoint.low)}</span>
@@ -657,18 +627,20 @@ export const SwapPriceChartCard: React.FC<SwapPriceChartCardProps> = ({
       </div>
 
       {/* Bottom Controls Bar (Timeframe & Mode Toggle) */}
-      <div className="relative z-20 flex items-center justify-between pt-4 mt-2 border-t border-white/[0.06]">
+      <div className="relative z-20 flex items-center justify-between pt-4 mt-2 border-t border-[var(--v2-border)]">
         {/* Timeframe Selectors (1D, 1W, 1M) */}
-        <div className="flex items-center gap-1.5 p-1 rounded-2xl bg-white/[0.03] border border-white/[0.06]">
+        <div className="flex items-center gap-1 p-1 border rounded-full bg-[var(--v2-surface-subtle)] border-[var(--v2-border)]">
           {(['1D', '1W', '1M'] as const).map((tf) => (
             <button
               key={tf}
               type="button"
+              aria-pressed={timeframe === tf}
               onClick={() => setTimeframe(tf)}
-              className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer ${timeframe === tf
-                  ? 'text-white bg-white/[0.12] border border-white/[0.16] shadow-sm'
-                  : 'text-slate-400 hover:text-white hover:bg-white/[0.04]'
-                }`}
+              className={`px-3 py-1.5 text-xs font-semibold cursor-pointer rounded-full v2-tabular transition-[background-color,color,border-color,box-shadow] duration-150 v2-focus-ring ${
+                timeframe === tf
+                  ? 'text-[var(--v2-accent)] bg-[var(--v2-surface-solid)] border border-[var(--v2-border)] shadow-sm'
+                  : 'text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] border border-transparent'
+              }`}
             >
               {tf}
             </button>
@@ -676,16 +648,18 @@ export const SwapPriceChartCard: React.FC<SwapPriceChartCardProps> = ({
         </div>
 
         {/* Chart Mode Toggle (line / candles) */}
-        <div className="flex items-center gap-1.5 p-1 rounded-2xl bg-white/[0.03] border border-white/[0.06]">
+        <div className="flex items-center gap-1 p-1 border rounded-full bg-[var(--v2-surface-subtle)] border-[var(--v2-border)]">
           {(['line', 'candles'] as const).map((mode) => (
             <button
               key={mode}
               type="button"
+              aria-pressed={chartMode === mode}
               onClick={() => setChartMode(mode)}
-              className={`px-3 py-1.5 rounded-xl text-xs font-semibold capitalize transition-all cursor-pointer ${chartMode === mode
-                  ? 'text-white bg-white/[0.12] border border-white/[0.16] shadow-sm'
-                  : 'text-slate-400 hover:text-white hover:bg-white/[0.04]'
-                }`}
+              className={`px-3 py-1.5 text-xs font-semibold capitalize cursor-pointer rounded-full transition-[background-color,color,border-color,box-shadow] duration-150 v2-focus-ring ${
+                chartMode === mode
+                  ? 'text-[var(--v2-accent)] bg-[var(--v2-surface-solid)] border border-[var(--v2-border)] shadow-sm'
+                  : 'text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] border border-transparent'
+              }`}
             >
               {mode}
             </button>

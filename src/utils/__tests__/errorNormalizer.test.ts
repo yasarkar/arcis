@@ -90,7 +90,7 @@ describe('errorNormalizer', () => {
     expect(normalized.category).toBe('INSUFFICIENT_GAS')
     expect(normalized.title).toBe('Insufficient Native Gas (ETH)')
     expect(normalized.message).toContain('native gas tokens (ETH)')
-    expect(normalized.message).toContain('fund your wallet with testnet ETH')
+    expect(normalized.message).toContain('fund your wallet with ETH or use Arc')
   })
 
   it('correctly normalizes Circle insufficient gas error on Arc Testnet to INSUFFICIENT_USDC_FOR_GAS', () => {

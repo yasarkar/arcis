@@ -21,11 +21,11 @@ const routerIconAliases: Record<string, string> = {
   uniswapv4: 'uniswap',
 }
 
-export function RouterIcon({ name, compact = false }: { name: string; compact?: boolean }) {
+export function RouterIcon({ name, compact = false }: { name: string; compact?: boolean; surface?: 'light' | 'dark' }) {
   const key = name.toLowerCase().replace(/[^a-z0-9]/g, '')
   const url = routerIcons[`../../assets/swap-routers/${routerIconAliases[key] ?? key}.svg`]
   const size = compact ? 'size-4' : 'size-6'
   return url
     ? <img src={url} alt="" className={`${size} shrink-0 rounded-md object-contain`} />
-    : <Route aria-hidden="true" className={`${size} shrink-0 text-[var(--secondary-colors--sky-sync)]`} />
+    : <Route aria-hidden="true" className={`${size} shrink-0 text-[var(--v2-accent)]`} />
 }

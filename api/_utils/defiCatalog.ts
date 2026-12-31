@@ -1,0 +1,71 @@
+import { apiError, apiSuccess } from './apiResponse.js'
+import { sharedRead, withinBudget, type Snapshot } from './defiRead.js'
+
+type Provider = (baseOnly: boolean) => Promise<unknown[]>
+
+export async function catalog(req: Request, chain: string, field: 'markets' | 'vaults', filters: string, providers: Record<string, Provider>) {
+  const params = new URL(req.url).searchParams
+  const baseOnly = params.get('stage') === 'base'
+  const force = params.get('refresh') === 'true'
+  const chainId = chain === 'Arc' ? 5042 : 5042002
+  const product = field === 'markets' ? 'borrow' : 'earn'
+  const prefix = `arcis:defi:v1:${chainId}:${product}:${field}:${filters}`
+  const started = Date.now()
+  const entries = Object.entries(providers)
+  const work = entries.map(async ([name, provider]) => {
+    const load = (base: boolean) => sharedRead(`${prefix}:${name}:${base ? 'base' : 'details'}`, force, async () => {
+      const rows = await provider(base)
+      if (!rows.length && (!filters || name === 'Circle')) throw new Error('Empty catalog.')
+      return rows
+    }, { budget: base ? 2500 : 6500 })
+    let snapshot: Snapshot<unknown[]>
+    try {
+      snapshot = await load(baseOnly)
+    } catch {
+      if (baseOnly) throw new Error('Catalog unavailable.')
+      const base = await load(true)
+      snapshot = { ...base, missing: ['details'], attemptedAt: started }
+    }
+    return snapshot
+  })
+  const results = await withinBudget(() => Promise.allSettled(work), 12000, false, req.signal)
+  const rows: unknown[] = []
+  const sources = results.data.map((result, index) => {
+    const name = entries[index][0]
+    if (result.status === 'rejected') return { name, attemptedAt: started, fetchedAt: null, missing: [name] }
+    const { data, attemptedAt, fetchedAt, missing } = result.value
+    for (const item of data) {
+      const row = item as Record<string, any>
+      const priceExpiresAt = fetchedAt && !missing.length ? fetchedAt + 300000 : 0
+      if (field === 'vaults') {
+        rows.push({ ...row, priceExpiresAt, assetPriceUsd: name === 'Aave' ? row.assetPriceUsd : null })
+      } else {
+        const asset = (token: Record<string, any>) => ({
+          ...token, priceExpiresAt: name === 'Aave' ? priceExpiresAt :
+            missing.includes('Morpho price') ? 0 : token?.priceExpiresAt ?? 0,
+        })
+        rows.push({ ...row, priceExpiresAt,
+          loanAsset: asset(row.loanAsset), collateralAsset: asset(row.collateralAsset),
+          collateralAssets: Array.isArray(row.collateralAssets) ? row.collateralAssets.map(asset) : undefined,
+          totalCollateralUsd: name === 'Aave' ? row.totalCollateralUsd : null,
+        })
+      }
+    }
+    return { name, attemptedAt, fetchedAt, missing }
+  })
+  if (!rows.length && sources.some(source => source.missing.length)) {
+    return apiError('Catalog unavailable.', 'CATALOG_UNAVAILABLE', 502)
+  }
+  return apiSuccess({
+    chain, [field]: rows, totalCount: rows.length, sources,
+    cached: sources.every(source => source.attemptedAt < started),
+  }, 200, { 'Cache-Control': 'no-cache' })
+}
+
+export async function privateResponse(req: Request, handler: (request: Request) => Promise<Response>) {
+  const result = await withinBudget(() => handler(req), 12000, false, req.signal)
+    .then(({ data }) => data)
+    .catch(() => apiError('Pool request timed out.', 'POOL_TIMEOUT', 504))
+  result.headers.set('Cache-Control', 'private, no-store')
+  return result
+}
