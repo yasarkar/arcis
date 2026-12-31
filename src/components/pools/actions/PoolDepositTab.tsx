@@ -141,43 +141,21 @@ export const PoolDepositTab: React.FC<PoolDepositTabProps> = ({
   return (
     <div>
       {/* ── Deposit Source Switcher: Arc Testnet vs Cross-Chain Gateway Zap ── */}
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: '1fr 1fr',
-          gap: 8,
-          background: 'rgba(11, 13, 24, 0.65)',
-          border: '1px solid rgba(255, 255, 255, 0.08)',
-          borderRadius: 12,
-          padding: 4,
-          marginBottom: 16,
-        }}
-      >
+      <div className="grid grid-cols-2 gap-1 bg-[var(--v2-surface-subtle)] border border-[var(--v2-border)] rounded-full p-1 mb-4">
         <button
           type="button"
           onClick={() => {
             setDepositSource('native')
             setErrorMsg(null)
           }}
-          style={{
-            padding: '8px 10px',
-            borderRadius: 9,
-            border: 'none',
-            background: depositSource === 'native' ? 'rgba(152, 150, 255, 0.2)' : 'transparent',
-            color: depositSource === 'native' ? '#fff' : 'var(--fp-3)',
-            fontSize: 12,
-            fontFamily: 'var(--font-app)',
-            fontWeight: depositSource === 'native' ? 600 : 500,
-            cursor: 'pointer',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: 6,
-            transition: 'all 0.15s ease',
-          }}
+          className={`py-2 px-2.5 rounded-full text-xs flex items-center justify-center gap-1.5 transition-[background-color,border-color,color,box-shadow] duration-150 cursor-pointer v2-focus-ring border ${
+            depositSource === 'native'
+              ? 'bg-[var(--v2-surface-solid)] border-[var(--v2-accent)]/20 text-[var(--v2-accent-hover)] font-semibold shadow-sm'
+              : 'bg-transparent border-transparent text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] font-medium'
+          }`}
         >
-          <Wallet size={13} style={{ color: 'var(--purple-1)' }} />
-          <span>Arc Testnet</span>
+          <Wallet size={13} className="text-[var(--v2-accent)]" />
+          <span>Arc</span>
         </button>
 
         <button
@@ -191,44 +169,31 @@ export const PoolDepositTab: React.FC<PoolDepositTabProps> = ({
             setErrorMsg(null)
           }}
           disabled={isLp && isPoolEmpty}
-          style={{
-            padding: '8px 10px',
-            borderRadius: 9,
-            border: 'none',
-            background: depositSource === 'crosschain' ? 'rgba(152, 150, 255, 0.2)' : 'transparent',
-            color: isLp && isPoolEmpty ? 'rgba(255, 255, 255, 0.35)' : (depositSource === 'crosschain' ? '#fff' : 'var(--fp-3)'),
-            fontSize: 12,
-            fontFamily: 'var(--font-app)',
-            fontWeight: depositSource === 'crosschain' ? 600 : 500,
-            cursor: isLp && isPoolEmpty ? 'not-allowed' : 'pointer',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: 6,
-            transition: 'all 0.15s ease',
-            opacity: isLp && isPoolEmpty ? 0.6 : 1,
-          }}
+          className={`py-2 px-2.5 rounded-full text-xs flex items-center justify-center gap-1.5 transition-[background-color,border-color,color,box-shadow] duration-150 v2-focus-ring border ${
+            isLp && isPoolEmpty
+              ? 'bg-transparent border-transparent text-[var(--v2-ink-subtle)] opacity-60 cursor-not-allowed'
+              : depositSource === 'crosschain'
+                ? 'bg-[var(--v2-surface-solid)] border-[var(--v2-accent)]/20 text-[var(--v2-accent-hover)] font-semibold shadow-sm cursor-pointer'
+                : 'bg-transparent border-transparent text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] font-medium cursor-pointer'
+          }`}
           title={isLp && isPoolEmpty ? 'Cross-Chain liquidity requires existing pool reserves' : undefined}
         >
-          <Globe className="w-3.5 h-3.5 text-indigo-400" />
+          <Globe className="w-3.5 h-3.5 text-[var(--v2-accent)]" />
           <span>Cross-Chain</span>
-          {isLp && isPoolEmpty && <span className="text-[10px] text-amber-400/80 ml-1">(0 Reserves)</span>}
+          {isLp && isPoolEmpty && <span className="text-[10px] text-[var(--v2-testnet)] ml-1">(0 Reserves)</span>}
         </button>
       </div>
 
       {/* ── Cross-Chain Gateway Zap Configuration Area ── */}
       {depositSource === 'crosschain' && (
-        <div className="bg-[#121626]/85 border border-white/[0.06] rounded-2xl p-3.5 sm:p-4 mb-4">
+        <div className="bg-[#F7FAFF] border border-[var(--v2-border)] rounded-xl p-3.5 sm:p-4 mb-4">
           <div className="w-full min-w-0">
             <div className="flex items-center justify-between mb-1.5 ml-1">
-              <div
-                className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider"
-                style={{ fontFamily: 'var(--font-app)' }}
-              >
-                NETWORK
+              <div className="text-[11px] font-semibold text-[var(--v2-ink-muted)]">
+                Source network
               </div>
-              <span className="text-[12px] text-slate-400 font-medium">
-                Available: <strong className="text-white">{crossChainBalStr} USDC</strong>
+              <span className="text-[12px] text-[var(--v2-ink-muted)] font-medium v2-tabular">
+                Available: <strong className="text-[var(--v2-ink)]">{crossChainBalStr} USDC</strong>
               </span>
             </div>
 
@@ -236,7 +201,7 @@ export const PoolDepositTab: React.FC<PoolDepositTabProps> = ({
               type="button"
               disabled={isProcessing}
               onClick={() => setShowChainDropdown(true)}
-              className="w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] hover:border-indigo-500/40 transition-all cursor-pointer select-none text-left"
+              className="w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl bg-[var(--v2-surface-solid)] hover:bg-[var(--v2-accent-soft)]/50 border border-[var(--v2-control-border)] hover:border-[var(--v2-accent)] transition-colors cursor-pointer select-none text-left v2-focus-ring"
             >
               <div className="flex items-center gap-2.5 min-w-0">
                 <div className="w-5 h-5 rounded-full overflow-hidden flex items-center justify-center shrink-0">
@@ -248,29 +213,29 @@ export const PoolDepositTab: React.FC<PoolDepositTabProps> = ({
                   />
                 </div>
                 <div className="flex flex-col min-w-0">
-                  <span className="text-xs font-semibold text-white truncate">
+                  <span className="text-xs font-semibold text-[var(--v2-ink)] truncate">
                     {CHAIN_META[selectedSourceChain]?.name || getChainDisplayName(selectedSourceChain)}
                   </span>
                 </div>
               </div>
               <div className="flex items-center gap-2 shrink-0">
-                <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                <ChevronDown className="w-3.5 h-3.5 text-[var(--v2-ink-muted)] shrink-0" />
               </div>
             </button>
 
             {parseFloat(gatewayTotalBalance || '0') <= 0 ? (
-              <div className="mt-2.5 p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/20 text-[11px] text-amber-300/90 leading-relaxed flex items-start gap-2">
-                <AlertCircle className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
+              <div className="mt-2.5 p-2.5 rounded-xl bg-[var(--v2-testnet-soft)] border border-[var(--v2-testnet)]/25 text-[11px] text-[var(--v2-testnet)] leading-relaxed flex items-start gap-2">
+                <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
                 <div>
-                  <strong className="text-amber-200 block mb-0.5">No Circle Gateway Balance</strong>
-                  Cross-Chain Zap burns deposited USDC from Circle Gateway. Please deposit testnet USDC into Circle Gateway via the <strong>Unified Balance</strong> tab before zapping.
+                  <strong className="block mb-0.5">No Circle Gateway Balance</strong>
+                  Cross-Chain Zap burns deposited USDC from Circle Gateway. Please deposit USDC into Circle Gateway via the <strong>Unified Balance</strong> tab before zapping.
                 </div>
               </div>
             ) : crossChainBalNum <= 0 ? (
-              <div className="mt-2.5 p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/20 text-[11px] text-amber-300/90 leading-relaxed flex items-start gap-2">
-                <AlertCircle className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
+              <div className="mt-2.5 p-2.5 rounded-xl bg-[var(--v2-testnet-soft)] border border-[var(--v2-testnet)]/25 text-[11px] text-[var(--v2-testnet)] leading-relaxed flex items-start gap-2">
+                <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
                 <div>
-                  <strong className="text-amber-200 block mb-0.5">0 USDC on {CHAIN_META[selectedSourceChain]?.name || selectedSourceChain}</strong>
+                  <strong className="block mb-0.5">0 USDC on {CHAIN_META[selectedSourceChain]?.name || selectedSourceChain}</strong>
                   Your Gateway balance on this specific network is 0. Please select another source network with available balance above, or deposit via the <strong>Unified Balance</strong> tab.
                 </div>
               </div>
@@ -283,15 +248,15 @@ export const PoolDepositTab: React.FC<PoolDepositTabProps> = ({
       {isLp && depositSource === 'native' && (
         <>
           {isPoolEmpty && (
-            <div className="mb-3.5 p-3 rounded-xl bg-amber-500/10 border border-amber-500/25 text-xs text-amber-300/90 leading-relaxed flex items-start gap-2.5">
-              <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+            <div className="mb-3.5 p-3 rounded-xl bg-[var(--v2-testnet-soft)] border border-[var(--v2-testnet)]/25 text-xs text-[var(--v2-testnet)] leading-relaxed flex items-start gap-2.5">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
               <div>
-                <strong className="text-amber-200 block mb-0.5">Initial Pool Liquidity (0 Reserves)</strong>
-                This AMM pool currently has 0 reserves on Arc Testnet. Single-token deposit is unavailable because it requires pre-existing pool reserves to swap 50% USDC into {counterTokenSymbol}. To bootstrap this pool, please supply both assets via <strong>Dual-Asset Deposit</strong>, or deposit single-sided USDC into the <strong>USDC Yield Vault</strong>.
+                <strong className="block mb-0.5">Initial Pool Liquidity (0 Reserves)</strong>
+                This AMM pool currently has 0 reserves on Arc. Single-token deposit is unavailable because it requires pre-existing pool reserves to swap 50% USDC into {counterTokenSymbol}. To bootstrap this pool, please supply both assets via <strong>Dual-Asset Deposit</strong>, or deposit single-sided USDC into the <strong>USDC Yield Vault</strong>.
               </div>
             </div>
           )}
-          <div style={{ display: 'flex', gap: 8, marginBottom: 18 }}>
+          <div className="flex gap-2 mb-4">
             <button
               type="button"
               disabled={isPoolEmpty}
@@ -300,29 +265,18 @@ export const PoolDepositTab: React.FC<PoolDepositTabProps> = ({
                 setLpDepositMethod('zap')
                 setErrorMsg(null)
               }}
-              style={{
-                flex: 1,
-                padding: '8px 12px',
-                borderRadius: 10,
-                background: lpDepositMethod === 'zap' ? 'rgba(152, 150, 255, 0.18)' : 'rgba(255, 255, 255, 0.03)',
-                border: lpDepositMethod === 'zap' ? '1px solid rgba(152, 150, 255, 0.4)' : '1px solid rgba(255, 255, 255, 0.06)',
-                color: isPoolEmpty ? 'rgba(255, 255, 255, 0.4)' : (lpDepositMethod === 'zap' ? '#fff' : 'var(--fp-3)'),
-                fontSize: 12,
-                fontFamily: 'var(--font-app)',
-                fontWeight: 600,
-                cursor: isPoolEmpty ? 'not-allowed' : 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: 6,
-                transition: 'all 0.15s ease',
-                opacity: isPoolEmpty ? 0.6 : 1,
-              }}
+              className={`flex-1 py-2 px-3 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-[background-color,border-color,color] duration-150 v2-focus-ring border ${
+                isPoolEmpty
+                  ? 'bg-[var(--v2-surface-subtle)] border-[var(--v2-border)] text-[var(--v2-ink-subtle)] opacity-60 cursor-not-allowed'
+                  : lpDepositMethod === 'zap'
+                    ? 'bg-[var(--v2-accent-soft)] border-[var(--v2-accent)]/30 text-[var(--v2-accent-hover)] cursor-pointer'
+                    : 'bg-[var(--v2-surface-subtle)] border-[var(--v2-border)] text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] cursor-pointer'
+              }`}
               title={isPoolEmpty ? 'Single-token deposit requires existing pool reserves' : undefined}
             >
-              <Plus className="w-3.5 h-3.5 text-indigo-400" />
+              <Plus className="w-3.5 h-3.5 text-[var(--v2-accent)]" />
               <span>Single Asset</span>
-              {isPoolEmpty && <span className="text-[10px] text-amber-400/80 ml-1">(0 Reserves)</span>}
+              {isPoolEmpty && <span className="text-[10px] text-[var(--v2-testnet)] ml-1">(0 Reserves)</span>}
             </button>
 
             <button
@@ -331,25 +285,13 @@ export const PoolDepositTab: React.FC<PoolDepositTabProps> = ({
                 setLpDepositMethod('dual')
                 setErrorMsg(null)
               }}
-              style={{
-                flex: 1,
-                padding: '8px 12px',
-                borderRadius: 10,
-                background: lpDepositMethod === 'dual' ? 'rgba(152, 150, 255, 0.18)' : 'rgba(255, 255, 255, 0.03)',
-                border: lpDepositMethod === 'dual' ? '1px solid rgba(152, 150, 255, 0.4)' : '1px solid rgba(255, 255, 255, 0.06)',
-                color: lpDepositMethod === 'dual' ? '#fff' : 'var(--fp-3)',
-                fontSize: 12,
-                fontFamily: 'var(--font-app)',
-                fontWeight: 600,
-                cursor: 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: 6,
-                transition: 'all 0.15s ease',
-              }}
+              className={`flex-1 py-2 px-3 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-[background-color,border-color,color] duration-150 cursor-pointer v2-focus-ring border ${
+                lpDepositMethod === 'dual'
+                  ? 'bg-[var(--v2-accent-soft)] border-[var(--v2-accent)]/30 text-[var(--v2-accent-hover)]'
+                  : 'bg-[var(--v2-surface-subtle)] border-[var(--v2-border)] text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)]'
+              }`}
             >
-              <Layers className="w-3.5 h-3.5 text-indigo-400" />
+              <Layers className="w-3.5 h-3.5 text-[var(--v2-accent)]" />
               <span>Dual Asset</span>
             </button>
           </div>
@@ -361,7 +303,8 @@ export const PoolDepositTab: React.FC<PoolDepositTabProps> = ({
         /* Dual Token Deposit (Native Arc Only) */
         <div className="space-y-3 mb-4">
           <AssetInputPanel
-            label={`AMOUNT TO DEPOSIT`}
+            surface="light"
+            label="Amount to deposit"
             amount={amountA}
             onAmountChange={handleAmountAChange}
             placeholder={tokenASymbol === 'cirBTC' || tokenASymbol.toLowerCase().includes('btc') ? '0.0000' : tokenASymbol === 'WETH' ? '0.0000' : '0.00'}
@@ -377,7 +320,8 @@ export const PoolDepositTab: React.FC<PoolDepositTabProps> = ({
             gasReserveNotice={amountA ? gasReserveNotice : null}
           />
           <AssetInputPanel
-            label="AMOUNT TO DEPOSIT"
+            surface="light"
+            label="Amount to deposit"
             amount={amountB}
             onAmountChange={handleAmountBChange}
             placeholder={counterTokenSymbol === 'cirBTC' || counterTokenSymbol.toLowerCase().includes('btc') ? '0.0000' : counterTokenSymbol === 'WETH' ? '0.0000' : '0.00'}
@@ -406,6 +350,7 @@ export const PoolDepositTab: React.FC<PoolDepositTabProps> = ({
         /* Single Token / Zap Deposit */
         <div className="mb-4">
           <AssetInputPanel
+            surface="light"
             label={depositLabel}
             amount={amount}
             onAmountChange={handleAmountInputChange}
@@ -432,73 +377,64 @@ export const PoolDepositTab: React.FC<PoolDepositTabProps> = ({
 
       {/* Pre-Execution Summary Card for LP pools */}
       {isLp && inputAmountNum > 0 && (
-        <div
-          style={{
-            background: 'rgba(15, 18, 35, 0.85)',
-            border: '1px solid rgba(152, 150, 255, 0.2)',
-            borderRadius: 12,
-            padding: '10px 14px',
-            marginBottom: 16,
-            fontSize: 11,
-            fontFamily: 'var(--font-app)',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 6,
-          }}
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: 'var(--fp-3)' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+        <div className="rounded-xl p-3 mb-4 bg-[#F7FAFF] border border-[var(--v2-border)] text-[11px] flex flex-col gap-1.5">
+          <div className="flex justify-between items-center text-[var(--v2-ink-muted)]">
+            <div className="flex items-center gap-1">
               <span>Estimated LP Minted:</span>
               <InfoTooltip
+                surface="light"
                 content="Estimated liquidity provider tokens minted based on pool reserves."
                 position="top"
                 align="start"
                 size={11}
-                iconClassName="w-3 h-3 text-slate-400 hover:text-indigo-300 cursor-help transition-colors"
+                iconClassName="w-3 h-3 text-[var(--v2-ink-muted)] hover:text-[var(--v2-accent)] cursor-help transition-colors"
               />
             </div>
-            <span style={{ color: '#fff', fontWeight: 600 }}>
+            <span className="text-[var(--v2-ink)] font-semibold v2-tabular">
               {estimatedLpMinted ? `~${estimatedLpMinted} ${pool.lpTokenSymbol || 'LP'}` : 'Unavailable — live reserves required'}
             </span>
           </div>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: 'var(--fp-3)' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+          <div className="flex justify-between items-center text-[var(--v2-ink-muted)]">
+            <div className="flex items-center gap-1">
               <span>Pool Share:</span>
               <InfoTooltip
+                surface="light"
                 content="Your proportional ownership percentage of the total liquidity pool."
                 position="top"
                 align="start"
                 size={11}
-                iconClassName="w-3 h-3 text-slate-400 hover:text-indigo-300 cursor-help transition-colors"
+                iconClassName="w-3 h-3 text-[var(--v2-ink-muted)] hover:text-[var(--v2-accent)] cursor-help transition-colors"
               />
             </div>
-            <span style={{ color: 'var(--purple-1)', fontWeight: 600 }}>{estimatedPoolShare ? `~${estimatedPoolShare}%` : '—'}</span>
+            <span className="text-[var(--v2-accent-hover)] font-semibold v2-tabular">{estimatedPoolShare ? `~${estimatedPoolShare}%` : '—'}</span>
           </div>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: 'var(--fp-3)' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+          <div className="flex justify-between items-center text-[var(--v2-ink-muted)]">
+            <div className="flex items-center gap-1">
               <span>Projected Annual Return (Est. {pool.apy.toFixed(2)}% {pool.apyType}):</span>
               <InfoTooltip
+                surface="light"
                 content="Projected annual earnings based on current pool APY."
                 position="top"
                 align="start"
                 size={11}
-                iconClassName="w-3 h-3 text-slate-400 hover:text-indigo-300 cursor-help transition-colors"
+                iconClassName="w-3 h-3 text-[var(--v2-ink-muted)] hover:text-[var(--v2-accent)] cursor-help transition-colors"
               />
             </div>
-            <span style={{ color: 'var(--earned-green)', fontWeight: 600 }}>+{annualYield.toFixed(2)} USD</span>
+            <span className="text-[var(--v2-mainnet-text)] font-semibold v2-tabular">+{annualYield.toFixed(2)} USD</span>
           </div>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: 'var(--fp-3)' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+          <div className="flex justify-between items-center text-[var(--v2-ink-muted)]">
+            <div className="flex items-center gap-1">
               <span>Slippage:</span>
               <InfoTooltip
+                surface="light"
                 content="The maximum price difference tolerated before transaction reverts."
                 position="top"
                 align="start"
                 size={11}
-                iconClassName="w-3 h-3 text-slate-400 hover:text-indigo-300 cursor-help transition-colors"
+                iconClassName="w-3 h-3 text-[var(--v2-ink-muted)] hover:text-[var(--v2-accent)] cursor-help transition-colors"
               />
             </div>
-            <span style={{ color: 'var(--fp-2)' }}>{slippage}%</span>
+            <span className="text-[var(--v2-ink)] v2-tabular">{slippage}%</span>
           </div>
         </div>
       )}
@@ -506,25 +442,18 @@ export const PoolDepositTab: React.FC<PoolDepositTabProps> = ({
       {/* ── O2: Unbalanced dual-deposit donation warning ── */}
       {isDualDonationWarn && dualDepositBalance && (
         <div
-          style={{
-            background: isDualDonationBlock ? 'rgba(248, 113, 113, 0.08)' : 'rgba(251, 191, 36, 0.08)',
-            border: `1px solid ${isDualDonationBlock ? 'rgba(248, 113, 113, 0.35)' : 'rgba(251, 191, 36, 0.35)'}`,
-            borderRadius: 12,
-            padding: '10px 14px',
-            marginBottom: 16,
-            fontSize: 11,
-            fontFamily: 'var(--font-app)',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 8,
-          }}
+          className={`rounded-xl p-3 mb-4 text-[11px] flex flex-col gap-2 border ${
+            isDualDonationBlock
+              ? 'bg-[var(--v2-danger-soft)] border-[var(--v2-danger)]/25'
+              : 'bg-[var(--v2-testnet-soft)] border-[var(--v2-testnet)]/25'
+          }`}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6, color: isDualDonationBlock ? '#fca5a5' : '#fcd34d' }}>
-            <AlertTriangle size={14} />
-            <span style={{ fontWeight: 700 }}>Unbalanced deposit — excess is donated to existing LPs</span>
+          <div className={`flex items-center gap-1.5 font-semibold ${isDualDonationBlock ? 'text-[var(--v2-danger)]' : 'text-[var(--v2-testnet)]'}`}>
+            <AlertTriangle size={14} className="shrink-0" />
+            <span>Unbalanced deposit — excess is donated to existing LPs</span>
           </div>
-          <div style={{ color: 'var(--fp-3)', lineHeight: 1.5 }}>
-            About <strong style={{ color: '#fff' }}>{dualDepositBalance.donationValueA.toFixed(2)} USDC</strong>{' '}
+          <div className="text-[var(--v2-ink-muted)] leading-relaxed">
+            About <strong className="text-[var(--v2-ink)] v2-tabular">{dualDepositBalance.donationValueA.toFixed(2)} USDC</strong>{' '}
             ({donationPct.toFixed(2)}% of your deposit) is above the current pool ratio and would not
             mint any LP shares — it stays in the pool as a donation to existing LPs.
           </div>
@@ -536,17 +465,7 @@ export const PoolDepositTab: React.FC<PoolDepositTabProps> = ({
               setAmountB(dualDepositBalance.optimizedAmountB.toFixed(bDecimals))
               setErrorMsg(null)
             }}
-            style={{
-              alignSelf: 'flex-start',
-              background: 'rgba(152, 150, 255, 0.15)',
-              border: '1px solid rgba(152, 150, 255, 0.35)',
-              color: '#c7d2fe',
-              fontWeight: 700,
-              fontSize: 11,
-              padding: '6px 10px',
-              borderRadius: 8,
-              cursor: 'pointer',
-            }}
+            className="self-start bg-[var(--v2-surface-solid)] border border-[var(--v2-border-strong)] text-[var(--v2-accent-hover)] hover:bg-[var(--v2-accent-soft)] font-semibold text-[11px] px-3 py-1.5 rounded-full transition-colors cursor-pointer v2-focus-ring"
           >
             Balance amounts to pool ratio
           </button>
@@ -555,31 +474,18 @@ export const PoolDepositTab: React.FC<PoolDepositTabProps> = ({
 
       {/* Pre-Execution Summary Card for Vault */}
       {!isLp && inputAmountNum > 0 && (
-        <div
-          style={{
-            background: 'rgba(15, 18, 35, 0.85)',
-            border: '1px solid rgba(152, 150, 255, 0.2)',
-            borderRadius: 12,
-            padding: '10px 14px',
-            marginBottom: 16,
-            fontSize: 11,
-            fontFamily: 'var(--font-app)',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 6,
-          }}
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--fp-3)' }}>
+        <div className="rounded-xl p-3 mb-4 bg-[#F7FAFF] border border-[var(--v2-border)] text-[11px] flex flex-col gap-1.5">
+          <div className="flex justify-between text-[var(--v2-ink-muted)]">
             <span>Projected Annual Return (Est. {pool.apy.toFixed(2)}% {pool.apyType}):</span>
-            <span style={{ color: 'var(--earned-green)', fontWeight: 600 }}>+{annualYield.toFixed(2)} USDC</span>
+            <span className="text-[var(--v2-mainnet-text)] font-semibold v2-tabular">+{annualYield.toFixed(2)} USDC</span>
           </div>
-          <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--fp-3)' }}>
+          <div className="flex justify-between text-[var(--v2-ink-muted)]">
             <span>Estimated Daily Yield:</span>
-            <span style={{ color: 'var(--fp-2)' }}>+{dailyYield.toFixed(4)} USDC/day</span>
+            <span className="text-[var(--v2-ink)] v2-tabular">+{dailyYield.toFixed(4)} USDC/day</span>
           </div>
-          <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--fp-3)' }}>
+          <div className="flex justify-between text-[var(--v2-ink-muted)]">
             <span>Pool Share:</span>
-            <span style={{ color: 'var(--purple-1)', fontWeight: 600 }}>{estimatedPoolShare ? `~${estimatedPoolShare}%` : '—'}</span>
+            <span className="text-[var(--v2-accent-hover)] font-semibold v2-tabular">{estimatedPoolShare ? `~${estimatedPoolShare}%` : '—'}</span>
           </div>
         </div>
       )}

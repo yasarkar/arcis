@@ -104,6 +104,21 @@ describe('Header Single Wallet Exclusivity', () => {
     expect(html).not.toContain('Circle &amp; Passkey')
     // Connect Wallet trigger is not visible because EVM is already connected
     expect(html).not.toContain('Connect Wallet')
+
+    const lightHtml = renderToStaticMarkup(
+      React.createElement(Header, {
+        surface: 'light',
+        activeTab: 'home',
+        setActiveTab: vi.fn(),
+        walletConnected: true,
+        walletAddress: '0x1234567890abcdef1234567890abcdef12345678',
+        isUcwConnected: false,
+        isPasskeyConnected: false,
+        activeAuthSource: 'evm',
+      })
+    )
+    expect(lightHtml).not.toContain('alt="Wallet Icon"')
+    expect(lightHtml).toContain('text-[var(--v2-ink-muted)] group-hover:text-[var(--v2-accent)]')
   })
 
   it('renders Circle UCW pill and hides Connect Wallet on Mainnet when Mainnet UCW is configured', () => {

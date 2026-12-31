@@ -18,25 +18,33 @@ import {
   CheckCircle2,
   XCircle,
   Landmark,
+  Check,
 } from 'lucide-react'
 import { CustomCalendarPicker } from './CustomCalendarPicker'
 import { ChainIcon } from '../common/ChainIcon'
 import { usePopoverA11y } from './usePopoverA11y'
 import type { HistoryFilterType } from './HistoryTableHeader'
 
-const POPOVER_SURFACE_STYLE: React.CSSProperties = {
-  background: 'rgba(13, 16, 28, 0.96)',
-  backdropFilter: 'blur(24px)',
-  WebkitBackdropFilter: 'blur(24px)',
-  border: '1px solid rgba(255, 255, 255, 0.1)',
-  boxShadow: '0 20px 48px -12px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.04)',
+const POPOVER_PANEL_CLASS =
+  'rounded-2xl bg-[var(--v2-surface-solid)] border border-[var(--v2-border)] shadow-[0_24px_56px_-14px_rgba(11,26,51,0.18)] text-left focus:outline-none'
+
+function getFilterPillClass(active: boolean): string {
+  return active
+    ? 'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold text-[var(--v2-accent-hover)] bg-[var(--v2-accent-soft)] border border-[var(--v2-accent)]/35 transition-[background-color,border-color,color] duration-150 cursor-pointer v2-focus-ring'
+    : 'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] bg-[var(--v2-surface-solid)] hover:bg-[var(--v2-surface-subtle)] border border-[var(--v2-border)] hover:border-[var(--v2-border-strong)] transition-[background-color,border-color,color] duration-150 cursor-pointer v2-focus-ring'
 }
 
-const FILTER_PILL_STYLE = (active: boolean): React.CSSProperties => ({
-  color: active ? '#ffffff' : 'var(--fp-3)',
-  background: active ? 'rgba(152, 150, 255, 0.18)' : 'rgba(255, 255, 255, 0.035)',
-  border: active ? '1px solid rgba(152, 150, 255, 0.4)' : '1px solid rgba(255, 255, 255, 0.08)',
-})
+function getPresetChipClass(active: boolean): string {
+  return active
+    ? 'px-2.5 py-1 rounded-full text-[11px] font-semibold text-[var(--v2-accent-hover)] bg-[var(--v2-accent-soft)] border border-[var(--v2-accent)]/35 transition-[background-color,border-color,color] duration-150 whitespace-nowrap cursor-pointer v2-focus-ring'
+    : 'px-2.5 py-1 rounded-full text-[11px] font-medium text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] bg-[var(--v2-surface-subtle)] hover:bg-[var(--v2-accent-soft)] border border-[var(--v2-border)] transition-[background-color,border-color,color] duration-150 whitespace-nowrap cursor-pointer v2-focus-ring'
+}
+
+const APPLY_BUTTON_CLASS =
+  'meridian-cta-btn px-3.5 py-1.5 rounded-full text-xs font-semibold text-white bg-[var(--v2-accent)] hover:bg-[var(--v2-accent-hover)] transition-[background-color,transform,box-shadow] duration-150 active:scale-[0.97] cursor-pointer v2-focus-ring'
+
+const CLEAR_TEXT_BUTTON_CLASS =
+  'font-medium text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed v2-focus-ring rounded-sm'
 
 const TESTNET_TYPE_OPTIONS: Array<{ id: HistoryFilterType; label: string; icon: React.ComponentType<{ className?: string }> }> = [
   { id: 'send', label: 'Send', icon: ArrowUpRight },
@@ -66,14 +74,14 @@ const MAINNET_TYPE_OPTIONS: Array<{ id: HistoryFilterType; label: string; icon: 
 function CheckboxSquare({ checked }: { checked: boolean }) {
   return (
     <span
-      className="w-4 h-4 shrink-0 rounded-[5px] border flex items-center justify-center text-[10px] transition-colors"
-      style={{
-        borderColor: checked ? 'var(--purple-1)' : 'rgba(255,255,255,0.22)',
-        background: checked ? 'rgba(152, 150, 255, 0.3)' : 'rgba(255,255,255,0.03)',
-        color: '#fff',
-      }}
+      className={`w-4 h-4 shrink-0 rounded-[5px] border flex items-center justify-center transition-colors ${
+        checked
+          ? 'border-[var(--v2-accent)] bg-[var(--v2-accent)] text-white'
+          : 'border-[var(--v2-control-border)] bg-[var(--v2-surface-solid)]'
+      }`}
+      aria-hidden="true"
     >
-      {checked ? '✓' : ''}
+      {checked && <Check className="w-2.5 h-2.5 stroke-[3]" />}
     </span>
   )
 }
@@ -99,10 +107,10 @@ function RangeInputPair({
   minAriaLabel: string
   maxAriaLabel: string
 }) {
-  const suffixPad = suffix.length > 1 ? 'pr-11' : 'pr-6'
+  const suffixPad = suffix.length > 1 ? 'pr-12' : 'pr-6'
   return (
     <div className="space-y-1.5">
-      <span className="text-xs font-medium text-white/90 block">{label}</span>
+      <span className="text-xs font-semibold text-[var(--v2-ink)] block">{label}</span>
       <div className="grid grid-cols-2 gap-2">
         <div className="relative">
           <input
@@ -117,10 +125,9 @@ function RangeInputPair({
             }}
             placeholder="Min"
             aria-label={minAriaLabel}
-            className={`w-full pl-2.5 ${suffixPad} py-1.5 rounded-xl text-xs text-white placeholder-[var(--fp-4)] tabular-nums focus:outline-none`}
-            style={{ background: 'rgba(255, 255, 255, 0.06)', border: '1px solid rgba(255, 255, 255, 0.08)' }}
+            className={`w-full pl-2.5 ${suffixPad} py-1.5 rounded-xl text-base sm:text-xs text-[var(--v2-ink)] placeholder:text-[var(--v2-ink-subtle)] bg-[var(--v2-surface-solid)] border border-[var(--v2-control-border)] hover:border-[var(--v2-ink-muted)] focus:border-[var(--v2-accent)] focus:ring-2 focus:ring-[var(--v2-accent)]/15 v2-tabular focus:outline-none transition-[border-color,box-shadow] duration-150`}
           />
-          <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] pointer-events-none" style={{ color: 'var(--fp-4)' }}>
+          <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] font-medium text-[var(--v2-ink-subtle)] pointer-events-none">
             {suffix}
           </span>
         </div>
@@ -137,10 +144,9 @@ function RangeInputPair({
             }}
             placeholder="Max"
             aria-label={maxAriaLabel}
-            className={`w-full pl-2.5 ${suffixPad} py-1.5 rounded-xl text-xs text-white placeholder-[var(--fp-4)] tabular-nums focus:outline-none`}
-            style={{ background: 'rgba(255, 255, 255, 0.06)', border: '1px solid rgba(255, 255, 255, 0.08)' }}
+            className={`w-full pl-2.5 ${suffixPad} py-1.5 rounded-xl text-base sm:text-xs text-[var(--v2-ink)] placeholder:text-[var(--v2-ink-subtle)] bg-[var(--v2-surface-solid)] border border-[var(--v2-control-border)] hover:border-[var(--v2-ink-muted)] focus:border-[var(--v2-accent)] focus:ring-2 focus:ring-[var(--v2-accent)]/15 v2-tabular focus:outline-none transition-[border-color,box-shadow] duration-150`}
           />
-          <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] pointer-events-none" style={{ color: 'var(--fp-4)' }}>
+          <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] font-medium text-[var(--v2-ink-subtle)] pointer-events-none">
             {suffix}
           </span>
         </div>
@@ -330,10 +336,7 @@ export function HistoryFilterToolbar({
   }
 
   return (
-    <div
-      className="relative z-40 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 px-4 sm:px-5 py-3.5 rounded-t-2xl border-b border-white/[0.08] filter-popover-container"
-      style={{ background: 'rgba(255, 255, 255, 0.015)' }}
-    >
+    <div className="relative z-40 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 px-4 sm:px-5 py-3.5 rounded-t-2xl border-b border-[var(--v2-border)] bg-[var(--v2-surface-subtle)]/35 filter-popover-container">
       {/* Left: Filter pills + Clear */}
       <div className="flex flex-wrap items-center gap-2">
         {/* Network Filter Pill */}
@@ -350,16 +353,20 @@ export function HistoryFilterToolbar({
               closeAllExcept('network')
               setShowNetworkFilter((prev) => !prev)
             }}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition-all cursor-pointer"
-            style={FILTER_PILL_STYLE(activeNetworkFilters.length > 0)}
+            className={getFilterPillClass(activeNetworkFilters.length > 0)}
           >
-            <Filter size={12} style={{ color: activeNetworkFilters.length > 0 ? 'var(--purple-1)' : 'var(--fp-4)' }} />
+            <Filter
+              size={12}
+              className={activeNetworkFilters.length > 0 ? 'text-[var(--v2-accent)]' : 'text-[var(--v2-ink-muted)]'}
+              aria-hidden="true"
+            />
             <span>
               Network{activeNetworkFilters.length > 0 ? ` (${activeNetworkFilters.length})` : ''}
             </span>
             <ChevronDown
               size={12}
-              className={showNetworkFilter ? 'rotate-180 transition-transform' : 'transition-transform'}
+              className={`transition-transform duration-150 ${showNetworkFilter ? 'rotate-180' : ''}`}
+              aria-hidden="true"
             />
           </button>
 
@@ -388,29 +395,27 @@ export function HistoryFilterToolbar({
                 aria-label="Network filter"
                 tabIndex={-1}
                 onClick={(e) => e.stopPropagation()}
-                className="absolute left-0 top-full mt-2 w-80 max-w-[calc(100vw-32px)] rounded-2xl overflow-hidden z-50 text-left focus:outline-none"
-                style={POPOVER_SURFACE_STYLE}
+                className={`absolute left-0 top-full mt-2 w-80 max-w-[calc(100vw-32px)] overflow-hidden z-50 ${POPOVER_PANEL_CLASS}`}
               >
                 {/* Search header */}
-                <div className="flex items-center gap-2.5 px-3.5 py-2.5 border-b border-white/[0.08]">
-                  <Search size={14} className="shrink-0" style={{ color: 'var(--fp-4)' }} />
+                <div className="flex items-center gap-2.5 px-3.5 py-2.5 border-b border-[var(--v2-border)]">
+                  <Search size={14} className="shrink-0 text-[var(--v2-ink-subtle)]" aria-hidden="true" />
                   <input
                     type="text"
                     value={networkSearch}
                     onChange={(e) => setNetworkSearch(e.target.value)}
                     placeholder="Search for network"
                     autoFocus
-                    className="w-full bg-transparent text-sm text-white placeholder-[var(--fp-4)] focus:outline-none"
+                    className="w-full bg-transparent text-base sm:text-sm text-[var(--v2-ink)] placeholder:text-[var(--v2-ink-subtle)] focus:outline-none"
                   />
                   {networkSearch && (
                     <button
                       type="button"
                       aria-label="Clear network search"
                       onClick={() => setNetworkSearch('')}
-                      className="hover:text-white cursor-pointer"
-                      style={{ color: 'var(--fp-4)' }}
+                      className="text-[var(--v2-ink-subtle)] hover:text-[var(--v2-ink)] cursor-pointer v2-focus-ring rounded-sm"
                     >
-                      <X size={13} />
+                      <X size={13} aria-hidden="true" />
                     </button>
                   )}
                 </div>
@@ -418,7 +423,7 @@ export function HistoryFilterToolbar({
                 {/* Network rows */}
                 <div className="max-h-60 overflow-y-auto p-1.5 space-y-0.5">
                   {visibleNetworks.length === 0 ? (
-                    <div className="px-3 py-3 text-xs text-center" style={{ color: 'var(--fp-4)' }}>
+                    <div className="px-3 py-3 text-xs text-center text-[var(--v2-ink-subtle)]">
                       No networks found
                     </div>
                   ) : (
@@ -433,7 +438,11 @@ export function HistoryFilterToolbar({
                           role="checkbox"
                           aria-checked={checked}
                           onClick={() => onToggleNetworkFilter(net.id)}
-                          className="w-full flex items-center justify-between gap-3 px-2.5 py-2 rounded-xl text-sm text-white hover:bg-white/[0.06] transition-colors cursor-pointer text-left"
+                          className={`w-full flex items-center justify-between gap-3 px-2.5 py-2 rounded-xl text-sm transition-colors cursor-pointer text-left v2-focus-ring ${
+                            checked
+                              ? 'bg-[var(--v2-accent-soft)]/70 text-[var(--v2-ink)]'
+                              : 'text-[var(--v2-ink)] hover:bg-[var(--v2-surface-subtle)]'
+                          }`}
                         >
                           <span className="flex items-center gap-2.5 min-w-0">
                             <CheckboxSquare checked={checked} />
@@ -444,10 +453,7 @@ export function HistoryFilterToolbar({
                             />
                             <span className="truncate font-medium">{net.name}</span>
                           </span>
-                          <span
-                            className="text-xs tabular-nums shrink-0"
-                            style={{ fontFamily: 'var(--fonts--space-grotesk)', color: 'var(--fp-3)' }}
-                          >
+                          <span className="text-xs font-mono v2-tabular text-[var(--v2-ink-subtle)] shrink-0">
                             {count}
                           </span>
                         </button>
@@ -457,8 +463,8 @@ export function HistoryFilterToolbar({
                 </div>
 
                 {/* Footer */}
-                <div className="flex items-center justify-between px-3.5 py-2.5 border-t border-white/[0.08] text-xs">
-                  <span className="tabular-nums" style={{ color: 'var(--fp-3)' }}>
+                <div className="flex items-center justify-between px-3.5 py-2.5 border-t border-[var(--v2-border)] bg-[var(--v2-surface-subtle)]/40 text-xs">
+                  <span className="v2-tabular text-[var(--v2-ink-muted)]">
                     {selectedTxCount} {selectedTxCount === 1 ? 'transaction' : 'transactions'}
                   </span>
                   <button
@@ -468,8 +474,7 @@ export function HistoryFilterToolbar({
                       onClearNetworkFilters()
                     }}
                     disabled={activeNetworkFilters.length === 0 && !networkSearch}
-                    className="font-medium transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed hover:text-white"
-                    style={{ color: 'var(--fp-3)' }}
+                    className={CLEAR_TEXT_BUTTON_CLASS}
                   >
                     Clear
                   </button>
@@ -493,14 +498,18 @@ export function HistoryFilterToolbar({
               closeAllExcept('type')
               setShowTypeFilter((prev) => !prev)
             }}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition-all cursor-pointer"
-            style={FILTER_PILL_STYLE(activeActionFilters.length > 0)}
+            className={getFilterPillClass(activeActionFilters.length > 0)}
           >
-            <Filter size={12} style={{ color: activeActionFilters.length > 0 ? 'var(--purple-1)' : 'var(--fp-4)' }} />
+            <Filter
+              size={12}
+              className={activeActionFilters.length > 0 ? 'text-[var(--v2-accent)]' : 'text-[var(--v2-ink-muted)]'}
+              aria-hidden="true"
+            />
             <span>Action{activeActionFilters.length > 0 ? ` (${activeActionFilters.length})` : ''}</span>
             <ChevronDown
               size={12}
-              className={showTypeFilter ? 'rotate-180 transition-transform' : 'transition-transform'}
+              className={`transition-transform duration-150 ${showTypeFilter ? 'rotate-180' : ''}`}
+              aria-hidden="true"
             />
           </button>
 
@@ -530,29 +539,27 @@ export function HistoryFilterToolbar({
                 aria-label="Action filter"
                 tabIndex={-1}
                 onClick={(e) => e.stopPropagation()}
-                className="absolute left-0 top-full mt-2 w-80 max-w-[calc(100vw-32px)] rounded-2xl overflow-hidden z-50 text-left focus:outline-none"
-                style={POPOVER_SURFACE_STYLE}
+                className={`absolute left-0 top-full mt-2 w-80 max-w-[calc(100vw-32px)] overflow-hidden z-50 ${POPOVER_PANEL_CLASS}`}
               >
                 {/* Search header */}
-                <div className="flex items-center gap-2.5 px-3.5 py-2.5 border-b border-white/[0.08]">
-                  <Search size={14} className="shrink-0" style={{ color: 'var(--fp-4)' }} />
+                <div className="flex items-center gap-2.5 px-3.5 py-2.5 border-b border-[var(--v2-border)]">
+                  <Search size={14} className="shrink-0 text-[var(--v2-ink-subtle)]" aria-hidden="true" />
                   <input
                     type="text"
                     value={actionSearch}
                     onChange={(e) => setActionSearch(e.target.value)}
                     placeholder="Search for action"
                     autoFocus
-                    className="w-full bg-transparent text-sm text-white placeholder-[var(--fp-4)] focus:outline-none"
+                    className="w-full bg-transparent text-base sm:text-sm text-[var(--v2-ink)] placeholder:text-[var(--v2-ink-subtle)] focus:outline-none"
                   />
                   {actionSearch && (
                     <button
                       type="button"
                       aria-label="Clear action search"
                       onClick={() => setActionSearch('')}
-                      className="hover:text-white cursor-pointer"
-                      style={{ color: 'var(--fp-4)' }}
+                      className="text-[var(--v2-ink-subtle)] hover:text-[var(--v2-ink)] cursor-pointer v2-focus-ring rounded-sm"
                     >
-                      <X size={13} />
+                      <X size={13} aria-hidden="true" />
                     </button>
                   )}
                 </div>
@@ -560,7 +567,7 @@ export function HistoryFilterToolbar({
                 {/* Action rows */}
                 <div className="max-h-60 overflow-y-auto p-1.5 space-y-0.5">
                   {visibleActions.length === 0 ? (
-                    <div className="px-3 py-3 text-xs text-center" style={{ color: 'var(--fp-4)' }}>
+                    <div className="px-3 py-3 text-xs text-center text-[var(--v2-ink-subtle)]">
                       No actions found
                     </div>
                   ) : (
@@ -575,17 +582,18 @@ export function HistoryFilterToolbar({
                           role="checkbox"
                           aria-checked={checked}
                           onClick={() => onToggleActionFilter(t.id)}
-                          className="w-full flex items-center justify-between gap-3 px-2.5 py-2 rounded-xl text-sm text-white hover:bg-white/[0.06] transition-colors cursor-pointer text-left"
+                          className={`w-full flex items-center justify-between gap-3 px-2.5 py-2 rounded-xl text-sm transition-colors cursor-pointer text-left v2-focus-ring ${
+                            checked
+                              ? 'bg-[var(--v2-accent-soft)]/70 text-[var(--v2-ink)]'
+                              : 'text-[var(--v2-ink)] hover:bg-[var(--v2-surface-subtle)]'
+                          }`}
                         >
                           <span className="flex items-center gap-2.5 min-w-0">
                             <CheckboxSquare checked={checked} />
-                            <Icon className="w-4 h-4 text-indigo-300 shrink-0" />
+                            <Icon className="w-4 h-4 text-[var(--v2-accent)] shrink-0" />
                             <span className="truncate font-medium">{t.label}</span>
                           </span>
-                          <span
-                            className="text-xs tabular-nums shrink-0"
-                            style={{ fontFamily: 'var(--fonts--space-grotesk)', color: 'var(--fp-3)' }}
-                          >
+                          <span className="text-xs font-mono v2-tabular text-[var(--v2-ink-subtle)] shrink-0">
                             {count}
                           </span>
                         </button>
@@ -595,8 +603,8 @@ export function HistoryFilterToolbar({
                 </div>
 
                 {/* Footer */}
-                <div className="flex items-center justify-between px-3.5 py-2.5 border-t border-white/[0.08] text-xs">
-                  <span className="tabular-nums" style={{ color: 'var(--fp-3)' }}>
+                <div className="flex items-center justify-between px-3.5 py-2.5 border-t border-[var(--v2-border)] bg-[var(--v2-surface-subtle)]/40 text-xs">
+                  <span className="v2-tabular text-[var(--v2-ink-muted)]">
                     {selectedTxCount} {selectedTxCount === 1 ? 'transaction' : 'transactions'}
                   </span>
                   <button
@@ -606,8 +614,7 @@ export function HistoryFilterToolbar({
                       onClearActionFilters()
                     }}
                     disabled={activeActionFilters.length === 0 && !actionSearch}
-                    className="font-medium transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed hover:text-white"
-                    style={{ color: 'var(--fp-3)' }}
+                    className={CLEAR_TEXT_BUTTON_CLASS}
                   >
                     Clear
                   </button>
@@ -631,14 +638,18 @@ export function HistoryFilterToolbar({
               closeAllExcept('amount')
               setShowAmountFilter((prev) => !prev)
             }}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition-all cursor-pointer"
-            style={FILTER_PILL_STYLE(Boolean(activeAmountFilter))}
+            className={getFilterPillClass(Boolean(activeAmountFilter))}
           >
-            <Filter size={12} style={{ color: activeAmountFilter ? 'var(--purple-1)' : 'var(--fp-4)' }} />
+            <Filter
+              size={12}
+              className={activeAmountFilter ? 'text-[var(--v2-accent)]' : 'text-[var(--v2-ink-muted)]'}
+              aria-hidden="true"
+            />
             <span>{activeAmountFilter && amountLabel ? `Amount: ${amountLabel}` : 'Amount'}</span>
             <ChevronDown
               size={12}
-              className={showAmountFilter ? 'rotate-180 transition-transform' : 'transition-transform'}
+              className={`transition-transform duration-150 ${showAmountFilter ? 'rotate-180' : ''}`}
+              aria-hidden="true"
             />
           </button>
 
@@ -650,8 +661,7 @@ export function HistoryFilterToolbar({
               aria-label="Amount filter"
               tabIndex={-1}
               onClick={(e) => e.stopPropagation()}
-              className="absolute left-0 top-full mt-2 z-50 w-[308px] max-w-[calc(100vw-32px)] rounded-2xl overflow-hidden text-left focus:outline-none"
-              style={POPOVER_SURFACE_STYLE}
+              className={`absolute left-0 top-full mt-2 z-50 w-[308px] max-w-[calc(100vw-32px)] overflow-hidden ${POPOVER_PANEL_CLASS}`}
             >
               <div className="p-4 space-y-3">
                 <RangeInputPair
@@ -684,8 +694,7 @@ export function HistoryFilterToolbar({
                       type="button"
                       onClick={() => handleAmountPresetSelect(p.id)}
                       aria-pressed={amountPreset === p.id}
-                      className="px-2.5 py-1 rounded-full text-[11px] font-medium transition-all whitespace-nowrap cursor-pointer"
-                      style={FILTER_PILL_STYLE(amountPreset === p.id)}
+                      className={getPresetChipClass(amountPreset === p.id)}
                     >
                       {p.label}
                     </button>
@@ -693,24 +702,19 @@ export function HistoryFilterToolbar({
                 </div>
               </div>
 
-              <div className="flex items-center justify-between px-3.5 py-2.5 border-t border-white/[0.08] text-xs">
+              <div className="flex items-center justify-between px-3.5 py-2.5 border-t border-[var(--v2-border)] bg-[var(--v2-surface-subtle)]/40 text-xs">
                 <button
                   type="button"
                   onClick={handleResetAmountFilter}
                   disabled={!activeAmountFilter && !minAmount && !maxAmount}
-                  className="font-medium transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed hover:text-white"
-                  style={{ color: 'var(--fp-3)' }}
+                  className={CLEAR_TEXT_BUTTON_CLASS}
                 >
                   Clear
                 </button>
                 <button
                   type="button"
                   onClick={handleApplyAmountFilter}
-                  className="px-3 py-1 rounded-full text-xs font-medium text-white transition-all cursor-pointer hover:brightness-110"
-                  style={{
-                    background: 'rgba(152, 150, 255, 0.22)',
-                    border: '1px solid rgba(152, 150, 255, 0.45)',
-                  }}
+                  className={APPLY_BUTTON_CLASS}
                 >
                   Apply
                 </button>
@@ -733,14 +737,18 @@ export function HistoryFilterToolbar({
               closeAllExcept('value')
               setShowValueFilter((prev) => !prev)
             }}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition-all cursor-pointer"
-            style={FILTER_PILL_STYLE(Boolean(activeValueFilter))}
+            className={getFilterPillClass(Boolean(activeValueFilter))}
           >
-            <Filter size={12} style={{ color: activeValueFilter ? 'var(--purple-1)' : 'var(--fp-4)' }} />
+            <Filter
+              size={12}
+              className={activeValueFilter ? 'text-[var(--v2-accent)]' : 'text-[var(--v2-ink-muted)]'}
+              aria-hidden="true"
+            />
             <span>{activeValueFilter && valueLabel ? `Value: ${valueLabel}` : 'Value'}</span>
             <ChevronDown
               size={12}
-              className={showValueFilter ? 'rotate-180 transition-transform' : 'transition-transform'}
+              className={`transition-transform duration-150 ${showValueFilter ? 'rotate-180' : ''}`}
+              aria-hidden="true"
             />
           </button>
 
@@ -752,8 +760,7 @@ export function HistoryFilterToolbar({
               aria-label="USD value filter"
               tabIndex={-1}
               onClick={(e) => e.stopPropagation()}
-              className="absolute left-0 top-full mt-2 z-50 w-[308px] max-w-[calc(100vw-32px)] rounded-2xl overflow-hidden text-left focus:outline-none"
-              style={POPOVER_SURFACE_STYLE}
+              className={`absolute left-0 top-full mt-2 z-50 w-[308px] max-w-[calc(100vw-32px)] overflow-hidden ${POPOVER_PANEL_CLASS}`}
             >
               <div className="p-4 space-y-3">
                 <RangeInputPair
@@ -786,8 +793,7 @@ export function HistoryFilterToolbar({
                       type="button"
                       onClick={() => handleValuePresetSelect(p.id)}
                       aria-pressed={valuePreset === p.id}
-                      className="px-2.5 py-1 rounded-full text-[11px] font-medium transition-all whitespace-nowrap cursor-pointer"
-                      style={FILTER_PILL_STYLE(valuePreset === p.id)}
+                      className={getPresetChipClass(valuePreset === p.id)}
                     >
                       {p.label}
                     </button>
@@ -795,24 +801,19 @@ export function HistoryFilterToolbar({
                 </div>
               </div>
 
-              <div className="flex items-center justify-between px-3.5 py-2.5 border-t border-white/[0.08] text-xs">
+              <div className="flex items-center justify-between px-3.5 py-2.5 border-t border-[var(--v2-border)] bg-[var(--v2-surface-subtle)]/40 text-xs">
                 <button
                   type="button"
                   onClick={handleResetValueFilter}
                   disabled={!activeValueFilter && !minValue && !maxValue}
-                  className="font-medium transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed hover:text-white"
-                  style={{ color: 'var(--fp-3)' }}
+                  className={CLEAR_TEXT_BUTTON_CLASS}
                 >
                   Clear
                 </button>
                 <button
                   type="button"
                   onClick={handleApplyValueFilter}
-                  className="px-3 py-1 rounded-full text-xs font-medium text-white transition-all cursor-pointer hover:brightness-110"
-                  style={{
-                    background: 'rgba(152, 150, 255, 0.22)',
-                    border: '1px solid rgba(152, 150, 255, 0.45)',
-                  }}
+                  className={APPLY_BUTTON_CLASS}
                 >
                   Apply
                 </button>
@@ -835,10 +836,13 @@ export function HistoryFilterToolbar({
               closeAllExcept('recipient')
               setShowRecipientFilter((prev) => !prev)
             }}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition-all cursor-pointer"
-            style={FILTER_PILL_STYLE(Boolean(activeRecipientFilter))}
+            className={getFilterPillClass(Boolean(activeRecipientFilter))}
           >
-            <Filter size={12} style={{ color: activeRecipientFilter ? 'var(--purple-1)' : 'var(--fp-4)' }} />
+            <Filter
+              size={12}
+              className={activeRecipientFilter ? 'text-[var(--v2-accent)]' : 'text-[var(--v2-ink-muted)]'}
+              aria-hidden="true"
+            />
             <span>
               {activeRecipientFilter
                 ? `Recipient: ${truncateLabel(activeRecipientFilter, 10)}`
@@ -846,7 +850,8 @@ export function HistoryFilterToolbar({
             </span>
             <ChevronDown
               size={12}
-              className={showRecipientFilter ? 'rotate-180 transition-transform' : 'transition-transform'}
+              className={`transition-transform duration-150 ${showRecipientFilter ? 'rotate-180' : ''}`}
+              aria-hidden="true"
             />
           </button>
 
@@ -858,12 +863,11 @@ export function HistoryFilterToolbar({
               aria-label="Recipient filter"
               tabIndex={-1}
               onClick={(e) => e.stopPropagation()}
-              className="absolute left-0 top-full mt-2 z-50 w-80 max-w-[calc(100vw-32px)] rounded-2xl overflow-hidden text-left focus:outline-none"
-              style={POPOVER_SURFACE_STYLE}
+              className={`absolute left-0 top-full mt-2 z-50 w-80 max-w-[calc(100vw-32px)] overflow-hidden ${POPOVER_PANEL_CLASS}`}
             >
               {/* Search header */}
               <div className="flex items-center gap-2.5 px-3.5 py-2.5">
-                <Search size={14} className="shrink-0" style={{ color: 'var(--fp-4)' }} />
+                <Search size={14} className="shrink-0 text-[var(--v2-ink-subtle)]" aria-hidden="true" />
                 <input
                   type="text"
                   value={recipientSearch}
@@ -873,7 +877,8 @@ export function HistoryFilterToolbar({
                   }}
                   placeholder="Enter 0x... address"
                   aria-label="Recipient address"
-                  className="w-full bg-transparent text-sm text-white placeholder-[var(--fp-4)] focus:outline-none font-mono"
+                  className="w-full bg-transparent text-base sm:text-sm text-[var(--v2-ink)] placeholder:text-[var(--v2-ink-subtle)] focus:outline-none font-mono"
+                  style={{ fontFamily: 'var(--v2-font-mono)' }}
                   autoFocus
                 />
                 {recipientSearch && (
@@ -881,33 +886,27 @@ export function HistoryFilterToolbar({
                     type="button"
                     onClick={() => setRecipientSearch('')}
                     aria-label="Clear recipient search"
-                    className="hover:text-white cursor-pointer"
-                    style={{ color: 'var(--fp-4)' }}
+                    className="text-[var(--v2-ink-subtle)] hover:text-[var(--v2-ink)] cursor-pointer v2-focus-ring rounded-sm"
                   >
-                    <X size={13} />
+                    <X size={13} aria-hidden="true" />
                   </button>
                 )}
               </div>
 
               {/* Footer */}
-              <div className="flex items-center justify-between px-3.5 py-2.5 border-t border-white/[0.08] text-xs">
+              <div className="flex items-center justify-between px-3.5 py-2.5 border-t border-[var(--v2-border)] bg-[var(--v2-surface-subtle)]/40 text-xs">
                 <button
                   type="button"
                   onClick={handleResetRecipientFilter}
                   disabled={!activeRecipientFilter && !recipientSearch}
-                  className="font-medium transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed hover:text-white"
-                  style={{ color: 'var(--fp-3)' }}
+                  className={CLEAR_TEXT_BUTTON_CLASS}
                 >
                   Clear
                 </button>
                 <button
                   type="button"
                   onClick={handleApplyRecipientFilter}
-                  className="px-3 py-1 rounded-full text-xs font-medium text-white transition-all cursor-pointer hover:brightness-110"
-                  style={{
-                    background: 'rgba(152, 150, 255, 0.22)',
-                    border: '1px solid rgba(152, 150, 255, 0.45)',
-                  }}
+                  className={APPLY_BUTTON_CLASS}
                 >
                   Apply
                 </button>
@@ -930,14 +929,18 @@ export function HistoryFilterToolbar({
               closeAllExcept('time')
               setShowTimeFilter((prev) => !prev)
             }}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition-all cursor-pointer"
-            style={FILTER_PILL_STYLE(Boolean(activeTimeFilter))}
+            className={getFilterPillClass(Boolean(activeTimeFilter))}
           >
-            <Filter size={12} style={{ color: activeTimeFilter ? 'var(--purple-1)' : 'var(--fp-4)' }} />
+            <Filter
+              size={12}
+              className={activeTimeFilter ? 'text-[var(--v2-accent)]' : 'text-[var(--v2-ink-muted)]'}
+              aria-hidden="true"
+            />
             <span>{activeTimeFilter && timeLabel ? `Time: ${timeLabel}` : 'Time'}</span>
             <ChevronDown
               size={12}
-              className={showTimeFilter ? 'rotate-180 transition-transform' : 'transition-transform'}
+              className={`transition-transform duration-150 ${showTimeFilter ? 'rotate-180' : ''}`}
+              aria-hidden="true"
             />
           </button>
 
@@ -949,11 +952,10 @@ export function HistoryFilterToolbar({
               aria-label="Time filter"
               tabIndex={-1}
               onClick={(e) => e.stopPropagation()}
-              className="absolute left-0 sm:left-auto sm:right-0 lg:left-0 lg:right-auto top-full mt-2 z-50 w-[308px] max-w-[calc(100vw-32px)] rounded-2xl text-left focus:outline-none"
-              style={POPOVER_SURFACE_STYLE}
+              className={`absolute left-0 sm:left-auto sm:right-0 lg:left-0 lg:right-auto top-full mt-2 z-50 w-[308px] max-w-[calc(100vw-32px)] ${POPOVER_PANEL_CLASS}`}
             >
               <div className="p-4 space-y-3">
-                <span className="text-xs font-medium text-white/90 block">Time Range</span>
+                <span className="text-xs font-semibold text-[var(--v2-ink)] block">Time Range</span>
 
                 <div className="flex flex-wrap items-center gap-1.5">
                   {[
@@ -967,8 +969,7 @@ export function HistoryFilterToolbar({
                       type="button"
                       onClick={() => handleTimePresetSelect(p.id)}
                       aria-pressed={timePreset === p.id}
-                      className="px-2.5 py-1 rounded-full text-[11px] font-medium transition-all whitespace-nowrap cursor-pointer"
-                      style={FILTER_PILL_STYLE(timePreset === p.id)}
+                      className={getPresetChipClass(timePreset === p.id)}
                     >
                       {p.label}
                     </button>
@@ -978,26 +979,23 @@ export function HistoryFilterToolbar({
                 <div className="space-y-2 relative">
                   <div className="relative">
                     <div
-                      className="flex items-center rounded-xl transition-all"
-                      style={{
-                        background: 'rgba(255, 255, 255, 0.06)',
-                        border:
-                          activePickerTarget === 'from'
-                            ? '1px solid rgba(152, 150, 255, 0.45)'
-                            : '1px solid rgba(255, 255, 255, 0.08)',
-                      }}
+                      className={`flex items-center rounded-xl bg-[var(--v2-surface-solid)] border transition-[border-color,box-shadow] duration-150 ${
+                        activePickerTarget === 'from'
+                          ? 'border-[var(--v2-accent)] ring-2 ring-[var(--v2-accent)]/15'
+                          : 'border-[var(--v2-control-border)] hover:border-[var(--v2-ink-muted)]'
+                      }`}
                     >
                       <button
                         type="button"
                         aria-label="Choose from date"
                         aria-expanded={activePickerTarget === 'from'}
                         onClick={() => setActivePickerTarget((prev) => (prev === 'from' ? null : 'from'))}
-                        className="flex-1 min-w-0 flex items-center px-2.5 py-1.5 text-left cursor-pointer rounded-xl focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--purple-1)]"
+                        className="flex-1 min-w-0 flex items-center px-2.5 py-1.5 text-left cursor-pointer rounded-xl v2-focus-ring"
                       >
-                        <Calendar size={13} className="mr-2 shrink-0 pointer-events-none" style={{ color: 'var(--fp-4)' }} />
+                        <Calendar size={13} className="mr-2 shrink-0 pointer-events-none text-[var(--v2-ink-subtle)]" aria-hidden="true" />
                         <span
-                          className={`w-full text-xs tabular-nums select-none truncate ${
-                            fromDate ? 'text-white font-medium' : 'text-[var(--fp-4)]'
+                          className={`w-full text-xs v2-tabular select-none truncate ${
+                            fromDate ? 'text-[var(--v2-ink)] font-medium' : 'text-[var(--v2-ink-subtle)]'
                           }`}
                         >
                           {fromDate ? formatDisplayDate(fromDate) : 'From date'}
@@ -1011,10 +1009,9 @@ export function HistoryFilterToolbar({
                             setTimePreset?.(null)
                           }}
                           aria-label="Clear from date"
-                          className="hover:text-white p-1.5 mr-1 cursor-pointer shrink-0"
-                          style={{ color: 'var(--fp-4)' }}
+                          className="text-[var(--v2-ink-subtle)] hover:text-[var(--v2-ink)] p-1.5 mr-1 cursor-pointer shrink-0 v2-focus-ring rounded-sm"
                         >
-                          <X size={12} />
+                          <X size={12} aria-hidden="true" />
                         </button>
                       )}
                     </div>
@@ -1040,26 +1037,23 @@ export function HistoryFilterToolbar({
 
                   <div className="relative">
                     <div
-                      className="flex items-center rounded-xl transition-all"
-                      style={{
-                        background: 'rgba(255, 255, 255, 0.06)',
-                        border:
-                          activePickerTarget === 'to'
-                            ? '1px solid rgba(152, 150, 255, 0.45)'
-                            : '1px solid rgba(255, 255, 255, 0.08)',
-                      }}
+                      className={`flex items-center rounded-xl bg-[var(--v2-surface-solid)] border transition-[border-color,box-shadow] duration-150 ${
+                        activePickerTarget === 'to'
+                          ? 'border-[var(--v2-accent)] ring-2 ring-[var(--v2-accent)]/15'
+                          : 'border-[var(--v2-control-border)] hover:border-[var(--v2-ink-muted)]'
+                      }`}
                     >
                       <button
                         type="button"
                         aria-label="Choose to date"
                         aria-expanded={activePickerTarget === 'to'}
                         onClick={() => setActivePickerTarget((prev) => (prev === 'to' ? null : 'to'))}
-                        className="flex-1 min-w-0 flex items-center px-2.5 py-1.5 text-left cursor-pointer rounded-xl focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--purple-1)]"
+                        className="flex-1 min-w-0 flex items-center px-2.5 py-1.5 text-left cursor-pointer rounded-xl v2-focus-ring"
                       >
-                        <Calendar size={13} className="mr-2 shrink-0 pointer-events-none" style={{ color: 'var(--fp-4)' }} />
+                        <Calendar size={13} className="mr-2 shrink-0 pointer-events-none text-[var(--v2-ink-subtle)]" aria-hidden="true" />
                         <span
-                          className={`w-full text-xs tabular-nums select-none truncate ${
-                            toDate ? 'text-white font-medium' : 'text-[var(--fp-4)]'
+                          className={`w-full text-xs v2-tabular select-none truncate ${
+                            toDate ? 'text-[var(--v2-ink)] font-medium' : 'text-[var(--v2-ink-subtle)]'
                           }`}
                         >
                           {toDate ? formatDisplayDate(toDate) : 'To date'}
@@ -1073,10 +1067,9 @@ export function HistoryFilterToolbar({
                             setTimePreset?.(null)
                           }}
                           aria-label="Clear to date"
-                          className="hover:text-white p-1.5 mr-1 cursor-pointer shrink-0"
-                          style={{ color: 'var(--fp-4)' }}
+                          className="text-[var(--v2-ink-subtle)] hover:text-[var(--v2-ink)] p-1.5 mr-1 cursor-pointer shrink-0 v2-focus-ring rounded-sm"
                         >
-                          <X size={12} />
+                          <X size={12} aria-hidden="true" />
                         </button>
                       )}
                     </div>
@@ -1102,24 +1095,19 @@ export function HistoryFilterToolbar({
                 </div>
               </div>
 
-              <div className="flex items-center justify-between px-3.5 py-2.5 border-t border-white/[0.08] text-xs rounded-b-2xl">
+              <div className="flex items-center justify-between px-3.5 py-2.5 border-t border-[var(--v2-border)] bg-[var(--v2-surface-subtle)]/40 text-xs rounded-b-2xl">
                 <button
                   type="button"
                   onClick={handleResetTimeFilter}
                   disabled={!activeTimeFilter && !fromDate && !toDate}
-                  className="font-medium transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed hover:text-white"
-                  style={{ color: 'var(--fp-3)' }}
+                  className={CLEAR_TEXT_BUTTON_CLASS}
                 >
                   Clear
                 </button>
                 <button
                   type="button"
                   onClick={handleApplyTimeFilter}
-                  className="px-3 py-1 rounded-full text-xs font-medium text-white transition-all cursor-pointer hover:brightness-110"
-                  style={{
-                    background: 'rgba(152, 150, 255, 0.22)',
-                    border: '1px solid rgba(152, 150, 255, 0.45)',
-                  }}
+                  className={APPLY_BUTTON_CLASS}
                 >
                   Apply
                 </button>
@@ -1133,10 +1121,9 @@ export function HistoryFilterToolbar({
           <button
             type="button"
             onClick={onClearAllFilters}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium hover:text-white cursor-pointer"
-            style={{ color: 'var(--secondary-colors--sky-sync)' }}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold text-[var(--v2-accent-hover)] hover:text-[var(--v2-accent)] hover:bg-[var(--v2-accent-soft)] transition-colors cursor-pointer v2-focus-ring"
           >
-            <RotateCcw size={11} />
+            <RotateCcw size={11} aria-hidden="true" />
             <span>Clear ({activeFilterCount})</span>
           </button>
         )}
@@ -1147,8 +1134,8 @@ export function HistoryFilterToolbar({
         <div className="relative flex-1 lg:w-64 lg:flex-none min-w-[180px]">
           <Search
             size={13}
-            className="absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-            style={{ color: 'var(--fp-4)' }}
+            className="absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none text-[var(--v2-ink-subtle)]"
+            aria-hidden="true"
           />
           <input
             type="text"
@@ -1156,29 +1143,16 @@ export function HistoryFilterToolbar({
             aria-label="Search transactions by hash, address, memo, token, network or type"
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
-            className="w-full pl-8 pr-7 py-1.5 rounded-full text-xs text-white placeholder-[var(--fp-4)] focus:outline-none transition-all"
-            style={{
-              background: 'rgba(11, 13, 24, 0.8)',
-              border: '1px solid rgba(255, 255, 255, 0.08)',
-            }}
-            onFocus={(e) => {
-              e.currentTarget.style.borderColor = 'rgba(152, 150, 255, 0.45)'
-              e.currentTarget.style.boxShadow = '0 0 12px rgba(152, 150, 255, 0.15)'
-            }}
-            onBlur={(e) => {
-              e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.08)'
-              e.currentTarget.style.boxShadow = 'none'
-            }}
+            className="w-full pl-8 pr-7 py-1.5 rounded-full text-base sm:text-xs text-[var(--v2-ink)] placeholder:text-[var(--v2-ink-subtle)] bg-[var(--v2-surface-solid)] border border-[var(--v2-control-border)] hover:border-[var(--v2-ink-muted)] focus:border-[var(--v2-accent)] focus:ring-2 focus:ring-[var(--v2-accent)]/15 focus:outline-none transition-[border-color,box-shadow] duration-150"
           />
           {searchTerm && (
             <button
               type="button"
               onClick={() => setSearchTerm('')}
               aria-label="Clear search"
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 hover:text-white cursor-pointer"
-              style={{ color: 'var(--fp-4)' }}
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--v2-ink-subtle)] hover:text-[var(--v2-ink)] cursor-pointer v2-focus-ring rounded-sm"
             >
-              <X size={12} />
+              <X size={12} aria-hidden="true" />
             </button>
           )}
         </div>

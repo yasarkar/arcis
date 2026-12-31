@@ -1,7 +1,6 @@
 import { useMemo, useState } from 'react'
-import { AlertTriangle, ChevronDown, Layers, Plus } from 'lucide-react'
+import { AlertTriangle, ChevronDown, Layers, Wallet } from 'lucide-react'
 import { ChainIcon } from '../common/ChainIcon'
-import UsdcIcon from '../../assets/Token-Icon/USDC Token.svg'
 import { CHAIN_META, getChainDisplayName } from '../../config/chainMeta'
 import { getGatewaySupportedNetworks } from '../../config/gatewayConfig'
 import type { NetworkMode } from '../../config/networks/networkRegistry'
@@ -20,6 +19,8 @@ interface AssetDistributionListProps {
   walletAddress: string
   /** Pending (not yet indexed) amounts keyed by originating chain. */
   pendingByChain?: Record<string, number>
+  /** Total pending (not yet indexed) deposit amount for the summary strip. */
+  pendingDelta?: number
   /** Active network mode (defaults to NetworkModeContext). */
   networkMode?: NetworkMode
   onDeposit: () => void
@@ -38,8 +39,8 @@ export default function AssetDistributionList({
   hasError,
   walletAddress,
   pendingByChain,
+  pendingDelta,
   networkMode,
-  onDeposit,
 }: AssetDistributionListProps) {
   const { mode: contextMode } = useNetworkMode()
   const effectiveMode = networkMode ?? contextMode
@@ -101,6 +102,13 @@ export default function AssetDistributionList({
   const topChain = sortedBalances.find(
     (b) => Number.parseFloat(b.balance) > 0 && b.status === 'success'
   )
+  const pendingTotal = useMemo(() => {
+    if (typeof pendingDelta === 'number' && Number.isFinite(pendingDelta)) {
+      return Math.max(0, pendingDelta)
+    }
+    if (!pendingByChain) return 0
+    return Object.values(pendingByChain).reduce((sum, val) => sum + (Number.isFinite(val) && val > 0 ? val : 0), 0)
+  }, [pendingDelta, pendingByChain])
 
   const visibleBalances = showAll ? sortedBalances : sortedBalances.slice(0, INITIAL_SHOW)
   const hasMore = sortedBalances.length > INITIAL_SHOW
@@ -108,65 +116,81 @@ export default function AssetDistributionList({
 
   return (
     <>
-      {/* ── STAT STRIP (AAVE 3-COLUMN GLASS PILL) ── */}
+      {/* ── Horizon Specification Strip (non-duplicated signal) ── */}
       {walletAddress && (
-        <div className="ub-stat-strip">
-          <div className="ub-stat-item">
-            <div className="ub-stat-label">Total Chains</div>
-            <div className="ub-stat-value">{supportedNetworks.length}</div>
+        <div
+          aria-label="Gateway balance summary"
+          className="meridian-glass-bar w-full border-y border-[var(--v2-border)] grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-[var(--v2-border)]"
+        >
+          <div className="px-5 py-4 flex flex-col gap-0.5">
+            <span className="text-xs font-medium text-[var(--v2-ink-muted)]">Funded chains</span>
+            <span className="text-2xl font-semibold tracking-tight text-[var(--v2-ink)] v2-tabular">
+              <span className={activeChains > 0 ? 'text-[var(--v2-accent)]' : 'text-[var(--v2-ink)]'}>
+                {activeChains}
+              </span>
+              <span className="text-base font-normal text-[var(--v2-ink-muted)]"> / </span>
+              <span className="text-base font-medium text-[var(--v2-ink-muted)]">{supportedNetworks.length}</span>
+            </span>
           </div>
-          <div className="ub-stat-item">
-            <div className="ub-stat-label">Active Deposits</div>
-            <div className="ub-stat-value">{activeChains}</div>
-          </div>
-          <div className="ub-stat-item">
-            <div className="ub-stat-label">Top Chain</div>
-            <div className="ub-stat-value" style={{ fontSize: 13, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+          <div className="px-5 py-4 flex flex-col gap-0.5">
+            <span className="text-xs font-medium text-[var(--v2-ink-muted)]">Top chain</span>
+            <div className="flex items-center gap-2 text-base font-semibold text-[var(--v2-ink)] min-h-[2rem] min-w-0">
               {topChain ? (
                 <>
                   <ChainIcon
                     chainKeyOrIconId={topChain.chainKey}
                     name={topChain.name || getChainDisplayName(topChain.chainKey)}
-                    size={16}
+                    size={20}
+                    className="rounded-full shrink-0"
                   />
-                  <span>{topChain.name || getChainDisplayName(topChain.chainKey)}</span>
+                  <span className="truncate">{topChain.name || getChainDisplayName(topChain.chainKey)}</span>
                 </>
-              ) : '—'}
+              ) : (
+                <span className="text-[var(--v2-ink-muted)]">—</span>
+              )}
+            </div>
+          </div>
+          <div className="px-5 py-4 flex flex-col gap-0.5">
+            <span className="text-xs font-medium text-[var(--v2-ink-muted)]">Pending indexing</span>
+            <div className="flex items-center text-base font-semibold min-h-[2rem] v2-tabular">
+              {pendingTotal > 0 ? (
+                <span className="text-[var(--v2-testnet)]">
+                  +{formatUsdcAmount(pendingTotal)} USDC
+                </span>
+              ) : (
+                <span className="text-sm font-medium text-[var(--v2-ink-muted)]">All settled</span>
+              )}
             </div>
           </div>
         </div>
       )}
 
-      {/* ── ASSET DISTRIBUTION (AAVE SQUIRCLE CARD) ── */}
-      <div className="ub-asset-card">
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 20, gap: 12, flexWrap: 'wrap' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginLeft: 12 }}>
-            <Layers size={18} style={{ color: 'var(--purple-1)' }} aria-hidden="true" />
-            <span className="arc-eyebrow" style={{ fontSize: 15, color: 'var(--base-colors--white)', fontWeight: 600 }}>
-              ASSET DISTRIBUTION
-            </span>
+      {/* ── Asset Distribution (Meridian primary frosted glass card) ── */}
+      <div className="meridian-glass rounded-2xl p-6 sm:p-7">
+        <div className="flex items-center justify-between gap-3 flex-wrap pb-5 border-b border-[var(--v2-border)]">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-xl bg-[var(--v2-accent-soft)] text-[var(--v2-accent)] flex items-center justify-center shrink-0">
+              <Layers size={17} aria-hidden="true" />
+            </div>
+            <h2 className="text-base sm:text-lg font-semibold tracking-[-0.02em] text-[var(--v2-ink)] m-0">
+              Asset distribution
+            </h2>
           </div>
-
-          {walletAddress && (
-            <span style={{ fontSize: 12, color: 'var(--fp-3)', fontFamily: 'var(--font-app)', fontWeight: 500 }}>
-              {activeChains} of {supportedNetworks.length} chains funded
-            </span>
-          )}
         </div>
 
-        <div>
+        <div className="pt-2">
           {showSkeleton && (
             <>
               {Array.from({ length: 5 }).map((_, index) => (
                 <div key={`ub-skeleton-${index}`} className="ub-asset-row" aria-hidden="true">
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-3.5">
                       <div className="ub-skeleton" style={{ width: 36, height: 36, borderRadius: '50%' }} />
-                      <div className="ub-skeleton" style={{ width: 110, height: 16 }} />
+                      <div className="ub-skeleton" style={{ width: 112, height: 15, borderRadius: 6 }} />
                     </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                      <div className="ub-skeleton" style={{ width: 72, height: 20 }} />
-                      <div className="ub-skeleton" style={{ width: 44, height: 20, borderRadius: 99 }} />
+                    <div className="flex items-center gap-3">
+                      <div className="ub-skeleton" style={{ width: 72, height: 18, borderRadius: 6 }} />
+                      <div className="ub-skeleton" style={{ width: 48, height: 22, borderRadius: 99 }} />
                     </div>
                   </div>
                   <div className="ub-progress-track">
@@ -179,16 +203,18 @@ export default function AssetDistributionList({
           )}
 
           {!showSkeleton && walletAddress && hasError && activeChains === 0 && (
-            <div className="ub-empty-state" style={{ padding: '24px 0', textAlign: 'center' }}>
-              <AlertTriangle size={24} style={{ color: '#f87171', marginBottom: 8 }} aria-hidden="true" />
-              <p style={{ color: 'var(--fp-3)', fontSize: 13, fontFamily: 'var(--font-app)', margin: 0 }}>
+            <div className="py-10 px-4 text-center flex flex-col items-center gap-3">
+              <div className="w-11 h-11 rounded-2xl bg-[var(--v2-danger-soft)] text-[var(--v2-danger)] flex items-center justify-center">
+                <AlertTriangle size={20} aria-hidden="true" />
+              </div>
+              <p className="text-sm text-[var(--v2-ink-muted)] max-w-[44ch] m-0 leading-relaxed">
                 Gateway balance breakdown is temporarily unavailable. Your funds are safe; retry the live sync above.
               </p>
             </div>
           )}
 
-          {!showSkeleton && walletAddress && visibleBalances.map((item) => {
-            const meta = CHAIN_META[item.chainKey] || { iconId: 'ethereum', color: '#64748b', gradient: 'linear-gradient(135deg, #64748b, #475569)' }
+          {!showSkeleton && walletAddress && visibleBalances.map((item, idx) => {
+            const meta = CHAIN_META[item.chainKey] || { iconId: 'ethereum', color: '#2775CA', gradient: 'linear-gradient(135deg, #2775CA, #0B53BF)' }
             const balance = Number.parseFloat(item.balance || '0')
             const pct = total > 0 ? (balance / total) * 100 : 0
             const pending = pendingByChain?.[item.chainKey]
@@ -196,9 +222,9 @@ export default function AssetDistributionList({
 
             return (
               <div key={item.chainKey} className="ub-asset-row">
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 14, minWidth: 0 }}>
-                    <div className="ub-chain-icon" style={{ opacity: isZero ? 0.75 : 1 }}>
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-3.5 min-w-0">
+                    <div className={`ub-chain-icon ${isZero ? 'opacity-80' : 'opacity-100'}`}>
                       <ChainIcon
                         chainKeyOrIconId={item.chainKey}
                         name={item.name || getChainDisplayName(item.chainKey)}
@@ -206,39 +232,46 @@ export default function AssetDistributionList({
                         className="rounded-full overflow-hidden"
                       />
                     </div>
-                    <div style={{ minWidth: 0 }}>
-                      <span style={{ fontFamily: 'var(--font-app)', fontSize: 14, fontWeight: 500, color: isZero ? 'var(--fp-2)' : 'var(--base-colors--white)', display: 'block', lineHeight: 1.2, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    <div className="min-w-0 flex flex-col items-start gap-1">
+                      <span
+                        className={`text-sm font-medium leading-tight whitespace-nowrap overflow-hidden text-ellipsis max-w-full ${
+                          isZero ? 'text-[var(--v2-ink-muted)]' : 'text-[var(--v2-ink)]'
+                        }`}
+                      >
                         {item.name || getChainDisplayName(item.chainKey)}
                       </span>
                       {pending ? (
                         <span
                           className="ub-pending-badge"
-                          style={{ marginTop: 4 }}
                           title={`Circle Gateway is still indexing this ${formatUsdcAmount(pending)} USDC deposit.`}
                         >
-                          +{formatUsdcAmount(pending)} USDC PENDING
+                          +{formatUsdcAmount(pending)} USDC pending
                         </span>
                       ) : null}
                     </div>
                   </div>
 
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                  <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
                     {item.status === 'success' && (
                       <>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                          <span style={{ fontFamily: 'var(--fonts--space-grotesk)', fontSize: 16, fontWeight: 600, color: isZero ? 'var(--fp-3)' : '#fff', fontVariantNumeric: 'tabular-nums' }}>
+                        <div className="flex items-baseline gap-1">
+                          <span
+                            className={`text-sm sm:text-base font-semibold v2-tabular ${
+                              isZero ? 'text-[var(--v2-ink-muted)]' : 'text-[var(--v2-ink)]'
+                            }`}
+                          >
                             {formatUsdcAmount(balance)}
                           </span>
-                          <img src={UsdcIcon} alt="USDC" style={{ height: '16px', width: 'auto', display: 'block', opacity: isZero ? 0.5 : 1 }} />
+                          <span className="text-xs font-medium text-[var(--v2-ink-muted)]">
+                            USDC
+                          </span>
                         </div>
                         <span
-                          className="ub-pct-badge"
-                          style={{
-                            opacity: isZero ? 0.45 : 1,
-                            background: isZero ? 'rgba(255, 255, 255, 0.04)' : undefined,
-                            borderColor: isZero ? 'rgba(255, 255, 255, 0.08)' : undefined,
-                            color: isZero ? 'var(--fp-3)' : undefined,
-                          }}
+                          className={`ub-pct-badge ${
+                            isZero
+                              ? '!bg-[var(--v2-surface-subtle)] !border-[var(--v2-border)] !text-[var(--v2-ink-muted)]'
+                              : ''
+                          }`}
                         >
                           {formatPercent(pct)}
                         </span>
@@ -247,9 +280,17 @@ export default function AssetDistributionList({
                   </div>
                 </div>
 
-                {item.status === 'success' && (
+                {item.status === 'success' && !isZero && (
                   <div className="ub-progress-track" role="presentation">
-                    <div className="ub-progress-fill" style={{ width: `${pct}%`, background: meta.gradient }} />
+                    <div
+                      className="ub-progress-fill ub-progress-fill-live"
+                      style={{
+                        width: `${pct}%`,
+                        backgroundImage: meta.gradient,
+                        ['--ub-bar-color' as string]: meta.color,
+                        ['--ub-bar-delay' as string]: `${(idx % 6) * 0.45}s`,
+                      }}
+                    />
                   </div>
                 )}
               </div>
@@ -257,28 +298,29 @@ export default function AssetDistributionList({
           })}
 
           {!walletAddress && (
-            <div className="ub-empty-state" style={{ padding: '36px 0', textAlign: 'center' }}>
-              <div style={{ fontSize: 32, marginBottom: 8, opacity: 0.5 }} aria-hidden="true">⬡</div>
-              <p style={{ color: 'var(--fp-3)', fontSize: 13, fontFamily: 'var(--font-app)', margin: 0 }}>
+            <div className="py-12 px-4 text-center flex flex-col items-center gap-3">
+              <div className="w-12 h-12 rounded-2xl bg-[var(--v2-accent-soft)] text-[var(--v2-accent)] flex items-center justify-center">
+                <Wallet size={22} aria-hidden="true" />
+              </div>
+              <p className="text-sm font-medium text-[var(--v2-ink-muted)] m-0">
                 Connect wallet to view balances
               </p>
             </div>
           )}
 
           {hasMore && !showSkeleton && walletAddress && (
-            <div style={{ paddingTop: 16, textAlign: 'center' }}>
+            <div className="pt-4 mt-2 border-t border-[var(--v2-border)]">
               <button
                 type="button"
                 onClick={() => setShowAll(prev => !prev)}
                 aria-expanded={showAll}
-                className="ub-action-btn"
-                style={{ width: '100%', justifyContent: 'center', borderRadius: 99, padding: '10px 0' }}
+                className="meridian-glass-quiet meridian-glass-btn w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-full text-xs font-semibold text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] transition-[transform,background-color,border-color,color] duration-150 active:scale-[0.99] cursor-pointer v2-focus-ring"
               >
-                <span>{showAll ? 'SHOW LESS' : `SHOW ALL (${sortedBalances.length})`}</span>
+                <span>{showAll ? 'Show less' : `Show all (${sortedBalances.length})`}</span>
                 <ChevronDown
                   size={14}
                   aria-hidden="true"
-                  style={{ transition: 'transform 0.3s var(--ease-out-smooth)', transform: showAll ? 'rotate(180deg)' : 'rotate(0deg)' }}
+                  className={`transition-transform duration-200 ${showAll ? 'rotate-180' : 'rotate-0'}`}
                 />
               </button>
             </div>

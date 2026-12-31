@@ -36,6 +36,7 @@ export interface SwapSuccessReceiptProps {
   swapProvider?: string
   showMethod?: boolean
   showPriority?: boolean
+  surface?: 'light' | 'dark'
 }
 
 export const SwapSuccessReceipt: React.FC<SwapSuccessReceiptProps> = ({
@@ -70,10 +71,12 @@ export const SwapSuccessReceipt: React.FC<SwapSuccessReceiptProps> = ({
   swapProvider,
   showMethod = false,
   showPriority = false,
+  surface = 'light',
 }) => {
   return (
     <UnifiedSuccessReceipt
       type="swap"
+      surface={surface}
       networkMode={networkMode}
       amountIn={amountIn}
       amountOut={amountOut}

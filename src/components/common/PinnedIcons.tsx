@@ -83,7 +83,7 @@ function LetterAvatar({ label, size = 24, className = '' }: { label: string; siz
     <span
       aria-label={label}
       role="img"
-      className={`rounded-full bg-slate-800 border border-slate-700 inline-flex items-center justify-center font-bold text-cyan-300 select-none shrink-0 ${className}`}
+      className={`rounded-full bg-[#E8F1FD] border border-[#0B53BF]/15 inline-flex items-center justify-center font-bold text-[#0B53BF] select-none shrink-0 ${className}`}
       style={{ width: size, height: size, fontSize: Math.max(Math.floor(numericSize * 0.42), 8) }}
     >
       {initial}

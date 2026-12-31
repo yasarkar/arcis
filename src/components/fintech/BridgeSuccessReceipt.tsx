@@ -34,6 +34,7 @@ export interface BridgeSuccessReceiptProps {
   onClose?: () => void
   isInline?: boolean
   showMethod?: boolean
+  surface?: 'light' | 'dark'
 }
 
 export const BridgeSuccessReceipt: React.FC<BridgeSuccessReceiptProps> = ({
@@ -68,9 +69,11 @@ export const BridgeSuccessReceipt: React.FC<BridgeSuccessReceiptProps> = ({
   onClose,
   isInline = false,
   showMethod = false,
+  surface = 'light',
 }) => {
   return (
     <UnifiedSuccessReceipt
+      surface={surface}
       type="bridge"
       title={pending ? 'Bridge Pending' : undefined}
       subtitle={pending ? 'The source transaction was submitted. Destination mint is not yet verified; no final delivery is claimed.' : undefined}

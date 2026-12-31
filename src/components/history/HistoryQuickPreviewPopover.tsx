@@ -21,6 +21,7 @@ import {
 } from './historyHelpers'
 import { HistoryTypeBadge } from './HistoryItemCells'
 import { RenderTokenIcon } from './HistoryTokenIcon'
+import { PRIVACY_LOCK_LABEL } from '../../types/privacy'
 
 export interface HistoryQuickPreviewPopoverProps {
   item: HistoryItem | null
@@ -65,27 +66,27 @@ const STATUS_BADGE_MAP = {
     label: 'Success',
     icon: CheckCircle2,
     style: {
-      background: 'rgba(1, 208, 98, 0.08)',
-      borderColor: 'rgba(1, 208, 98, 0.25)',
-      color: 'var(--earned-green)',
+      background: 'var(--v2-mainnet-soft)',
+      borderColor: 'rgba(8, 115, 81, 0.24)',
+      color: 'var(--v2-mainnet-text)',
     },
   },
   pending: {
     label: 'Pending',
     icon: Clock,
     style: {
-      background: 'rgba(233, 161, 63, 0.1)',
-      borderColor: 'rgba(233, 161, 63, 0.28)',
-      color: 'var(--secondary-colors--blockstream-gold)',
+      background: 'var(--v2-testnet-soft)',
+      borderColor: 'rgba(163, 81, 10, 0.26)',
+      color: 'var(--v2-testnet)',
     },
   },
   failed: {
     label: 'Failed',
     icon: AlertCircle,
     style: {
-      background: 'rgba(244, 63, 94, 0.08)',
-      borderColor: 'rgba(244, 63, 94, 0.25)',
-      color: 'rgba(251, 113, 133, 0.92)',
+      background: 'var(--v2-danger-soft)',
+      borderColor: 'rgba(200, 30, 30, 0.24)',
+      color: 'var(--v2-danger)',
     },
   },
 } as const
@@ -255,15 +256,15 @@ export function HistoryQuickPreviewPopover({
   const statusDetailText =
     effectiveStatus === 'success'
       ? item.type === 'bridge' && item.destTxHash
-        ? '- Delivered (Dual-hash)'
-        : '- Finalized'
+        ? '· Delivered (Dual-hash)'
+        : '· Finalized'
       : effectiveStatus === 'pending'
-      ? '- Awaiting confirmation'
-      : '- Reverted'
+      ? '· Awaiting confirmation'
+      : '· Reverted'
 
   const renderUsdChip = () =>
     usdText ? (
-      <span className="px-1.5 py-0.5 rounded bg-white/[0.06] border border-white/[0.08] text-[10px] font-medium text-slate-300 tabular-nums font-[var(--fonts--space-grotesk)]">
+      <span className="px-1.5 py-0.5 rounded-md bg-[var(--v2-surface-solid)] border border-[var(--v2-border)] text-[10px] font-medium text-[var(--v2-ink-muted)] v2-tabular">
         {usdText}
       </span>
     ) : null
@@ -272,7 +273,7 @@ export function HistoryQuickPreviewPopover({
     label: string,
     address?: string,
     targetChain = item.sourceChain || defaultChain,
-    className = 'text-indigo-400 font-medium font-sans',
+    className = 'text-[var(--v2-accent)] font-medium font-sans',
     hoverKeyOverride?: string,
   ) => {
     const hoverKey = address ? address.toLowerCase() : hoverKeyOverride
@@ -285,7 +286,7 @@ export function HistoryQuickPreviewPopover({
         <span
           onMouseEnter={() => setHoveredRecipient?.(hoverKey)}
           onMouseLeave={() => setHoveredRecipient?.(null)}
-          className={`inline-flex items-center px-1.5 py-0.5 rounded-md transition-all duration-150 ${
+          className={`inline-flex items-center px-1.5 py-0.5 rounded-md transition-[background-color,border-color,color,box-shadow] duration-150 ${
             isMatch ? RECIPIENT_MATCH_HIGHLIGHT_CLASS : `border border-transparent ${className}`
           }`}
         >
@@ -301,10 +302,10 @@ export function HistoryQuickPreviewPopover({
         title={address}
         onMouseEnter={() => hoverKey && setHoveredRecipient?.(hoverKey)}
         onMouseLeave={() => setHoveredRecipient?.(null)}
-        className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md transition-all duration-150 cursor-pointer ${
+        className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md transition-[background-color,border-color,color,box-shadow] duration-150 cursor-pointer v2-focus-ring ${
           isMatch
             ? RECIPIENT_MATCH_HIGHLIGHT_CLASS
-            : `hover:text-indigo-300 border border-transparent ${className}`
+            : `hover:text-[var(--v2-accent-hover)] hover:underline underline-offset-2 border border-transparent ${className}`
         }`}
       >
         <span>{label}</span>
@@ -352,6 +353,7 @@ export function HistoryQuickPreviewPopover({
   const content = (
     <div
       ref={popoverRef}
+      data-arcis-surface="light"
       role="dialog"
       aria-label="Transaction quick preview"
       onClick={(e) => e.stopPropagation()}
@@ -362,17 +364,14 @@ export function HistoryQuickPreviewPopover({
         width: `${POPOVER_WIDTH_PX}px`,
         maxWidth: 'calc(100vw - 24px)',
         zIndex: 180,
-        background: 'rgba(13, 16, 28, 0.96)',
-        border: '1px solid rgba(152, 150, 255, 0.26)',
-        boxShadow: '0 22px 48px -10px rgba(0, 0, 0, 0.78), 0 0 0 1px rgba(255, 255, 255, 0.04)',
-        fontFamily: 'var(--font-app)',
+        fontFamily: 'var(--v2-font-sans)',
       }}
-      className="rounded-2xl px-3.5 py-2.5 backdrop-blur-2xl text-left space-y-1.5 select-text"
+      className="rounded-2xl px-4 py-3 bg-[var(--v2-surface-solid)] border border-[var(--v2-border-strong)] shadow-[0_24px_56px_-14px_rgba(11,26,51,0.22)] text-left space-y-2 select-text"
     >
-      {/* Top Bar: Additional Info + Operation Badge + Open Full Receipt */}
-      <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-white/[0.08]">
+      {/* Top Bar: Additional info + Operation Badge + Open Full Receipt */}
+      <div className="flex items-center justify-between gap-2 pb-2 border-b border-[var(--v2-border)]">
         <div className="flex items-center gap-2 min-w-0">
-          <span className="text-xs font-bold text-white shrink-0">Additional Info</span>
+          <span className="text-xs font-semibold text-[var(--v2-ink)] shrink-0">Additional info</span>
           <div className="min-w-0">
             <HistoryTypeBadge item={item} size="sm" globalPrivate={globalPrivate} showMemoBadge={false} />
           </div>
@@ -384,125 +383,119 @@ export function HistoryQuickPreviewPopover({
               onClose()
               onOpenFullReceipt(item)
             }}
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold text-[var(--purple-1)] hover:text-white bg-[rgba(152,150,255,0.12)] hover:bg-[rgba(152,150,255,0.22)] border border-[rgba(152,150,255,0.28)] transition-all cursor-pointer"
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold text-[var(--v2-accent-hover)] hover:text-white bg-[var(--v2-accent-soft)] hover:bg-[var(--v2-accent)] border border-[var(--v2-accent)]/25 transition-[background-color,color,border-color] duration-150 cursor-pointer v2-focus-ring"
           >
             <span>Open Full Receipt</span>
-            <ArrowRight className="w-3 h-3" />
+            <ArrowRight className="w-3 h-3" aria-hidden="true" />
           </button>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close quick preview"
-            className="w-6 h-6 rounded-full flex items-center justify-center text-slate-400 hover:text-white bg-white/[0.04] hover:bg-white/[0.1] border border-white/[0.06] cursor-pointer"
+            className="w-7 h-7 rounded-full flex items-center justify-center text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] bg-[var(--v2-surface-subtle)] hover:bg-[var(--v2-accent-soft)] border border-[var(--v2-border)] transition-colors cursor-pointer v2-focus-ring"
           >
-            <X className="w-3.5 h-3.5" />
+            <X className="w-3.5 h-3.5" aria-hidden="true" />
           </button>
         </div>
       </div>
 
       {/* Status + Finalization */}
-      <div
-        className="rounded-xl px-3 py-1.5 border border-white/[0.06] space-y-1"
-        style={{ background: 'rgba(255, 255, 255, 0.025)' }}
-      >
-        <div className="text-[10px] font-mono uppercase tracking-wider text-slate-400">
-          Status:
+      <div className="rounded-xl px-3 py-2 bg-[var(--v2-surface-subtle)]/65 border border-[var(--v2-border)] space-y-1">
+        <div className="text-[11px] font-medium text-[var(--v2-ink-muted)]">
+          Status
         </div>
         <div className="flex items-center gap-1.5 min-w-0 text-[11px]">
           <span
             className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-semibold shrink-0"
             style={statusInfo.style}
           >
-            <StatusIcon className="w-3 h-3" />
+            <StatusIcon className="w-3 h-3" aria-hidden="true" />
             <span>{statusInfo.label}</span>
           </span>
-          <span className="text-[11px] text-slate-400 truncate">{statusDetailText}</span>
+          <span className="text-[11px] text-[var(--v2-ink-muted)] truncate">{statusDetailText}</span>
         </div>
       </div>
 
-      {/* Transaction Actions (Solscan-style structured action summary with token icons & protocol) */}
-      <div
-        className="rounded-xl px-3 py-1.5 border border-white/[0.06] space-y-1"
-        style={{ background: 'rgba(255, 255, 255, 0.025)' }}
-      >
-        <div className="text-[10px] font-mono uppercase tracking-wider text-slate-400">
-          Transaction Actions:
+      {/* Transaction Actions */}
+      <div className="rounded-xl px-3 py-2 bg-[var(--v2-surface-subtle)]/65 border border-[var(--v2-border)] space-y-1">
+        <div className="text-[11px] font-medium text-[var(--v2-ink-muted)]">
+          Transaction actions
         </div>
 
         {isMasked ? (
           <div className="flex items-center justify-between text-xs">
-            <span className="text-slate-400">APS Encrypted Transaction</span>
-            <span className="font-mono font-semibold text-white">{maskSymbol}</span>
+            <span className="text-[var(--v2-ink-muted)]">{PRIVACY_LOCK_LABEL}</span>
+            <span className="font-mono font-semibold text-[var(--v2-ink)]">{maskSymbol}</span>
           </div>
         ) : item.type === 'swap' && item.amountIn && item.amountOut ? (
-          <div className="text-xs text-slate-200 leading-relaxed flex flex-wrap items-center gap-1.5 font-[var(--fonts--space-grotesk)] tabular-nums">
-            <span className="text-slate-400 font-sans">Swap</span>
-            <strong className="text-white font-bold">{formatSubscriptAmount(item.amountIn)}</strong>
+          <div className="text-xs text-[var(--v2-ink)] leading-relaxed flex flex-wrap items-center gap-1.5 v2-tabular">
+            <span className="text-[var(--v2-ink-muted)]">Swap</span>
+            <strong className="text-[var(--v2-ink)] font-semibold">{formatSubscriptAmount(item.amountIn)}</strong>
             {renderUsdChip()}
             <RenderTokenIcon symbol={item.tokenIn} />
-            <span className="text-slate-400 font-sans">for</span>
-            <strong className="text-white font-bold">{formatSubscriptAmount(item.amountOut)}</strong>
+            <span className="text-[var(--v2-ink-muted)]">for</span>
+            <strong className="text-[var(--v2-ink)] font-semibold">{formatSubscriptAmount(item.amountOut)}</strong>
             <RenderTokenIcon symbol={item.tokenOut} />
             {item.recipient && (
               <>
-                <span className="text-slate-400 font-sans">to</span>
+                <span className="text-[var(--v2-ink-muted)]">to</span>
                 {renderContractLink(
                   formatAddress(item.recipient),
                   item.recipient,
                   item.sourceChain || defaultChain,
-                  'font-mono text-indigo-400',
+                  'font-mono text-[var(--v2-accent)]',
                 )}
               </>
             )}
           </div>
         ) : item.type === 'ai_service' ? (
           <>
-            <div className="text-xs text-slate-200 leading-relaxed flex flex-wrap items-center gap-1.5 font-[var(--fonts--space-grotesk)] tabular-nums">
-              <span className="text-slate-400 font-sans">
+            <div className="text-xs text-[var(--v2-ink)] leading-relaxed flex flex-wrap items-center gap-1.5 v2-tabular">
+              <span className="text-[var(--v2-ink-muted)]">
                 {isProviderClaimEntry(item) ? 'Claim' : 'Pay'}
               </span>
-              <strong className="text-white font-bold">{formatSubscriptAmount(item.amount)}</strong>
+              <strong className="text-[var(--v2-ink)] font-semibold">{formatSubscriptAmount(item.amount)}</strong>
               {renderUsdChip()}
               <RenderTokenIcon symbol={item.tokenSymbol || 'USDC'} />
-              <span className="text-slate-400 font-sans">for</span>
+              <span className="text-[var(--v2-ink-muted)]">for</span>
               {renderContractLink(
                 item.serviceName || 'x402 AI Service',
                 item.providerAddress || item.recipient,
                 item.sourceChain || defaultChain,
-                'text-indigo-400 font-medium font-sans',
+                'text-[var(--v2-accent)] font-medium font-sans',
                 item.serviceName ? `service:${item.serviceName.toLowerCase()}` : undefined,
               )}
             </div>
             {typeof item.latencyMs === 'number' && item.latencyMs > 0 && (
-              <div className="inline-flex items-center gap-1 text-[10px] font-mono text-slate-400">
-                <Zap className="w-3 h-3 text-[var(--purple-1)]" />
+              <div className="inline-flex items-center gap-1 text-[10px] font-mono v2-tabular text-[var(--v2-ink-muted)]">
+                <Zap className="w-3 h-3 text-[var(--v2-accent)]" aria-hidden="true" />
                 <span>Latency: {item.latencyMs} ms</span>
               </div>
             )}
           </>
         ) : item.type === 'bridge' ? (
-          <div className="text-xs text-slate-200 leading-relaxed flex flex-wrap items-center gap-1.5 font-[var(--fonts--space-grotesk)] tabular-nums">
-            <span className="text-slate-400 font-sans">Bridge</span>
-            <strong className="text-white font-bold">{formatSubscriptAmount(item.amount)}</strong>
+          <div className="text-xs text-[var(--v2-ink)] leading-relaxed flex flex-wrap items-center gap-1.5 v2-tabular">
+            <span className="text-[var(--v2-ink-muted)]">Bridge</span>
+            <strong className="text-[var(--v2-ink)] font-semibold">{formatSubscriptAmount(item.amount)}</strong>
             {renderUsdChip()}
             <RenderTokenIcon symbol={item.tokenSymbol} />
-            <span className="text-slate-400 font-sans">via</span>
-            <span className="text-[var(--secondary-colors--sky-sync)] font-medium font-sans">Circle CCTP</span>
+            <span className="text-[var(--v2-ink-muted)]">via</span>
+            <span className="text-[var(--v2-accent-hover)] font-medium">Circle CCTP</span>
             {item.recipient && (
               <>
-                <span className="text-slate-400 font-sans">to</span>
+                <span className="text-[var(--v2-ink-muted)]">to</span>
                 {renderContractLink(
                   formatAddress(item.recipient),
                   item.recipient,
                   item.destChain || item.sourceChain || defaultChain,
-                  'font-mono text-indigo-400',
+                  'font-mono text-[var(--v2-accent)]',
                 )}
               </>
             )}
           </div>
         ) : mainnetAction ? (
-          <div className="text-xs text-slate-200 leading-relaxed flex flex-wrap items-center gap-1.5 font-[var(--fonts--space-grotesk)] tabular-nums">
-            <span className="text-slate-400 font-sans">
+          <div className="text-xs text-[var(--v2-ink)] leading-relaxed flex flex-wrap items-center gap-1.5 v2-tabular">
+            <span className="text-[var(--v2-ink-muted)]">
               {mainnetAction === 'earn_deposit'
                 ? 'Deposit'
                 : mainnetAction === 'earn_withdraw'
@@ -517,40 +510,46 @@ export function HistoryQuickPreviewPopover({
                           ? 'Repay'
                           : 'Close loan'}
             </span>
-            <strong className="text-white font-bold" title={formatAmountExact(item.amount)}>
-              {formatSubscriptAmount(item.amount)}
-            </strong>
-            {renderUsdChip()}
-            <RenderTokenIcon symbol={item.tokenSymbol || 'USDC'} />
+            {item.poolAction?.action === 'claim_rewards' ? item.claimedRewards?.map(reward => (
+              <span key={reward.symbol} className="font-semibold text-[var(--v2-ink)]">+{reward.amount} {reward.symbol}</span>
+            )) : <>
+              <strong className="text-[var(--v2-ink)] font-semibold" title={formatAmountExact(item.amount)}>
+                {item.poolAction && (item.poolAction.direction === 'out' || mainnetAction === 'close_loan' ? '−' : '+')}
+                {formatSubscriptAmount(item.amount)}
+              </strong>
+              {renderUsdChip()}
+              <RenderTokenIcon symbol={item.tokenSymbol || 'USDC'} />
+            </>}
+            {item.poolAction && <span className="text-[var(--v2-ink-muted)]">{item.poolAction.protocol}</span>}
             {item.poolName && (
               <>
-                <span className="text-slate-400 font-sans">on</span>
+                <span className="text-[var(--v2-ink-muted)]">on</span>
                 {renderContractLink(
                   item.poolName,
                   item.recipient,
                   item.sourceChain || defaultChain,
-                  'text-indigo-400 font-medium font-sans',
+                  'text-[var(--v2-accent)] font-medium font-sans',
                   `pool:${item.poolName.toLowerCase()}`,
                 )}
               </>
             )}
           </div>
         ) : item.type === 'deposit' ? (
-          <div className="text-xs text-slate-200 leading-relaxed flex flex-wrap items-center gap-1.5 font-[var(--fonts--space-grotesk)] tabular-nums">
-            <span className="text-slate-400 font-sans">Deposit</span>
-            <strong className="text-white font-bold">{formatSubscriptAmount(item.amount)}</strong>
+          <div className="text-xs text-[var(--v2-ink)] leading-relaxed flex flex-wrap items-center gap-1.5 v2-tabular">
+            <span className="text-[var(--v2-ink-muted)]">Deposit</span>
+            <strong className="text-[var(--v2-ink)] font-semibold">{formatSubscriptAmount(item.amount)}</strong>
             {renderUsdChip()}
             <RenderTokenIcon symbol={item.tokenSymbol} />
-            <span className="text-slate-400 font-sans">to</span>
+            <span className="text-[var(--v2-ink-muted)]">to</span>
             {renderContractLink('Circle Gateway', item.recipient)}
           </div>
         ) : item.type === 'harvest' && item.claimedRewards?.length ? (
-          <div className="text-xs text-slate-200 leading-relaxed flex flex-wrap items-center gap-1.5 font-[var(--fonts--space-grotesk)] tabular-nums">
-            <span className="text-slate-400 font-sans">Claimed</span>
+          <div className="text-xs text-[var(--v2-ink)] leading-relaxed flex flex-wrap items-center gap-1.5 v2-tabular">
+            <span className="text-[var(--v2-ink-muted)]">Claimed</span>
             {item.claimedRewards.map((r, idx) => (
               <Fragment key={`${r.symbol}-${idx}`}>
-                {idx > 0 && <span className="text-slate-400 font-sans">,</span>}
-                <strong className="text-white font-bold" title={formatAmountExact(r.amount)}>
+                {idx > 0 && <span className="text-[var(--v2-ink-muted)]">,</span>}
+                <strong className="text-[var(--v2-ink)] font-semibold" title={formatAmountExact(r.amount)}>
                   {formatSubscriptAmount(r.amount)}
                 </strong>
                 <RenderTokenIcon symbol={r.symbol} />
@@ -558,43 +557,43 @@ export function HistoryQuickPreviewPopover({
             ))}
           </div>
         ) : item.type === 'add_liquidity' || item.type === 'remove_liquidity' || item.type === 'harvest' ? (
-          <div className="text-xs text-slate-200 leading-relaxed flex flex-wrap items-center gap-1.5 font-[var(--fonts--space-grotesk)] tabular-nums">
-            <span className="text-slate-400 font-sans">
+          <div className="text-xs text-[var(--v2-ink)] leading-relaxed flex flex-wrap items-center gap-1.5 v2-tabular">
+            <span className="text-[var(--v2-ink-muted)]">
               {item.type === 'add_liquidity' ? 'Add' : item.type === 'remove_liquidity' ? 'Remove' : 'Harvest'}
             </span>
-            <strong className="text-white font-bold">{formatSubscriptAmount(item.amount)}</strong>
+            <strong className="text-[var(--v2-ink)] font-semibold">{formatSubscriptAmount(item.amount)}</strong>
             <RenderTokenIcon symbol={item.tokenSymbol || 'USDC'} />
             {item.type === 'add_liquidity' && item.amountB && item.tokenB && (
               <>
-                <span className="text-slate-400 font-sans">+</span>
-                <strong className="text-white font-bold">{formatSubscriptAmount(item.amountB)}</strong>
+                <span className="text-[var(--v2-ink-muted)]">+</span>
+                <strong className="text-[var(--v2-ink)] font-semibold">{formatSubscriptAmount(item.amountB)}</strong>
                 <RenderTokenIcon symbol={item.tokenB} />
               </>
             )}
             {renderUsdChip()}
-            <span className="text-slate-400 font-sans">on</span>
+            <span className="text-[var(--v2-ink-muted)]">on</span>
             {renderContractLink(
               item.poolName || 'Arcis Pools',
               item.recipient,
               item.sourceChain || defaultChain,
-              'text-indigo-400 font-medium font-sans',
+              'text-[var(--v2-accent)] font-medium font-sans',
               item.poolName ? `pool:${item.poolName.toLowerCase()}` : undefined,
             )}
           </div>
         ) : (
-          <div className="text-xs text-slate-200 leading-relaxed flex flex-wrap items-center gap-1.5 font-[var(--fonts--space-grotesk)] tabular-nums">
-            <span className="text-slate-400 font-sans">Transfer</span>
-            <strong className="text-white font-bold">{formatSubscriptAmount(item.amount)}</strong>
+          <div className="text-xs text-[var(--v2-ink)] leading-relaxed flex flex-wrap items-center gap-1.5 v2-tabular">
+            <span className="text-[var(--v2-ink-muted)]">Transfer</span>
+            <strong className="text-[var(--v2-ink)] font-semibold">{formatSubscriptAmount(item.amount)}</strong>
             {renderUsdChip()}
             <RenderTokenIcon symbol={item.tokenSymbol} />
             {item.recipient && (
               <>
-                <span className="text-slate-400 font-sans">to</span>
+                <span className="text-[var(--v2-ink-muted)]">to</span>
                 {renderContractLink(
                   formatAddress(item.recipient),
                   item.recipient,
                   item.destChain || item.sourceChain || defaultChain,
-                  'font-mono text-indigo-400',
+                  'font-mono text-[var(--v2-accent)]',
                 )}
               </>
             )}
@@ -602,46 +601,42 @@ export function HistoryQuickPreviewPopover({
         )}
 
         {!isMasked && item.type === 'bridge' && item.destTxHash && (
-          <div className="flex items-center justify-between text-[10px] pt-1 border-t border-white/[0.05] text-slate-400">
-            <span>Dest Mint Hash:</span>
+          <div className="flex items-center justify-between text-[10px] pt-1.5 mt-1 border-t border-[var(--v2-border)] text-[var(--v2-ink-muted)]">
+            <span>Dest mint hash</span>
             <a
               href={getExplorerLink(item.destTxHash, item.destChain || chainKey, item.networkMode)}
               target="_blank"
               rel="noopener noreferrer"
-              className="font-mono text-indigo-400 hover:text-indigo-300 inline-flex items-center gap-1"
+              className="font-mono v2-tabular text-[var(--v2-accent)] hover:text-[var(--v2-accent-hover)] hover:underline inline-flex items-center gap-1 rounded-sm v2-focus-ring"
             >
               <span>{formatAddress(item.destTxHash)}</span>
             </a>
           </div>
         )}
-
       </div>
 
       {/* Transaction Fee */}
-      <div
-        className="rounded-xl px-3 py-1.5 border border-white/[0.06] space-y-1"
-        style={{ background: 'rgba(255, 255, 255, 0.025)' }}
-      >
-        <div className="text-[10px] font-mono uppercase tracking-wider text-slate-400">
-          Transaction Fee:
+      <div className="rounded-xl px-3 py-2 bg-[var(--v2-surface-subtle)]/65 border border-[var(--v2-border)] space-y-1">
+        <div className="text-[11px] font-medium text-[var(--v2-ink-muted)]">
+          Transaction fee
         </div>
         {isMasked ? (
-          <span className="font-mono text-xs font-semibold text-white">{maskSymbol}</span>
+          <span className="font-mono text-xs font-semibold text-[var(--v2-ink)]">{maskSymbol}</span>
         ) : isFeeLoading ? (
-          <span className="text-[11px] text-slate-400 animate-pulse">Loading...</span>
+          <span className="text-[11px] text-[var(--v2-ink-muted)] animate-pulse">Loading...</span>
         ) : resolvedFee ? (
-          <div className="flex items-baseline gap-1.5 text-xs font-[var(--fonts--space-grotesk)] tabular-nums">
-            <span className="text-white font-semibold">
+          <div className="flex items-baseline gap-1.5 text-xs v2-tabular">
+            <span className="text-[var(--v2-ink)] font-semibold">
               {formatAmountExact(resolvedFee.feeAmount)} {resolvedFee.feeSymbol}
             </span>
             {feeUsdLabel && (
-              <span className="text-[10px] font-normal text-slate-400">
+              <span className="text-[10px] font-normal text-[var(--v2-ink-muted)]">
                 ({feeUsdLabel})
               </span>
             )}
           </div>
         ) : (
-          <span className="text-xs font-mono text-slate-500">N/A</span>
+          <span className="text-xs font-mono text-[var(--v2-ink-muted)]">N/A</span>
         )}
       </div>
     </div>

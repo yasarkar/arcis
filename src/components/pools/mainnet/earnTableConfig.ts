@@ -136,14 +136,14 @@ function parseFiniteFilter(raw: string): number | null {
   return Number.isFinite(num) ? num : null
 }
 
-function getSortValue(vault: EarnVault, field: EarnSortField): string | number | null {
+function getSortValue(vault: EarnVault, field: EarnSortField, prices?: TokenPriceMap | null): string | number | null {
   switch (field) {
     case 'vault':
       return vault.name.toLowerCase()
     case 'deposits':
-      return vault.totalDeposits
+      return resolveUsdValue(vault.totalDeposits, vault.asset, prices, vault.assetPriceUsd)
     case 'liquidity':
-      return vault.availableLiquidity
+      return resolveUsdValue(vault.availableLiquidity, vault.asset, prices, vault.assetPriceUsd)
     case 'apy7d':
       return vault.apy7d
     case 'performanceFee':
@@ -159,7 +159,8 @@ export function filterAndSortEarnVaults(
   vaults: readonly EarnVault[],
   filters: EarnTableFilters,
   sort: { field: EarnSortField; direction: EarnSortDirection },
-  walletAssetBalances: Record<string, number> = {}
+  walletAssetBalances: Record<string, number> = {},
+  prices?: TokenPriceMap | null
 ): EarnVault[] {
   const q = filters.search.trim().toLowerCase()
   const protocolSet = new Set(filters.protocols.map((p) => p.toUpperCase()))
@@ -179,10 +180,8 @@ export function filterAndSortEarnVaults(
     if (assetSet.size > 0 && !assetSet.has(v.asset.toUpperCase())) return false
     if (curatorSet.size > 0 && !curatorSet.has(v.curatorName)) return false
     if (filters.guardedOnly && !v.circleSentinel) return false
-    if (minDeposits !== null && v.totalDeposits < minDeposits) return false
-    if (maxDeposits !== null && v.totalDeposits > maxDeposits) return false
-    if (minLiquidity !== null && v.availableLiquidity < minLiquidity) return false
-    if (maxLiquidity !== null && v.availableLiquidity > maxLiquidity) return false
+    if (!withinUsdRange(getSortValue(v, 'deposits', prices), minDeposits, maxDeposits) ||
+        !withinUsdRange(getSortValue(v, 'liquidity', prices), minLiquidity, maxLiquidity)) return false
     const apyPct = v.currentApy * 100
     if (minApy !== null && apyPct < minApy) return false
     if (maxApy !== null && apyPct > maxApy) return false
@@ -198,8 +197,7 @@ export function filterAndSortEarnVaults(
     }
 
     if (filters.inWalletOnly) {
-      const bal = walletAssetBalances[v.asset.toUpperCase()] ?? 0
-      if (bal <= 0) return false
+      if (v.chain !== 'Arc' || !(walletAssetBalances[v.assetAddress.toLowerCase()] > 0)) return false
     }
 
     if (q) {
@@ -216,8 +214,8 @@ export function filterAndSortEarnVaults(
 
   const dir = sort.direction === 'asc' ? 1 : -1
   return [...filtered].sort((a, b) => {
-    const valA = getSortValue(a, sort.field)
-    const valB = getSortValue(b, sort.field)
+    const valA = getSortValue(a, sort.field, prices)
+    const valB = getSortValue(b, sort.field, prices)
 
     // Missing/null values always sort last regardless of direction.
     if (valA === null && valB === null) return 0
@@ -311,7 +309,9 @@ export function formatCreationDate(unixSeconds: number | null): string {
 }
 
 export function formatCompactAmount(value: number): string {
-  if (!Number.isFinite(value) || value <= 0) return '0'
+  if (!Number.isFinite(value)) return '—'
+  if (value <= 0) return '0'
+  if (value < 0.01) return value.toLocaleString("en-US", { maximumSignificantDigits: 6 })
   if (value >= 1_000_000_000) return `${(value / 1_000_000_000).toFixed(2)}B`
   if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(2)}M`
   if (value >= 1_000) return `${(value / 1_000).toFixed(2)}K`
@@ -353,6 +353,11 @@ export function formatSignedUsdBadge(value: number | null): string | null {
   return `${sign}$${abs.toFixed(2)}`
 }
 
+export function withinUsdRange(value: string | number | null, min: number | null, max: number | null) {
+  if (min === null && max === null) return true
+  return typeof value === 'number' && (min === null || value >= min) && (max === null || value <= max)
+}
+
 export function resolveUsdValue(
   amount: number,
   asset: string,
@@ -364,9 +369,7 @@ export function resolveUsdValue(
   const unit =
     typeof unitPriceUsd === 'number' && Number.isFinite(unitPriceUsd) && unitPriceUsd > 0
       ? unitPriceUsd
-      : upper === 'USDC'
-        ? 1
-        : (prices?.[asset] ?? prices?.[upper] ?? (upper === 'EURC' ? prices?.EUR : undefined))
+      : prices?.[asset] ?? prices?.[upper] ?? (upper === 'EURC' ? prices?.EUR : undefined)
   if (typeof unit !== 'number' || !Number.isFinite(unit) || unit <= 0) return null
   return amount * unit
 }

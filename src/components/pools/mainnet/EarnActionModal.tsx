@@ -1,3 +1,6 @@
+import { usePoolDialog, usePoolTabs } from './poolAccessibility'
+import { resolveUsdValue as resolveUsdAmount } from './earnTableConfig'
+import { poolWallet } from '../../../services/poolWallet'
 // src/components/pools/mainnet/EarnActionModal.tsx
 // Minimal 2-column Morpho-inspired Deposit / Withdraw / Claim Rewards modal for all Arc Mainnet Earn vaults (Morpho, Veda, Aave V4).
 import {
@@ -20,17 +23,11 @@ import { getTokenIcon } from '../../../config/tokenIcons'
 import { useBodyScrollLock } from '../../../hooks/useBodyScrollLock'
 import { useLiveTokenPrices } from '../../../hooks/useLiveTokenPrices'
 import { useWalletTestnetBalances } from '../../../hooks/useWalletTestnetBalances'
-import { executeAaveAction, type AaveUserSupply } from '../../../services/aaveV4Service'
-import { fetchArcTokenBalance } from '../../../services/borrowService'
-import {
-  GAS_RESERVE_POLICIES,
-  applyReserveMargin,
-  computeGasReserveBarrier,
-  estimateNativeGasReserveWei,
-  formatBarrierUnits,
-  formatGasReserveNotice,
-  parseFlooredUnits,
-} from '../../../services/gasReserve'
+import { previewAaveWithdrawal, type AaveSpokePosition, type AaveUserReserveState, PreviousTransaction, PendingTransaction, executeAaveAction, type AaveUserSupply } from '../../../services/aaveV4Service'
+import { useMorphoConsent } from './MorphoConsent'
+import { usePoolBalance } from '../../../hooks/usePoolBalance'
+import { assertPoolBalance, decimalText, limitAmount } from '../../../services/poolAmounts'
+import { formatGasReserveNotice } from '../../../services/gasReserve'
 import {
   executeEarnClaimRewards,
   executeEarnDeposit,
@@ -42,7 +39,8 @@ import {
 } from '../../../services/earnService'
 import type { TokenPriceMap } from '../../../services/tokenPriceService'
 import { formatBroadcastErrorMessage, normalizeAppError } from '../../../utils/errorNormalizer'
-import { addTransaction } from '../../../utils/history'
+import { recordPoolAction, recordRewardClaim, type PoolReceipt } from '../../../services/poolReceipt'
+import { poolActionLabels } from '../../../utils/poolAction'
 import { useBroadcast } from '../../BroadcastNotification'
 import { ChainIcon } from '../../common/ChainIcon'
 import { Tooltip } from '../../common/Tooltip'
@@ -51,23 +49,21 @@ import { FintechActionButton } from '../../fintech/FintechActionButton'
 import { UnifiedSuccessReceipt } from '../../fintech/UnifiedSuccessReceipt'
 import { ProtocolIcon } from './ProtocolIcon'
 
-import { formatUnits } from 'viem'
-
-const ARC_EARN_FALLBACK_GAS_RESERVE_USDC = '0.05'
-const ARC_EARN_DEPOSIT_GAS_LIMIT = 240_000n
-const MORPHO_BADGE_SCRIPT_SRC = 'https://brand.morpho.org/snippet.js'
-
 export interface EarnActionModalProps {
   vault: EarnVault | null
   initialAction?: 'deposit' | 'withdraw'
+  initialAmount?: string
   position?: EarnVaultPosition
   aaveSupplyPosition?: AaveUserSupply
+  aaveReserveState?: AaveUserReserveState
+  aaveSpokePosition?: AaveSpokePosition
+  positionUpdatedAt?: number
   walletAddress: string
   walletConnected: boolean
   provider?: unknown
   authSource?: 'passkey' | 'ucw' | 'evm' | null
   onClose: () => void
-  onSuccess: () => void
+  onSuccess: (txHash?: string) => void
 }
 
 type InfoTab = 'overview' | 'exposure' | 'risk'
@@ -81,9 +77,12 @@ function resolveAssetIcon(symbol: string, logoUri?: string | null): string | und
   return getTokenIcon(symbol)
 }
 
+const MORPHO_BADGE_SCRIPT_SRC = 'https://brand.morpho.org/snippet.js'
 function PoweredByMorphoBadge() {
+  const [loaded, setLoaded] = useState(false)
   useEffect(() => {
     if (typeof document === 'undefined' || typeof customElements === 'undefined') return
+    void customElements.whenDefined('powered-by-morpho').then(() => setLoaded(true))
     if (customElements.get('powered-by-morpho')) return
     if (document.querySelector(`script[src="${MORPHO_BADGE_SCRIPT_SRC}"]`)) return
     const script = document.createElement('script')
@@ -94,8 +93,18 @@ function PoweredByMorphoBadge() {
 
   return (
     <div className="flex w-full items-center justify-center overflow-visible">
+      {!loaded && (
+        <a
+          href="https://morpho.org/disclaimers/"
+          target="_blank"
+          rel="noreferrer"
+          className="text-xs font-medium text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] underline rounded-sm v2-focus-ring"
+        >
+          Powered by Morpho
+        </a>
+      )}
       {createElement('powered-by-morpho', {
-        theme: 'dark',
+        theme: 'light',
         placement: 'center',
       })}
     </div>
@@ -117,7 +126,7 @@ const PROTOCOL_ATTRIBUTION: Record<
   AAVE: {
     label: 'Aave V4',
     icon: aaveIcon,
-    iconClassName: 'h-[14px] w-auto brightness-0 invert',
+    iconClassName: 'h-[14px] w-auto brightness-0 opacity-75',
     disclaimerPrefix:
       'This application provides independent access to Aave V4 markets. However, this application is independently developed and operated by a third party. It is not operated, controlled, or maintained by the Aave DAO, Aave Labs, or related contributors. Accessing the Aave Protocol through this application is governed by the application’s Terms of Use and Aave’s ',
     linkLabel: 'Terms',
@@ -127,7 +136,7 @@ const PROTOCOL_ATTRIBUTION: Record<
   VEDA: {
     label: 'Veda',
     icon: vedaIcon,
-    iconClassName: 'h-[17px] w-[17px] brightness-0 invert',
+    iconClassName: 'h-[17px] w-[17px] brightness-0 opacity-75',
     disclaimerPrefix:
       'This application provides independent access to Veda vaults. However, this application is independently developed and operated by a third party. It is not operated, controlled, or maintained by Veda Labs or related contributors. Accessing the Veda Protocol through this application is governed by the application’s Terms of Use and Veda’s ',
     linkLabel: 'Disclaimer',
@@ -145,24 +154,24 @@ export function PoweredByProtocolBadge({ protocol }: { protocol: string }) {
 
   return (
     <div className="flex w-full items-center justify-center overflow-visible">
-      <div className="relative w-max group" style={{ fontFamily: 'Arial, Inter, sans-serif' }}>
+      <div className="relative w-max group" style={{ fontFamily: 'var(--v2-font-sans)' }}>
         <div
           tabIndex={0}
           role="img"
           aria-label={`Powered by ${meta.label}`}
           aria-describedby={meta.tooltipId}
-          className="flex items-center justify-center h-[42px] px-[20px] rounded-[21px] cursor-pointer text-white focus-visible:outline-2 focus-visible:outline-white focus-visible:outline-offset-2 select-none"
+          className="flex items-center justify-center h-[38px] px-4 rounded-full cursor-pointer text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] transition-colors v2-focus-ring select-none"
         >
-          <span className="text-[17px] font-normal leading-none tracking-[-0.01em] whitespace-nowrap">
+          <span className="text-[13px] font-medium leading-none whitespace-nowrap">
             Powered by
           </span>
           <img
             src={meta.icon}
             alt=""
             aria-hidden="true"
-            className={`ml-[7px] mr-[8px] object-contain shrink-0 ${meta.iconClassName}`}
+            className={`ml-[6px] mr-[6px] object-contain shrink-0 ${meta.iconClassName}`}
           />
-          <span className="text-[17px] font-normal leading-none tracking-[-0.01em] whitespace-nowrap">
+          <span className="text-[13px] font-semibold text-[var(--v2-ink)] leading-none whitespace-nowrap">
             {meta.label}
           </span>
         </div>
@@ -170,14 +179,14 @@ export function PoweredByProtocolBadge({ protocol }: { protocol: string }) {
           id={meta.tooltipId}
           role="tooltip"
           lang="en"
-          className="absolute bottom-[51px] left-1/2 -translate-x-1/2 translate-y-[3px] opacity-0 invisible pointer-events-none group-hover:opacity-100 group-hover:visible group-hover:pointer-events-auto group-hover:translate-y-0 group-focus-within:opacity-100 group-focus-within:visible group-focus-within:pointer-events-auto group-focus-within:translate-y-0 transition-all duration-300 ease-in-out motion-reduce:transition-opacity w-max max-w-[min(309px,calc(100vw-32px))] max-[480px]:left-0 max-[480px]:translate-x-0 max-[480px]:max-w-[240px] rounded-[20px] p-[20px] text-center text-[13px] font-normal leading-[1.6] text-[#fffffff2] bg-[#fafafa1a] group-hover:bg-[#222529] group-focus-within:bg-[#222529] z-[50100] select-text after:content-[''] after:absolute after:left-0 after:right-0 after:top-full after:h-[12px]"
+          className="absolute bottom-[46px] left-1/2 -translate-x-1/2 translate-y-[3px] opacity-0 invisible pointer-events-none group-hover:opacity-100 group-hover:visible group-hover:pointer-events-auto group-hover:translate-y-0 group-focus-within:opacity-100 group-focus-within:visible group-focus-within:pointer-events-auto group-focus-within:translate-y-0 transition-[opacity,transform] duration-200 motion-reduce:transition-opacity w-max max-w-[min(309px,calc(100vw-32px))] max-[480px]:left-0 max-[480px]:translate-x-0 max-[480px]:max-w-[240px] rounded-2xl p-4 text-center text-xs font-normal leading-relaxed text-[var(--v2-ink-muted)] bg-[var(--v2-surface-solid)] border border-[var(--v2-border)] shadow-[0_20px_44px_-12px_rgba(11,26,51,0.18)] z-[50100] select-text after:content-[''] after:absolute after:left-0 after:right-0 after:top-full after:h-[12px]"
         >
           {meta.disclaimerPrefix}
           <a
             href={meta.linkHref}
             target="_blank"
             rel="noopener noreferrer"
-            className="text-inherit underline hover:opacity-85"
+            className="text-[var(--v2-accent-hover)] underline hover:opacity-85"
           >
             {meta.linkLabel}
           </a>
@@ -204,18 +213,16 @@ function TokenCircle({
       <img
         src={icon}
         alt={symbol}
-        className={`${sizeClass} rounded-full bg-[#141727] object-contain shrink-0`}
+        className={`${sizeClass} rounded-full bg-[var(--v2-surface-subtle)] object-contain shrink-0`}
       />
     )
   }
   return (
     <span
-      className={`inline-flex items-center justify-center ${sizeClass} rounded-full font-semibold shrink-0`}
+      className={`inline-flex items-center justify-center ${sizeClass} rounded-full font-semibold shrink-0 bg-[var(--v2-accent-soft)] text-[var(--v2-accent-hover)]`}
       style={{
         fontSize: size === 34 ? 11 : 8,
-        fontFamily: 'var(--fonts--space-mono)',
-        background: 'rgba(152, 150, 255, 0.2)',
-        color: 'var(--purple-1)',
+        fontFamily: 'var(--v2-font-mono)',
       }}
     >
       {symbol.slice(0, 2).toUpperCase()}
@@ -225,12 +232,13 @@ function TokenCircle({
 
 function formatCompactAmount(value: number | null | undefined): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return '—'
-  if (value <= 0) return '0'
+  if (value === 0) return '0'
+  if (value < 0) return `-${formatCompactAmount(-value)}`
   if (value >= 1_000_000_000) return `${(value / 1_000_000_000).toFixed(2)}B`
   if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(2)}M`
   if (value >= 1_000) return `${(value / 1_000).toFixed(2)}K`
   if (value >= 1) return value.toLocaleString('en-US', { maximumFractionDigits: 2 })
-  if (value >= 0.0001) return value.toFixed(4)
+  if (value >= 0.0001) return value.toLocaleString("en-US", { maximumSignificantDigits: 6 })
   return '< 0.0001'
 }
 
@@ -269,23 +277,6 @@ function shortAddress(value: string): string {
   return `${value.slice(0, 6)}…${value.slice(-4)}`
 }
 
-function resolveUsdAmount(
-  amount: number | null | undefined,
-  symbol: string,
-  prices?: TokenPriceMap | null,
-  unitPriceUsd?: number | null
-): number | null {
-  if (amount === null || amount === undefined || !Number.isFinite(amount) || amount <= 0) return null
-  if (typeof unitPriceUsd === 'number' && Number.isFinite(unitPriceUsd) && unitPriceUsd > 0) {
-    return amount * unitPriceUsd
-  }
-  const upper = symbol.trim().toUpperCase()
-  if (upper === 'USDC') return amount
-  const p = prices?.[symbol] ?? prices?.[upper] ?? (upper === 'EURC' ? prices?.EUR : undefined)
-  if (typeof p !== 'number' || !Number.isFinite(p) || p <= 0) return null
-  return amount * p
-}
-
 export function buildEarnBroadcastDetails(
   vault: Pick<EarnVault, 'name' | 'protocol' | 'asset' | 'currentApy'> & { assetLogoUri?: string | null },
   action: 'deposit' | 'withdraw',
@@ -308,8 +299,12 @@ export function buildEarnBroadcastDetails(
 export default function EarnActionModal({
   vault,
   initialAction = 'deposit',
+  initialAmount,
   position,
   aaveSupplyPosition,
+  aaveReserveState,
+  aaveSpokePosition,
+  positionUpdatedAt,
   walletAddress,
   walletConnected,
   provider,
@@ -317,11 +312,12 @@ export default function EarnActionModal({
   onClose,
   onSuccess,
 }: EarnActionModalProps) {
+  const consent = useMorphoConsent(walletAddress, vault?.protocol.toUpperCase() === 'MORPHO')
   const isOpen = Boolean(vault)
   useBodyScrollLock(isOpen)
 
   const { addBroadcast, updateBroadcast } = useBroadcast()
-  const { data: tokenPrices } = useLiveTokenPrices()
+  const { data: tokenPrices } = useLiveTokenPrices('Arc')
   const [infoTab, setInfoTab] = useState<InfoTab>('overview')
   const [action, setAction] = useState<'deposit' | 'withdraw'>('deposit')
   const [amount, setAmount] = useState('')
@@ -331,148 +327,80 @@ export default function EarnActionModal({
   const [isClaiming, setIsClaiming] = useState(false)
   const [copiedAddress, setCopiedAddress] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [receipt, setReceipt] = useState<{ kind: 'deposit' | 'withdraw'; result: EarnActionResult } | null>(null)
-  const [detailedPos, setDetailedPos] = useState<EarnVaultPosition | null>(null)
-  const [customAssetBalance, setCustomAssetBalance] = useState<number | null>(null)
+  const [receipt, setReceipt] = useState<PoolReceipt | null>(null)
+  const [detail, setDetail] = useState<{ position: EarnVaultPosition; updatedAt?: number } | null>(null)
+  const detailedPos = detail?.updatedAt === positionUpdatedAt ? detail?.position : null
   const [balanceRefreshTick, setBalanceRefreshTick] = useState(0)
-  const [gasReserveState, setGasReserveState] = useState<{
-    status: 'idle' | 'ready' | 'fallback'
-    reserveUnits: bigint
-    nativeDecimals: number
-  }>({ status: 'idle', reserveUnits: 0n, nativeDecimals: 18 })
-  const [isResolvingMax, setIsResolvingMax] = useState(false)
-  const [maxReserveNotice, setMaxReserveNotice] = useState<string | null>(null)
-
-  const { walletBalances, refetch: refetchWalletBalances } = useWalletTestnetBalances(walletAddress, {
+  const { refetch: refetchWalletBalances } = useWalletTestnetBalances(walletAddress, {
     tokens: ['USDC', 'EURC'],
     enabled: isOpen && Boolean(walletAddress),
     networkMode: 'mainnet',
   })
+  const spending = usePoolBalance(walletAddress, vault?.assetAddress ?? '', vault?.assetDecimals ?? 0,
+    'earnDeposit', balanceRefreshTick)
 
   useEffect(() => {
     setInfoTab('overview')
     setAction(initialAction)
-    setAmount('')
+    setAmount(initialAmount && /^\d+(\.\d+)?$/.test(initialAmount.trim()) ? initialAmount.trim() : '')
     setUseMax(false)
     setStepText(null)
     setCopiedAddress(false)
     setError(null)
     setReceipt(null)
-    setDetailedPos(null)
-    setCustomAssetBalance(null)
-    setMaxReserveNotice(null)
-    setIsResolvingMax(false)
+    setDetail(null)
+
   }, [vault?.id, vault?.vaultAddress, initialAction])
 
-  // Prefetch live Arc Mainnet gas reserve for USDC deposits (centralized gasReserve barrier).
-  const needsEarnGasReserve = Boolean(
-    isOpen && vault && action === 'deposit' && vault.asset.toUpperCase() === 'USDC'
-  )
   useEffect(() => {
-    if (!needsEarnGasReserve) {
-      setMaxReserveNotice(null)
-      return
-    }
-    let cancelled = false
-    void estimateNativeGasReserveWei({
-      chainKey: 'Arc',
-      speedTier: 'standard',
-      gasLimit: ARC_EARN_DEPOSIT_GAS_LIMIT,
-    }).then((est) => {
-      if (cancelled) return
-      if (est) {
-        setGasReserveState({
-          status: 'ready',
-          reserveUnits: applyReserveMargin(est.reserveWei, GAS_RESERVE_POLICIES.earnDeposit.marginBps),
-          nativeDecimals: est.nativeDecimals,
-        })
-      } else {
-        setGasReserveState({
-          status: 'fallback',
-          reserveUnits: parseFlooredUnits(ARC_EARN_FALLBACK_GAS_RESERVE_USDC, 18),
-          nativeDecimals: 18,
-        })
-      }
-    })
-    return () => {
-      cancelled = true
-    }
-  }, [needsEarnGasReserve, vault?.vaultAddress])
-
-  useEffect(() => {
+    setDetail(null)
     if (!vault || !provider || !walletConnected || vault.protocol.toUpperCase() === 'AAVE') return
     let active = true
-    void fetchDetailedEarnPosition(provider, vault.vaultAddress, 'Arc').then((pos) => {
-      if (active && pos) setDetailedPos(pos)
+    void fetchDetailedEarnPosition(provider, vault.vaultAddress, 'Arc', walletAddress).then((pos) => {
+      if (active && pos) setDetail({ position: pos, updatedAt: positionUpdatedAt })
     })
     return () => {
       active = false
     }
-  }, [vault, provider, walletConnected])
+  }, [vault, provider, walletConnected, walletAddress, balanceRefreshTick, positionUpdatedAt])
 
-  useEffect(() => {
-    if (!vault || !walletConnected || !walletAddress || !vault.assetAddress) {
-      setCustomAssetBalance(null)
-      return
-    }
-    const isAaveVault = vault.protocol.toUpperCase() === 'AAVE'
-    const upperAsset = vault.asset.toUpperCase()
-    if (!isAaveVault && (upperAsset === 'USDC' || upperAsset === 'EURC')) {
-      setCustomAssetBalance(null)
-      return
-    }
-    let active = true
-    fetchArcTokenBalance(walletAddress, vault.assetAddress, vault.assetDecimals)
-      .then((bal) => {
-        if (active) setCustomAssetBalance(bal ?? 0)
-      })
-      .catch((err) => {
-        console.warn('[EarnActionModal] Failed to read Arc token balance:', err)
-        if (active) setCustomAssetBalance(0)
-      })
-    return () => {
-      active = false
-    }
-  }, [vault, walletConnected, walletAddress, balanceRefreshTick])
+  const dialog = usePoolDialog(isOpen, () => { if (!isSubmitting) onClose() })
+  const tabs = usePoolTabs(infoTab)
 
-  useEffect(() => {
-    if (!isOpen) return
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !isSubmitting) onClose()
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [isOpen, isSubmitting, onClose])
-
-  const effectivePos = detailedPos ?? position
+  const effectivePos = position?.assetsNumber != null ? position : detailedPos ?? position
   const isAaveVault = Boolean(vault && vault.protocol.trim().toUpperCase() === 'AAVE')
   const depositedBalance = isAaveVault ? (aaveSupplyPosition?.balance ?? 0) : (effectivePos?.assetsNumber ?? 0)
+  const unknownBalance = effectivePos?.assetsNumber === null
   const withdrawableBalance = isAaveVault ? (aaveSupplyPosition?.withdrawable ?? 0) : depositedBalance
   const accruedRewards = isAaveVault ? [] : (detailedPos?.accruedRewards ?? position?.accruedRewards ?? [])
-
-  const arcBalances = walletBalances.Arc
-  const walletAssetBalance = useMemo(() => {
-    if (!vault) return 0
-    if (customAssetBalance !== null) return customAssetBalance
-    if (!arcBalances) return 0
-    const upper = vault.asset.toUpperCase()
-    const raw =
-      upper === 'EURC'
-        ? (arcBalances.exactTokenBalances?.EURC ?? arcBalances.eurc)
-        : upper === 'USDC'
-          ? (arcBalances.exactTokenBalances?.USDC ?? arcBalances.usdc)
-          : '0'
-    const parsed = Number.parseFloat(raw || '0')
-    return Number.isFinite(parsed) ? parsed : 0
-  }, [vault, arcBalances, customAssetBalance])
 
   const sortedCollateral = useMemo(() => {
     if (!vault) return []
     return vault.collateral
       .filter((c) => c.asset.trim().toLowerCase() !== 'idle')
       .slice()
-      .sort((a, b) => (b.allocationPct - a.allocationPct) || (b.supplyUsd - a.supplyUsd))
+      .sort((a, b) => ((b.allocationPct ?? -1) - (a.allocationPct ?? -1)) || (b.supplyUsd - a.supplyUsd))
   }, [vault])
+
+  const previewKey = JSON.stringify([walletAddress, vault?.aaveReserveId, amount, useMax, aaveSupplyPosition?.balanceFormatted, aaveSpokePosition?.totalDebtUsd])
+  const [preview, setPreview] = useState<{
+    key: string
+    data?: Awaited<ReturnType<typeof previewAaveWithdrawal>>
+  } | null>(null)
+  const needsPreview = isAaveVault && action === 'withdraw' && walletConnected && Boolean(vault?.aaveReserveId) &&
+    withdrawableBalance > 0 && (useMax || Number(amount) > 0)
+  useEffect(() => {
+    setPreview(null)
+    if (!needsPreview || !vault?.aaveReserveId) return
+    let active = true
+    const timer = setTimeout(() => {
+      previewAaveWithdrawal({ sender: walletAddress, reserveId: vault.aaveReserveId!, amount, max: useMax })
+        .then(data => { if (active) setPreview({ key: previewKey, data }) })
+        .catch(() => { if (active) setPreview({ key: previewKey }) })
+    }, 300)
+    return () => { active = false; clearTimeout(timer) }
+  }, [previewKey, needsPreview, vault?.aaveReserveId, walletAddress, amount, useMax])
+  const withdrawal = preview?.key === previewKey ? preview.data : undefined
 
   if (!vault) return null
 
@@ -485,44 +413,32 @@ export default function EarnActionModal({
   const hasReserveId = !isAave || Boolean(vault.aaveReserveId)
   const networkName = vault.chain || 'Arc'
   const rawStatus = String(vault.status || vault.liquidityStatus || '').trim().toLowerCase()
-  const isVaultActive = rawStatus === '' || rawStatus === 'active'
+  const isVaultActive = ['', 'active', 'low_liquidity'].includes(rawStatus)
   const isEvmSignerReady = Boolean(walletConnected && provider && authSource !== 'passkey' && authSource !== 'ucw')
   const assetIcon = resolveAssetIcon(vault.asset, vault.assetLogoUri) ?? UsdcIcon
   const isSentinelGuarded = Boolean(vault.circleGuarded || vault.circleSentinel)
 
-  const isUsdcAsset = vault.asset.toUpperCase() === 'USDC'
-  const assetDec = Math.min(Math.max(vault.assetDecimals, 6), 18)
-  const effectiveReserveNativeUnits =
-    action === 'deposit' && isUsdcAsset
-      ? gasReserveState.status === 'ready'
-        ? gasReserveState.reserveUnits
-        : parseFlooredUnits(ARC_EARN_FALLBACK_GAS_RESERVE_USDC, gasReserveState.nativeDecimals)
-      : 0n
-  const earnBalanceStr = walletAssetBalance > 0 ? walletAssetBalance.toFixed(assetDec) : '0'
-  const earnBalanceUnits = parseFlooredUnits(earnBalanceStr, assetDec)
-  const earnBarrier =
-    action === 'deposit' && isUsdcAsset
-      ? computeGasReserveBarrier({
-          balanceUnits: earnBalanceUnits,
-          decimals: assetDec,
-          paysGasFromAsset: true,
-          nativeBalanceUnits: parseFlooredUnits(earnBalanceStr, gasReserveState.nativeDecimals),
-          nativeDecimals: gasReserveState.nativeDecimals,
-          gasReserveUnits: effectiveReserveNativeUnits,
-          marginBps: 0, // margin already applied on gasReserveState.reserveUnits (or fallback)
-        })
-      : null
-  const maxAvailable =
-    action === 'deposit'
-      ? earnBarrier
-        ? Number(formatUnits(earnBarrier.maxSpendableUnits, assetDec))
-        : walletAssetBalance
-      : withdrawableBalance
-
+  const assetDec = Math.max(0, vault.assetDecimals)
+  const available = vault.liquidityExact ?? decimalText(vault.availableLiquidity)
+  const positionAmount = isAave ? aaveSupplyPosition?.withdrawableFormatted : effectivePos?.assetsFormatted
+  const cap = action === 'deposit'
+    ? limitAmount(assetDec, spending.data?.spendable, ...(isAave ? [decimalText(aaveReserveState?.suppliable ?? NaN)] : []))
+    : limitAmount(assetDec, positionAmount, ...(isAave ? [] : [available]))
+  const maxAvailable = Number(cap.max)
   const numericAmount = Number.parseFloat(amount) || 0
-  const isUsingAaveMaxWithdraw = isAave && action === 'withdraw' && useMax && withdrawableBalance > 0
-  const isExceeding = isUsingAaveMaxWithdraw ? false : numericAmount > maxAvailable + 1e-6
-  const canSubmitAmount = isUsingAaveMaxWithdraw ? true : numericAmount > 0 && !isExceeding
+  const isUsingAaveMaxWithdraw = isAave && action === 'withdraw' && useMax && amount === cap.max &&
+    aaveSupplyPosition?.balanceFormatted === aaveSupplyPosition?.withdrawableFormatted
+  const isExceeding = amount !== '' && !cap.accepts(amount)
+  const maxReserveNotice = spending.data && action === 'deposit' ? formatGasReserveNotice({
+    reserveUnits: spending.data.reserve, nativeDecimals: 18, nativeSymbol: 'USDC', chainLabel: 'Arc',
+  }) : null
+  const requiresHealthPreview = Boolean(aaveSupplyPosition?.isCollateral && aaveSpokePosition?.totalDebtUsd !== 0)
+  const permitted = !isAave || (action === 'deposit'
+    ? vault.canSupply !== false && aaveReserveState != null
+    : vault.canWithdraw !== false && withdrawal != null &&
+      (!requiresHealthPreview || withdrawal.before !== null))
+  const canSubmitAmount = vault.assetDecimals >= 0 && permitted && !(action === 'withdraw' && unknownBalance) &&
+    cap.accepts(amount) && Boolean(spending.data && !spending.data.gasShort)
 
   const totalDepositsUsd = resolveUsdAmount(vault.totalDeposits, vault.asset, tokenPrices, vault.assetPriceUsd)
   const availableLiquidityUsd = resolveUsdAmount(vault.availableLiquidity, vault.asset, tokenPrices, vault.assetPriceUsd)
@@ -532,9 +448,10 @@ export default function EarnActionModal({
         : resolveUsdAmount(depositedBalance, vault.asset, tokenPrices, vault.assetPriceUsd))
     : null
   const inputUsd = resolveUsdAmount(numericAmount, vault.asset, tokenPrices, vault.assetPriceUsd)
+  const nativeApy = isAave ? vault.currentApy : vault.nativeApy
   const estYearlyYield =
-    action === 'deposit' && numericAmount > 0 && vault.currentApy > 0
-      ? numericAmount * vault.currentApy
+    action === 'deposit' && numericAmount > 0 && nativeApy != null && Number.isFinite(nativeApy)
+      ? numericAmount * nativeApy
       : null
   const projectedPosition =
     numericAmount > 0
@@ -564,86 +481,20 @@ export default function EarnActionModal({
 
   const handleAmountChange = (raw: string) => {
     const cleaned = raw.replace(',', '.')
-    const decLimit = isAave ? Math.min(Math.max(vault.assetDecimals, 6), 18) : 6
+    const decLimit = assetDec
     const pattern = new RegExp(`^\\d*(\\.\\d{0,${decLimit}})?$`)
     if (cleaned === '' || pattern.test(cleaned)) {
       setUseMax(false)
-      setMaxReserveNotice(null)
+
       setAmount(cleaned)
       setError(null)
     }
   }
 
-  const handleSetMax = async () => {
-    const displayDecimals = Math.min(vault.assetDecimals, 6)
-    if (action === 'deposit' && isUsdcAsset) {
-      let reserveUnits = effectiveReserveNativeUnits
-      let nativeDec = gasReserveState.nativeDecimals
-      if (gasReserveState.status === 'idle') {
-        setIsResolvingMax(true)
-        try {
-          const est = await estimateNativeGasReserveWei({
-            chainKey: 'Arc',
-            speedTier: 'standard',
-            gasLimit: ARC_EARN_DEPOSIT_GAS_LIMIT,
-          })
-          if (est) {
-            reserveUnits = applyReserveMargin(est.reserveWei, GAS_RESERVE_POLICIES.earnDeposit.marginBps)
-            nativeDec = est.nativeDecimals
-            setGasReserveState({ status: 'ready', reserveUnits, nativeDecimals: nativeDec })
-          } else {
-            reserveUnits = parseFlooredUnits(ARC_EARN_FALLBACK_GAS_RESERVE_USDC, 18)
-            nativeDec = 18
-            setGasReserveState({ status: 'fallback', reserveUnits, nativeDecimals: nativeDec })
-          }
-        } finally {
-          setIsResolvingMax(false)
-        }
-      }
-      const barrier = computeGasReserveBarrier({
-        balanceUnits: earnBalanceUnits,
-        decimals: assetDec,
-        paysGasFromAsset: true,
-        nativeBalanceUnits: parseFlooredUnits(earnBalanceStr, nativeDec),
-        nativeDecimals: nativeDec,
-        gasReserveUnits: reserveUnits,
-        marginBps: 0,
-      })
-      setUseMax(false)
-      setMaxReserveNotice(
-        barrier.effectiveReserveUnits > 0n && earnBalanceUnits > 0n
-          ? formatGasReserveNotice({
-              reserveUnits: barrier.effectiveReserveUnits,
-              nativeDecimals: nativeDec,
-              nativeSymbol: 'USDC',
-              chainLabel: 'Arc Mainnet',
-            })
-          : null
-      )
-      setAmount(barrier.maxSpendableUnits > 0n ? formatBarrierUnits(barrier.maxSpendableUnits, assetDec, displayDecimals) : '')
-      setError(null)
-      return
-    }
-    const factor = 10 ** displayDecimals
-    const floored = Math.floor(maxAvailable * factor) / factor
-    setUseMax(isAave && action === 'withdraw' && withdrawableBalance > 0)
-    setMaxReserveNotice(null)
-    setAmount(floored > 0 ? floored.toFixed(displayDecimals).replace(/\.?0+$/, '') : '')
-    setError(null)
-  }
-
   const handleQuickPercentage = (pct: number) => {
-    if (pct === 100) {
-      void handleSetMax()
-      return
-    }
-    if (!walletConnected || maxAvailable <= 0) return
-    const displayDecimals = Math.min(vault.assetDecimals, 6)
-    const factor = 10 ** displayDecimals
-    const floored = Math.floor(maxAvailable * (pct / 100) * factor) / factor
-    setUseMax(false)
-    setMaxReserveNotice(null)
-    setAmount(floored > 0 ? floored.toFixed(displayDecimals).replace(/\.?0+$/, '') : '')
+    if (!walletConnected || cap.cap <= 0n) return
+    setUseMax(pct === 100 && isAave && action === 'withdraw' && aaveSupplyPosition?.balanceFormatted === aaveSupplyPosition?.withdrawableFormatted)
+    setAmount(cap.percent(pct))
     setError(null)
   }
 
@@ -652,6 +503,7 @@ export default function EarnActionModal({
     if (isSubmitting) return
     setError(null)
 
+    if (!consent.ready || vault.assetDecimals < 0 || !permitted || !spending.data || spending.data.gasShort) return
     if (!isVaultActive) {
       setError('Vault is not active.')
       return
@@ -661,7 +513,7 @@ export default function EarnActionModal({
       return
     }
     if (!isEvmSignerReady) {
-      setError('Connect an EVM browser wallet (MetaMask, Rabby, or Coinbase) to execute Arc Mainnet Earn transactions.')
+      setError('Connect an EVM browser wallet (MetaMask, Rabby, or Coinbase) to execute Earn transactions.')
       return
     }
     if (!isUsingAaveMaxWithdraw && numericAmount <= 0) {
@@ -671,13 +523,13 @@ export default function EarnActionModal({
     if (isExceeding) {
       setError(
         action === 'deposit'
-          ? `Insufficient ${vault.asset} balance on Arc Mainnet.`
+          ? `Insufficient ${vault.asset} balance on Arc.`
           : `Requested amount exceeds your withdrawable balance (${withdrawableBalance.toFixed(4)} ${vault.asset}).`
       )
       return
     }
 
-    const displayAmount = isUsingAaveMaxWithdraw ? 'MAX' : amount.trim()
+    const displayAmount = amount.trim()
     const broadcastId = addBroadcast({
       type: 'pool',
       title: action === 'deposit' ? `Depositing into ${vault.name}...` : `Withdrawing from ${vault.name}...`,
@@ -689,6 +541,7 @@ export default function EarnActionModal({
     setIsSubmitting(true)
     if (isAave) setStepText('Preparing transaction…')
     try {
+      if (action === 'deposit') await assertPoolBalance(walletAddress, vault.assetAddress, assetDec, 'earnDeposit', amount)
       let result: EarnActionResult
       if (isAave && vault.aaveReserveId) {
         const aaveRes = await executeAaveAction({
@@ -696,8 +549,13 @@ export default function EarnActionModal({
           sender: walletAddress,
           action: action === 'deposit' ? 'supply' : 'withdraw',
           reserveId: vault.aaveReserveId,
+          assetAddress: vault.assetAddress,
+          spokeAddress: vault.spokeAddress ?? undefined,
+          symbol: vault.asset,
+          useAsCollateral: action === 'deposit' ? false : undefined,
+          requiresHealthPreview,
           amount: amount.trim(),
-          max: action === 'withdraw' && useMax,
+          max: isUsingAaveMaxWithdraw,
           onStep: (label) => setStepText(label),
         })
         result = {
@@ -710,14 +568,16 @@ export default function EarnActionModal({
         result =
           action === 'deposit'
             ? await executeEarnDeposit({
-                provider,
+                provider: poolWallet(provider, walletAddress, vault.protocol),
                 vaultAddress: vault.vaultAddress,
+                decimals: assetDec, assetAddress: vault.assetAddress, assetSymbol: vault.asset,
                 amount: amount.trim(),
                 chain: 'Arc',
               })
             : await executeEarnWithdraw({
-                provider,
+                provider: poolWallet(provider, walletAddress, vault.protocol),
                 vaultAddress: vault.vaultAddress,
+                decimals: assetDec, assetAddress: vault.assetAddress, assetSymbol: vault.asset,
                 amount: amount.trim(),
                 chain: 'Arc',
               })
@@ -734,24 +594,30 @@ export default function EarnActionModal({
         }),
       })
 
-      addTransaction({
-        type: action === 'deposit' ? 'deposit' : 'remove_liquidity',
-        txHash: result.txHash,
-        amount: result.amount,
-        tokenSymbol: vault.asset,
-        sourceChain: 'Arc',
-        poolName: `${vault.name} (${isAave ? 'AAVE V4' : vault.protocol})`,
-        userAddress: walletAddress,
-        status: 'success',
-      })
-
-      setReceipt({ kind: action, result })
+      setReceipt(await recordPoolAction({
+        action: action === 'deposit' ? 'earn_deposit' : 'earn_withdraw',
+        protocol: vault.protocol, productId: vault.aaveReserveId ?? vault.vaultAddress,
+        wallet: walletAddress, name: vault.name, symbol: vault.asset, result,
+      }))
       setAmount('')
       setUseMax(false)
       void refetchWalletBalances()
       setBalanceRefreshTick((t) => t + 1)
-      onSuccess()
+      onSuccess(result.txHash)
     } catch (err: any) {
+      if (err instanceof PreviousTransaction) {
+        setBalanceRefreshTick(t => t + 1)
+        setAmount('')
+        setError(err.message)
+        updateBroadcast(broadcastId, { status: 'info', title: 'Previous transaction checked', message: err.message })
+        onSuccess()
+        return
+      }
+      if (err instanceof PendingTransaction) {
+        setError(err.message)
+        updateBroadcast(broadcastId, { status: 'pending', title: 'Confirmation pending', message: err.message })
+        return
+      }
       const normalized = normalizeAppError(err)
       setError(normalized.message)
       updateBroadcast(broadcastId, {
@@ -769,26 +635,26 @@ export default function EarnActionModal({
   }
 
   const handleClaimRewards = async () => {
-    if (isClaiming || !isEvmSignerReady) return
+    if (!consent.ready || isClaiming || !isEvmSignerReady) return
     setIsClaiming(true)
     setError(null)
     try {
       const res = await executeEarnClaimRewards({
-        provider,
+        provider: poolWallet(provider, walletAddress, vault.protocol),
         vaultAddress: vault.vaultAddress,
         chain: 'Arc',
       })
-      addTransaction({
-        type: 'harvest',
-        txHash: res.txHash,
-        amount: accruedRewards[0]?.amount || '0',
-        tokenSymbol: accruedRewards[0]?.symbol || vault.asset,
-        sourceChain: 'Arc',
-        poolName: `${vault.name} Rewards`,
-        userAddress: walletAddress,
-        status: 'success',
-      })
-      onSuccess()
+      setDetail(null)
+      setBalanceRefreshTick(t => t + 1)
+      if (res.status === 'no_rewards') {
+        addBroadcast({ type: 'pool', status: 'info', title: 'No rewards to claim', message: 'No transaction was sent.' })
+        onSuccess()
+        return
+      }
+      const rewards = res.rewards.map(r => r.amount + ' ' + r.symbol).join(', ')
+      addBroadcast({ type: 'pool', status: 'success', title: 'Rewards claimed', message: rewards })
+      setReceipt(await recordRewardClaim(walletAddress, vault, res))
+      onSuccess(res.txHash)
     } catch (err: any) {
       setError(normalizeAppError(err).message)
     } finally {
@@ -798,53 +664,41 @@ export default function EarnActionModal({
 
   return createPortal(
     <div
+      data-arcis-surface="light"
       className="fixed inset-0 z-[50050] flex items-center justify-center p-4 overflow-y-auto"
+      {...dialog}
       role="dialog"
       aria-modal="true"
       aria-label={`${vault.name} actions`}
     >
       <div
-        className="fixed inset-0 bg-black/72 backdrop-blur-md"
+        className="fixed inset-0 backdrop-blur-md"
+        style={{ backgroundColor: 'var(--v2-scrim)' }}
         onClick={() => {
           if (!isSubmitting) onClose()
         }}
         aria-hidden="true"
       />
 
-      <div
-        className="modal-unzoom-100 relative w-full max-w-[820px] my-auto max-h-[calc(100vh-2rem)] overflow-y-auto rounded-[24px] p-5 sm:p-6 z-10"
-        style={{
-          background: 'linear-gradient(180deg, rgba(22, 25, 42, 0.98) 0%, rgba(11, 13, 24, 1) 100%)',
-          border: '1px solid rgba(255, 255, 255, 0.1)',
-          boxShadow: '0 24px 64px rgba(0, 0, 0, 0.8), 0 0 36px rgba(152, 150, 255, 0.12)',
-        }}
-      >
+      <div className="pool-dialog modal-unzoom-100 relative w-full max-w-[820px] my-auto max-h-[calc(100vh-2rem)] overflow-y-auto rounded-2xl p-5 sm:p-6 z-10">
         {/* ── Header (Minimal Hero) ── */}
-        <div className="flex items-start justify-between gap-3 pb-4 border-b border-white/[0.07]">
+        <div className="flex items-start justify-between gap-3 pb-4 border-b border-[var(--v2-border)]">
           <div className="min-w-0 space-y-2">
-            <h3
-              className="flex items-center gap-3.5 flex-wrap text-xl sm:text-2xl font-medium text-white tracking-tight leading-none"
-              style={{ fontFamily: 'var(--font-display)' }}
-            >
+            <h3 className="flex items-center gap-3.5 flex-wrap text-xl sm:text-2xl font-semibold text-[var(--v2-ink)] tracking-[-0.02em] leading-none">
               <span className="relative inline-flex shrink-0">
                 <ProtocolIcon protocol={vault.protocol} size={28} />
                 <img
                   src={assetIcon}
                   alt={vault.asset}
-                  className="absolute -bottom-1 -right-1 w-[19px] h-[19px] rounded-full bg-[#141727] ring-2 ring-[#16192a] object-contain"
+                  className="absolute -bottom-1 -right-1 w-[19px] h-[19px] rounded-full bg-[var(--v2-surface-solid)] ring-2 ring-[var(--v2-surface-solid)] object-contain"
                 />
               </span>
               <span className="truncate">{vault.name}</span>
               {isSentinelGuarded && (
                 <span
                   title="Circle Sentinel Guarded"
-                  className="inline-flex items-center gap-1.5 px-2 py-1 rounded-full text-[10px] font-medium tracking-wide leading-none shrink-0"
-                  style={{
-                    fontFamily: 'var(--fonts--space-mono)',
-                    color: 'var(--fp-2)',
-                    background: 'rgba(255, 255, 255, 0.04)',
-                    border: '1px solid rgba(255, 255, 255, 0.14)',
-                  }}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-semibold tracking-wide leading-none shrink-0 bg-[var(--v2-surface-subtle)] border border-[var(--v2-border)] text-[var(--v2-ink)]"
+                  style={{ fontFamily: 'var(--v2-font-mono)' }}
                 >
                   <img
                     src={CircleIcon}
@@ -857,13 +711,13 @@ export default function EarnActionModal({
               )}
             </h3>
 
-            <div className="flex items-center gap-x-4 gap-y-1.5 flex-wrap text-[11px] mt-5" style={{ color: 'var(--fp-3)' }}>
+            <div className="flex items-center gap-x-4 gap-y-1.5 flex-wrap text-[11px] mt-3 text-[var(--v2-ink-muted)]">
               <span className="inline-flex items-center gap-1.5">
                 <button
                   type="button"
                   onClick={() => void handleCopyVaultAddress()}
-                  className="inline-flex items-center gap-1.5 font-medium hover:text-white transition-colors cursor-pointer"
-                  style={{ fontFamily: 'var(--fonts--space-mono)', color: 'var(--fp-2)' }}
+                  className="inline-flex items-center gap-1.5 font-medium text-[var(--v2-ink)] hover:text-[var(--v2-accent-hover)] transition-colors cursor-pointer rounded-sm v2-focus-ring"
+                  style={{ fontFamily: 'var(--v2-font-mono)' }}
                 >
                   <span>{shortAddress(vault.vaultAddress)}</span>
                 </button>
@@ -873,14 +727,13 @@ export default function EarnActionModal({
                   rel="noreferrer"
                   title="View contract on explorer"
                   aria-label="View contract on explorer"
-                  className="hover:text-white transition-colors"
-                  style={{ color: 'var(--secondary-colors--sky-sync)' }}
+                  className="text-[var(--v2-accent-hover)] hover:text-[var(--v2-accent)] transition-colors rounded-sm v2-focus-ring"
                 >
                   <ExternalLink size={12} />
                 </a>
               </span>
 
-              <span className="inline-flex items-center gap-1.5 font-medium" style={{ fontFamily: 'var(--fonts--space-grotesk)', color: 'var(--fp-2)' }}>
+              <span className="inline-flex items-center gap-1.5 font-medium text-[var(--v2-ink)]">
                 <ChainIcon chainKeyOrIconId={networkName} name={networkName} size={15} />
                 <span>{networkName}</span>
               </span>
@@ -892,29 +745,27 @@ export default function EarnActionModal({
             onClick={onClose}
             disabled={isSubmitting}
             aria-label="Close modal"
-            className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-white/[0.08] transition-colors cursor-pointer shrink-0"
+            className="w-8 h-8 rounded-full flex items-center justify-center text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] bg-[var(--v2-surface-subtle)] hover:bg-[var(--v2-accent-soft)] border border-[var(--v2-border)] transition-colors cursor-pointer shrink-0 v2-focus-ring"
           >
-            <X size={18} />
+            <X size={16} />
           </button>
         </div>
 
         {receipt ? (
           <div className="pt-5 max-w-[460px] mx-auto">
             <UnifiedSuccessReceipt
-              type={receipt.kind === 'deposit' ? 'deposit' : 'withdraw'}
-              subtitle={
-                receipt.kind === 'deposit'
-                  ? `${receipt.result.amount} ${vault.asset} deposited into ${vault.name} on Arc Mainnet`
-                  : `${receipt.result.amount} ${vault.asset} withdrawn from ${vault.name} on Arc Mainnet`
-              }
-              method={isAave ? `Aave V4 (${vault.spokeName || 'Main'} Spoke)` : `Circle App Kit Earn (${vault.protocol})`}
-              amount={receipt.result.amount}
-              tokenSymbol={vault.asset}
-              tokenIcon={assetIcon}
+              surface="light"
+              type="pool_action"
+              poolReceipt={receipt}
+              title={poolActionLabels[receipt.action.action]}
+              subtitle={`${vault.name} · Arc · Confirmed`}
+              method={receipt.action.protocol}
+              networkFee={receipt.networkFee}
+              actionButtonText="Back to vault"
               network="Arc"
               networkIconId="arc"
-              txHash={receipt.result.txHash || undefined}
-              explorerUrl={receipt.result.explorerUrl || undefined}
+              txHash={receipt.txHash || undefined}
+              explorerUrl={receipt.explorerUrl || undefined}
               isInline
               onActionAgain={() => setReceipt(null)}
               onClose={onClose}
@@ -926,56 +777,53 @@ export default function EarnActionModal({
             <div className="space-y-3.5 min-w-0">
               {/* 2×2 KPI Grid */}
               <div className="grid grid-cols-2 gap-2.5">
-                <div className="rounded-2xl p-3.5" style={{ background: 'rgba(255, 255, 255, 0.03)', border: '1px solid rgba(255, 255, 255, 0.07)' }}>
-                  <div className="text-[9px] uppercase tracking-widest" style={{ fontFamily: 'var(--fonts--space-mono)', color: 'var(--fp-4)' }}>
+                <div className="rounded-xl p-3.5 bg-[var(--v2-surface-subtle)]/75 border border-[var(--v2-border)]">
+                  <div className="text-[11px] font-medium text-[var(--v2-ink-muted)]">
                     Total Deposits
                   </div>
-                  <div className="text-xl font-medium text-white mt-1 tabular-nums" style={{ fontFamily: 'var(--fonts--space-grotesk)' }}>
+                  <div className="text-xl font-semibold text-[var(--v2-ink)] mt-1 v2-tabular">
                     {totalDepositsUsd !== null ? formatCompactUsd(totalDepositsUsd) : formatCompactAmount(vault.totalDeposits)}
                   </div>
-                  <div className="text-[11px] tabular-nums mt-0.5" style={{ fontFamily: 'var(--fonts--space-grotesk)', color: 'var(--fp-4)' }}>
+                  <div className="text-[11px] v2-tabular mt-0.5 text-[var(--v2-ink-muted)]">
                     {formatCompactAmount(vault.totalDeposits)} {vault.asset}
                   </div>
                 </div>
 
-                <div className="rounded-2xl p-3.5" style={{ background: 'rgba(255, 255, 255, 0.03)', border: '1px solid rgba(255, 255, 255, 0.07)' }}>
-                  <div className="text-[9px] uppercase tracking-widest" style={{ fontFamily: 'var(--fonts--space-mono)', color: 'var(--fp-4)' }}>
+                <div className="rounded-xl p-3.5 bg-[var(--v2-surface-subtle)]/75 border border-[var(--v2-border)]">
+                  <div className="text-[11px] font-medium text-[var(--v2-ink-muted)]">
                     Available Liquidity
                   </div>
-                  <div className="text-xl font-medium text-white mt-1 tabular-nums" style={{ fontFamily: 'var(--fonts--space-grotesk)' }}>
+                  <div className="text-xl font-semibold text-[var(--v2-ink)] mt-1 v2-tabular">
                     {availableLiquidityUsd !== null ? formatCompactUsd(availableLiquidityUsd) : formatCompactAmount(vault.availableLiquidity)}
                   </div>
-                  <div className="text-[11px] tabular-nums mt-0.5" style={{ fontFamily: 'var(--fonts--space-grotesk)', color: 'var(--fp-4)' }}>
+                  <div className="text-[11px] v2-tabular mt-0.5 text-[var(--v2-ink-muted)]">
                     {formatCompactAmount(vault.availableLiquidity)} {vault.asset}
                   </div>
                 </div>
 
-                <div className="rounded-2xl p-3.5" style={{ background: 'rgba(255, 255, 255, 0.03)', border: '1px solid rgba(255, 255, 255, 0.07)' }}>
-                  <div className="text-[9px] uppercase tracking-widest" style={{ fontFamily: 'var(--fonts--space-mono)', color: 'var(--fp-4)' }}>
-                    Net APY
+                <div className="rounded-xl p-3.5 bg-[var(--v2-surface-subtle)]/75 border border-[var(--v2-border)]">
+                  <div className="text-[11px] font-medium text-[var(--v2-ink-muted)]">
+                    Variable APY · Current
                   </div>
                   <div
-                    className="text-xl font-medium mt-1 tabular-nums"
-                    style={{
-                      fontFamily: 'var(--fonts--space-grotesk)',
-                      color: vault.currentApy > 0 ? 'var(--earned-green)' : 'var(--fp-4)',
-                    }}
+                    className="text-xl font-semibold mt-1 v2-tabular"
+                    style={{ color: vault.currentApy > 0 ? 'var(--v2-mainnet-text)' : 'var(--v2-ink-muted)' }}
                   >
                     {formatPct(vault.currentApy)}
                   </div>
-                  <div className="text-[11px] tabular-nums mt-0.5" style={{ fontFamily: 'var(--fonts--space-grotesk)', color: 'var(--fp-4)' }}>
+                  <div className="text-[11px] v2-tabular mt-0.5 text-[var(--v2-ink-muted)]">
                     7d: {formatPct(vault.apy7d)}
                   </div>
                 </div>
 
-                <div className="rounded-2xl p-3.5" style={{ background: 'rgba(255, 255, 255, 0.03)', border: '1px solid rgba(255, 255, 255, 0.07)' }}>
-                  <div className="text-[9px] uppercase tracking-widest" style={{ fontFamily: 'var(--fonts--space-mono)', color: 'var(--fp-4)' }}>
+                <div className="rounded-xl p-3.5 bg-[var(--v2-surface-subtle)]/75 border border-[var(--v2-border)]">
+                  <div className="text-[11px] font-medium text-[var(--v2-ink-muted)]">
                     Your Position
                   </div>
-                  <div className="text-xl font-medium text-white mt-1 tabular-nums" style={{ fontFamily: 'var(--fonts--space-grotesk)' }}>
+                  <div className="text-xl font-semibold text-[var(--v2-ink)] mt-1 v2-tabular">
                     {walletConnected ? `${formatCompactAmount(depositedBalance)} ${vault.asset}` : '—'}
                   </div>
-                  <div className="text-[11px] tabular-nums mt-0.5" style={{ fontFamily: 'var(--fonts--space-grotesk)', color: 'var(--fp-4)' }}>
+                  <div className="text-[11px] v2-tabular mt-0.5 text-[var(--v2-ink-muted)]">
                     {!walletConnected
                       ? 'Connect wallet'
                       : positionUsd !== null
@@ -988,29 +836,23 @@ export default function EarnActionModal({
               {/* Compact Tabs: Overview | Exposure | Risk */}
               <div
                 role="tablist"
+                onKeyDown={tabs.onKeyDown}
                 aria-label="Vault details"
-                className="grid grid-cols-3 p-1 rounded-full"
-                style={{ background: 'rgba(255, 255, 255, 0.04)', border: '1px solid rgba(255, 255, 255, 0.07)' }}
+                className="grid grid-cols-3 p-1 rounded-full bg-[var(--v2-surface-subtle)] border border-[var(--v2-border)]"
               >
                 {([
                   { id: 'overview', label: 'Overview' },
                   { id: 'exposure', label: 'Exposure' },
                   { id: 'risk', label: 'Risk' },
                 ] as const).map((tab) => {
-                  const active = infoTab === tab.id
                   return (
                     <button
                       key={tab.id}
                       type="button"
                       role="tab"
-                      aria-selected={active}
+                      {...tabs.tab(tab.id)}
                       onClick={() => setInfoTab(tab.id)}
-                      className="py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer"
-                      style={{
-                        color: active ? '#ffffff' : 'var(--fp-3)',
-                        background: active ? 'rgba(152, 150, 255, 0.22)' : 'transparent',
-                        border: active ? '1px solid rgba(152, 150, 255, 0.38)' : '1px solid transparent',
-                      }}
+                      className="pool-tab py-1.5 rounded-full text-xs font-semibold transition-[background-color,border-color,color] duration-150 cursor-pointer v2-focus-ring"
                     >
                       {tab.label}
                     </button>
@@ -1018,28 +860,31 @@ export default function EarnActionModal({
                 })}
               </div>
 
+              {(['overview', 'exposure', 'risk'] as const).map(id =>
+                id !== infoTab && <div key={id} {...tabs.panel(id)} />)}
               {/* Tab Content Card */}
               <div
-                className="rounded-2xl p-4 space-y-2.5 text-xs"
-                style={{ background: 'rgba(255, 255, 255, 0.025)', border: '1px solid rgba(255, 255, 255, 0.07)' }}
+                {...tabs.panel(infoTab)}
+                className="rounded-xl p-4 space-y-2.5 text-xs bg-[#F7FAFF] border border-[var(--v2-border)]"
               >
                 {infoTab === 'overview' && (
                   <>
                     <div className="flex items-center justify-between gap-2">
-                      <span style={{ color: 'var(--fp-3)' }}>{feeLabel}</span>
-                      <span className="tabular-nums font-medium text-white" style={{ fontFamily: 'var(--fonts--space-grotesk)' }}>
+                      <span className="text-[var(--v2-ink-muted)]">{feeLabel}</span>
+                      <span className="v2-tabular font-semibold text-[var(--v2-ink)]">
                         {formatSmartPct(vault.performanceFee)}
                       </span>
                     </div>
                     <div className="flex items-center justify-between gap-2">
-                      <span style={{ color: 'var(--fp-3)' }}>Management Fee</span>
-                      <span className="tabular-nums font-medium text-white" style={{ fontFamily: 'var(--fonts--space-grotesk)' }}>
+                      <span className="text-[var(--v2-ink-muted)]">Management Fee</span>
+                      <span className="v2-tabular font-semibold text-[var(--v2-ink)]">
                         {formatSmartPct(vault.managementFee)}
                       </span>
                     </div>
                     <div className="flex items-center justify-between gap-2">
-                      <span style={{ color: 'var(--fp-3)' }}>APY (7d)</span>
+                      <span className="text-[var(--v2-ink-muted)]">APY (7d)</span>
                       <Tooltip
+                        surface="light"
                         portal
                         position="top"
                         align="end"
@@ -1047,19 +892,19 @@ export default function EarnActionModal({
                         content={
                           <div className="space-y-1 text-[11px]">
                             <div className="flex justify-between gap-4">
-                              <span style={{ color: 'var(--fp-4)' }}>Variable Current</span>
-                              <span className="tabular-nums text-white">{formatPct(vault.currentApy)}</span>
+                              <span className="text-[var(--v2-ink-muted)]">Variable Current</span>
+                              <span className="v2-tabular text-[var(--v2-ink)]">{formatPct(vault.currentApy)}</span>
                             </div>
                             <div className="flex justify-between gap-4">
-                              <span style={{ color: 'var(--fp-4)' }}>7d Avg</span>
-                              <span className="tabular-nums text-white">{formatPct(vault.apy7d)}</span>
+                              <span className="text-[var(--v2-ink-muted)]">7d Avg</span>
+                              <span className="v2-tabular text-[var(--v2-ink)]">{formatPct(vault.apy7d)}</span>
                             </div>
                             <div className="flex justify-between gap-4">
-                              <span style={{ color: 'var(--fp-4)' }}>30d Avg</span>
-                              <span className="tabular-nums text-white">{formatPct(vault.apy30d)}</span>
+                              <span className="text-[var(--v2-ink-muted)]">30d Avg</span>
+                              <span className="v2-tabular text-[var(--v2-ink)]">{formatPct(vault.apy30d)}</span>
                             </div>
                             {vault.warnings.length > 0 && (
-                              <div className="pt-1 border-t border-white/[0.08] text-[10px]" style={{ color: 'var(--secondary-colors--blockstream-gold)' }}>
+                              <div className="pt-1 border-t border-[var(--v2-border)] text-[10px] text-[var(--v2-testnet)]">
                                 {vault.warnings[0]}
                               </div>
                             )}
@@ -1067,14 +912,14 @@ export default function EarnActionModal({
                         }
                       >
                         <span
-                          className="inline-flex items-center gap-1 tabular-nums font-medium cursor-default"
-                          style={{ fontFamily: 'var(--fonts--space-grotesk)', color: vault.apy7d != null ? 'var(--earned-green)' : 'var(--fp-4)' }}
+                          className="inline-flex items-center gap-1 v2-tabular font-semibold cursor-default"
+                          style={{ color: vault.apy7d != null ? 'var(--v2-mainnet-text)' : 'var(--v2-ink-muted)' }}
                         >
                           <span>{formatPct(vault.apy7d)}</span>
                           {vault.warnings.length > 0 && (
                             <AlertTriangle
                               size={12}
-                              style={{ color: 'var(--secondary-colors--blockstream-gold)' }}
+                              className="text-[var(--v2-testnet)]"
                               aria-label="Vault warning"
                             />
                           )}
@@ -1082,8 +927,8 @@ export default function EarnActionModal({
                       </Tooltip>
                     </div>
                     <div className="flex items-center justify-between gap-2">
-                      <span style={{ color: 'var(--fp-3)' }}>Idle Liquidity</span>
-                      <span className="tabular-nums font-medium" style={{ fontFamily: 'var(--fonts--space-grotesk)', color: 'var(--secondary-colors--sky-sync)' }}>
+                      <span className="text-[var(--v2-ink-muted)]">Idle Liquidity</span>
+                      <span className="v2-tabular font-semibold text-[var(--v2-accent-hover)]">
                         {idleAmount !== null
                           ? `${formatCompactAmount(idleAmount)} ${vault.asset}${idlePct !== null ? ` (${formatSmartPct(idlePct)})` : ''}`
                           : idlePct !== null
@@ -1092,8 +937,8 @@ export default function EarnActionModal({
                       </span>
                     </div>
                     <div className="flex items-center justify-between gap-2">
-                      <span style={{ color: 'var(--fp-3)' }}>Created On</span>
-                      <span className="tabular-nums font-medium text-white" style={{ fontFamily: 'var(--fonts--space-grotesk)' }}>
+                      <span className="text-[var(--v2-ink-muted)]">Created On</span>
+                      <span className="v2-tabular font-semibold text-[var(--v2-ink)]">
                         {formatUtcDate(vault.creationTimestamp)}
                       </span>
                     </div>
@@ -1115,46 +960,42 @@ export default function EarnActionModal({
                             <div key={`${c.assetAddress || c.asset}-${c.lltv}`} className="flex items-center justify-between gap-2">
                               <div className="inline-flex items-center gap-2 min-w-0">
                                 <TokenCircle symbol={c.asset} logoUri={c.logoUri} size={20} />
-                                <span className="font-medium text-white truncate">{c.asset}</span>
+                                <span className="font-medium text-[var(--v2-ink)] truncate">{c.asset}</span>
                                 {c.lltv > 0 && (
                                   <span
-                                    className="px-1.5 py-0.5 rounded-full text-[9px] tabular-nums shrink-0"
-                                    style={{
-                                      fontFamily: 'var(--fonts--space-mono)',
-                                      background: 'rgba(255, 255, 255, 0.06)',
-                                      color: 'var(--secondary-colors--sky-sync)',
-                                    }}
+                                    className="px-1.5 py-0.5 rounded-full text-[9px] font-semibold v2-tabular shrink-0 bg-[var(--v2-accent-soft)] text-[var(--v2-accent-hover)]"
+                                    style={{ fontFamily: 'var(--v2-font-mono)' }}
                                   >
                                     {formatSmartPct(c.lltv)}
                                   </span>
                                 )}
                               </div>
-                              <div className="inline-flex items-center gap-2 shrink-0 tabular-nums" style={{ fontFamily: 'var(--fonts--space-grotesk)' }}>
-                                {supplyDisplay && <span style={{ color: 'var(--fp-4)' }}>{supplyDisplay}</span>}
-                                <span className="font-medium text-white">{formatSmartPct(c.allocationPct)}</span>
+                              <div className="inline-flex items-center gap-2 shrink-0 v2-tabular">
+                                {supplyDisplay && <span className="text-[var(--v2-ink-muted)]">{supplyDisplay}</span>}
+                                <span className="font-semibold text-[var(--v2-ink)]">{formatSmartPct(c.allocationPct)}</span>
                               </div>
                             </div>
                           )
                         })}
                         {idlePct !== null && idlePct > 0 && (
-                          <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/[0.06]">
+                          <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--v2-border)]">
                             <div className="inline-flex items-center gap-2 min-w-0">
                               <TokenCircle symbol={vault.asset} logoUri={vault.assetLogoUri} size={20} />
-                              <span className="font-medium text-white/80 truncate">Idle ({vault.asset})</span>
+                              <span className="font-medium text-[var(--v2-ink)] truncate">Idle ({vault.asset})</span>
                             </div>
-                            <div className="inline-flex items-center gap-2 shrink-0 tabular-nums" style={{ fontFamily: 'var(--fonts--space-grotesk)' }}>
+                            <div className="inline-flex items-center gap-2 shrink-0 v2-tabular">
                               {idleAmount !== null && idleAmount > 0 && (
-                                <span style={{ color: 'var(--fp-4)' }}>
+                                <span className="text-[var(--v2-ink-muted)]">
                                   {formatCompactAmount(idleAmount)} {vault.asset}
                                 </span>
                               )}
-                              <span className="font-medium text-white">{formatSmartPct(idlePct)}</span>
+                              <span className="font-semibold text-[var(--v2-ink)]">{formatSmartPct(idlePct)}</span>
                             </div>
                           </div>
                         )}
                       </>
                     ) : (
-                      <div className="py-2 text-center" style={{ color: 'var(--fp-4)' }}>
+                      <div className="py-2 text-center text-[var(--v2-ink-muted)]">
                         No market allocations indexed
                       </div>
                     )}
@@ -1164,11 +1005,10 @@ export default function EarnActionModal({
                 {infoTab === 'risk' && (
                   <div className="space-y-2.5">
                     <div className="flex items-center justify-between gap-2">
-                      <span style={{ color: 'var(--fp-3)' }}>Curator</span>
+                      <span className="text-[var(--v2-ink-muted)]">Curator</span>
                       <span
                         title={vault.curatorName}
-                        className="inline-flex items-center gap-2 font-medium text-white min-w-0"
-                        style={{ fontFamily: 'var(--fonts--space-grotesk)' }}
+                        className="inline-flex items-center gap-2 font-semibold text-[var(--v2-ink)] min-w-0"
                       >
                         {(() => {
                           const curatorImgSrc =
@@ -1183,17 +1023,14 @@ export default function EarnActionModal({
                               <img
                                 src={curatorImgSrc}
                                 alt={vault.curatorName}
-                                className={`w-5 h-5 rounded-full bg-[#141727] ring-2 ring-[#0b0d18] shrink-0 ${
+                                className={`w-5 h-5 rounded-full bg-[var(--v2-surface-solid)] ring-1 ring-[var(--v2-border)] shrink-0 ${
                                   curatorImgSrc === aaveIcon || curatorImgSrc === vedaIcon ? 'object-contain p-0.5' : 'object-cover'
                                 }`}
                               />
                             )
                           }
                           return (
-                            <span
-                              className="inline-flex items-center justify-center w-5 h-5 rounded-full text-[9px] font-semibold ring-2 ring-[#0b0d18] shrink-0"
-                              style={{ background: 'rgba(172, 198, 233, 0.16)', color: 'var(--secondary-colors--sky-sync)' }}
-                            >
+                            <span className="inline-flex items-center justify-center w-5 h-5 rounded-full text-[9px] font-semibold bg-[var(--v2-accent-soft)] text-[var(--v2-accent-hover)] ring-1 ring-[var(--v2-border)] shrink-0">
                               {(vault.curatorName[0] || '?').toUpperCase()}
                             </span>
                           )
@@ -1202,34 +1039,31 @@ export default function EarnActionModal({
                       </span>
                     </div>
                     <div className="flex items-center justify-between gap-2">
-                      <span style={{ color: 'var(--fp-3)' }}>Protocol</span>
-                      <span className="inline-flex items-center gap-1.5 font-medium text-white" style={{ fontFamily: 'var(--fonts--space-grotesk)' }}>
+                      <span className="text-[var(--v2-ink-muted)]">Protocol</span>
+                      <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--v2-ink)]">
                         <ProtocolIcon protocol={vault.protocol} size={13} />
                         <span>{protocolLabel}</span>
                       </span>
                     </div>
                     {isAave && vault.spokeName && (
                       <div className="flex items-center justify-between gap-2">
-                        <span style={{ color: 'var(--fp-3)' }}>Spoke</span>
-                        <span className="font-medium text-white" style={{ fontFamily: 'var(--fonts--space-grotesk)' }}>
+                        <span className="text-[var(--v2-ink-muted)]">Spoke</span>
+                        <span className="font-semibold text-[var(--v2-ink)]">
                           {vault.spokeName}
                         </span>
                       </div>
                     )}
                     <div className="flex items-center justify-between gap-2">
-                      <span style={{ color: 'var(--fp-3)' }}>Warnings</span>
+                      <span className="text-[var(--v2-ink-muted)]">Warnings</span>
                       <span
-                        className="font-medium tabular-nums"
-                        style={{
-                          fontFamily: 'var(--fonts--space-grotesk)',
-                          color: vault.warnings.length > 0 ? 'var(--secondary-colors--blockstream-gold)' : 'var(--fp-4)',
-                        }}
+                        className="font-semibold v2-tabular"
+                        style={{ color: vault.warnings.length > 0 ? 'var(--v2-testnet)' : 'var(--v2-ink-muted)' }}
                       >
                         {vault.warnings.length > 0 ? `${vault.warnings.length} active` : 'None reported'}
                       </span>
                     </div>
                     {vault.warnings.length > 0 && (
-                      <ul className="space-y-1 pt-1 border-t border-white/[0.06] text-[11px]" style={{ color: 'var(--secondary-colors--blockstream-gold)' }}>
+                      <ul className="space-y-1 pt-2 border-t border-[var(--v2-border)] text-[11px] text-[var(--v2-testnet)]">
                         {vault.warnings.map((w, idx) => (
                           <li key={`${idx}-${w}`} className="flex items-start gap-1.5">
                             <AlertTriangle size={12} className="shrink-0 mt-0.5" />
@@ -1239,7 +1073,7 @@ export default function EarnActionModal({
                       </ul>
                     )}
                     {isVeda && (
-                      <div className="flex items-start gap-1.5 pt-2 border-t border-white/[0.06] text-[11px]" style={{ color: 'var(--secondary-colors--blockstream-gold)' }}>
+                      <div className="flex items-start gap-1.5 pt-2 border-t border-[var(--v2-border)] text-[11px] text-[var(--v2-testnet)]">
                         <Lock size={12} className="shrink-0 mt-0.5" />
                         <span>Temporary post-deposit share lock applies before withdrawals unlock.</span>
                       </div>
@@ -1251,11 +1085,21 @@ export default function EarnActionModal({
 
             {/* ── RIGHT COLUMN: Minimal Action Panel ── */}
             <form onSubmit={handleSubmit} className="space-y-3 min-w-0">
+              {!isEvmSignerReady && (
+                <p
+                  className="text-xs px-3 py-2 rounded-lg border"
+                  role="status"
+                  style={{
+                    color: 'var(--v2-testnet)',
+                    background: 'var(--v2-testnet-soft)',
+                    borderColor: 'rgba(163, 81, 10, 0.22)',
+                  }}
+                >
+                  Connect an EVM browser wallet to sign on Arc. Passkey and Circle wallets cannot sign here.
+                </p>
+              )}
               {/* Deposit / Withdraw Switch */}
-              <div
-                className="grid grid-cols-2 p-1 rounded-full"
-                style={{ background: 'rgba(255, 255, 255, 0.04)', border: '1px solid rgba(255, 255, 255, 0.07)' }}
-              >
+              <div className="grid grid-cols-2 p-1 rounded-full bg-[var(--v2-surface-subtle)] border border-[var(--v2-border)]">
                 {(['deposit', 'withdraw'] as const).map((tab) => {
                   const active = action === tab
                   return (
@@ -1266,14 +1110,15 @@ export default function EarnActionModal({
                         setAction(tab)
                         setAmount('')
                         setUseMax(false)
-                        setMaxReserveNotice(null)
+
                         setError(null)
                       }}
-                      className="py-1.5 rounded-full text-xs font-semibold capitalize transition-all cursor-pointer"
+                      className="py-1.5 rounded-full text-xs font-semibold capitalize transition-[background-color,border-color,color] duration-150 cursor-pointer v2-focus-ring"
                       style={{
-                        color: active ? '#ffffff' : 'var(--fp-3)',
-                        background: active ? 'rgba(152, 150, 255, 0.22)' : 'transparent',
-                        border: active ? '1px solid rgba(152, 150, 255, 0.38)' : '1px solid transparent',
+                        color: active ? 'var(--v2-accent-hover)' : 'var(--v2-ink-muted)',
+                        background: active ? 'var(--v2-surface-solid)' : 'transparent',
+                        border: active ? '1px solid rgba(11, 83, 191, 0.18)' : '1px solid transparent',
+                        boxShadow: active ? '0 2px 6px -2px rgba(11, 26, 51, 0.12)' : 'none',
                       }}
                     >
                       {tab}
@@ -1284,65 +1129,80 @@ export default function EarnActionModal({
 
               {/* Primary Editable Input Box */}
               <AssetInputPanel
+                surface="light"
                 label={action === 'deposit' ? `Deposit ${vault.asset}` : `Withdraw ${vault.asset}`}
                 amount={amount}
                 onAmountChange={handleAmountChange}
-                maxDecimals={isAave ? Math.min(Math.max(vault.assetDecimals, 6), 18) : 6}
+                maxDecimals={assetDec}
                 placeholder="0.00"
                 tokenSymbol={vault.asset}
                 tokenIcon={resolveAssetIcon(vault.asset, vault.assetLogoUri)}
                 tokenListAvailable={false}
-                balance={walletConnected ? formatCompactAmount(maxAvailable) : undefined}
-                onMaxClick={walletConnected && maxAvailable > 0 ? () => { void handleSetMax() } : undefined}
+                balance={walletConnected ? action === 'deposit' && !spending.data ? '—' : cap.max : undefined}
+                onMaxClick={walletConnected && maxAvailable > 0 ? () => handleQuickPercentage(100) : undefined}
                 quickPercentages={[25, 50, 75, 100]}
                 onSelectPercentage={handleQuickPercentage}
                 fiatEstimate={inputUsd !== null ? `≈ ${formatCompactUsd(inputUsd)} USD` : ''}
-                disabled={isSubmitting || isResolvingMax}
+                disabled={isSubmitting || spending.loading}
                 error={isExceeding && numericAmount > 0}
                 gasReserveNotice={amount ? maxReserveNotice : null}
               />
 
               {/* Morpho-Style Summary Rows */}
-              <div
-                className="rounded-2xl p-3.5 space-y-2 text-xs"
-                style={{ background: 'rgba(255, 255, 255, 0.02)', border: '1px solid rgba(255, 255, 255, 0.06)' }}
-              >
+              <div className="rounded-xl p-3.5 space-y-2 text-xs bg-[#F7FAFF] border border-[var(--v2-border)] text-[var(--v2-ink-muted)]">
                 <div className="flex items-center justify-between gap-2">
-                  <span style={{ color: 'var(--fp-3)' }}>Your Position</span>
-                  <span className="tabular-nums font-medium text-white" style={{ fontFamily: 'var(--fonts--space-grotesk)' }}>
-                    {projectedPosition !== null
+                  <span>Your Position</span>
+                  <span className="v2-tabular font-semibold text-[var(--v2-ink)]">
+                    {unknownBalance ? 'Asset value unavailable' : projectedPosition !== null
                       ? `${formatCompactAmount(depositedBalance)} → ${formatCompactAmount(projectedPosition)} ${vault.asset}`
                       : walletConnected
                         ? `${formatCompactAmount(depositedBalance)} ${vault.asset}`
                         : '—'}
                   </span>
                 </div>
+                {vault.warnings.map(w => <p key={w} role="status" className="text-[var(--v2-testnet)]">{w}</p>)}
+                <div>Variable APY · Current {formatPct(vault.currentApy)}</div>
+                <div>Native APY {formatPct(nativeApy)} · Reward share {formatSmartPct(vault.rewardShare)}</div>
+                <div>7d average {formatPct(vault.apy7d)} · 30d average {formatPct(vault.apy30d)}</div>
+                {vault.asOf && <div>As of {vault.asOf}</div>}
+                <div>Management fee {formatSmartPct(vault.managementFee)}</div>
                 {estYearlyYield !== null && (
                   <div className="flex items-center justify-between gap-2">
-                    <span style={{ color: 'var(--fp-3)' }}>Est. Yearly Yield</span>
-                    <span className="tabular-nums font-medium" style={{ fontFamily: 'var(--fonts--space-grotesk)', color: 'var(--earned-green)' }}>
-                      +{formatCompactAmount(estYearlyYield)} {vault.asset}
+                    <span>Est. yearly native yield</span>
+                    <span className="v2-tabular font-semibold text-[var(--v2-mainnet-text)]">
+                      {formatCompactAmount(estYearlyYield)} {vault.asset}
                     </span>
                   </div>
                 )}
                 <div className="flex items-center justify-between gap-2">
-                  <span style={{ color: 'var(--fp-3)' }}>{feeLabel}</span>
-                  <span className="tabular-nums font-medium text-white" style={{ fontFamily: 'var(--fonts--space-grotesk)' }}>
+                  <span>{feeLabel}</span>
+                  <span className="v2-tabular font-semibold text-[var(--v2-ink)]">
                     {formatSmartPct(vault.performanceFee)}
                   </span>
                 </div>
+                {isAave && walletConnected && action === 'deposit' && (
+                  <div>Supply limit {aaveReserveState?.suppliable ?? '—'} {vault.asset}</div>
+                )}
+                {isAave && action === 'withdraw' && walletConnected && (
+                  <div role="status" className="space-y-1 v2-tabular text-[var(--v2-ink)]">
+                    {withdrawal ? <>
+                      <div>Health factor {withdrawal.before ?? '—'} → {withdrawal.after ?? '—'}</div>
+                      <div>Risk premium {formatSmartPct(withdrawal.premiumBefore)} → {formatSmartPct(withdrawal.premiumAfter)}</div>
+                    </> : needsPreview ? (preview?.key === previewKey ? 'Withdrawal preview unavailable' : 'Checking withdrawal risk…') : null}
+                  </div>
+                )}
                 {isAave && action === 'withdraw' && walletConnected && (
                   <div className="flex items-center justify-between gap-2">
-                    <span style={{ color: 'var(--fp-3)' }}>Withdrawable</span>
-                    <span className="tabular-nums font-medium text-white" style={{ fontFamily: 'var(--fonts--space-grotesk)' }}>
+                    <span>Withdrawable</span>
+                    <span className="v2-tabular font-semibold text-[var(--v2-ink)]">
                       {formatCompactAmount(withdrawableBalance)} {vault.asset}
                     </span>
                   </div>
                 )}
                 {action === 'withdraw' && (
                   <div className="flex items-center justify-between gap-2">
-                    <span style={{ color: 'var(--fp-3)' }}>Available Liquidity</span>
-                    <span className="tabular-nums font-medium" style={{ fontFamily: 'var(--fonts--space-grotesk)', color: 'var(--secondary-colors--sky-sync)' }}>
+                    <span>Available Liquidity</span>
+                    <span className="v2-tabular font-semibold text-[var(--v2-accent-hover)]">
                       {formatCompactAmount(vault.availableLiquidity)} {vault.asset}
                     </span>
                   </div>
@@ -1351,14 +1211,7 @@ export default function EarnActionModal({
 
               {/* Veda Protocol Specific Disclosure */}
               {isVeda && (
-                <div
-                  className="flex items-start gap-2.5 p-3 rounded-xl text-xs"
-                  style={{
-                    background: 'rgba(233, 161, 63, 0.1)',
-                    border: '1px solid rgba(233, 161, 63, 0.3)',
-                    color: 'var(--secondary-colors--blockstream-gold)',
-                  }}
-                >
+                <div className="flex items-start gap-2.5 p-3 rounded-xl text-xs bg-[var(--v2-testnet-soft)] border border-[var(--v2-testnet)]/25 text-[var(--v2-testnet)]">
                   <Lock size={14} className="shrink-0 mt-0.5" />
                   <span>
                     Veda vaults require an EIP-712 deposit intent signature and enforce a temporary post-deposit share lock before withdrawals unlock.
@@ -1366,14 +1219,12 @@ export default function EarnActionModal({
                 </div>
               )}
 
+              {consent.notice}
               {/* Accrued Rewards Claim Strip */}
               {accruedRewards.length > 0 && (
-                <div
-                  className="flex items-center justify-between gap-2 p-3 rounded-xl text-xs"
-                  style={{ background: 'rgba(1, 208, 98, 0.08)', border: '1px solid rgba(1, 208, 98, 0.25)' }}
-                >
-                  <div className="flex items-center gap-2 text-white">
-                    <Gift size={14} style={{ color: 'var(--earned-green)' }} />
+                <div className="flex items-center justify-between gap-2 p-3 rounded-xl text-xs bg-[var(--v2-mainnet-soft)] border border-[var(--v2-mainnet)]/25">
+                  <div className="flex items-center gap-2 text-[var(--v2-ink)]">
+                    <Gift size={14} className="text-[var(--v2-mainnet-text)] shrink-0" />
                     <span>
                       Claimable: {accruedRewards.map((r) => `${r.amount} ${r.symbol}`).join(', ')}
                     </span>
@@ -1381,8 +1232,8 @@ export default function EarnActionModal({
                   <button
                     type="button"
                     onClick={handleClaimRewards}
-                    disabled={isClaiming || !isEvmSignerReady}
-                    className="ub-action-btn text-[11px] px-3 py-1 cursor-pointer"
+                    disabled={!consent.ready || isClaiming || !isEvmSignerReady}
+                    className="inline-flex items-center px-3 py-1 rounded-full bg-[var(--v2-surface-solid)] border border-[var(--v2-mainnet)]/30 text-[var(--v2-mainnet-text)] hover:opacity-90 text-[11px] font-semibold cursor-pointer disabled:opacity-50 v2-focus-ring"
                   >
                     {isClaiming ? 'Claiming…' : 'Claim'}
                   </button>
@@ -1392,12 +1243,7 @@ export default function EarnActionModal({
               {error && (
                 <div
                   role="alert"
-                  className="flex items-start gap-2 p-3 rounded-xl text-xs"
-                  style={{
-                    background: 'rgba(239, 68, 68, 0.1)',
-                    border: '1px solid rgba(239, 68, 68, 0.3)',
-                    color: '#f87171',
-                  }}
+                  className="flex items-start gap-2 p-3 rounded-xl text-xs bg-[var(--v2-danger-soft)] border border-[var(--v2-danger)]/25 text-[var(--v2-danger)]"
                 >
                   <AlertTriangle size={14} className="shrink-0 mt-0.5" />
                   <span>{error}</span>
@@ -1405,8 +1251,9 @@ export default function EarnActionModal({
               )}
 
               <FintechActionButton
+                surface="light"
                 type="submit"
-                disabled={!isVaultActive || !hasReserveId || !isEvmSignerReady || isSubmitting || !canSubmitAmount}
+                disabled={!consent.ready || !isVaultActive || !hasReserveId || !isEvmSignerReady || isSubmitting || !canSubmitAmount}
                 loading={isSubmitting}
                 loadingText={
                   isAave && stepText

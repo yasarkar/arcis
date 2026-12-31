@@ -114,7 +114,7 @@ interface ServicePlaygroundModalProps {
 }
 
 const DEFAULT_GATEWAY_NETWORKS = [
-  { id: 'arc', name: 'Arc', fullName: 'Arc Testnet', iconId: 'arc', isArc: true, isNative: true, role: 'Settlement Network' },
+  { id: 'arc', name: 'Arc', fullName: 'Arc', iconId: 'arc', isArc: true, isNative: true, role: 'Settlement Network' },
   { id: 'base', name: 'Base', fullName: 'Base Sepolia', iconId: 'base-sepolia', isArc: false, isNative: false, role: 'Circle Gateway Rail' },
   { id: 'ethereum', name: 'Ethereum', fullName: 'Ethereum Sepolia', iconId: 'ethereum', isArc: false, isNative: false, role: 'Circle Gateway Rail' },
   { id: 'arbitrum', name: 'Arbitrum', fullName: 'Arbitrum Sepolia', iconId: 'arbitrum-sepolia', isArc: false, isNative: false, role: 'Circle Gateway Rail' },
@@ -373,7 +373,7 @@ function getHumanDiagnosis(entry: any): HumanDiagnosis {
   if (id === 'VAULT_NO_SHARES') {
     return {
       humanTitle: 'Vault Awaiting Initial Liquidity',
-      problemText: 'The ERC-4626 yield vault is active on Arc Testnet but currently reports zero shares outstanding.',
+      problemText: 'The ERC-4626 yield vault is active on Arc but currently reports zero shares outstanding.',
       solutionText: 'Deposit initial USDC liquidity to bootstrap share minting and activate vault yield generation.',
       actionLabel: 'Initialize Vault Liquidity',
       actionTab: 'pools',
@@ -396,7 +396,7 @@ function getHumanDiagnosis(entry: any): HumanDiagnosis {
       humanTitle: 'Vault RPC Accounting Query Interrupted',
       problemText: 'Unable to query totalAssets or totalSupply from the Arc ERC-4626 smart contract.',
       riskText: 'Share price and TVL figures are temporarily withheld to prevent inaccurate metrics.',
-      solutionText: 'Re-run the scan once Arc Testnet RPC node connectivity normalizes.',
+      solutionText: 'Re-run the scan once Arc RPC node connectivity normalizes.',
     }
   }
 
@@ -511,7 +511,7 @@ function getHumanDiagnosis(entry: any): HumanDiagnosis {
     return {
       humanTitle: 'Pool Spread Scanner Unavailable',
       problemText: 'On-chain pool reserves, verified live oracle prices, Arc L1 gas, or valid pair/size inputs could not be resolved.',
-      solutionText: 'Verify the requested pair and trade size on Arc Testnet, then retry once RPC and oracle feeds respond.',
+      solutionText: 'Verify the requested pair and trade size on Arc, then retry once RPC and oracle feeds respond.',
       actionLabel: 'Open DEX Swaps',
       actionTab: 'swap',
     }
@@ -551,7 +551,7 @@ function getHumanDiagnosis(entry: any): HumanDiagnosis {
     const impact = impactVal !== null ? `${impactVal.toFixed(2)}%` : 'low'
     return {
       humanTitle: `Deep Liquidity Route Verified (${impact} impact)`,
-      problemText: `Verified tight execution price with only ${impact} AMM price impact on Arc Testnet DEX.`,
+      problemText: `Verified tight execution price with only ${impact} AMM price impact on Arc DEX.`,
       solutionText: 'The pool depth accommodates this trade size efficiently with minimal slippage.',
       actionLabel: 'Execute Swap',
       actionTab: 'swap',
@@ -574,7 +574,7 @@ function getHumanDiagnosis(entry: any): HumanDiagnosis {
     return {
       humanTitle: 'Swap Quote Unavailable',
       problemText: 'Could not obtain a live on-chain swap quote from any Arc DEX pool for this token pair.',
-      solutionText: 'Verify network connectivity, ensure pool liquidity is active on Arc Testnet, and retry.',
+      solutionText: 'Verify network connectivity, ensure pool liquidity is active on Arc, and retry.',
       actionLabel: 'Open DEX Swaps',
       actionTab: 'swap',
     }
@@ -640,7 +640,7 @@ function getHumanDiagnosis(entry: any): HumanDiagnosis {
   if (id === 'FLASH_LOAN_UNAVAILABLE') {
     return {
       humanTitle: 'Liquidation Feed Unavailable',
-      problemText: 'No on-chain liquidation engine is currently deployed on Arc Testnet.',
+      problemText: 'No on-chain liquidation engine is currently deployed on Arc.',
       solutionText: 'Arcis monitors verified contract state only and does not synthesize liquidation signals.',
       actionLabel: 'Explore Services',
       actionTab: 'ai-services',
@@ -665,8 +665,8 @@ function getHumanDiagnosis(entry: any): HumanDiagnosis {
       humanTitle: `Unclaimed DeFi Rewards (${rewardsStr})`,
       problemText:
         sourceParts.length > 0
-          ? `You have ${rewardsStr} in earned rewards (${sourceParts.join(' + ')}) ready to claim on Arc Testnet.`
-          : `You have ${rewardsStr} in earned vault yield and LP swap fees ready to claim on Arc Testnet.`,
+          ? `You have ${rewardsStr} in earned rewards (${sourceParts.join(' + ')}) ready to claim on Arc.`
+          : `You have ${rewardsStr} in earned vault yield and LP swap fees ready to claim on Arc.`,
       solutionText: 'Open the Pools tab to harvest your USDC yield and LP swap fees without closing your positions.',
       actionLabel: 'Open Pools & Harvest',
       actionTab: 'pools',
@@ -721,7 +721,7 @@ function getHumanDiagnosis(entry: any): HumanDiagnosis {
     return {
       humanTitle: 'No Measured Portfolio Balances',
       problemText: 'Every wallet token, DeFi position, multi-chain gas, and Gateway balance for this address is currently $0.',
-      solutionText: 'Fund this address on Arc Testnet or deposit USDC via Circle Gateway, then re-run to inspect your portfolio breakdown.',
+      solutionText: 'Fund this address on Arc or deposit USDC via Circle Gateway, then re-run to inspect your portfolio breakdown.',
       actionLabel: 'Open Unified Balance',
       actionTab: 'unified',
     }
@@ -815,7 +815,7 @@ function getTechnicalExplanation(entry: any): string {
       return `This cross-chain routing algorithm evaluates live quotes between Circle Gateway (unified balance burn-intents) and CCTP v2 forwarders. The selected rail delivers the lowest net cost (protocol fee + source gas) to the destination network.`
 
     case 'ROUTE_UNAVAILABLE':
-      return `This check confirms whether the target destination network is supported by Circle Gateway domains and CCTP token messagers on Arc Testnet. Unregistered networks are rejected to prevent unfulfillable transfers.`
+      return `This check confirms whether the target destination network is supported by Circle Gateway domains and CCTP token messagers on Arc. Unregistered networks are rejected to prevent unfulfillable transfers.`
 
     case 'ROUTE_PARTIAL':
       return `When one rail query times out or is unsupported on the destination, single-rail pricing is preserved without computing synthetic comparative savings.`
@@ -833,7 +833,7 @@ function getTechnicalExplanation(entry: any): string {
       return `Each requested Arc V4 pool requires live non-zero reserves, verified live oracle prices for both tokens, and an Arc L1 gas estimate. Pools missing any input are excluded rather than filled with static fallbacks.`
 
     case 'ARBITRAGE_READ_UNAVAILABLE':
-      return `Requires a deployed Arc Testnet pool, positive trade size, live non-zero reserves, verified live oracle feeds, and Arc L1 gas pricing. Synthesized or static fallback quotes are rejected.`
+      return `Requires a deployed Arc pool, positive trade size, live non-zero reserves, verified live oracle feeds, and Arc L1 gas pricing. Synthesized or static fallback quotes are rejected.`
 
     case 'HIGH_SLIPPAGE_RISK':
       return `This liquidity rule audits marginal price impact against constant-product or StableSwap invariants. Price impacts exceeding 1.0% indicate order sizes disproportionate to local pool reserves.`
@@ -865,7 +865,7 @@ function getTechnicalExplanation(entry: any): string {
       return `MEV risk evaluation requires verifying both on-chain pool reserves and oracle exchange rates to compute real trade-to-liquidity ratios without guessing.`
 
     case 'FLASH_LOAN_UNAVAILABLE':
-      return `Arcis interfaces exclusively with verified smart contract accounting. In the absence of an on-chain liquidation protocol on Arc Testnet, liquidation metrics are withheld.`
+      return `Arcis interfaces exclusively with verified smart contract accounting. In the absence of an on-chain liquidation protocol on Arc, liquidation metrics are withheld.`
 
     case 'UNCLAIMED_DEFI_REWARDS':
       return `Reads your claimable yield from the Arc ERC-4626 USDC Yield Vault and uncollected swap fees across all 6 Arc V4 AMM pools. These rewards stay safely in the pool contracts until you harvest them.`
@@ -909,30 +909,25 @@ function RiskRegisterCard({
   return (
     <div
       key={`${String(entry?.id ?? 'risk')}-${index}`}
-      className="p-4 sm:p-5 rounded-2xl border transition-all duration-200 hover:border-[rgba(152,150,255,0.28)] relative overflow-hidden"
-      style={{
-        backgroundColor: '#161926',
-        borderColor: 'rgba(152, 150, 255, 0.16)',
-      }}
+      className="p-4 sm:p-5 rounded-2xl border border-[var(--v2-border)] bg-[var(--v2-canvas)] transition-colors duration-150 hover:border-[var(--v2-border-strong)] relative overflow-hidden"
     >
-      {/* Heading-First Top Row */}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex items-center gap-2.5 min-w-0 flex-1">
           {inferredSymbols.length > 0 && (
             <TokenPairIcons symbols={inferredSymbols} size={18} />
           )}
           <h5
-            className="text-sm sm:text-base font-semibold text-white tracking-tight leading-snug inline-flex items-center gap-1.5 flex-wrap"
-            style={{ fontFamily: 'var(--font-display, Outfit, sans-serif)' }}
+            className="text-sm sm:text-base font-semibold text-[var(--v2-ink)] tracking-tight leading-snug inline-flex items-center gap-1.5 flex-wrap"
+            style={{ fontFamily: 'var(--v2-font-sans)' }}
           >
             {diagnosis.titlePrefix && diagnosis.assetSymbol ? (
               <>
                 <span>{diagnosis.titlePrefix}</span>
                 <span
-                  className="text-xs sm:text-sm font-semibold inline-flex items-center gap-1 tabular-nums"
+                  className="text-xs sm:text-sm font-semibold inline-flex items-center gap-1 v2-tabular"
                   style={{
                     color: toneStyle.fg,
-                    fontFamily: 'var(--fonts--space-grotesk)',
+                    fontFamily: 'var(--v2-font-sans)',
                   }}
                 >
                   <span>({diagnosis.pctStr}</span>
@@ -948,16 +943,14 @@ function RiskRegisterCard({
         <StatusBadge tone={severityTone} label={severity} size="xs" />
       </div>
 
-      {/* Narrative: Problem / Trade-off Note / Strategist Guidance */}
       <div className="mt-3 space-y-2 text-xs leading-relaxed">
-        <p style={{ color: 'var(--fp-2, rgba(255, 255, 255, 0.88))' }}>{diagnosis.problemText}</p>
+        <p className="text-[var(--v2-ink)]">{diagnosis.problemText}</p>
 
         {diagnosis.riskText && (
           <p
-            className="px-3 py-2 rounded-xl border text-[11px] leading-relaxed"
+            className="px-3 py-2 rounded-xl border text-[11px] leading-relaxed bg-[var(--v2-surface-solid)]"
             style={{
-              backgroundColor: '#0f111a',
-              borderColor: 'rgba(152, 150, 255, 0.14)',
+              borderColor: toneStyle.border,
               color: toneStyle.fg,
             }}
           >
@@ -966,21 +959,16 @@ function RiskRegisterCard({
         )}
 
         {diagnosis.solutionText && (
-          <div
-            className="flex items-start gap-2 pt-1 text-xs"
-            style={{ color: 'var(--secondary-colors--static-ether)' }}
-          >
+          <div className="flex items-start gap-2 pt-1 text-xs text-[var(--v2-ink-muted)]">
             <ArrowRight
-              className="w-3.5 h-3.5 shrink-0 mt-0.5"
-              style={{ color: 'var(--purple-1, #9896ff)' }}
+              className="w-3.5 h-3.5 shrink-0 mt-0.5 text-[var(--v2-accent)]"
             />
             <p className="flex-1 leading-relaxed">{diagnosis.solutionText}</p>
           </div>
         )}
       </div>
 
-      {/* Actionable Button + Technical Specifications Button Row */}
-      <div className="mt-3.5 pt-3 border-t border-[rgba(152,150,255,0.10)] flex items-center justify-between gap-2 flex-wrap">
+      <div className="mt-3.5 pt-3 border-t border-[var(--v2-border)] flex items-center justify-between gap-2 flex-wrap">
         <div className="flex items-center gap-2 flex-wrap">
           {diagnosis.actionLabel && diagnosis.actionTab && onNavigateTab && (
             <button
@@ -1016,33 +1004,28 @@ function RiskRegisterCard({
                 }
                 onNavigateTab(diagnosis.actionTab!)
               }}
-              className="ai-focus-ring inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border text-white text-xs font-semibold transition-all duration-200 cursor-pointer group shrink-0 hover:scale-[1.01] hover:brightness-110 active:scale-[0.98]"
-              style={{
-                background: 'linear-gradient(135deg, rgba(99, 102, 241, 0.28) 0%, rgba(152, 150, 255, 0.18) 100%)',
-                borderColor: 'rgba(152, 150, 255, 0.34)',
-                fontFamily: 'var(--font-app)',
-              }}
+              className="v2-focus-ring inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border border-[rgba(11,83,191,0.28)] bg-[var(--v2-accent-soft)] hover:bg-[var(--v2-accent)] text-[var(--v2-accent-hover)] hover:text-white text-xs font-semibold transition-colors duration-150 cursor-pointer group shrink-0"
+              style={{ fontFamily: 'var(--v2-font-sans)' }}
             >
               <span>{diagnosis.actionLabel}</span>
-              <ArrowRight className="w-3.5 h-3.5 text-white/80 group-hover:translate-x-0.5 transition-transform" />
+              <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
             </button>
           )}
 
-          {/* Info Icon Button - expands Technical Specifications */}
           <button
             type="button"
             onClick={() => setIsTechOpen(!isTechOpen)}
-            className="ai-focus-ring group/specs inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full border border-transparent hover:border-[rgba(152,150,255,0.18)] hover:bg-[#0f111a] transition-all duration-200 cursor-pointer select-none"
-            style={{ color: isTechOpen ? 'var(--purple-1, #9896ff)' : 'var(--fp-3)' }}
+            className="v2-focus-ring group/specs inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full border border-transparent hover:border-[var(--v2-border)] hover:bg-[var(--v2-surface-solid)] transition-colors duration-150 cursor-pointer select-none"
+            style={{ color: isTechOpen ? 'var(--v2-accent-hover)' : 'var(--v2-ink-muted)' }}
             aria-expanded={isTechOpen}
           >
             <Info
-              className="w-3.5 h-3.5 shrink-0 transition-colors duration-200"
-              style={{ color: isTechOpen ? 'var(--purple-1, #9896ff)' : 'var(--secondary-colors--sky-sync)' }}
+              className="w-3.5 h-3.5 shrink-0"
+              style={{ color: isTechOpen ? 'var(--v2-accent)' : 'var(--v2-accent-mid)' }}
             />
             <span
-              className="text-[11px] font-mono font-medium tracking-wide"
-              style={{ fontFamily: 'var(--fonts--space-mono)' }}
+              className="text-[11px] font-medium tracking-wide"
+              style={{ fontFamily: 'var(--v2-font-mono)' }}
             >
               Technical Specifications
             </span>
@@ -1053,26 +1036,18 @@ function RiskRegisterCard({
         </div>
       </div>
 
-      {/* Expanded Technical Specifications Panel */}
       <div
-        className={`mt-2.5 p-3.5 rounded-xl border transition-all space-y-2 ${isTechOpen ? 'block' : 'hidden'}`}
-        style={{
-          backgroundColor: '#0f111a',
-          borderColor: 'rgba(152, 150, 255, 0.16)',
-        }}
+        className={`mt-2.5 p-3.5 rounded-xl border border-[var(--v2-border)] bg-[var(--v2-surface-solid)] space-y-2 ${isTechOpen ? 'block' : 'hidden'}`}
       >
-        <p className="text-xs leading-relaxed font-sans" style={{ color: 'var(--fp-2)' }}>
+        <p className="text-xs leading-relaxed text-[var(--v2-ink)]">
           {getTechnicalExplanation(entry)}
         </p>
         {typeof entry?.threshold === 'string' && entry.threshold.trim() !== '' && (
           <div
-            className="pt-2 border-t border-[rgba(152,150,255,0.10)] text-[11px] font-mono leading-relaxed flex flex-wrap items-baseline gap-1.5"
-            style={{ fontFamily: 'var(--fonts--space-mono)', color: 'var(--fp-4)' }}
+            className="pt-2 border-t border-[var(--v2-border)] text-[11px] leading-relaxed flex flex-wrap items-baseline gap-1.5 text-[var(--v2-ink-muted)]"
+            style={{ fontFamily: 'var(--v2-font-mono)' }}
           >
-            <span
-              className="uppercase tracking-[0.08em] font-semibold"
-              style={{ color: 'var(--secondary-colors--sky-sync)' }}
-            >
+            <span className="uppercase tracking-[0.08em] font-semibold text-[var(--v2-accent-hover)]">
               Rule:
             </span>
             <span>{entry.threshold.trim()}</span>
@@ -1121,7 +1096,7 @@ export function VisualDataDashboard({
   const [riskRegisterOpen, setRiskRegisterOpen] = useState(false)
 
   if (!data || typeof data !== 'object') {
-    return <div className="text-white/40 text-xs font-mono">No structured data available</div>
+    return <div className="text-[var(--v2-ink-muted)] text-xs" style={{ fontFamily: 'var(--v2-font-mono)' }}>No structured data available</div>
   }
 
   const status = typeof data.status === 'string' ? data.status : null
@@ -1564,18 +1539,17 @@ export function VisualDataDashboard({
   }
 
   return (
-    <div className="space-y-4 text-xs font-sans">
-      {/* Unified Single-Row Top Command Bar: Back to Configure (left) + Muted UTC & Compact Export/JSON group (right) */}
+    <div className="space-y-4 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
           {onBackToConfigure && (
             <button
               type="button"
               onClick={onBackToConfigure}
-              className="ai-focus-ring ub-action-btn group inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[11px] font-mono font-semibold text-white/80 hover:text-white cursor-pointer"
-              style={{ fontFamily: 'var(--fonts--space-mono)' }}
+              className="meridian-glass meridian-glass-btn v2-focus-ring group inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold text-[var(--v2-ink)] cursor-pointer transition-[background-color,border-color] duration-150"
+              style={{ fontFamily: 'var(--v2-font-sans)' }}
             >
-              <ArrowLeft className="w-3.5 h-3.5 text-[var(--secondary-colors--sky-sync)] group-hover:-translate-x-0.5 transition-transform" />
+              <ArrowLeft className="w-3.5 h-3.5 text-[var(--v2-accent)] group-hover:-translate-x-0.5 transition-transform" />
               <span>Back to Configure</span>
             </button>
           )}
@@ -1584,25 +1558,15 @@ export function VisualDataDashboard({
         <div className="flex items-center gap-3 flex-wrap ml-auto">
           {reportUtcStamp && (
             <span
-              className="inline-flex items-center gap-1.5 text-[11px] font-mono tabular-nums tracking-[0.3px] select-none"
-              style={{
-                fontFamily: 'var(--fonts--space-mono)',
-                color: 'var(--fp-4)',
-              }}
+              className="inline-flex items-center gap-1.5 text-[11px] v2-tabular select-none text-[var(--v2-ink-muted)]"
+              style={{ fontFamily: 'var(--v2-font-mono)' }}
             >
-              <Clock className="w-3.5 h-3.5 shrink-0 text-[var(--secondary-colors--sky-sync)]/75" />
+              <Clock className="w-3.5 h-3.5 shrink-0 text-[var(--v2-accent-mid)]" />
               <span>{reportUtcStamp}</span>
             </span>
           )}
 
-          {/* Compact Utility Group: Export Dropdown + Raw JSON Toggle */}
-          <div
-            className="inline-flex items-center rounded-full border p-0.5"
-            style={{
-              backgroundColor: '#0f111a',
-              borderColor: 'rgba(152, 150, 255, 0.16)',
-            }}
-          >
+          <div className="inline-flex items-center rounded-full border border-[var(--v2-border)] bg-[var(--v2-surface-solid)] p-0.5">
             <div className="relative inline-block" ref={exportMenuRef}>
               <button
                 type="button"
@@ -1613,14 +1577,14 @@ export function VisualDataDashboard({
                 aria-label="Export report"
                 aria-haspopup="menu"
                 aria-expanded={isExportOpen}
-                className="ai-focus-ring inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px] font-mono uppercase tracking-[0.8px] text-white/80 hover:text-white hover:bg-[#161926] transition-colors cursor-pointer"
-                style={{ fontFamily: 'var(--fonts--space-mono)' }}
+                className="v2-focus-ring inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px] uppercase tracking-[0.06em] font-semibold text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] hover:bg-[var(--v2-surface-subtle)] transition-colors cursor-pointer"
+                style={{ fontFamily: 'var(--v2-font-mono)' }}
               >
-                <Download className="w-3 h-3 text-[var(--secondary-colors--sky-sync)]" />
+                <Download className="w-3 h-3 text-[var(--v2-accent)]" />
                 <span>Export</span>
                 <ChevronDown
                   className={`w-3 h-3 transition-transform duration-200 ${
-                    isExportOpen ? 'rotate-180 text-[var(--purple-1)]' : 'text-white/50'
+                    isExportOpen ? 'rotate-180 text-[var(--v2-accent)]' : 'text-[var(--v2-ink-subtle)]'
                   }`}
                 />
               </button>
@@ -1629,12 +1593,7 @@ export function VisualDataDashboard({
                 <div
                   role="menu"
                   aria-label="Export options"
-                  className="absolute right-0 top-full mt-2 z-50 min-w-[100px] rounded-xl p-1.5 shadow-2xl backdrop-blur-2xl border animate-fade-in"
-                  style={{
-                    background: 'rgba(15, 17, 26, 0.98)',
-                    borderColor: 'rgba(152, 150, 255, 0.20)',
-                    boxShadow: '0 12px 32px -4px rgba(0, 0, 0, 0.7)',
-                  }}
+                  className="absolute right-0 top-full mt-2 z-50 min-w-[108px] rounded-xl p-1.5 shadow-lg border border-[var(--v2-border)] bg-[var(--v2-surface-solid)] animate-fade-in"
                 >
                   <button
                     type="button"
@@ -1646,17 +1605,11 @@ export function VisualDataDashboard({
                       triggerFileDownload(`${slug}-${Date.now()}.csv`, csv, 'text/csv;charset=utf-8;')
                       setIsExportOpen(false)
                     }}
-                    className="ai-focus-ring w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-lg text-left text-white/80 hover:text-white hover:bg-white/[0.08] transition-colors cursor-pointer group"
+                    className="v2-focus-ring w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-lg text-left text-[var(--v2-ink)] hover:bg-[var(--v2-surface-subtle)] transition-colors cursor-pointer"
                   >
                     <div className="flex items-center gap-2">
-                      <FileSpreadsheet
-                        className="w-4 h-4 group-hover:scale-110 transition-transform"
-                        style={{ color: 'var(--earned-green, #01d062)' }}
-                      />
-                      <span
-                        className="font-mono text-[11px] font-medium tracking-wide"
-                        style={{ fontFamily: 'var(--fonts--space-mono)' }}
-                      >
+                      <FileSpreadsheet className="w-4 h-4 text-[var(--v2-mainnet)]" />
+                      <span className="text-[11px] font-medium" style={{ fontFamily: 'var(--v2-font-mono)' }}>
                         CSV
                       </span>
                     </div>
@@ -1671,17 +1624,11 @@ export function VisualDataDashboard({
                       triggerFileDownload(`${slug}-${Date.now()}.json`, JSON.stringify(data, null, 2), 'application/json')
                       setIsExportOpen(false)
                     }}
-                    className="ai-focus-ring w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-lg text-left text-white/80 hover:text-white hover:bg-white/[0.08] transition-colors cursor-pointer group"
+                    className="v2-focus-ring w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-lg text-left text-[var(--v2-ink)] hover:bg-[var(--v2-surface-subtle)] transition-colors cursor-pointer"
                   >
                     <div className="flex items-center gap-2">
-                      <FileJson
-                        className="w-4 h-4 group-hover:scale-110 transition-transform"
-                        style={{ color: 'var(--secondary-colors--blockstream-gold, #e9a13f)' }}
-                      />
-                      <span
-                        className="font-mono text-[11px] font-medium tracking-wide"
-                        style={{ fontFamily: 'var(--fonts--space-mono)' }}
-                      >
+                      <FileJson className="w-4 h-4 text-[var(--v2-testnet)]" />
+                      <span className="text-[11px] font-medium" style={{ fontFamily: 'var(--v2-font-mono)' }}>
                         JSON
                       </span>
                     </div>
@@ -1692,26 +1639,19 @@ export function VisualDataDashboard({
 
             {onToggleViewMode && (
               <>
-                <span className="w-px h-3.5 bg-[rgba(152,150,255,0.16)] mx-0.5" aria-hidden="true" />
+                <span className="w-px h-3.5 bg-[var(--v2-border)] mx-0.5" aria-hidden="true" />
                 <button
                   type="button"
                   onClick={onToggleViewMode}
-                  className="ai-focus-ring inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-mono uppercase tracking-[0.8px] transition cursor-pointer"
-                  style={
+                  className={`v2-focus-ring inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] transition-colors cursor-pointer ${
                     outputViewMode === 'raw'
-                      ? {
-                          fontFamily: 'var(--fonts--space-mono)',
-                          backgroundColor: STATUS_TONES.pending.pillBg,
-                          color: '#ffffff',
-                        }
-                      : {
-                          fontFamily: 'var(--fonts--space-mono)',
-                          color: 'rgba(255, 255, 255, 0.72)',
-                        }
-                  }
+                      ? 'bg-[var(--v2-accent-soft)] text-[var(--v2-accent-hover)]'
+                      : 'text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] hover:bg-[var(--v2-surface-subtle)]'
+                  }`}
+                  style={{ fontFamily: 'var(--v2-font-mono)' }}
                   aria-label={outputViewMode === 'raw' ? 'Switch to Visual Report' : 'View Raw JSON Payload'}
                 >
-                  <FileJson className="w-3.5 h-3.5 flex-shrink-0 hover:text-white hover:bg-[#161926] transition-colors cursor-pointer" />
+                  <FileJson className="w-3.5 h-3.5 flex-shrink-0" />
                 </button>
               </>
             )}
@@ -1723,17 +1663,16 @@ export function VisualDataDashboard({
         const isTicket = hasTradeExecutionSummary || hasSpreadScannerSummary
         const reportBody = (
           <>
-            {/* Report Masthead — only for non-Trade/Spread-Ticket services */}
             {!isTicket && (statusMeta || (!isPortfolioAuditReport && note)) && (
-        <div className="space-y-2 min-w-0 pb-4 border-b border-[rgba(152,150,255,0.12)]">
+        <div className="space-y-2 min-w-0 pb-4 border-b border-[var(--v2-border)]">
           <div className="flex items-center gap-2.5 flex-wrap">
             {statusMeta && (
               <>
                 <h3
-                  className="text-2xl sm:text-3xl font-extrabold tracking-tight leading-none"
+                  className="text-2xl sm:text-3xl font-semibold tracking-[-0.025em] leading-none"
                   style={{
-                    fontFamily: 'var(--font-display, Outfit, sans-serif)',
-                    color: statusMeta.tone === 'error' ? STATUS_TONES.error.fg : '#ffffff',
+                    fontFamily: 'var(--v2-font-sans)',
+                    color: statusMeta.tone === 'error' ? STATUS_TONES.error.fg : 'var(--v2-ink)',
                   }}
                 >
                   {statusMeta.heading}
@@ -1769,40 +1708,29 @@ export function VisualDataDashboard({
                 <button
                   type="button"
                   aria-label="Protocol verification note"
-                  className="ai-focus-ring inline-flex items-center justify-center p-1.5 rounded-xl border text-[11px] font-mono font-bold tracking-tight transition cursor-help select-none hover:brightness-125"
+                  className="v2-focus-ring inline-flex items-center justify-center p-1.5 rounded-xl border text-[11px] font-semibold transition-colors cursor-help select-none hover:bg-[var(--v2-accent-soft)]"
                   style={{
                     color: STATUS_TONES.info.accent,
-                    backgroundColor: STATUS_TONES.info.bg,
+                    backgroundColor: 'var(--v2-surface-solid)',
                     borderColor: STATUS_TONES.info.border,
-                    fontFamily: 'var(--fonts--space-mono)',
+                    fontFamily: 'var(--v2-font-mono)',
                   }}
                 >
                   <Info className="w-3.5 h-3.5 flex-shrink-0" />
                 </button>
 
-                {/* Note Content Tooltip (accessible via hover & keyboard focus) */}
                 <div
                   role="tooltip"
-                  className="absolute left-0 top-full mt-2 hidden group-hover/note:flex group-focus-within/note:flex flex-col z-50 w-80 sm:w-96 p-3.5 rounded-2xl shadow-2xl backdrop-blur-2xl animate-fade-in pointer-events-none border"
-                  style={{
-                    backgroundColor: 'rgba(9, 12, 24, 0.98)',
-                    borderColor: STATUS_TONES.info.border,
-                  }}
+                  className="absolute left-0 top-full mt-2 hidden group-hover/note:flex group-focus-within/note:flex flex-col z-50 w-80 sm:w-96 p-3.5 rounded-xl shadow-lg animate-fade-in pointer-events-none border border-[var(--v2-border)] bg-[var(--v2-surface-solid)]"
                 >
                   <div
-                    className="flex items-center gap-1.5 mb-1.5 text-[11px] font-mono font-bold uppercase tracking-wider"
-                    style={{
-                      color: STATUS_TONES.info.accent,
-                      fontFamily: 'var(--fonts--space-mono)',
-                    }}
+                    className="flex items-center gap-1.5 mb-1.5 text-[10px] font-semibold uppercase tracking-[0.1em] text-[var(--v2-accent-hover)]"
+                    style={{ fontFamily: 'var(--v2-font-mono)' }}
                   >
                     <Info className="w-3.5 h-3.5 flex-shrink-0" />
-                    <span>Protocol Verification Note</span>
+                    <span>Protocol verification note</span>
                   </div>
-                  <p
-                    className="text-xs leading-relaxed text-white/90"
-                    style={{ fontFamily: 'var(--font-app)' }}
-                  >
+                  <p className="text-xs leading-relaxed text-[var(--v2-ink)]">
                     {note}
                   </p>
                 </div>
@@ -1812,34 +1740,31 @@ export function VisualDataDashboard({
 
           {data.address && (
             <div
-              className="text-xs font-mono text-white/55 flex items-center gap-2 pt-0.5 flex-wrap"
-              style={{ fontFamily: 'var(--fonts--space-mono)' }}
+              className="text-xs text-[var(--v2-ink-muted)] flex items-center gap-2 pt-0.5 flex-wrap"
+              style={{ fontFamily: 'var(--v2-font-mono)' }}
             >
-              <span className="inline-flex items-center gap-1.5 text-[var(--fp-4)]">
-                <Wallet className="w-3.5 h-3.5 text-[var(--secondary-colors--sky-sync)]" />
+              <span className="inline-flex items-center gap-1.5">
+                <Wallet className="w-3.5 h-3.5 text-[var(--v2-accent-mid)]" />
                 <span>Target:</span>
               </span>
-              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-white/[0.04] border border-white/10 hover:border-white/20 transition group">
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-[var(--v2-surface-solid)] border border-[var(--v2-border)]">
                 <button
                   type="button"
                   onClick={handleCopyAddress}
-                  className="ai-focus-ring p-0.5 rounded hover:bg-white/10 text-white/55 hover:text-white transition cursor-pointer"
+                  className="v2-focus-ring p-0.5 rounded hover:bg-[var(--v2-surface-subtle)] text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] transition-colors cursor-pointer"
                   aria-label="Copy target wallet address"
                 >
                   {copiedAddress ? (
-                    <Check className="w-3.5 h-3.5 text-[var(--purple-1)]" />
+                    <Check className="w-3.5 h-3.5 text-[var(--v2-mainnet)]" />
                   ) : (
-                    <Copy className="w-3.5 h-3.5 text-white/60 group-hover:text-white" />
+                    <Copy className="w-3.5 h-3.5" />
                   )}
                 </button>
-                <span className="text-white/90 font-medium select-all">
+                <span className="text-[var(--v2-ink)] font-medium select-all">
                   {String(data.address).slice(0, 8)}…{String(data.address).slice(-6)}
                 </span>
                 {copiedAddress && (
-                  <span
-                    className="text-[10px] font-semibold animate-fade-in"
-                    style={{ color: 'var(--purple-1, #9896ff)' }}
-                  >
+                  <span className="text-[10px] font-semibold animate-fade-in text-[var(--v2-accent)]">
                     Copied
                   </span>
                 )}
@@ -1851,22 +1776,22 @@ export function VisualDataDashboard({
 
       {outputViewMode === 'raw' ? (
         <div className="relative pt-1 animate-fade-in group">
-          {/* Floating Copy Button in Top-Right of JSON Container */}
           {onCopy && (
             <div className="absolute top-3 right-3 z-10">
               <button
                 type="button"
                 onClick={onCopy}
-                className="ai-focus-ring inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-white/15 hover:border-white/30 bg-black/75 hover:bg-black/90 backdrop-blur-md text-white/80 hover:text-white text-xs font-mono transition cursor-pointer shadow-lg"
+                className="v2-focus-ring inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--v2-border)] hover:border-[var(--v2-border-strong)] bg-[var(--v2-surface-solid)] text-[var(--v2-ink)] text-xs font-medium transition-colors cursor-pointer shadow-sm"
+                style={{ fontFamily: 'var(--v2-font-mono)' }}
               >
                 {isCopied ? (
                   <>
-                    <Check className="w-3.5 h-3.5 text-[var(--purple-1)]" />
-                    <span className="text-[var(--purple-1)] font-semibold">Copied</span>
+                    <Check className="w-3.5 h-3.5 text-[var(--v2-mainnet)]" />
+                    <span className="text-[var(--v2-mainnet-text)] font-semibold">Copied</span>
                   </>
                 ) : (
                   <>
-                    <Copy className="w-3.5 h-3.5 text-white/70" />
+                    <Copy className="w-3.5 h-3.5 text-[var(--v2-ink-muted)]" />
                     <span>Copy</span>
                   </>
                 )}
@@ -1875,8 +1800,8 @@ export function VisualDataDashboard({
           )}
 
           <pre
-            className="whitespace-pre-wrap selection:bg-[var(--purple-1)] selection:text-white font-mono text-xs leading-relaxed max-h-[500px] overflow-y-auto p-4 pt-5 rounded-xl bg-[#07080d] border border-[rgba(152,150,255,0.16)]"
-            style={{ color: 'var(--secondary-colors--static-ether, #d5e0e7)' }}
+            className="whitespace-pre-wrap selection:bg-[#0B53BF]/15 text-xs leading-relaxed max-h-[500px] overflow-y-auto p-4 pt-5 rounded-xl bg-[var(--v2-canvas)] border border-[var(--v2-border)] text-[var(--v2-ink)]"
+            style={{ fontFamily: 'var(--v2-font-mono)' }}
           >
             {JSON.stringify(data, null, 2)}
           </pre>
@@ -1902,7 +1827,6 @@ export function VisualDataDashboard({
       ) : (
         <>
 
-          {/* Degraded/incomplete read notice — shown for Portfolio (PARTIAL/STALE) and Gateway Flow (STALE/Outflow Withheld/Partial Window) */}
           {activeWarningNotice && (() => {
             const warnTone = STATUS_TONES[activeWarningNotice.tone]
             return (
@@ -1918,8 +1842,8 @@ export function VisualDataDashboard({
                 <AlertCircle className="w-4 h-4 shrink-0" style={{ color: warnTone.accent }} />
                 <p className="leading-snug">
                   <span
-                    className="font-mono font-bold uppercase tracking-wider mr-2"
-                    style={{ fontFamily: 'var(--fonts--space-mono)', color: warnTone.accent }}
+                    className="font-semibold uppercase tracking-wider mr-2"
+                    style={{ fontFamily: 'var(--v2-font-mono)', color: warnTone.fg }}
                   >
                     {activeWarningNotice.label}
                   </span>
@@ -1929,7 +1853,6 @@ export function VisualDataDashboard({
             )
           })()}
 
-          {/* Headline Metric Cards Grid — Stitch Obsidian KPIs with Inline Coin Icons */}
           {numericMetrics.length > 0 && (() => {
             const renderMetricCard = (m: (typeof numericMetrics)[number]) => {
               const accentStyle = m.accentTone ? getStatusToneStyle(m.accentTone) : null
@@ -1946,19 +1869,12 @@ export function VisualDataDashboard({
               return (
                 <div
                   key={m.key}
-                  className="relative p-4 rounded-2xl border transition-all duration-200 group overflow-hidden hover:border-[rgba(152,150,255,0.28)]"
-                  style={{
-                    backgroundColor: '#0f111a',
-                    borderColor: 'rgba(152, 150, 255, 0.16)',
-                  }}
+                  className="relative p-4 rounded-2xl border border-[var(--v2-border)] bg-[var(--v2-surface-solid)] transition-colors duration-150 overflow-hidden hover:border-[var(--v2-border-strong)]"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span
-                      className="text-[10px] font-mono uppercase tracking-[1.4px] truncate inline-flex items-center gap-1.5"
-                      style={{
-                        fontFamily: 'var(--fonts--space-mono, monospace)',
-                        color: 'var(--secondary-colors--sky-sync)',
-                      }}
+                      className="text-[10px] font-semibold uppercase tracking-[0.1em] truncate inline-flex items-center gap-1.5 text-[var(--v2-ink-muted)]"
+                      style={{ fontFamily: 'var(--v2-font-mono)' }}
                     >
                       {accentStyle && (
                         <span
@@ -1971,10 +1887,10 @@ export function VisualDataDashboard({
                     </span>
                   </div>
                   <div
-                    className="text-xl sm:text-2xl font-bold tabular-nums tracking-tight mt-2 inline-flex items-center gap-2 max-w-full"
+                    className="text-xl sm:text-2xl font-semibold v2-tabular tracking-tight mt-2 inline-flex items-center gap-2 max-w-full"
                     style={{
-                      fontFamily: 'var(--fonts--space-grotesk, sans-serif)',
-                      color: accentStyle ? accentStyle.fg : '#ffffff',
+                      fontFamily: 'var(--v2-font-sans)',
+                      color: accentStyle ? accentStyle.fg : 'var(--v2-ink)',
                     }}
                   >
                     {m.tokenSymbol && (
@@ -1990,8 +1906,8 @@ export function VisualDataDashboard({
                   </div>
                   {subCaption && (
                     <span
-                      className="block text-[10px] font-mono tabular-nums mt-1.5 truncate"
-                      style={{ fontFamily: 'var(--fonts--space-mono)', color: 'var(--fp-4)' }}
+                      className="block text-[10px] v2-tabular mt-1.5 truncate text-[var(--v2-ink-subtle)]"
+                      style={{ fontFamily: 'var(--v2-font-mono)' }}
                     >
                       {subCaption}
                     </span>
@@ -2000,8 +1916,6 @@ export function VisualDataDashboard({
               )
             }
 
-            // Gateway Flow presents 5 KPIs: group 3 monetary flow figures on row 1 and 2 count
-            // cards on row 2 instead of an awkward 4+1 orphan grid.
             if (isGatewayFlowReport && numericMetrics.length === 5) {
               return (
                 <div className="space-y-3.5">
@@ -2032,7 +1946,6 @@ export function VisualDataDashboard({
             )
           })()}
 
-          {/* Source Chain Breakdown & Window Coverage (Cross-Chain Gateway Flow Monitor) */}
           {isGatewayFlowReport && (gatewaySourceChains !== null || data.topSourceChains === null || gatewayWindow !== null) && (() => {
             const directionMeta =
               gatewayDirection === 'INFLOW'
@@ -2084,15 +1997,15 @@ export function VisualDataDashboard({
                 <div className="p-4 space-y-3">
                   {data.topSourceChains === null ? (
                     <p
-                      className="text-xs font-mono"
-                      style={{ fontFamily: 'var(--fonts--space-mono)', color: 'var(--fp-3)' }}
+                      className="text-xs text-[var(--v2-ink-muted)]"
+                      style={{ fontFamily: 'var(--v2-font-mono)' }}
                     >
                       Source-chain breakdown unavailable — the on-chain log read failed.
                     </p>
                   ) : gatewaySourceChains && gatewaySourceChains.length === 0 ? (
                     <p
-                      className="text-xs font-mono"
-                      style={{ fontFamily: 'var(--fonts--space-mono)', color: 'var(--fp-3)' }}
+                      className="text-xs text-[var(--v2-ink-muted)]"
+                      style={{ fontFamily: 'var(--v2-font-mono)' }}
                     >
                       No Gateway attestation was observed on Arc L1 in this window.
                     </p>
@@ -2112,14 +2025,14 @@ export function VisualDataDashboard({
                         return (
                           <div
                             key={`${chainName}-${entry?.domain ?? idx}`}
-                            className="p-3 rounded-xl bg-white/[0.025] border border-white/[0.07] space-y-2"
+                            className="p-3 rounded-xl bg-[var(--v2-canvas)] border border-[var(--v2-border)] space-y-2"
                           >
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <ChainPill chainKey={chainName} label={chainName} />
-                              <div className="flex items-center gap-3 text-xs font-mono tabular-nums">
+                              <div className="flex items-center gap-3 text-xs v2-tabular">
                                 <span
-                                  className="inline-flex items-center gap-1.5 text-white font-semibold"
-                                  style={{ fontFamily: 'var(--fonts--space-grotesk)' }}
+                                  className="inline-flex items-center gap-1.5 text-[var(--v2-ink)] font-semibold"
+                                  style={{ fontFamily: 'var(--v2-font-sans)' }}
                                 >
                                   <PortfolioAssetIcon symbol="USDC" size={13} className="w-3.5 h-3.5 object-contain shrink-0" />
                                   <span>
@@ -2127,10 +2040,8 @@ export function VisualDataDashboard({
                                   </span>
                                 </span>
                                 <span
-                                  style={{
-                                    fontFamily: 'var(--fonts--space-mono)',
-                                    color: 'var(--secondary-colors--sky-sync)',
-                                  }}
+                                  className="text-[var(--v2-accent-hover)] font-medium"
+                                  style={{ fontFamily: 'var(--v2-font-mono)' }}
                                 >
                                   {sharePct !== null ? `${sharePct.toFixed(2)}%` : '—'}
                                 </span>
@@ -2143,13 +2054,13 @@ export function VisualDataDashboard({
                                 aria-valuenow={Number(clampedShare.toFixed(2))}
                                 aria-valuemin={0}
                                 aria-valuemax={100}
-                                className="h-1.5 w-full rounded-full bg-white/[0.06] overflow-hidden"
+                                className="h-1.5 w-full rounded-full bg-[rgba(11,83,191,0.10)] overflow-hidden"
                               >
                                 <div
-                                  className="h-full rounded-full transition-all"
+                                  className="h-full rounded-full transition-[width] duration-300"
                                   style={{
                                     width: `${clampedShare}%`,
-                                    backgroundColor: 'var(--purple-1, #9896ff)',
+                                    backgroundColor: 'var(--v2-accent)',
                                   }}
                                 />
                               </div>
@@ -2176,18 +2087,18 @@ export function VisualDataDashboard({
                     const grade = typeof report?.dataQuality?.grade === 'string' ? report.dataQuality.grade : null
                     return (
                       <div
-                        className="pt-2.5 border-t border-white/[0.06] flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums"
-                        style={{ fontFamily: 'var(--fonts--space-mono)', color: 'var(--fp-3)' }}
+                        className="pt-2.5 border-t border-[var(--v2-border)] flex flex-wrap items-center justify-between gap-2 text-[11px] v2-tabular text-[var(--v2-ink-muted)]"
+                        style={{ fontFamily: 'var(--v2-font-mono)' }}
                       >
                         <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
                           {typeof gatewayWindow.fromBlock === 'number' && typeof gatewayWindow.toBlock === 'number' && (
                             <span>
                               Blocks:{' '}
-                              <strong className="text-white/90">
+                              <strong className="text-[var(--v2-ink)]">
                                 #{gatewayWindow.fromBlock.toLocaleString('en-US')} → #{gatewayWindow.toBlock.toLocaleString('en-US')}
                               </strong>
                               {typeof gatewayWindow.scannedBlocks === 'number' && (
-                                <span className="ml-1" style={{ color: 'var(--fp-4)' }}>
+                                <span className="ml-1 text-[var(--v2-ink-subtle)]">
                                   ({gatewayWindow.scannedBlocks.toLocaleString('en-US')} blocks)
                                 </span>
                               )}
@@ -2196,10 +2107,10 @@ export function VisualDataDashboard({
                           {covSec !== null && reqSec !== null && (
                             <span>
                               Coverage:{' '}
-                              <strong className="text-white/90">
+                              <strong className="text-[var(--v2-ink)]">
                                 ~{formatDurationShort(covSec)}
                               </strong>
-                              <span style={{ color: 'var(--fp-4)' }}>
+                              <span className="text-[var(--v2-ink-subtle)]">
                                 {' '}/ {formatDurationShort(reqSec)}
                                 {covPct !== null ? ` (${covPct.toFixed(1)}%)` : ''}
                               </span>
@@ -2208,7 +2119,7 @@ export function VisualDataDashboard({
                           {grade && grade !== 'UNRATED' && (
                             <span>
                               Quality:{' '}
-                              <strong className="text-white/90">Grade {grade}</strong>
+                              <strong className="text-[var(--v2-ink)]">Grade {grade}</strong>
                             </span>
                           )}
                         </div>
@@ -2223,7 +2134,6 @@ export function VisualDataDashboard({
             )
           })()}
 
-          {/* Route comparison & execution sizing (Smart Trade & Execution Advisor) */}
           {(routeComparison.length > 0 || executionSizing) && (
             <div className="ai-section-card">
               <SectionHeader
@@ -2243,7 +2153,7 @@ export function VisualDataDashboard({
                       const impactBand = impactPct === null ? null : classifyPriceImpact(impactPct)
                       const ammColor =
                         ammBand === null
-                          ? 'var(--fp-2)'
+                          ? 'var(--v2-ink)'
                           : ammBand === 'SEVERE'
                             ? STATUS_TONES.error.fg
                             : ammBand === 'ELEVATED'
@@ -2251,7 +2161,7 @@ export function VisualDataDashboard({
                               : STATUS_TONES.success.fg
                       const impactColor =
                         impactBand === null
-                          ? 'var(--fp-2)'
+                          ? 'var(--v2-ink)'
                           : impactBand === 'SEVERE'
                             ? STATUS_TONES.error.fg
                             : impactBand === 'ELEVATED'
@@ -2268,8 +2178,8 @@ export function VisualDataDashboard({
                                 borderColor: STATUS_TONES.success.border,
                               }
                               : {
-                                backgroundColor: 'rgba(255, 255, 255, 0.02)',
-                                borderColor: 'rgba(255, 255, 255, 0.07)',
+                                backgroundColor: 'var(--v2-canvas)',
+                                borderColor: 'var(--v2-border)',
                               }
                           }
                         >
@@ -2285,7 +2195,10 @@ export function VisualDataDashboard({
                               <StatusBadge tone="success" label="Best Output" size="xs" />
                             )}
                           </div>
-                          <div className="flex flex-wrap items-center gap-3.5 text-[11px] font-mono text-white/75 tabular-nums">
+                          <div
+                            className="flex flex-wrap items-center gap-3.5 text-[11px] text-[var(--v2-ink-muted)] v2-tabular"
+                            style={{ fontFamily: 'var(--v2-font-mono)' }}
+                          >
                             {(() => {
                               const pathTokens = extractTokenSymbols(String(route.path || ''), 4)
                               const outToken = pathTokens.length > 0 ? pathTokens[pathTokens.length - 1] : null
@@ -2296,8 +2209,8 @@ export function VisualDataDashboard({
                                     <PortfolioAssetIcon symbol={outToken} size={12} className="w-3 h-3 object-contain" />
                                   )}
                                   <strong
-                                    className="text-white"
-                                    style={{ fontFamily: 'var(--fonts--space-grotesk)' }}
+                                    className="text-[var(--v2-ink)]"
+                                    style={{ fontFamily: 'var(--v2-font-sans)' }}
                                   >
                                     {Number(route.expectedOutput).toLocaleString(undefined, {
                                       maximumFractionDigits: Number(route.expectedOutput) < 0.1 ? 6 : 4,
@@ -2314,7 +2227,7 @@ export function VisualDataDashboard({
                             )}
                             {feePct !== null && (
                               <span>
-                                Fee: <strong className="text-white/90">{feePct.toFixed(2)}%</strong>
+                                Fee: <strong className="text-[var(--v2-ink)]">{feePct.toFixed(2)}%</strong>
                               </span>
                             )}
                             {typeof route.signedPriceImpactPct === 'number' && route.signedPriceImpactPct < 0 ? (
@@ -2333,7 +2246,7 @@ export function VisualDataDashboard({
                               <span className="inline-flex items-center gap-1">
                                 Gas:
                                 <PortfolioAssetIcon symbol="USDC" size={12} className="w-3 h-3 object-contain" />
-                                <strong className="text-white/90">
+                                <strong className="text-[var(--v2-ink)]">
                                   {route.estimatedGasUsdc < 0.01 ? route.estimatedGasUsdc.toFixed(4) : route.estimatedGasUsdc.toFixed(2)} USDC
                                 </strong>
                               </span>
@@ -2345,21 +2258,18 @@ export function VisualDataDashboard({
                   </div>
                 )}
                 {executionSizing && (
-                  <div
-                    className="p-3.5 rounded-xl border space-y-2"
-                    style={{
-                      backgroundColor: '#161926',
-                      borderColor: 'rgba(152, 150, 255, 0.16)',
-                    }}
-                  >
-                    <div className="flex flex-wrap gap-x-5 gap-y-1.5 text-[11px] font-mono text-white/75 tabular-nums">
+                  <div className="p-3.5 rounded-xl border border-[var(--v2-border)] bg-[var(--v2-canvas)] space-y-2">
+                    <div
+                      className="flex flex-wrap gap-x-5 gap-y-1.5 text-[11px] text-[var(--v2-ink-muted)] v2-tabular"
+                      style={{ fontFamily: 'var(--v2-font-mono)' }}
+                    >
                       <span>
                         Batches:{' '}
-                        <strong className="text-white">{executionSizing.recommendedBatchCount}×</strong>
+                        <strong className="text-[var(--v2-ink)]">{executionSizing.recommendedBatchCount}×</strong>
                       </span>
                       <span>
                         Per batch:{' '}
-                        <strong className="text-white">
+                        <strong className="text-[var(--v2-ink)]">
                           {Number(executionSizing.perBatchInputAmount).toLocaleString(undefined, { maximumFractionDigits: 4 })}
                         </strong>
                       </span>
@@ -2390,7 +2300,7 @@ export function VisualDataDashboard({
                           {executionSizing.suggestedMaxSlippagePct}%
                         </strong>
                         {typeof executionSizing.slippageClampedFromPct === 'number' && (
-                          <span className="text-white/45 ml-1">
+                          <span className="text-[var(--v2-ink-subtle)] ml-1">
                             (clamped from {executionSizing.slippageClampedFromPct}%)
                           </span>
                         )}
@@ -2399,14 +2309,17 @@ export function VisualDataDashboard({
                         <span className="inline-flex items-center gap-1">
                           Est. gas:
                           <PortfolioAssetIcon symbol="USDC" size={12} className="w-3 h-3 object-contain" />
-                          <strong className="text-white">
+                          <strong className="text-[var(--v2-ink)]">
                             {executionSizing.estimatedTotalGasUsdc < 0.01 ? executionSizing.estimatedTotalGasUsdc.toFixed(4) : executionSizing.estimatedTotalGasUsdc.toFixed(2)} USDC
                           </strong>
                         </span>
                       )}
                     </div>
                     {typeof executionSizing.note === 'string' && (
-                      <p className="text-[11px] font-mono text-white/60 leading-relaxed">
+                      <p
+                        className="text-[11px] text-[var(--v2-ink-muted)] leading-relaxed"
+                        style={{ fontFamily: 'var(--v2-font-mono)' }}
+                      >
                         {executionSizing.note}
                       </p>
                     )}
@@ -2416,7 +2329,6 @@ export function VisualDataDashboard({
             </div>
           )}
 
-          {/* Scanned Pools Table (Arc Pool Spread Scanner) */}
           {scannedPools.length > 0 && (
             <div className="ai-section-card">
               <SectionHeader
@@ -2438,8 +2350,8 @@ export function VisualDataDashboard({
                             borderColor: STATUS_TONES.success.border,
                           }
                           : {
-                            backgroundColor: 'rgba(255, 255, 255, 0.02)',
-                            borderColor: 'rgba(255, 255, 255, 0.07)',
+                            backgroundColor: 'var(--v2-canvas)',
+                            borderColor: 'var(--v2-border)',
                           }
                       }
                     >
@@ -2448,8 +2360,8 @@ export function VisualDataDashboard({
                         <div className="min-w-0">
                           <div className="flex items-center gap-2 flex-wrap">
                             <span
-                              className="text-sm font-bold text-white tracking-tight"
-                              style={{ fontFamily: 'var(--font-display, Outfit, sans-serif)' }}
+                              className="text-sm font-semibold text-[var(--v2-ink)] tracking-tight"
+                              style={{ fontFamily: 'var(--v2-font-sans)' }}
                             >
                               {pool.pair}
                             </span>
@@ -2459,24 +2371,30 @@ export function VisualDataDashboard({
                               <StatusBadge tone="info" label="Below Target" size="xs" showIcon={false} />
                             )}
                           </div>
-                          <span className="text-[10px] font-mono text-white/50 block mt-0.5 tabular-nums">
+                          <span
+                            className="text-[11px] text-[var(--v2-ink-muted)] block mt-0.5 v2-tabular"
+                            style={{ fontFamily: 'var(--v2-font-mono)' }}
+                          >
                             Pool: {pool.poolRate} · Oracle: {pool.oracleRate} ({pool.quoteUnit})
                           </span>
                         </div>
                       </div>
-                      <div className="pt-2.5 border-t border-white/[0.06] flex flex-wrap items-center justify-between gap-3 text-[11px] font-mono tabular-nums">
-                        <span className="text-white/70">
-                          Spread: <strong className="text-white">{pool.grossSpreadPct}%</strong>
+                      <div
+                        className="pt-2.5 border-t border-[var(--v2-border)] flex flex-wrap items-center justify-between gap-3 text-[11px] v2-tabular"
+                        style={{ fontFamily: 'var(--v2-font-mono)' }}
+                      >
+                        <span className="text-[var(--v2-ink-muted)]">
+                          Spread: <strong className="text-[var(--v2-ink)]">{pool.grossSpreadPct}%</strong>
                         </span>
                         <span
-                          className="inline-flex items-center gap-1.5 font-bold"
+                          className="inline-flex items-center gap-1.5 font-semibold"
                           style={{
-                            color: pool.meetsThreshold ? STATUS_TONES.success.fg : 'var(--fp-3)',
+                            color: pool.meetsThreshold ? STATUS_TONES.success.fg : 'var(--v2-ink-muted)',
                           }}
                         >
-                          <span className="text-white/70">Net:</span>
+                          <span className="text-[var(--v2-ink-muted)]">Net:</span>
                           <PortfolioAssetIcon symbol="USDC" size={12} className="w-3 h-3 object-contain shrink-0" />
-                          <span className="text-white">
+                          <span className="text-[var(--v2-ink)]">
                             {pool.netProfitUsdc} USDC ({pool.netProfitPct}%)
                           </span>
                         </span>
@@ -2488,7 +2406,6 @@ export function VisualDataDashboard({
             </div>
           )}
 
-          {/* Bridge & Gateway Rail Comparison (USDC, EURC, wETH, cirBTC) */}
           {bridgeRailQuote && (
             <div className="ai-section-card">
               <SectionHeader
@@ -2504,11 +2421,7 @@ export function VisualDataDashboard({
                         soundService.play('pop')
                         onNavigateTab(bridgeRailQuote.recommendedRail === 'gateway' ? 'unified' : 'bridge')
                       }}
-                      className="ai-focus-ring inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-[11px] font-semibold text-white cursor-pointer transition hover:brightness-110"
-                      style={{
-                        background: 'linear-gradient(135deg, #9896ff 0%, #7c3aed 100%)',
-                        boxShadow: '0 4px 16px rgba(152, 150, 255, 0.25)',
-                      }}
+                      className="meridian-cta-btn v2-focus-ring inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-[11px] font-semibold text-white bg-[var(--v2-accent)] hover:bg-[var(--v2-accent-hover)] cursor-pointer transition-[transform,background-color,box-shadow] duration-150"
                     >
                       <span>
                         {bridgeRailQuote.recommendedRail === 'gateway' ? 'Open Unified Balance' : 'Open Bridge'}
@@ -2520,20 +2433,15 @@ export function VisualDataDashboard({
               />
 
               <div className="p-4 space-y-3.5">
-                {/* Asset & Route Visual Bar */}
-                <div
-                  className="flex flex-wrap items-center gap-2.5 p-2.5 rounded-xl border border-white/[0.06]"
-                  style={{ backgroundColor: 'rgba(8, 10, 18, 0.65)' }}
-                >
+                <div className="flex flex-wrap items-center gap-2.5 p-2.5 rounded-xl border border-[var(--v2-border)] bg-[var(--v2-canvas)]">
                   <InlineTokenChip symbol={bridgeRailQuote.token} />
-                  <span className="text-white/30 text-xs">·</span>
-                  <ChainPill chainKey="Arc_Testnet" label="Arc Testnet" />
-                  <ArrowRight className="w-3.5 h-3.5 text-[var(--secondary-colors--sky-sync)] shrink-0" />
+                  <span className="text-[var(--v2-ink-subtle)] text-xs">·</span>
+                  <ChainPill chainKey="Arc_Testnet" label="Arc" />
+                  <ArrowRight className="w-3.5 h-3.5 text-[var(--v2-accent-mid)] shrink-0" />
                   <ChainPill chainKey={bridgeRailQuote.destinationChain} />
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {/* Circle Gateway Rail */}
                   <div
                     className="p-3.5 rounded-xl border space-y-2"
                     style={
@@ -2548,15 +2456,15 @@ export function VisualDataDashboard({
                             borderColor: STATUS_TONES.info.border,
                           }
                           : {
-                            backgroundColor: 'rgba(255, 255, 255, 0.02)',
-                            borderColor: 'rgba(255, 255, 255, 0.07)',
+                            backgroundColor: 'var(--v2-canvas)',
+                            borderColor: 'var(--v2-border)',
                           }
                     }
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span
-                        className="text-sm font-bold text-white"
-                        style={{ fontFamily: 'var(--font-display, Outfit, sans-serif)' }}
+                        className="text-sm font-semibold text-[var(--v2-ink)]"
+                        style={{ fontFamily: 'var(--v2-font-sans)' }}
                       >
                         Circle Gateway
                       </span>
@@ -2567,22 +2475,26 @@ export function VisualDataDashboard({
                       ) : null}
                     </div>
                     {bridgeRailQuote.gateway.available ? (
-                      <div className="text-[11px] font-mono text-white/75 space-y-1 tabular-nums">
+                      <div
+                        className="text-[11px] text-[var(--v2-ink-muted)] space-y-1 v2-tabular"
+                        style={{ fontFamily: 'var(--v2-font-mono)' }}
+                      >
                         <div className="inline-flex items-center gap-1.5">
                           <span>Total Cost:</span>
                           <PortfolioAssetIcon symbol="USDC" size={13} className="w-3.5 h-3.5 object-contain" />
-                          <strong className="text-white">{bridgeRailQuote.gateway.totalCostUsdc} USDC</strong>
+                          <strong className="text-[var(--v2-ink)]">{bridgeRailQuote.gateway.totalCostUsdc} USDC</strong>
                         </div>
-                        <div className="text-white/50">
+                        <div className="text-[var(--v2-ink-subtle)]">
                           Transfer fee: {bridgeRailQuote.gateway.feeBps} bps · Source gas: 0 USDC
                         </div>
                       </div>
                     ) : (
-                      <p className="text-[11px] font-mono text-white/55">{bridgeRailQuote.gateway.feeSource}</p>
+                      <p className="text-[11px] text-[var(--v2-ink-muted)]" style={{ fontFamily: 'var(--v2-font-mono)' }}>
+                        {bridgeRailQuote.gateway.feeSource}
+                      </p>
                     )}
                   </div>
 
-                  {/* CCTP v2 / CCTP-X Rail */}
                   <div
                     className="p-3.5 rounded-xl border space-y-2"
                     style={
@@ -2598,15 +2510,15 @@ export function VisualDataDashboard({
                             borderColor: STATUS_TONES.cancelled.border,
                           }
                           : {
-                            backgroundColor: 'rgba(255, 255, 255, 0.02)',
-                            borderColor: 'rgba(255, 255, 255, 0.07)',
+                            backgroundColor: 'var(--v2-canvas)',
+                            borderColor: 'var(--v2-border)',
                           }
                     }
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span
-                        className="text-sm font-bold text-white"
-                        style={{ fontFamily: 'var(--font-display, Outfit, sans-serif)' }}
+                        className="text-sm font-semibold text-[var(--v2-ink)]"
+                        style={{ fontFamily: 'var(--v2-font-sans)' }}
                       >
                         {bridgeRailQuote.cctp.mechanism === 'cctpx' ? 'Circle CCTP-X' : 'Circle CCTP v2'}
                       </span>
@@ -2618,30 +2530,38 @@ export function VisualDataDashboard({
                       ) : null}
                     </div>
                     {bridgeRailQuote.cctp.available ? (
-                      <div className="text-[11px] font-mono text-white/75 space-y-1 tabular-nums">
+                      <div
+                        className="text-[11px] text-[var(--v2-ink-muted)] space-y-1 v2-tabular"
+                        style={{ fontFamily: 'var(--v2-font-mono)' }}
+                      >
                         <div className="inline-flex items-center gap-1.5">
                           <span>Total Cost:</span>
                           <PortfolioAssetIcon symbol="USDC" size={13} className="w-3.5 h-3.5 object-contain" />
-                          <strong className="text-white">
+                          <strong className="text-[var(--v2-ink)]">
                             {typeof bridgeRailQuote.cctp.totalCostUsdc === 'number'
                               ? `${bridgeRailQuote.cctp.totalCostUsdc} USDC`
                               : `${bridgeRailQuote.cctp.feeUsdc} USDC + gas`}
                           </strong>
                         </div>
-                        <div className="text-white/50">
+                        <div className="text-[var(--v2-ink-subtle)]">
                           {bridgeRailQuote.cctp.recipientReceivesFullAmount
                             ? `Relayer fee: ${bridgeRailQuote.cctp.feeUsdc} USDC (0 token haircut — recipient receives 100%)`
                             : `Protocol + Forward: ${bridgeRailQuote.cctp.feeUsdc} USDC · Arc gas: ${bridgeRailQuote.cctp.sourceGasUsdc ?? '—'} USDC`}
                         </div>
                       </div>
                     ) : (
-                      <p className="text-[11px] font-mono text-white/55">{bridgeRailQuote.cctp.feeSource}</p>
+                      <p className="text-[11px] text-[var(--v2-ink-muted)]" style={{ fontFamily: 'var(--v2-font-mono)' }}>
+                        {bridgeRailQuote.cctp.feeSource}
+                      </p>
                     )}
                   </div>
                 </div>
 
                 {bridgeRailQuote.supportedDestinations.length > 0 && !bridgeRailQuote.recommendedRail && (
-                  <div className="flex flex-wrap items-center gap-1.5 pt-1 text-[10px] font-mono text-white/60">
+                  <div
+                    className="flex flex-wrap items-center gap-1.5 pt-1 text-[10px] text-[var(--v2-ink-muted)]"
+                    style={{ fontFamily: 'var(--v2-font-mono)' }}
+                  >
                     <span>Supported destinations for {bridgeRailQuote.token}:</span>
                     {bridgeRailQuote.supportedDestinations.map((dest) => (
                       <ChainPill key={dest} chainKey={dest} size={13} className="py-0.5 px-2 text-[10px]" />
@@ -2652,7 +2572,6 @@ export function VisualDataDashboard({
             </div>
           )}
 
-          {/* Best route (arbitrage sentinel) */}
           {bestRoute && (() => {
             const bestRouteQuoteSym =
               extractTokenSymbols(
@@ -2691,48 +2610,57 @@ export function VisualDataDashboard({
               />
               <div className="p-4 space-y-3">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div className="p-3.5 rounded-xl bg-white/[0.025] border border-white/[0.07] space-y-1">
-                    <span className="text-[10px] font-mono uppercase tracking-wider text-[var(--secondary-colors--sky-sync)] block">
+                  <div className="p-3.5 rounded-xl bg-[var(--v2-canvas)] border border-[var(--v2-border)] space-y-1">
+                    <span
+                      className="text-[10px] uppercase tracking-wider text-[var(--v2-accent-hover)] block font-medium"
+                      style={{ fontFamily: 'var(--v2-font-mono)' }}
+                    >
                       Buy Venue
                     </span>
-                    <div
-                      className="text-sm font-bold text-white"
-                      style={{ fontFamily: 'var(--font-display, Outfit, sans-serif)' }}
-                    >
+                    <div className="text-sm font-semibold text-[var(--v2-ink)]">
                       {typeof bestRoute.buyDex === 'string' ? bestRoute.buyDex : 'Unavailable'}
                     </div>
-                    <div className="text-xs font-mono text-white/80 tabular-nums inline-flex items-center gap-1.5">
+                    <div
+                      className="text-xs text-[var(--v2-ink-muted)] v2-tabular inline-flex items-center gap-1.5"
+                      style={{ fontFamily: 'var(--v2-font-mono)' }}
+                    >
                       <PortfolioAssetIcon symbol={bestRouteQuoteSym} size={13} className="w-3.5 h-3.5 object-contain" />
                       <span>{buyRateVal !== null ? `${buyRateVal} ${bestRouteQuoteSym}` : '—'}</span>
                     </div>
                   </div>
-                  <div className="p-3.5 rounded-xl bg-white/[0.025] border border-white/[0.07] space-y-1">
-                    <span className="text-[10px] font-mono uppercase tracking-wider text-[var(--secondary-colors--sky-sync)] block">
+                  <div className="p-3.5 rounded-xl bg-[var(--v2-canvas)] border border-[var(--v2-border)] space-y-1">
+                    <span
+                      className="text-[10px] uppercase tracking-wider text-[var(--v2-accent-hover)] block font-medium"
+                      style={{ fontFamily: 'var(--v2-font-mono)' }}
+                    >
                       Sell Reference
                     </span>
-                    <div
-                      className="text-sm font-bold text-white"
-                      style={{ fontFamily: 'var(--font-display, Outfit, sans-serif)' }}
-                    >
+                    <div className="text-sm font-semibold text-[var(--v2-ink)]">
                       {typeof bestRoute.sellDex === 'string' ? bestRoute.sellDex : 'Unavailable'}
                     </div>
-                    <div className="text-xs font-mono text-white/80 tabular-nums inline-flex items-center gap-1.5">
+                    <div
+                      className="text-xs text-[var(--v2-ink-muted)] v2-tabular inline-flex items-center gap-1.5"
+                      style={{ fontFamily: 'var(--v2-font-mono)' }}
+                    >
                       <PortfolioAssetIcon symbol={bestRouteQuoteSym} size={13} className="w-3.5 h-3.5 object-contain" />
                       <span>{sellRateVal !== null ? `${sellRateVal} ${bestRouteQuoteSym}` : '—'}</span>
                     </div>
                   </div>
                 </div>
-                <div className="flex flex-wrap gap-x-5 gap-y-1.5 text-[11px] font-mono text-white/65">
+                <div
+                  className="flex flex-wrap gap-x-5 gap-y-1.5 text-[11px] text-[var(--v2-ink-muted)]"
+                  style={{ fontFamily: 'var(--v2-font-mono)' }}
+                >
                   {typeof bestRoute.grossSpreadPct === 'number' && (
                     <span>
-                      Spread: <strong className="text-white tabular-nums">{bestRoute.grossSpreadPct}%</strong>
+                      Spread: <strong className="text-[var(--v2-ink)] v2-tabular">{bestRoute.grossSpreadPct}%</strong>
                     </span>
                   )}
                   {typeof bestRoute.netProfitUsdc === 'number' && (
-                    <span className="text-white/70 inline-flex items-center gap-1">
+                    <span className="inline-flex items-center gap-1">
                       Net:
                       <PortfolioAssetIcon symbol="USDC" size={12} className="w-3 h-3 object-contain" />
-                      <strong className="tabular-nums text-white">
+                      <strong className="v2-tabular text-[var(--v2-ink)]">
                         {bestRoute.netProfitUsdc} USDC
                       </strong>
                     </span>
@@ -2741,11 +2669,14 @@ export function VisualDataDashboard({
                     <span className="inline-flex items-center gap-1">
                       Gas:
                       <PortfolioAssetIcon symbol="USDC" size={12} className="w-3 h-3 object-contain" />
-                      <strong className="text-white tabular-nums">{bestRoute.estimatedGasCostUsdc} USDC</strong>
+                      <strong className="text-[var(--v2-ink)] v2-tabular">{bestRoute.estimatedGasCostUsdc} USDC</strong>
                     </span>
                   )}
                 </div>
-                <p className="text-[10px] font-mono text-white/45 leading-relaxed">
+                <p
+                  className="text-[10px] text-[var(--v2-ink-subtle)] leading-relaxed"
+                  style={{ fontFamily: 'var(--v2-font-mono)' }}
+                >
                   Analysis only. The sell side is an external price reference, not a second DEX venue, and no trade is executed.
                 </p>
               </div>
@@ -2753,7 +2684,6 @@ export function VisualDataDashboard({
             )
           })()}
 
-          {/* Recommended MEV shield action (advisory only) */}
           {shieldAction && (
             <div className="ai-section-card">
               <SectionHeader
@@ -2764,29 +2694,34 @@ export function VisualDataDashboard({
                 compact
               />
               <div className="p-4 space-y-2">
-                <div className="flex flex-wrap gap-x-5 gap-y-1 text-[11px] font-mono text-white/70">
+                <div
+                  className="flex flex-wrap gap-x-5 gap-y-1 text-[11px] text-[var(--v2-ink-muted)]"
+                  style={{ fontFamily: 'var(--v2-font-mono)' }}
+                >
                   {typeof shieldAction.adjustedMaxSlippagePct === 'number' && (
                     <span>
-                      Max slippage: <strong className="text-white tabular-nums">{shieldAction.adjustedMaxSlippagePct}%</strong>
+                      Max slippage: <strong className="text-[var(--v2-ink)] v2-tabular">{shieldAction.adjustedMaxSlippagePct}%</strong>
                     </span>
                   )}
                   {typeof shieldAction.estimatedGasCostUsdc === 'number' && (
                     <span className="inline-flex items-center gap-1">
                       Est. gas:
                       <PortfolioAssetIcon symbol="USDC" size={12} className="w-3 h-3 object-contain" />
-                      <strong className="text-white tabular-nums">{shieldAction.estimatedGasCostUsdc} USDC</strong>
+                      <strong className="text-[var(--v2-ink)] v2-tabular">{shieldAction.estimatedGasCostUsdc} USDC</strong>
                     </span>
                   )}
                   {typeof shieldAction.bundleType === 'string' && <span>{shieldAction.bundleType}</span>}
                 </div>
-                <p className="text-[10px] font-mono text-white/45 leading-relaxed">
+                <p
+                  className="text-[10px] text-[var(--v2-ink-subtle)] leading-relaxed"
+                  style={{ fontFamily: 'var(--v2-font-mono)' }}
+                >
                   No private relay, bundle or transaction protection is submitted by this service.
                 </p>
               </div>
             </div>
           )}
 
-          {/* Unavailable measurements and the reason they are missing */}
           {(unavailableList.length > 0 || reason) && (() => {
             const unavailToneKey = hasHighDataQualityIssue ? 'error' : 'cancelled'
             const unavailTone = STATUS_TONES[unavailToneKey]
@@ -2811,11 +2746,11 @@ export function VisualDataDashboard({
                       {unavailableList.map((item) => (
                         <span
                           key={item}
-                          className="px-2.5 py-1 rounded-lg text-[11px] font-mono border"
+                          className="px-2.5 py-1 rounded-lg text-[11px] border bg-[var(--v2-surface-solid)]"
                           style={{
+                            fontFamily: 'var(--v2-font-mono)',
                             borderColor: unavailTone.pillBorder,
                             color: unavailTone.fg,
-                            backgroundColor: unavailTone.pillBg,
                           }}
                         >
                           {item}
@@ -2825,8 +2760,8 @@ export function VisualDataDashboard({
                   )}
                   {reason && (
                     <p
-                      className="text-[11px] font-mono leading-relaxed"
-                      style={{ color: unavailTone.fg }}
+                      className="text-[11px] leading-relaxed"
+                      style={{ fontFamily: 'var(--v2-font-mono)', color: unavailTone.fg }}
                     >
                       {reason}
                     </p>
@@ -2836,7 +2771,6 @@ export function VisualDataDashboard({
             )
           })()}
 
-          {/* Capital Allocation Breakdown (Wallet vs Vault vs LP Pools vs optional Gateway) */}
           {allocationBreakdown &&
             ['walletTokensUsd', 'vaultUsd', 'lpPoolsUsd', 'gatewayUsdc'].some(
               (k) => typeof allocationBreakdown[k] === 'number' && Number.isFinite(allocationBreakdown[k])
@@ -2858,13 +2792,9 @@ export function VisualDataDashboard({
               ]
               return (
               <div
-                className={`grid gap-2.5 p-3 rounded-2xl border ${
+                className={`grid gap-2.5 p-3 rounded-2xl border border-[var(--v2-border)] bg-[var(--v2-surface-solid)] ${
                   showGatewayBucket ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-1 sm:grid-cols-3'
                 }`}
-                style={{
-                  backgroundColor: '#0f111a',
-                  borderColor: 'rgba(152, 150, 255, 0.14)',
-                }}
               >
                 {buckets.map((bucket) => {
                   const val = allocationBreakdown[bucket.key]
@@ -2877,20 +2807,17 @@ export function VisualDataDashboard({
                   return (
                     <div
                       key={bucket.key}
-                      className="px-3 py-2 rounded-xl bg-white/[0.02] border border-white/[0.05] min-w-0"
+                      className="px-3 py-2 rounded-xl bg-[var(--v2-canvas)] border border-[var(--v2-border)] min-w-0"
                     >
                       <span
-                        className="block text-[9.5px] mb-1.5 font-mono uppercase tracking-[1.2px] truncate"
-                        style={{
-                          fontFamily: 'var(--fonts--space-mono)',
-                          color: 'var(--fp-4)',
-                        }}
+                        className="block text-[10px] mb-1 uppercase tracking-[0.08em] truncate text-[var(--v2-ink-muted)]"
+                        style={{ fontFamily: 'var(--v2-font-mono)' }}
                       >
                         {bucket.label}
                       </span>
                       <span
-                        className="block text-sm font-bold text-white tabular-nums mt-0.5 truncate"
-                        style={{ fontFamily: 'var(--fonts--space-grotesk)' }}
+                        className="block text-sm font-semibold text-[var(--v2-ink)] v2-tabular mt-0.5 truncate"
+                        style={{ fontFamily: 'var(--v2-font-sans)' }}
                       >
                         {display}
                       </span>
@@ -2901,7 +2828,6 @@ export function VisualDataDashboard({
               )
             })()}
 
-          {/* Active Arc DeFi Positions (Vault & LP Pools) */}
           {(defiLpPositions.length > 0 || defiVaultSummary?.hasPosition) && (() => {
             const formatCompactAmount = (val: unknown): string => {
               if (typeof val === 'string' && val.trim() !== '') {
@@ -2942,39 +2868,31 @@ export function VisualDataDashboard({
                   >
                     <div className="flex items-center gap-3">
                       <TokenIconBadge symbol="USDC" size={20} />
-                      <div>
-                        <span
-                          className="text-sm font-bold text-white block"
-                          style={{ fontFamily: 'var(--font-display, Outfit, sans-serif)' }}
-                        >
-                          USDC Yield Vault (ERC-4626)
-                        </span>
-                      </div>
+                      <span className="text-sm font-semibold text-[var(--v2-ink)] block">
+                        USDC Yield Vault (ERC-4626)
+                      </span>
                     </div>
-                    <div className="text-right space-y-0.5 tabular-nums">
-                      <span className="inline-flex items-center justify-end gap-1.5 text-sm text-white/75">
+                    <div className="text-right space-y-0.5 v2-tabular">
+                      <span className="inline-flex items-center justify-end gap-1.5 text-sm text-[var(--v2-ink)]">
                         <PortfolioAssetIcon symbol="USDC" size={14} className="w-3.5 h-3.5 object-contain shrink-0" />
-                        <strong
-                          className="text-white font-bold"
-                          style={{ fontFamily: 'var(--fonts--space-grotesk)' }}
-                        >
+                        <strong className="font-semibold">
                           {typeof defiVaultSummary.currentValueUsdc === 'number'
                             ? `${defiVaultSummary.currentValueUsdc.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USDC`
                             : '—'}
                         </strong>
                       </span>
                       <span
-                        className="text-[10px] font-mono text-white/50 block tabular-nums"
-                        style={{ fontFamily: 'var(--fonts--space-mono)' }}
+                        className="text-[10px] text-[var(--v2-ink-muted)] block v2-tabular"
+                        style={{ fontFamily: 'var(--v2-font-mono)' }}
                       >
                         Shares: {formatCompactAmount(defiVaultSummary.shares)}
                       </span>
                       {typeof defiVaultSummary.pendingYieldUsdc === 'number' && defiVaultSummary.pendingYieldUsdc > 0 && (
                         <div
-                          className="flex items-center justify-end gap-1 text-[11px] font-mono font-semibold"
+                          className="flex items-center justify-end gap-1 text-[11px] font-semibold"
                           style={{
                             color: STATUS_TONES.success.fg,
-                            fontFamily: 'var(--fonts--space-mono)',
+                            fontFamily: 'var(--v2-font-mono)',
                           }}
                         >
                           <PortfolioAssetIcon symbol="USDC" size={12} className="w-3 h-3 object-contain shrink-0" />
@@ -2989,38 +2907,26 @@ export function VisualDataDashboard({
                   return (
                     <div
                       key={lp.poolId || lp.poolName}
-                      className="p-3.5 rounded-xl bg-white/[0.025] border border-white/[0.07] flex flex-wrap items-center justify-between gap-3"
+                      className="p-3.5 rounded-xl bg-[var(--v2-canvas)] border border-[var(--v2-border)] flex flex-wrap items-center justify-between gap-3"
                     >
                       <div className="flex items-center gap-3">
                         <TokenPairIcons
                           symbols={lpSymbols.length > 0 ? lpSymbols : extractTokenSymbols(lp.poolName, 2)}
                           size={18}
                         />
-                        <div>
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span
-                              className="text-sm font-bold text-white"
-                              style={{ fontFamily: 'var(--font-display, Outfit, sans-serif)' }}
-                            >
-                              {lp.poolName}
-                            </span>
-                          </div>
-                        </div>
+                        <span className="text-sm font-semibold text-[var(--v2-ink)]">
+                          {lp.poolName}
+                        </span>
                       </div>
-                      <div className="text-right space-y-0.5 tabular-nums">
-                        <div className="text-sm text-white/75">
-                          <strong
-                            className="text-white font-bold"
-                            style={{ fontFamily: 'var(--fonts--space-grotesk)' }}
-                          >
-                            {typeof lp.valueUsd === 'number'
-                              ? `$${lp.valueUsd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-                              : '—'}
-                          </strong>
+                      <div className="text-right space-y-0.5 v2-tabular">
+                        <div className="text-sm font-semibold text-[var(--v2-ink)]">
+                          {typeof lp.valueUsd === 'number'
+                            ? `$${lp.valueUsd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                            : '—'}
                         </div>
                         <span
-                          className="text-[10px] font-mono text-white/50 block tabular-nums"
-                          style={{ fontFamily: 'var(--fonts--space-mono)' }}
+                          className="text-[10px] text-[var(--v2-ink-muted)] block v2-tabular"
+                          style={{ fontFamily: 'var(--v2-font-mono)' }}
                         >
                           {formatCompactAmount(lp.amountA)} {lp.tokenA} + {formatCompactAmount(lp.amountB)} {lp.tokenB}
                         </span>
@@ -3033,10 +2939,8 @@ export function VisualDataDashboard({
             )
           })()}
 
-          {/* Side-by-Side: Portfolio Assets & Chain Exposure */}
           {(holdings.length > 0 || chainExposure.length > 0) && (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch">
-              {/* Left Column: Holdings Breakdown Table */}
               {holdings.length > 0 && (
                 <div className="ai-section-card flex flex-col h-full">
                   <SectionHeader
@@ -3069,38 +2973,31 @@ export function VisualDataDashboard({
                       return (
                         <div
                           key={i}
-                          className="p-2.5 rounded-xl bg-white/[0.025] hover:bg-white/[0.05] border border-white/[0.06] hover:border-white/15 transition-all flex items-center justify-between gap-3 group"
+                          className="p-2.5 rounded-xl bg-[var(--v2-canvas)] hover:bg-[var(--v2-surface-subtle)] border border-[var(--v2-border)] transition-colors flex items-center justify-between gap-3 group"
                         >
-                          {/* Left: Token Icon & Symbol */}
                           <div className="flex items-center gap-3 min-w-0">
-                            <div className="w-9 h-9 shrink-0 flex items-center justify-center rounded-xl p-1 bg-white/[0.04] border border-white/[0.08] group-hover:scale-105 transition-transform overflow-hidden shadow-inner">
+                            <div className="w-9 h-9 shrink-0 flex items-center justify-center rounded-xl p-1 bg-[var(--v2-surface-solid)] border border-[var(--v2-border)] overflow-hidden">
                               <PortfolioAssetIcon symbol={symbol} size={24} />
                             </div>
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-1.5">
-                                <span
-                                  className="text-sm font-bold text-white tracking-tight"
-                                  style={{ fontFamily: 'var(--font-display, Outfit, sans-serif)' }}
-                                >
-                                  {symbol}
-                                </span>
-                              </div>
-                            </div>
+                            <span className="text-sm font-semibold text-[var(--v2-ink)] tracking-tight">
+                              {symbol}
+                            </span>
                           </div>
 
-                          {/* Right: Balance & USD Value */}
                           <div className="text-right shrink-0 pl-2">
-                            <div
-                              className="text-sm font-bold text-white tracking-tight tabular-nums"
-                              style={{ fontFamily: 'var(--fonts--space-grotesk)' }}
-                            >
+                            <div className="text-sm font-semibold text-[var(--v2-ink)] tracking-tight v2-tabular">
                               {formattedBalance}{' '}
-                              <span className="text-[11px] font-mono text-white/45">{symbol}</span>
+                              <span
+                                className="text-[11px] font-medium text-[var(--v2-ink-muted)]"
+                                style={{ fontFamily: 'var(--v2-font-mono)' }}
+                              >
+                                {symbol}
+                              </span>
                             </div>
                             {formattedUsd && (
                               <div
-                                className="text-[11px] font-mono mt-0.5 tabular-nums"
-                                style={{ color: 'var(--fp-4)' }}
+                                className="text-[11px] mt-0.5 v2-tabular text-[var(--v2-ink-muted)]"
+                                style={{ fontFamily: 'var(--v2-font-mono)' }}
                               >
                                 {formattedUsd}
                               </div>
@@ -3113,7 +3010,6 @@ export function VisualDataDashboard({
                 </div>
               )}
 
-              {/* Right Column: Chain Exposure Matrix */}
               {chainExposure.length > 0 && (
                 <div className="ai-section-card flex flex-col h-full">
                   <SectionHeader
@@ -3129,30 +3025,22 @@ export function VisualDataDashboard({
                       return (
                         <div
                           key={i}
-                          className="p-2.5 rounded-xl bg-white/[0.025] hover:bg-white/[0.05] border border-white/[0.06] hover:border-white/15 transition-all flex items-center justify-between gap-2.5 group"
+                          className="p-2.5 rounded-xl bg-[var(--v2-canvas)] hover:bg-[var(--v2-surface-subtle)] border border-[var(--v2-border)] transition-colors flex items-center justify-between gap-2.5 group"
                         >
-                          {/* Left: Chain Icon & Name */}
                           <div className="flex items-center gap-3 min-w-0">
-                            <div className="shrink-0 flex items-center justify-center w-9 h-9 rounded-xl bg-white/[0.04] border border-white/[0.08] overflow-hidden group-hover:scale-105 transition-transform shadow-inner">
+                            <div className="shrink-0 flex items-center justify-center w-9 h-9 rounded-xl bg-[var(--v2-surface-solid)] border border-[var(--v2-border)] overflow-hidden">
                               <ChainIcon chainKeyOrIconId={chainKey} size={24} />
                             </div>
-                            <div className="min-w-0">
-                              <div
-                                className="text-sm font-semibold text-white truncate"
-                                style={{ fontFamily: 'var(--font-display, Outfit, sans-serif)' }}
-                                title={displayName}
-                              >
-                                {displayName}
-                              </div>
-                            </div>
+                            <span
+                              className="text-sm font-semibold text-[var(--v2-ink)] truncate"
+                              title={displayName}
+                            >
+                              {displayName}
+                            </span>
                           </div>
 
-                          {/* Right: Value in USD */}
                           <div className="text-right shrink-0">
-                            <div
-                              className="text-sm font-bold text-white tabular-nums"
-                              style={{ fontFamily: 'var(--fonts--space-grotesk)' }}
-                            >
+                            <div className="text-sm font-semibold text-[var(--v2-ink)] v2-tabular">
                               {typeof c.valueUsd === 'number'
                                 ? `$${c.valueUsd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
                                 : c.valueUsd !== null && c.valueUsd !== undefined
@@ -3169,7 +3057,6 @@ export function VisualDataDashboard({
             </div>
           )}
 
-          {/* Available Routes */}
           {routes.length > 0 && (
             <div className="ai-section-card">
               <SectionHeader
@@ -3184,17 +3071,17 @@ export function VisualDataDashboard({
                 {routes.map((r, i) => (
                   <div
                     key={i}
-                    className="p-3 rounded-xl bg-white/[0.025] border border-white/[0.06] flex flex-wrap items-center justify-between gap-2 text-xs"
+                    className="p-3 rounded-xl bg-[var(--v2-canvas)] border border-[var(--v2-border)] flex flex-wrap items-center justify-between gap-2 text-xs"
                   >
                     <div className="flex items-center gap-2 flex-wrap">
                       <ChainPill chainKey={String(r.sourceChain || 'Arc_Testnet')} />
-                      <ChevronRight className="w-3.5 h-3.5 text-[var(--secondary-colors--sky-sync)]" />
+                      <ChevronRight className="w-3.5 h-3.5 text-[var(--v2-accent-mid)]" />
                       <ChainPill chainKey={String(r.targetChain || 'Base_Sepolia')} />
                     </div>
                     {r.estimatedFee && (
                       <span
-                        className="inline-flex items-center gap-1 font-mono text-[11px] font-semibold tabular-nums"
-                        style={{ color: STATUS_TONES.success.fg }}
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold v2-tabular"
+                        style={{ fontFamily: 'var(--v2-font-mono)', color: STATUS_TONES.success.fg }}
                       >
                         <PortfolioAssetIcon symbol="USDC" size={12} className="w-3 h-3 object-contain" />
                         <span>Fee: {r.estimatedFee} USDC</span>
@@ -3206,7 +3093,6 @@ export function VisualDataDashboard({
             </div>
           )}
 
-          {/* Narrative Recommendations */}
           {recommendations.length > 0 && (
             <div className="ai-section-card">
               <SectionHeader
@@ -3217,7 +3103,7 @@ export function VisualDataDashboard({
                 count={recommendations.length}
                 compact
               />
-              <ul className="p-4 space-y-2 text-xs text-white/85">
+              <ul className="p-4 space-y-2 text-xs text-[var(--v2-ink)]">
                 {recommendations.map((rec, i) => (
                   <li key={i} className="leading-relaxed flex items-start gap-2">
                     <ArrowRight
@@ -3231,7 +3117,6 @@ export function VisualDataDashboard({
             </div>
           )}
 
-          {/* Healthy Portfolio State: shown instead of Risk Register when all checks pass */}
           {isPortfolioAuditReport &&
             riskRegister.length === 0 &&
             riskFlags.length === 0 &&
@@ -3246,9 +3131,8 @@ export function VisualDataDashboard({
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-3 min-w-0">
                     <span
-                      className="w-8 h-8 rounded-xl border flex items-center justify-center shrink-0"
+                      className="w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 bg-[var(--v2-surface-solid)]"
                       style={{
-                        backgroundColor: 'rgba(22, 25, 38, 0.9)',
                         borderColor: STATUS_TONES.success.pillBorder,
                         color: STATUS_TONES.success.accent,
                       }}
@@ -3256,36 +3140,23 @@ export function VisualDataDashboard({
                     >
                       <ShieldCheck className="w-4 h-4" />
                     </span>
-                    <span
-                      className="text-sm sm:text-base font-semibold text-white tracking-tight"
-                      style={{ fontFamily: 'var(--font-display, Outfit, sans-serif)' }}
-                    >
+                    <span className="text-sm sm:text-base font-semibold text-[var(--v2-ink)] tracking-tight">
                       All Checks Passed
                     </span>
                   </div>
                   <StatusBadge tone="success" label="Healthy" size="xs" />
                 </div>
-                <p
-                  className="text-xs leading-relaxed"
-                  style={{ color: 'var(--fp-2, rgba(255, 255, 255, 0.88))' }}
-                >
+                <p className="text-xs leading-relaxed text-[var(--v2-ink)]">
                   Your asset distribution is well-balanced: no single asset dominates your portfolio, your stablecoin reserve is healthy, and all on-chain balances and live prices verified cleanly.
                 </p>
               </div>
             )}
 
-          {/* Graded risk register: Progressive Disclosure Obsidian Drawer */}
           {riskRegister.length > 0 && (() => {
             const registerTone = resolveRiskSeverityTone(reportSummary?.highestSeverity)
             const toneStyle = getStatusToneStyle(registerTone)
             return (
-              <div
-                className="rounded-2xl border overflow-hidden transition-colors"
-                style={{
-                  backgroundColor: '#0f111a',
-                  borderColor: 'rgba(152, 150, 255, 0.16)',
-                }}
-              >
+              <div className="rounded-2xl border border-[var(--v2-border)] bg-[var(--v2-surface-solid)] overflow-hidden transition-colors">
                 <button
                   type="button"
                   aria-expanded={riskRegisterOpen}
@@ -3293,24 +3164,17 @@ export function VisualDataDashboard({
                     soundService.play('pop')
                     setRiskRegisterOpen((prev) => !prev)
                   }}
-                  className="ai-focus-ring w-full px-4 py-3 flex items-center justify-between gap-3 text-left cursor-pointer hover:bg-[#161926]/80 transition-colors"
+                  className="v2-focus-ring w-full px-4 py-3 flex items-center justify-between gap-3 text-left cursor-pointer hover:bg-[var(--v2-surface-subtle)]/70 transition-colors"
                 >
                   <div className="flex items-center gap-3 min-w-0">
                     <span
-                      className="w-8 h-8 rounded-xl border flex items-center justify-center shrink-0"
-                      style={{
-                        backgroundColor: 'rgba(22, 25, 38, 0.9)',
-                        borderColor: 'rgba(152, 150, 255, 0.18)',
-                        color: toneStyle.accent,
-                      }}
+                      className="w-8 h-8 rounded-xl border border-[var(--v2-border)] bg-[var(--v2-accent-soft)] flex items-center justify-center shrink-0"
+                      style={{ color: toneStyle.accent }}
                       aria-hidden="true"
                     >
                       <ShieldAlert className="w-4 h-4" />
                     </span>
-                    <span
-                      className="text-xs sm:text-[16px] font-semibold text-white tracking-tight truncate"
-                      style={{ fontFamily: 'var(--font-display, Outfit, sans-serif)' }}
-                    >
+                    <span className="text-sm sm:text-base font-semibold text-[var(--v2-ink)] tracking-tight truncate">
                       Risk Register
                     </span>
                   </div>
@@ -3329,10 +3193,9 @@ export function VisualDataDashboard({
                         ))}
                     </div>
                     <ChevronDown
-                      className={`w-3.5 h-3.5 shrink-0 transition-transform duration-200 ${
+                      className={`w-3.5 h-3.5 shrink-0 text-[var(--v2-accent)] transition-transform duration-200 ${
                         riskRegisterOpen ? 'rotate-180' : ''
                       }`}
-                      style={{ color: 'var(--secondary-colors--sky-sync)' }}
                       aria-hidden="true"
                     />
                   </div>
@@ -3341,10 +3204,9 @@ export function VisualDataDashboard({
                 <div
                   className={
                     riskRegisterOpen
-                      ? 'p-4 space-y-3 border-t animate-fade-in'
+                      ? 'p-4 space-y-3 border-t border-[var(--v2-border)] animate-fade-in'
                       : 'hidden'
                   }
-                  style={{ borderColor: 'rgba(152, 150, 255, 0.10)' }}
                 >
                   {riskRegister.map((entry, index) => (
                     <RiskRegisterCard
@@ -3359,20 +3221,12 @@ export function VisualDataDashboard({
             )
           })()}
 
-          {/* Protocol Risk Warnings — only for services without a graded register */}
           {riskFlags.length > 0 && riskRegister.length === 0 && (
-            <div
-              className="p-4 rounded-2xl border flex items-start gap-3 transition-all"
-              style={{
-                backgroundColor: '#0f111a',
-                borderColor: 'rgba(152, 150, 255, 0.18)',
-              }}
-            >
+            <div className="p-4 rounded-2xl border border-[var(--v2-border)] bg-[var(--v2-surface-solid)] flex items-start gap-3">
               <div
-                className="shrink-0 w-9 h-9 rounded-xl border flex items-center justify-center"
+                className="shrink-0 w-9 h-9 rounded-xl border flex items-center justify-center bg-[var(--v2-testnet-soft)]"
                 style={{
-                  backgroundColor: '#161926',
-                  borderColor: 'rgba(152, 150, 255, 0.20)',
+                  borderColor: STATUS_TONES.cancelled.border,
                   color: STATUS_TONES.cancelled.accent,
                 }}
               >
@@ -3385,10 +3239,7 @@ export function VisualDataDashboard({
                     style={{ backgroundColor: STATUS_TONES.cancelled.dot }}
                     aria-hidden="true"
                   />
-                  <span
-                    className="text-sm font-semibold tracking-tight text-white"
-                    style={{ fontFamily: 'var(--font-display, Outfit, sans-serif)' }}
-                  >
+                  <span className="text-sm font-semibold tracking-tight text-[var(--v2-ink)]">
                     Protocol Risk Flags
                   </span>
                 </div>
@@ -3413,10 +3264,7 @@ export function VisualDataDashboard({
         if (isTicket) return reportBody
 
         return (
-          <div
-            className="p-5 sm:p-6 rounded-2xl border border-white/10 shadow-lg min-h-[300px] space-y-4"
-            style={{ background: 'rgba(8, 10, 18, 0.75)' }}
-          >
+          <div className="meridian-glass p-5 sm:p-6 rounded-2xl min-h-[300px] space-y-4">
             {reportBody}
           </div>
         )
@@ -3427,7 +3275,7 @@ export function VisualDataDashboard({
 
 /**
  * A voided paid call is not one failure: user cancellations and uncharged voids use Blockstream Gold
- * (Cancelled), wallet scope messages use Sky Sync (Info), and hard failures use Obsidian Crimson (Error).
+ * (Cancelled), wallet scope messages use Sky Sync (Info), and hard failures use Danger (Error).
  */
 function ServiceFailureBanner({ result }: { result: x402ExecutionResult }) {
   const diagnosis = diagnoseX402Failure(result)
@@ -3442,19 +3290,18 @@ function ServiceFailureBanner({ result }: { result: x402ExecutionResult }) {
 
   return (
     <div
+      role="alert"
       className="p-4 sm:p-5 rounded-2xl border text-xs flex items-start gap-3.5 animate-fade-in"
       style={{
         backgroundColor: toneStyle.bg,
         borderColor: toneStyle.border,
         borderLeftWidth: '3px',
         borderLeftColor: toneStyle.accent,
-        boxShadow: `0 8px 24px -8px ${toneStyle.glow}`,
       }}
     >
       <div
-        className="w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 mt-0.5"
+        className="w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 mt-0.5 bg-[var(--v2-surface-solid)]"
         style={{
-          backgroundColor: toneStyle.pillBg,
           borderColor: toneStyle.pillBorder,
           color: toneStyle.accent,
         }}
@@ -3463,8 +3310,8 @@ function ServiceFailureBanner({ result }: { result: x402ExecutionResult }) {
       </div>
       <div className="space-y-2 min-w-0 flex-1">
         <h4
-          className="text-sm sm:text-base font-bold text-white tracking-tight"
-          style={{ fontFamily: 'var(--font-display, Outfit, sans-serif)' }}
+          className="text-sm sm:text-base font-semibold text-[var(--v2-ink)] tracking-tight"
+          style={{ fontFamily: 'var(--v2-font-sans)' }}
         >
           {diagnosis?.title ?? presentation.defaultTitle}
         </h4>
@@ -3478,11 +3325,11 @@ function ServiceFailureBanner({ result }: { result: x402ExecutionResult }) {
             {diagnosis.reasons.map((item) => (
               <span
                 key={item}
-                className="px-2.5 py-0.5 rounded-lg text-[10px] font-mono border"
+                className="px-2.5 py-0.5 rounded-lg text-[10px] border bg-[var(--v2-surface-solid)]"
                 style={{
+                  fontFamily: 'var(--v2-font-mono)',
                   borderColor: toneStyle.pillBorder,
                   color: toneStyle.fg,
-                  backgroundColor: toneStyle.pillBg,
                 }}
               >
                 {item}
@@ -3492,16 +3339,16 @@ function ServiceFailureBanner({ result }: { result: x402ExecutionResult }) {
         )}
         {diagnosis?.action && (
           <p
-            className="font-mono text-[11px] leading-relaxed"
-            style={{ color: 'var(--fp-3)' }}
+            className="text-[11px] leading-relaxed text-[var(--v2-ink-muted)]"
+            style={{ fontFamily: 'var(--v2-font-mono)' }}
           >
             {diagnosis.action}
           </p>
         )}
         {result.error && result.error !== diagnosis?.detail && (
           <p
-            className="font-mono text-[10px] leading-relaxed break-words opacity-75"
-            style={{ color: toneStyle.fg }}
+            className="text-[10px] leading-relaxed break-words opacity-85"
+            style={{ fontFamily: 'var(--v2-font-mono)', color: toneStyle.fg }}
           >
             {result.error}
           </p>
@@ -4065,111 +3912,99 @@ export default function ServicePlaygroundModal({
   const serviceSymbols = getServiceTokenSymbols(service)
 
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 md:p-6 overflow-y-auto">
-      {/* Dark Luxury Ambient Backdrop (Modal can only be closed via top-right 'X' button) */}
-      <div className="fixed inset-0 bg-[#060810]/85 backdrop-blur-[28px] transition-all duration-300 animate-fade-in" />
+    <div
+      data-arcis-surface="light"
+      role="dialog"
+      aria-modal="true"
+      aria-label={service.name}
+      className="fixed inset-0 z-[10010] flex items-center justify-center p-3 sm:p-5 md:p-6 overflow-y-auto"
+    >
+      <div className="fixed inset-0 bg-[var(--v2-scrim)] backdrop-blur-sm transition-opacity duration-200 animate-fade-in" />
 
-      {/* Main Container: Linear Command Box */}
       <div
-        className={`relative w-full rounded-[28px] overflow-hidden transition-all duration-300 my-auto flex flex-col max-h-[92vh] z-10 ${currentStep === 'result' ? 'max-w-4xl' : 'max-w-2xl'
-          }`}
-        style={{
-          background: 'linear-gradient(145deg, rgba(16, 20, 36, 0.98) 0%, rgba(10, 13, 24, 0.99) 100%)',
-          backdropFilter: 'blur(28px)',
-          WebkitBackdropFilter: 'blur(28px)',
-          border: '1px solid rgba(255, 255, 255, 0.08)',
-          boxShadow: '0 32px 80px -16px rgba(0, 0, 0, 0.95), 0 0 0 1px rgba(255, 255, 255, 0.04), 0 0 40px rgba(152, 150, 255, 0.12)',
-        }}
+        className={`modal-unzoom-100 relative w-full rounded-2xl overflow-hidden my-auto flex flex-col max-h-[86vh] z-10 bg-[var(--v2-surface-solid)] border border-[var(--v2-border)] shadow-[0_28px_64px_-16px_rgba(11,26,51,0.22),0_8px_24px_-12px_rgba(11,83,191,0.14)] ${
+          currentStep === 'result' ? 'max-w-4xl' : 'max-w-2xl'
+        }`}
       >
-        {/* Top Gradient Hairline */}
         <div
-          className="h-[2px] w-full"
+          className="h-[2px] w-full shrink-0"
           style={{
-            background: 'linear-gradient(90deg, transparent 0%, var(--purple-1) 35%, var(--secondary-colors--sky-sync) 70%, transparent 100%)',
+            background: 'linear-gradient(90deg, transparent 0%, #0B53BF 45%, #2775CA 75%, transparent 100%)',
           }}
         />
 
-        {/* ── PERSISTENT COMMAND HEADER & LINEAR STEPPER ── */}
-        <div
-          className="px-6 py-4 border-b border-white/[0.08] flex items-center justify-between gap-4"
-          style={{ background: 'rgba(15, 18, 32, 0.72)' }}
-        >
-          {/* Service Identity & Asset Icons */}
+        {/* Persistent Command Header */}
+        <div className="px-6 py-4 border-b border-[var(--v2-border)] bg-[var(--v2-canvas)] flex items-center justify-between gap-4 shrink-0">
           <div className="flex items-center gap-3.5 min-w-0">
             <div className="hidden sm:flex items-center shrink-0">
               <TokenPairIcons symbols={serviceSymbols} size={18} />
             </div>
             <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <span className="arc-eyebrow text-[10px] text-[var(--secondary-colors--sky-sync)] font-semibold">
-                  ARCIS AI // {getCategoryLabel(service.category)}
-                </span>
-              </div>
+              <span
+                className="block text-[10px] font-medium uppercase tracking-[0.12em] text-[var(--v2-accent-hover)]"
+                style={{ fontFamily: 'var(--v2-font-mono)' }}
+              >
+                Arcis AI · {getCategoryLabel(service.category)}
+              </span>
               <h2
-                className="text-lg sm:text-xl font-bold text-white tracking-tight truncate mt-0.5"
-                style={{ fontFamily: 'var(--font-display, Outfit, sans-serif)' }}
+                className="text-lg sm:text-xl font-semibold text-[var(--v2-ink)] tracking-[-0.02em] truncate mt-0.5"
+                style={{ fontFamily: 'var(--v2-font-sans)' }}
               >
                 {service.name}
               </h2>
             </div>
           </div>
 
-          {/* Right Controls: Price Per Call & Close */}
           <div className="flex items-center gap-2.5 flex-shrink-0">
-            {/* Price Per Call Capsule */}
-            <div
-              className="flex items-center gap-2 px-3 py-1.5 rounded-xl border border-white/10 bg-white/[0.04] select-none shadow-sm"
-            >
+            <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl border border-[var(--v2-border)] bg-[var(--v2-surface-solid)] select-none">
               <img src={UsdcIcon} alt="USDC" className="w-4 h-4 rounded-full flex-shrink-0" />
-              <div className="flex items-baseline gap-1 font-mono">
-                <span
-                  className="text-xs sm:text-sm font-bold text-white tabular-nums"
-                  style={{ fontFamily: 'var(--fonts--space-grotesk)' }}
-                >
+              <div className="flex items-baseline gap-1" style={{ fontFamily: 'var(--v2-font-mono)' }}>
+                <span className="text-xs sm:text-sm font-semibold text-[var(--v2-ink)] v2-tabular">
                   {service.pricing.priceUsdc}
                 </span>
-                <span className="text-[10px] text-[var(--secondary-colors--sky-sync)] font-semibold">
+                <span className="text-[10px] text-[var(--v2-accent-hover)] font-semibold">
                   USDC
                 </span>
-                <span className="text-[10px] text-white/40 font-normal">/ call</span>
+                <span className="text-[10px] text-[var(--v2-ink-subtle)]">/ call</span>
               </div>
             </div>
 
             <button
+              type="button"
               onClick={() => {
                 soundService.play('pop')
                 onClose()
               }}
               aria-label="Close service playground"
-              className="ai-focus-ring p-2 rounded-xl text-white/50 hover:text-white border border-white/10 hover:border-white/25 transition cursor-pointer flex items-center gap-1 group shadow-sm text-xs font-mono"
+              className="v2-focus-ring p-2 rounded-lg text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] bg-[var(--v2-surface-solid)] border border-[var(--v2-border)] hover:border-[var(--v2-border-strong)] hover:bg-[var(--v2-surface-subtle)] transition-colors cursor-pointer flex items-center"
             >
-              <X className="w-4 h-4 text-white/65 group-hover:text-white transition" />
+              <X className="w-4 h-4" />
             </button>
           </div>
         </div>
 
-        {/* ── STEP 1: CONFIGURE PAYLOAD (FOCUSED & UNCLUTTERED) ── */}
+        {/* ── STEP 1: CONFIGURE PAYLOAD ── */}
         {currentStep === 'configure' && (
           <div className="flex-1 overflow-y-auto p-6 sm:p-8 space-y-6 animate-fade-in w-full">
             <div className="space-y-1.5 text-left">
-              <span className="arc-eyebrow text-[10px] block">Step 01 · Parameters</span>
-              <h3
-                className="text-xl sm:text-2xl font-bold text-white tracking-tight"
-                style={{ fontFamily: 'var(--font-display, Outfit, sans-serif)' }}
+              <span
+                className="text-[11px] font-medium uppercase tracking-[0.1em] text-[var(--v2-accent-hover)] block"
+                style={{ fontFamily: 'var(--v2-font-mono)' }}
               >
-                Configure Analysis Parameters
+                Step 01 · Parameters
+              </span>
+              <h3
+                className="text-xl sm:text-2xl font-semibold text-[var(--v2-ink)] tracking-[-0.025em]"
+                style={{ fontFamily: 'var(--v2-font-sans)' }}
+              >
+                Configure analysis parameters
               </h3>
-              <p className="text-xs sm:text-sm font-sans leading-relaxed" style={{ color: 'var(--fp-3)' }}>
+              <p className="text-xs sm:text-sm leading-relaxed text-[var(--v2-ink-muted)]">
                 {service.description}
               </p>
             </div>
 
-            {/* Inputs Card */}
-            <div
-              className="p-5 sm:p-6 rounded-2xl border border-white/[0.08] space-y-4 shadow-sm"
-              style={{ background: 'rgba(13, 16, 28, 0.65)' }}
-            >
-              {/* Form Parameter Fields */}
+            <div className="p-5 sm:p-6 rounded-2xl border border-[var(--v2-border)] bg-[var(--v2-canvas)] space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 {service.ui.form.map((param) => {
                   const hasTokenPairFields =
@@ -4216,8 +4051,8 @@ export default function ServicePlaygroundModal({
                         <label
                           id={`${fieldId}-label`}
                           htmlFor={param.type === 'select' || param.type === 'boolean' ? undefined : fieldId}
-                          className="text-xs font-semibold text-white/95 block"
-                          style={{ fontFamily: 'var(--font-app)' }}
+                          className="text-xs font-semibold text-[var(--v2-ink)] block"
+                          style={{ fontFamily: 'var(--v2-font-sans)' }}
                         >
                           {param.label}
                         </label>
@@ -4225,16 +4060,16 @@ export default function ServicePlaygroundModal({
                           <button
                             type="button"
                             onClick={() => handleInputChange(param.name, walletAddress)}
-                            className="ai-focus-ring text-[10px] text-indigo-300 bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/30 px-2 py-0.5 rounded-full flex items-center gap-1 cursor-pointer transition select-none"
+                            className="v2-focus-ring text-[10px] text-[var(--v2-accent-hover)] bg-[var(--v2-accent-soft)] hover:bg-[var(--v2-accent)] hover:text-white border border-[rgba(11,83,191,0.22)] px-2.5 py-0.5 rounded-full flex items-center gap-1 cursor-pointer transition-colors select-none font-medium"
                           >
-                            <span>Use Connected Wallet</span>
+                            <span>Use connected wallet</span>
                           </button>
                         )}
                         {isTradeAdvisorService && param.name === 'amount' && selectedSellBalance !== null && selectedSellToken && (
-                          <div className="flex items-center gap-1.5 text-[10px] font-mono tabular-nums">
-                            <span style={{ color: 'var(--fp-4)' }}>
+                          <div className="flex items-center gap-1.5 text-[10px] v2-tabular" style={{ fontFamily: 'var(--v2-font-mono)' }}>
+                            <span className="text-[var(--v2-ink-muted)]">
                               Balance:{' '}
-                              <strong className="text-white/85">
+                              <strong className="text-[var(--v2-ink)]">
                                 {selectedSellBalance.toLocaleString('en-US', {
                                   maximumFractionDigits: selectedSellBalance < 1 ? 6 : 4,
                                 })}{' '}
@@ -4249,7 +4084,7 @@ export default function ServicePlaygroundModal({
                                   const floored = Math.floor(selectedSellBalance * 1e6) / 1e6
                                   handleInputChange('amount', floored)
                                 }}
-                                className="px-1.5 py-0.5 rounded-md border text-[9px] font-bold uppercase tracking-wider cursor-pointer transition hover:brightness-125"
+                                className="v2-focus-ring px-1.5 py-0.5 rounded-md border text-[9px] font-semibold uppercase tracking-wider cursor-pointer transition-colors hover:bg-[var(--v2-accent)] hover:text-white"
                                 style={{
                                   backgroundColor: STATUS_TONES.pending.pillBg,
                                   borderColor: STATUS_TONES.pending.pillBorder,
@@ -4314,15 +4149,12 @@ export default function ServicePlaygroundModal({
                                 const raw = e.target.value
                                 handleInputChange(param.name, raw === '' ? '' : Number(raw))
                               }}
-                              className={`w-full ${numberTokenSymbol ? 'pl-11' : 'pl-3.5'} pr-3.5 py-2.5 rounded-xl border text-sm text-white focus:outline-none transition tabular-nums ${
+                              className={`v2-focus-ring w-full ${numberTokenSymbol ? 'pl-11' : 'pl-3.5'} pr-3.5 py-2.5 rounded-xl border bg-[var(--v2-surface-solid)] text-base sm:text-sm text-[var(--v2-ink)] transition-[border-color,box-shadow] duration-150 v2-tabular ${
                                 isFieldInvalid
-                                  ? 'border-[#ef4444] focus:border-[#ef4444] focus:ring-1 focus:ring-[#ef4444]/30'
-                                  : 'border-white/10 focus:border-[var(--purple-1)] focus:ring-1 focus:ring-[var(--purple-1)]/30'
+                                  ? 'border-[var(--v2-danger)] focus:border-[var(--v2-danger)] focus:ring-2 focus:ring-[var(--v2-danger)]/20'
+                                  : 'border-[var(--v2-control-border)] focus:border-[var(--v2-accent)] focus:ring-2 focus:ring-[var(--v2-accent)]/15'
                               }`}
-                              style={{
-                                background: 'rgba(9, 11, 20, 0.85)',
-                                fontFamily: 'var(--fonts--space-grotesk)',
-                              }}
+                              style={{ fontFamily: 'var(--v2-font-sans)' }}
                             />
                           </div>
                         )
@@ -4334,19 +4166,16 @@ export default function ServicePlaygroundModal({
                           aria-invalid={isFieldInvalid}
                           onChange={(e) => handleInputChange(param.name, e.target.value)}
                           placeholder={isAddressParam && walletAddress ? walletAddress : undefined}
-                          className={`w-full px-3.5 py-2.5 rounded-xl border text-xs text-white focus:outline-none transition font-mono ${
+                          className={`v2-focus-ring w-full px-3.5 py-2.5 rounded-xl border bg-[var(--v2-surface-solid)] text-base sm:text-[13px] text-[var(--v2-ink)] placeholder:text-[var(--v2-ink-subtle)] transition-[border-color,box-shadow] duration-150 ${
                             isFieldInvalid
-                              ? 'border-[#ef4444] focus:border-[#ef4444] focus:ring-1 focus:ring-[#ef4444]/30'
-                              : 'border-white/10 focus:border-[var(--purple-1)] focus:ring-1 focus:ring-[var(--purple-1)]/30'
+                              ? 'border-[var(--v2-danger)] focus:border-[var(--v2-danger)] focus:ring-2 focus:ring-[var(--v2-danger)]/20'
+                              : 'border-[var(--v2-control-border)] focus:border-[var(--v2-accent)] focus:ring-2 focus:ring-[var(--v2-accent)]/15'
                           }`}
-                          style={{
-                            background: 'rgba(9, 11, 20, 0.85)',
-                            fontFamily: 'var(--fonts--space-mono)',
-                          }}
+                          style={{ fontFamily: 'var(--v2-font-mono)' }}
                         />
                       )}
 
-                      <p className="text-[11px] leading-normal" style={{ color: 'var(--fp-4)' }}>
+                      <p className="text-[11px] leading-normal text-[var(--v2-ink-muted)]">
                         {param.description}
                       </p>
 
@@ -4371,13 +4200,13 @@ export default function ServicePlaygroundModal({
               </div>
             </div>
 
-            {/* Progressive Readiness / Warning Alert (DESIGN.md Cancelled/Warning or Error tone) */}
             {!readiness.ready && (() => {
               const blockedCheck = readiness.checks.find((c) => c.status === 'blocked')
               const isHardBlock = blockedCheck?.id === 'settlement'
               const alertTone = isHardBlock ? STATUS_TONES.error : STATUS_TONES.cancelled
               return (
                 <div
+                  role="alert"
                   className="p-3.5 rounded-xl border text-xs flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 animate-fade-in"
                   style={{
                     backgroundColor: alertTone.bg,
@@ -4386,10 +4215,7 @@ export default function ServicePlaygroundModal({
                   }}
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <AlertCircle
-                      className="w-4 h-4 flex-shrink-0"
-                      style={{ color: alertTone.accent }}
-                    />
+                    <AlertCircle className="w-4 h-4 flex-shrink-0" style={{ color: alertTone.accent }} />
                     <span className="leading-relaxed">
                       {blockedCheck?.detail || 'Settlement gate action required.'}
                     </span>
@@ -4397,11 +4223,12 @@ export default function ServicePlaygroundModal({
 
                   {readiness.checks.some((c) => c.id === 'network' && c.status === 'blocked') && (
                     <button
+                      type="button"
                       onClick={() => void handleSwitchNetwork()}
                       disabled={isSwitching}
-                      className="ai-focus-ring px-3 py-1.5 rounded-full border text-[11px] font-bold text-white cursor-pointer transition hover:brightness-110 flex-shrink-0"
+                      className="v2-focus-ring px-3.5 py-1.5 rounded-full border text-[11px] font-semibold bg-[var(--v2-surface-solid)] cursor-pointer transition-colors hover:brightness-95 flex-shrink-0"
                       style={{
-                        backgroundColor: alertTone.pillBg,
+                        color: alertTone.fg,
                         borderColor: alertTone.pillBorder,
                       }}
                     >
@@ -4412,19 +4239,17 @@ export default function ServicePlaygroundModal({
                   {readiness.checks.some((c) => c.id === 'gateway-balance' && c.status === 'blocked') && (
                     <div className="flex items-center gap-2 flex-shrink-0">
                       <button
+                        type="button"
                         onClick={() => void handleRequestFaucet()}
                         disabled={faucetState === 'sending'}
-                        className="ai-focus-ring px-3 py-1.5 rounded-full border border-white/20 text-[11px] font-semibold text-white hover:bg-white/10 cursor-pointer transition"
+                        className="v2-focus-ring px-3 py-1.5 rounded-full border border-[var(--v2-border-strong)] bg-[var(--v2-surface-solid)] text-[11px] font-semibold text-[var(--v2-ink)] hover:bg-[var(--v2-surface-subtle)] cursor-pointer transition-colors"
                       >
                         {faucetState === 'sending' ? 'Requesting…' : 'Faucet'}
                       </button>
                       <button
+                        type="button"
                         onClick={handleOpenGatewayDeposit}
-                        className="ai-focus-ring px-3 py-1.5 rounded-full border text-[11px] font-bold text-white hover:brightness-110 cursor-pointer transition"
-                        style={{
-                          backgroundColor: STATUS_TONES.pending.pillBg,
-                          borderColor: STATUS_TONES.pending.pillBorder,
-                        }}
+                        className="meridian-cta-btn v2-focus-ring px-3.5 py-1.5 rounded-full text-[11px] font-semibold text-white bg-[var(--v2-accent)] hover:bg-[var(--v2-accent-hover)] cursor-pointer transition-[transform,background-color] duration-150"
                       >
                         Deposit Gateway
                       </button>
@@ -4436,8 +4261,9 @@ export default function ServicePlaygroundModal({
 
             {faucetMessage && (
               <p
-                className="text-[11px] text-center font-mono"
+                className="text-[11px] text-center"
                 style={{
+                  fontFamily: 'var(--v2-font-mono)',
                   color:
                     faucetState === 'error'
                       ? STATUS_TONES.error.fg
@@ -4448,7 +4274,6 @@ export default function ServicePlaygroundModal({
               </p>
             )}
 
-            {/* Client-Side Input Validation Banner (prevents wasted x402 signatures) */}
             {lastServiceIdRef.current === service.id &&
               formValidationError &&
               (Object.keys(touchedFields).length > 0 ||
@@ -4458,6 +4283,7 @@ export default function ServicePlaygroundModal({
                   return v !== undefined && v !== null && String(v).trim() !== ''
                 })) && (
               <div
+                role="alert"
                 className="p-3.5 rounded-xl border text-xs flex items-center gap-2.5 animate-fade-in"
                 style={{
                   backgroundColor: STATUS_TONES.cancelled.bg,
@@ -4465,98 +4291,82 @@ export default function ServicePlaygroundModal({
                   color: STATUS_TONES.cancelled.fg,
                 }}
               >
-                <AlertCircle
-                  className="w-4 h-4 flex-shrink-0"
-                  style={{ color: STATUS_TONES.cancelled.accent }}
-                />
+                <AlertCircle className="w-4 h-4 flex-shrink-0" style={{ color: STATUS_TONES.cancelled.accent }} />
                 <span className="leading-relaxed">{formValidationError}</span>
               </div>
             )}
 
-            {/* Execution CTA Action */}
             <div className="space-y-3">
               <button
+                type="button"
                 onClick={handleRun}
                 disabled={isExecuting || !readiness.ready || Boolean(formValidationError)}
-                className={`ai-focus-ring w-full py-3 px-6 rounded-full font-semibold text-sm sm:text-base tracking-wide transition-all duration-200 flex items-center justify-center gap-2.5 select-none ${readiness.ready && !isExecuting && !formValidationError
-                    ? 'text-white hover:scale-[1.01] hover:brightness-110 active:scale-[0.98] cursor-pointer'
-                    : 'bg-white/[0.04] text-white/40 border border-white/[0.08] cursor-not-allowed opacity-80'
-                  }`}
-                style={{
-                  fontFamily: 'var(--font-app)',
-                  ...(readiness.ready && !isExecuting && !formValidationError
-                    ? {
-                      background: 'linear-gradient(135deg, #9896ff 0%, #7c3aed 100%)',
-                      boxShadow: '0 6px 24px rgba(152, 150, 255, 0.3)',
-                    }
-                    : {}),
-                }}
+                className={`v2-focus-ring w-full py-3 px-6 rounded-full font-semibold text-sm tracking-wide transition-[transform,background-color,box-shadow,opacity] duration-150 flex items-center justify-center gap-2.5 select-none ${
+                  readiness.ready && !isExecuting && !formValidationError
+                    ? 'meridian-cta-btn bg-[var(--v2-accent)] hover:bg-[var(--v2-accent-hover)] text-white shadow-[0_14px_32px_-10px_rgba(11,83,191,0.48)] active:scale-[0.98] cursor-pointer'
+                    : 'bg-[var(--v2-surface-subtle)] text-[var(--v2-ink-muted)] border border-[var(--v2-border)] cursor-not-allowed'
+                }`}
+                style={{ fontFamily: 'var(--v2-font-sans)' }}
               >
                 <span>
                   {!readiness.ready
-                    ? 'SETTLEMENT GATE BLOCKED'
+                    ? 'Settlement gate blocked'
                     : formValidationError
-                      ? 'FIX PARAMETERS TO CONTINUE'
-                      : `EXECUTE`}
+                      ? 'Fix parameters to continue'
+                      : 'Execute'}
                 </span>
-                <ArrowRight className={`w-4 h-4 ml-0.5 ${readiness.ready && !isExecuting && !formValidationError ? 'text-white' : 'text-white/40'}`} />
+                <ArrowRight className="w-4 h-4 ml-0.5" />
               </button>
             </div>
           </div>
         )}
 
-        {/* ── STEP 2: EXECUTING STATE (VIOLET COMET CHRONOMETER) ── */}
+        {/* ── STEP 2: EXECUTING STATE (MERIDIAN COBALT COMET) ── */}
         {currentStep === 'executing' && (
           <div className="flex-1 flex flex-col items-center justify-center p-6 sm:p-8 space-y-6 text-center animate-fade-in my-auto w-full">
-            {/* Violet-Heavy Comet Trail Spinner */}
             <div className="relative w-36 h-36 flex items-center justify-center">
-              {/* Deep ambient violet bloom */}
               <div
                 className="absolute inset-0 rounded-full animate-pulse"
                 style={{
                   background:
-                    'radial-gradient(circle, rgba(152, 150, 255, 0.28) 0%, rgba(124, 58, 237, 0.14) 45%, transparent 72%)',
+                    'radial-gradient(circle, rgba(39, 117, 202, 0.22) 0%, rgba(14, 165, 233, 0.12) 45%, transparent 72%)',
                 }}
               />
 
-              {/* Subtle base track */}
               <div
                 className="absolute inset-1 rounded-full"
-                style={{ border: '5px solid rgba(152, 150, 255, 0.08)' }}
+                style={{ border: '5px solid rgba(11, 83, 191, 0.10)' }}
               />
 
-              {/* Soft blurred comet-tail glow layer */}
               <div
-                className="absolute inset-1 rounded-full animate-spin blur-[7px] opacity-75"
+                className="absolute inset-1 rounded-full animate-spin blur-[6px] opacity-65"
                 style={{
                   animationDuration: '1.65s',
                   willChange: 'transform',
                   background:
-                    'conic-gradient(from 0deg, transparent 0deg, transparent 60deg, rgba(124, 58, 237, 0.25) 160deg, rgba(124, 58, 237, 0.85) 275deg, #9896ff 345deg, #e5e5ff 360deg)',
+                    'conic-gradient(from 0deg, transparent 0deg, transparent 60deg, rgba(14, 165, 233, 0.28) 160deg, rgba(39, 117, 202, 0.85) 275deg, #0B53BF 345deg, #BAE6FD 360deg)',
                   maskImage: 'radial-gradient(farthest-side, transparent calc(100% - 8px), #000 calc(100% - 7px))',
                   WebkitMaskImage: 'radial-gradient(farthest-side, transparent calc(100% - 8px), #000 calc(100% - 7px))',
                 }}
               />
 
-              {/* Primary razor-sharp violet comet arc with long fading trail */}
               <div
                 className="absolute inset-1 rounded-full animate-spin"
                 style={{
                   animationDuration: '1.65s',
                   willChange: 'transform',
                   background:
-                    'conic-gradient(from 0deg, transparent 0deg, transparent 55deg, rgba(124, 58, 237, 0.18) 140deg, #7c3aed 260deg, #9896ff 342deg, #ffffff 360deg)',
+                    'conic-gradient(from 0deg, transparent 0deg, transparent 55deg, rgba(14, 165, 233, 0.2) 140deg, #2775CA 260deg, #0B53BF 342deg, #084196 360deg)',
                   maskImage: 'radial-gradient(farthest-side, transparent calc(100% - 6px), #000 calc(100% - 5px))',
                   WebkitMaskImage: 'radial-gradient(farthest-side, transparent calc(100% - 6px), #000 calc(100% - 5px))',
                 }}
               />
 
-              {/* Center Aave Luxury Violet Emblem */}
               <div
-                className="relative w-14 h-14 rounded-2xl flex items-center justify-center border border-white/20"
+                className="relative w-14 h-14 rounded-2xl flex items-center justify-center border border-white/40"
                 style={{
-                  background: 'linear-gradient(135deg, #9896ff 0%, #7c3aed 100%)',
-                  boxShadow: '0 0 28px rgba(152, 150, 255, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.3)',
+                  background: 'linear-gradient(135deg, #084196 0%, #0B53BF 55%, #2775CA 100%)',
+                  boxShadow: '0 12px 28px -8px rgba(11, 83, 191, 0.45)',
                 }}
               >
                 <Zap className="w-7 h-7 text-white animate-pulse" />
@@ -4565,54 +4375,39 @@ export default function ServicePlaygroundModal({
 
             <div className="space-y-2 max-w-sm">
               <h4
-                className="text-xl font-bold text-white tracking-tight"
-                style={{ fontFamily: 'var(--font-display, Outfit, sans-serif)' }}
+                className="text-xl font-semibold text-[var(--v2-ink)] tracking-tight"
+                style={{ fontFamily: 'var(--v2-font-sans)' }}
               >
                 Settling via Circle Gateway x402
               </h4>
-              <p className="text-xs font-mono leading-relaxed" style={{ color: 'var(--fp-3)' }}>
-                Authenticating EIP-712 intent and retrieving real-time intelligence from Arc Testnet...
+              <p
+                className="text-xs leading-relaxed text-[var(--v2-ink-muted)]"
+                style={{ fontFamily: 'var(--v2-font-mono)' }}
+              >
+                Authenticating EIP-712 intent and retrieving real-time intelligence from Arc...
               </p>
             </div>
           </div>
         )}
 
-        {/* ── STEP 2B: WALLET-CANCELLED SETTLEMENT (NO EMPTY REPORT SCREEN) ── */}
+        {/* ── STEP 2B: WALLET-CANCELLED SETTLEMENT ── */}
         {currentStep === 'canceled' && (
           <div className="flex-1 flex flex-col items-center justify-center p-6 sm:p-10 space-y-4 text-center animate-fade-in my-auto w-full">
-            {/* Cancelled Settlement Emblem (Obsidian Crimson) */}
-            <div className="relative w-28 h-28 flex items-center justify-center">
-              <div
-                className="absolute inset-0 rounded-full"
-                style={{
-                  background:
-                    'radial-gradient(circle, rgba(239, 68, 68, 0.34) 0%, rgba(220, 38, 38, 0.14) 46%, transparent 75%)',
-                }}
-              />
-              <div
-                className="absolute inset-2 rounded-full border"
-                style={{
-                  borderColor: 'var(--status-error-border, rgba(248, 113, 113, 0.38))',
-                  boxShadow: '0 0 36px rgba(239, 68, 68, 0.22), inset 0 0 18px rgba(239, 68, 68, 0.12)',
-                }}
-              />
-                <Ban
-                  className="w-14 h-14"
-                  style={{
-                    color: 'var(--status-error-accent, #f87171)',
-                    filter: 'drop-shadow(0 0 15px rgba(239, 68, 68, 0.55))',
-                  }}
-                />
+            <div className="relative w-24 h-24 flex items-center justify-center rounded-full bg-[var(--v2-danger-soft)] border border-[rgba(200,30,30,0.24)]">
+              <Ban className="w-11 h-11 text-[var(--v2-danger)]" />
             </div>
 
             <div className="space-y-2.5 max-w-md flex flex-col items-center">
               <h4
-                className="text-xl font-bold text-white tracking-tight"
-                style={{ fontFamily: 'var(--font-display, Outfit, sans-serif)' }}
+                className="text-xl font-semibold text-[var(--v2-ink)] tracking-tight"
+                style={{ fontFamily: 'var(--v2-font-sans)' }}
               >
-                Transaction Cancelled in Wallet
+                Transaction cancelled in wallet
               </h4>
-              <p className="text-xs font-mono leading-relaxed" style={{ color: 'var(--fp-3)' }}>
+              <p
+                className="text-xs leading-relaxed text-[var(--v2-ink-muted)]"
+                style={{ fontFamily: 'var(--v2-font-mono)' }}
+              >
                 Signature request was declined in your wallet. No USDC was charged via Circle Gateway x402.
               </p>
             </div>
@@ -4624,10 +4419,10 @@ export default function ServicePlaygroundModal({
                   soundService.play('pop')
                   setUserWantsConfigure(true)
                 }}
-                className="ai-focus-ring ub-action-btn group inline-flex items-center gap-1.5 rounded-full px-4 py-2.5 text-xs font-mono font-semibold text-white/85 hover:text-white cursor-pointer"
-                style={{ fontFamily: 'var(--fonts--space-mono)' }}
+                className="meridian-glass meridian-glass-btn v2-focus-ring group inline-flex items-center gap-1.5 rounded-full px-4 py-2.5 text-xs font-semibold text-[var(--v2-ink)] cursor-pointer transition-[background-color,border-color] duration-150"
+                style={{ fontFamily: 'var(--v2-font-sans)' }}
               >
-                <ArrowLeft className="w-3.5 h-3.5 text-[var(--secondary-colors--sky-sync)] group-hover:-translate-x-0.5 transition-transform" />
+                <ArrowLeft className="w-3.5 h-3.5 text-[var(--v2-accent)] group-hover:-translate-x-0.5 transition-transform" />
                 <span>Back to Configure</span>
               </button>
 
@@ -4635,21 +4430,17 @@ export default function ServicePlaygroundModal({
                 type="button"
                 onClick={() => void handleRun()}
                 disabled={!readiness.ready || Boolean(formValidationError)}
-                className="ai-focus-ring inline-flex items-center gap-1.5 rounded-full px-6 py-2 text-xs font-semibold text-white transition-all duration-200 hover:scale-[1.01] hover:brightness-110 active:scale-[0.98] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
-                style={{
-                  fontFamily: 'var(--font-app)',
-                  background: 'linear-gradient(135deg, #9896ff 0%, #7c3aed 100%)',
-                  boxShadow: '0 6px 22px rgba(152, 150, 255, 0.28)',
-                }}
+                className="meridian-cta-btn v2-focus-ring inline-flex items-center gap-1.5 rounded-full px-6 py-2.5 text-xs font-semibold text-white bg-[var(--v2-accent)] hover:bg-[var(--v2-accent-hover)] shadow-[0_12px_28px_-10px_rgba(11,83,191,0.48)] transition-[transform,background-color,box-shadow] duration-150 active:scale-[0.98] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                style={{ fontFamily: 'var(--v2-font-sans)' }}
               >
-                <span>Try Again</span>
+                <span>Try again</span>
                 <ArrowRight className="w-3.5 h-3.5" />
               </button>
             </div>
           </div>
         )}
 
-        {/* ── STEP 3: INTELLIGENCE REPORT (CLEAN, FULL-WIDTH, EXECUTIVE) ── */}
+        {/* ── STEP 3: INTELLIGENCE REPORT ── */}
         {currentStep === 'result' && (() => {
           const ticketObj =
             displayedJson && typeof displayedJson === 'object'
@@ -4679,7 +4470,6 @@ export default function ServicePlaygroundModal({
 
           return (
           <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-4 animate-fade-in">
-            {/* Content Display: VisualDataDashboard with unified single-row top command bar */}
             {displayedJson && (
             <div className="space-y-3">
               <VisualDataDashboard
@@ -4718,7 +4508,6 @@ export default function ServicePlaygroundModal({
             </div>
             )}
 
-            {/* Actionable Signal Card (external card for non-ticket services or raw JSON view) */}
             {!embedActionInTicket && executionResult?.success && executionResult.actionablePayload && (
               <div className="animate-fade-in pt-1">
                 <ServiceActionCard
@@ -4734,7 +4523,6 @@ export default function ServicePlaygroundModal({
               </div>
             )}
 
-            {/* Error Banner — names the cause and whether anything was charged */}
             {executionResult && !executionResult.success && executionResult.error && (
               <ServiceFailureBanner result={executionResult} />
             )}

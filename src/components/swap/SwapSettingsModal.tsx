@@ -30,9 +30,11 @@ export interface SwapSettingsModalProps {
   sourceNetwork?: React.ComponentProps<typeof SpeedFeeSelector>['sourceNetwork']
   mainnetFeePreview?: MainnetFeePreview
   arcLiveFeePreview?: ArcPriorityTiersPreview
+  evmGasLimit?: bigint
   gasNotice?: SwapGasNotice
   onSave: () => void
   disabled?: boolean
+  surface?: 'light' | 'dark'
 }
 
 export const SwapSettingsModal: React.FC<SwapSettingsModalProps> = ({
@@ -53,6 +55,7 @@ export const SwapSettingsModal: React.FC<SwapSettingsModalProps> = ({
   sourceNetwork,
   mainnetFeePreview,
   arcLiveFeePreview,
+  evmGasLimit,
   gasNotice,
   onSave,
   disabled = false,
@@ -75,42 +78,36 @@ export const SwapSettingsModal: React.FC<SwapSettingsModalProps> = ({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[250] flex items-center justify-center p-4 bg-black/70 backdrop-blur-md animate-fade-in overscroll-contain"
+      data-arcis-surface="light"
+      className="fixed inset-0 z-[250] flex items-center justify-center p-4 backdrop-blur-md animate-fade-in overscroll-contain"
+      style={{ backgroundColor: 'var(--v2-scrim)' }}
       onClick={onClose}
     >
       <div
         role="dialog"
         aria-modal="true"
         aria-label="Swap Settings"
-        className="w-full max-w-[480px] max-h-full overflow-y-auto touch-pan-y rounded-3xl p-6 sm:p-7 shadow-2xl relative border space-y-5 animate-scale-in"
-        style={{
-          background: 'linear-gradient(180deg, rgba(16, 20, 36, 0.98) 0%, rgba(10, 12, 22, 0.99) 100%)',
-          borderColor: 'rgba(255, 255, 255, 0.1)',
-          boxShadow: '0 24px 64px -12px rgba(0, 0, 0, 0.9), 0 0 32px rgba(99, 102, 241, 0.15)',
-          fontFamily: 'var(--font-app)',
-        }}
+        className="w-full max-h-full overflow-y-auto touch-pan-y relative border animate-scale-in max-w-[440px] modal-unzoom-100 rounded-2xl p-5 sm:p-6 space-y-4 bg-[var(--v2-surface-solid)] border-[var(--v2-border)] shadow-[0_28px_64px_-16px_rgba(11,26,51,0.22)]"
+        style={{ fontFamily: 'var(--v2-font-sans)' }}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-center justify-between pb-3.5 border-b border-white/[0.06]">
+        <div className="flex items-center justify-between pb-3.5 border-b border-[var(--v2-border)]">
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-xl flex items-center justify-center bg-[var(--purple-1)]/10 border border-[var(--purple-1)]/20 text-[var(--purple-1)]">
+            <div className="rounded-xl flex items-center justify-center shrink-0 w-9 h-9 bg-[var(--v2-accent-soft)] text-[var(--v2-accent)]">
               <Settings className="w-4 h-4" />
             </div>
             <div>
-              <h3 className="text-base font-semibold text-[var(--base-colors--white)] tracking-wide">
+              <h3 className="text-base font-semibold text-[var(--v2-ink)] tracking-[-0.015em]">
                 Swap Settings
               </h3>
-              <p className="text-[11px] text-[var(--fp-3)]">
-                {hasSpeedSettings ? 'Slippage and execution preferences' : 'Slippage preferences'}
-              </p>
             </div>
           </div>
           <button
             type="button"
             aria-label="Close Swap Settings"
             onClick={onClose}
-            className="w-8 h-8 rounded-full flex items-center justify-center text-[var(--fp-3)] hover:text-[var(--base-colors--white)] bg-white/[0.04] hover:bg-white/[0.1] border border-white/[0.06] transition-all cursor-pointer"
+            className="w-8 h-8 rounded-full flex items-center justify-center text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] bg-[var(--v2-surface-subtle)] hover:bg-[var(--v2-accent-soft)] border border-[var(--v2-border)] transition-colors cursor-pointer v2-focus-ring"
           >
             <X className="w-4 h-4" />
           </button>
@@ -119,15 +116,17 @@ export const SwapSettingsModal: React.FC<SwapSettingsModalProps> = ({
         {/* Slippage Tolerance */}
         <div>
           <div className="flex items-center justify-between">
-            <div className="flex items-center gap-1 text-[12px] font-semibold tracking-wide text-[var(--secondary-colors--static-ether)] ml-3">
-              <span style={{ fontFamily: 'var(--font-app)' }}>SLIPPAGE TOLERANCE</span>
+            <div className="flex items-center gap-1 font-semibold text-xs text-[var(--v2-ink-muted)] px-1">
+              <span style={{ fontFamily: 'var(--v2-font-sans)' }}>
+                Slippage tolerance
+              </span>
             </div>
-            <span className="text-xs text-[var(--purple-1)] font-semibold font-mono px-2 py-0.5 rounded-full bg-[var(--purple-1)]/10 border border-[var(--purple-1)]/20 mr-3">
+            <span className="text-xs text-[var(--v2-accent)] font-semibold font-mono v2-tabular px-2.5 py-0.5 rounded-full bg-[var(--v2-accent-soft)] border border-[var(--v2-accent)]/20">
               {formattedSlippagePct}%
             </span>
           </div>
 
-          <div className="p-2 rounded-2xl mt-2 space-y-2">
+          <div className="pt-2 px-0.5 space-y-2">
             <div className="grid grid-cols-5 gap-1.5 sm:gap-2">
               {(['0.1', '0.5', '1.0', '2.0'] as const).map((type) => (
                 <button
@@ -135,19 +134,11 @@ export const SwapSettingsModal: React.FC<SwapSettingsModalProps> = ({
                   type="button"
                   disabled={disabled}
                   onClick={() => onSelectPreset(type)}
-                  className={`py-2 px-1.5 sm:px-2.5 rounded-xl text-xs font-semibold transition-all text-center cursor-pointer ${
+                  className={`py-2 px-1.5 sm:px-2.5 rounded-xl text-xs font-semibold text-center cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed v2-tabular transition-[background-color,border-color,color,box-shadow] duration-150 v2-focus-ring ${
                     selectedSlippageType === type
-                      ? 'text-[var(--base-colors--white)] border border-[rgba(152,150,255,0.6)] shadow-sm'
-                      : 'text-[var(--fp-3)] hover:text-[var(--base-colors--white)] bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.06]'
+                      ? 'bg-[var(--v2-accent)] text-white border border-[var(--v2-accent)] shadow-[0_6px_16px_-6px_rgba(11,83,191,0.45)]'
+                      : 'bg-[var(--v2-surface-subtle)] hover:bg-[var(--v2-accent-soft)] text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] border border-[var(--v2-border)] hover:border-[var(--v2-border-strong)]'
                   }`}
-                  style={
-                    selectedSlippageType === type
-                      ? {
-                          background: 'linear-gradient(135deg, #9896ff 0%, #7c3aed 100%)',
-                          boxShadow: '0 4px 14px rgba(124, 58, 237, 0.35)',
-                        }
-                      : undefined
-                  }
                 >
                   {type}%
                 </button>
@@ -156,19 +147,11 @@ export const SwapSettingsModal: React.FC<SwapSettingsModalProps> = ({
                 type="button"
                 disabled={disabled}
                 onClick={onToggleCustom}
-                className={`py-2 px-2.5 rounded-xl text-xs font-semibold transition-all text-center cursor-pointer ${
+                className={`py-2 px-2.5 rounded-xl text-xs font-semibold text-center cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed transition-[background-color,border-color,color,box-shadow] duration-150 v2-focus-ring ${
                   selectedSlippageType === 'custom'
-                    ? 'text-white border border-[rgba(152,150,255,0.6)] shadow-sm'
-                    : 'text-slate-400 hover:text-white bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.06]'
+                    ? 'bg-[var(--v2-accent)] text-white border border-[var(--v2-accent)] shadow-[0_6px_16px_-6px_rgba(11,83,191,0.45)]'
+                    : 'bg-[var(--v2-surface-subtle)] hover:bg-[var(--v2-accent-soft)] text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] border border-[var(--v2-border)] hover:border-[var(--v2-border-strong)]'
                 }`}
-                style={
-                  selectedSlippageType === 'custom'
-                    ? {
-                        background: 'linear-gradient(135deg, #9896ff 0%, #7c3aed 100%)',
-                        boxShadow: '0 4px 14px rgba(124, 58, 237, 0.35)',
-                      }
-                    : undefined
-                }
               >
                 Custom
               </button>
@@ -188,14 +171,17 @@ export const SwapSettingsModal: React.FC<SwapSettingsModalProps> = ({
                     value={customSlippage}
                     onChange={onChangeCustom}
                     autoFocus
-                    className="w-full rounded-xl px-3.5 py-2 text-xs text-[var(--base-colors--white)] focus:outline-none transition-all pr-8 bg-white/[0.04] border border-[var(--purple-1)]/40 focus:border-[var(--purple-1)]"
+                    className="w-full rounded-xl px-3.5 py-2 text-base sm:text-xs v2-tabular text-[var(--v2-ink)] placeholder:text-[var(--v2-ink-subtle)] bg-[var(--v2-surface-solid)] border border-[var(--v2-control-border)] hover:border-[var(--v2-ink-muted)] focus:border-[var(--v2-accent)] focus:ring-2 focus:ring-[var(--v2-accent)]/15 focus:outline-none transition-[border-color,box-shadow] duration-150 pr-8"
                   />
-                  <span className="absolute right-3.5 top-1/2 -translate-y-1/2 text-xs font-semibold text-[var(--fp-3)]">
+                  <span className="absolute right-3.5 top-1/2 -translate-y-1/2 text-xs font-semibold text-[var(--v2-ink-muted)]">
                     %
                   </span>
                 </div>
                 {isSlippageOutOfBounds && (
-                  <div className="flex gap-2 text-xs text-[var(--secondary-colors--token-sand)] bg-[var(--secondary-colors--blockstream-gold)]/10 border border-[var(--secondary-colors--blockstream-gold)]/20 p-2 rounded-xl">
+                  <div
+                    role="status"
+                    className="flex gap-2 text-xs border p-2.5 rounded-xl text-[var(--v2-testnet)] bg-[var(--v2-testnet-soft)] border-[var(--v2-testnet)]/25"
+                  >
                     <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
                     <span>
                       Clamped to allowed range ({minSlippagePct}%–{maxSlippagePct}%). Applied: {formattedSlippagePct}%.
@@ -203,7 +189,10 @@ export const SwapSettingsModal: React.FC<SwapSettingsModalProps> = ({
                   </div>
                 )}
                 {isHighSlippageWarning && (
-                  <div className="flex gap-2 text-xs text-[var(--secondary-colors--token-sand)] bg-[var(--secondary-colors--blockstream-gold)]/10 border border-[var(--secondary-colors--blockstream-gold)]/20 p-2 rounded-xl">
+                  <div
+                    role="status"
+                    className="flex gap-2 text-xs border p-2.5 rounded-xl text-[var(--v2-testnet)] bg-[var(--v2-testnet-soft)] border-[var(--v2-testnet)]/25"
+                  >
                     <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
                     <span>High slippage may result in frontrunning or poor execution.</span>
                   </div>
@@ -217,6 +206,7 @@ export const SwapSettingsModal: React.FC<SwapSettingsModalProps> = ({
         {hasSpeedSettings ? (
           <div className="space-y-2 pt-1">
             <SpeedFeeSelector
+              surface="light"
               selectedTier={speedTier}
               onSelectTier={onSelectTier}
               context="swap"
@@ -225,30 +215,28 @@ export const SwapSettingsModal: React.FC<SwapSettingsModalProps> = ({
               sourceNetwork={sourceNetwork}
               mainnetFeePreview={mainnetFeePreview}
               arcLiveFeePreview={arcLiveFeePreview}
+              evmGasLimit={evmGasLimit}
               disabled={disabled}
             />
           </div>
         ) : gasNotice ? (
           <div className="space-y-2 pt-1">
-            <div className="flex items-center justify-between px-3">
+            <div className="flex items-center justify-between px-1">
               <span
-                className="text-[12px] font-semibold tracking-wide text-[var(--secondary-colors--static-ether)]"
-                style={{ fontFamily: 'var(--font-app)' }}
+                className="text-xs font-semibold text-[var(--v2-ink-muted)]"
+                style={{ fontFamily: 'var(--v2-font-sans)' }}
               >
-                NETWORK GAS &amp; PRIORITY
+                Network gas &amp; priority
               </span>
-              <span className="text-[10px] font-mono font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full bg-[var(--purple-1)]/10 text-[var(--purple-1)] border border-[var(--purple-1)]/25">
+              <span className="text-[10px] font-mono font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full bg-[var(--v2-accent-soft)] text-[var(--v2-accent)] border border-[var(--v2-accent)]/25">
                 {gasNotice.badge}
               </span>
             </div>
-            <div
-              className="p-3.5 rounded-2xl border border-[var(--color-brand-border)] space-y-1"
-              style={{ background: 'rgba(11, 13, 24, 0.65)' }}
-            >
-              <div className="text-xs font-semibold text-[var(--base-colors--white)]">
+            <div className="p-4 rounded-2xl border border-[var(--v2-border)] bg-[var(--v2-accent-soft)]/60 space-y-1">
+              <div className="text-xs font-semibold text-[var(--v2-ink)]">
                 {gasNotice.title}
               </div>
-              <p className="text-[11px] leading-relaxed text-[var(--fp-3)]">
+              <p className="text-xs leading-relaxed text-[var(--v2-ink-muted)]">
                 {gasNotice.description}
               </p>
             </div>
@@ -259,12 +247,8 @@ export const SwapSettingsModal: React.FC<SwapSettingsModalProps> = ({
         <button
           type="button"
           onClick={onSave}
-          className="w-full flex items-center justify-center gap-2 py-3.5 px-6 rounded-full text-xs sm:text-sm font-semibold tracking-wide text-white transition-all duration-200 cursor-pointer shadow-lg shadow-purple-500/25 hover:scale-[1.01] hover:brightness-110 active:scale-[0.98]"
-          style={{
-            fontFamily: 'var(--font-app)',
-            background: 'linear-gradient(135deg, #9896ff 0%, #7c3aed 100%)',
-            boxShadow: '0 6px 24px rgba(152, 150, 255, 0.3)',
-          }}
+          className="meridian-cta-btn w-full flex items-center justify-center gap-2 py-3 px-6 rounded-full text-sm font-semibold text-white bg-[var(--v2-accent)] hover:bg-[var(--v2-accent-hover)] shadow-[0_12px_28px_-10px_rgba(11,83,191,0.48)] transition-[transform,background-color,box-shadow] duration-150 active:scale-[0.97] cursor-pointer v2-focus-ring"
+          style={{ fontFamily: 'var(--v2-font-sans)' }}
         >
           <Save className="w-4 h-4 text-white" />
           <span>Save Settings</span>

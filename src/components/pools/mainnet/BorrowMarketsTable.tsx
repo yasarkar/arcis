@@ -1,5 +1,7 @@
+import { BalanceNotice, CatalogNotice, type CatalogNoticeProps } from './CatalogNotice'
+import { FilterPanel } from './FilterPanel'
 // src/components/pools/mainnet/BorrowMarketsTable.tsx
-// Interactive Morpho Variable Rate Markets table (14-column layout) styled with Arcis obsidian tokens.
+// Interactive Morpho Variable Rate Markets table (14-column layout) styled with USDC Liquid Meridian tokens.
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -9,8 +11,8 @@ import {
   Eye,
   EyeOff,
   Filter,
-  GripVertical,
   RotateCcw,
+  GripVertical,
   Search,
   Settings,
   SlidersHorizontal,
@@ -31,7 +33,7 @@ import {
   EMPTY_BORROW_FILTERS,
   countActiveBorrowAdvancedFilters,
   countActiveBorrowFilters,
-  filterAndSortBorrowMarkets,
+  marketUsd, filterAndSortBorrowMarkets, eligibleCollateral,
   loadBorrowColumnOrder,
   loadBorrowVisibleColumns,
   resolveLoanAssetUsdValue,
@@ -45,7 +47,7 @@ import {
 
 type OpenPopover = 'protocol' | 'loan' | 'collateral' | 'advanced' | 'columns' | null
 
-export interface BorrowMarketsTableProps {
+export interface BorrowMarketsTableProps extends CatalogNoticeProps {
   markets: readonly BorrowMarket[]
   activeLoanMarketIds: ReadonlySet<string>
   walletConnected: boolean
@@ -92,19 +94,17 @@ function toggleStringItem(list: string[], value: string): string[] {
   return list.includes(value) ? list.filter((item) => item !== value) : [...list, value]
 }
 
-const POPOVER_SURFACE_STYLE: React.CSSProperties = {
-  background: 'rgba(13, 16, 28, 0.96)',
-  backdropFilter: 'blur(24px)',
-  WebkitBackdropFilter: 'blur(24px)',
-  border: '1px solid rgba(255, 255, 255, 0.1)',
-  boxShadow: '0 20px 48px -12px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.04)',
-}
-
 const FILTER_PILL_STYLE = (active: boolean): React.CSSProperties => ({
-  color: active ? '#ffffff' : 'var(--fp-3)',
-  background: active ? 'rgba(152, 150, 255, 0.18)' : 'rgba(255, 255, 255, 0.035)',
-  border: active ? '1px solid rgba(152, 150, 255, 0.4)' : '1px solid rgba(255, 255, 255, 0.08)',
+  color: active ? 'var(--v2-accent-hover)' : 'var(--v2-ink-muted)',
+  background: active ? 'var(--v2-accent-soft)' : 'var(--v2-surface-solid)',
+  border: active ? '1px solid rgba(11, 83, 191, 0.25)' : '1px solid var(--v2-border)',
 })
+
+const USD_BADGE_STYLE: React.CSSProperties = {
+  color: 'var(--v2-ink-muted)',
+  background: 'var(--v2-surface-subtle)',
+  border: '1px solid var(--v2-border)',
+}
 
 function TokenBadge({
   symbol,
@@ -120,15 +120,11 @@ function TokenBadge({
   const icon = resolveTokenIcon(symbol, logoUri)
   const dimClass = size === 24 ? 'w-6 h-6' : 'w-5 h-5'
   const inner = icon ? (
-    <img src={icon} alt={symbol} className={`${dimClass} rounded-full bg-[#141727] object-contain shrink-0`} />
+    <img src={icon} alt={symbol} className={`${dimClass} rounded-full bg-[var(--v2-surface-subtle)] object-contain shrink-0`} />
   ) : (
     <span
-      className={`inline-flex items-center justify-center ${dimClass} rounded-full text-[8px] font-semibold shrink-0`}
-      style={{
-        fontFamily: 'var(--fonts--space-mono)',
-        background: 'rgba(152, 150, 255, 0.2)',
-        color: 'var(--purple-1)',
-      }}
+      className={`inline-flex items-center justify-center ${dimClass} rounded-full text-[8px] font-semibold shrink-0 bg-[var(--v2-accent-soft)] text-[var(--v2-accent-hover)]`}
+      style={{ fontFamily: 'var(--v2-font-mono)' }}
     >
       {symbol.slice(0, 2).toUpperCase()}
     </span>
@@ -141,7 +137,7 @@ function TokenBadge({
       <img
         src={ArcIcon}
         alt="Arc"
-        className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-[#0f1324] ring-1 ring-[#0f1324] object-contain"
+        className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-[var(--v2-surface-solid)] ring-1 ring-[var(--v2-surface-solid)] object-contain"
       />
     </span>
   )
@@ -166,20 +162,20 @@ function RangeInputPair({
 }) {
   return (
     <div className="space-y-1.5">
-      <span className="text-xs font-medium text-white/90 block">{label}</span>
+      <span className="text-xs font-medium text-[var(--v2-ink)] block">{label}</span>
       <div className="grid grid-cols-2 gap-2">
         <div className="relative">
           <input
             type="number"
             min={allowNegative ? undefined : 0}
             inputMode="decimal"
+            aria-label={`Minimum ${label} in ${suffix === "$" ? "USD" : "percent"}`}
             value={minValue}
             onChange={(e) => onMinChange(e.target.value)}
             placeholder="Min"
-            className="w-full pl-2.5 pr-6 py-1.5 rounded-xl text-xs text-white placeholder-[var(--fp-4)] tabular-nums focus:outline-none"
-            style={{ background: 'rgba(255, 255, 255, 0.06)', border: '1px solid rgba(255, 255, 255, 0.08)' }}
+            className="w-full pl-2.5 pr-6 py-1.5 rounded-lg text-xs text-[var(--v2-ink)] placeholder:text-[var(--v2-ink-subtle)] v2-tabular bg-[var(--v2-surface-solid)] border border-[var(--v2-control-border)] focus:border-[var(--v2-accent)] focus:outline-none focus:ring-2 focus:ring-[var(--v2-accent)]/15"
           />
-          <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px]" style={{ color: 'var(--fp-4)' }}>
+          <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px] text-[var(--v2-ink-subtle)]">
             {suffix}
           </span>
         </div>
@@ -188,13 +184,13 @@ function RangeInputPair({
             type="number"
             min={allowNegative ? undefined : 0}
             inputMode="decimal"
+            aria-label={`Maximum ${label} in ${suffix === "$" ? "USD" : "percent"}`}
             value={maxValue}
             onChange={(e) => onMaxChange(e.target.value)}
             placeholder="Max"
-            className="w-full pl-2.5 pr-6 py-1.5 rounded-xl text-xs text-white placeholder-[var(--fp-4)] tabular-nums focus:outline-none"
-            style={{ background: 'rgba(255, 255, 255, 0.06)', border: '1px solid rgba(255, 255, 255, 0.08)' }}
+            className="w-full pl-2.5 pr-6 py-1.5 rounded-lg text-xs text-[var(--v2-ink)] placeholder:text-[var(--v2-ink-subtle)] v2-tabular bg-[var(--v2-surface-solid)] border border-[var(--v2-control-border)] focus:border-[var(--v2-accent)] focus:outline-none focus:ring-2 focus:ring-[var(--v2-accent)]/15"
           />
-          <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px]" style={{ color: 'var(--fp-4)' }}>
+          <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px] text-[var(--v2-ink-subtle)]">
             {suffix}
           </span>
         </div>
@@ -214,24 +210,20 @@ function AmountWithUsdCell({
 }) {
   if (amount === null || amount === undefined || !Number.isFinite(amount)) {
     return (
-      <span className="text-xs" style={{ color: 'var(--fp-4)' }}>
+      <span className="text-xs text-[var(--v2-ink-muted)]">
         —
       </span>
     )
   }
   return (
-    <div style={{ fontFamily: 'var(--fonts--space-grotesk)' }}>
-      <div className="text-sm font-medium text-white whitespace-nowrap tabular-nums">
+    <div>
+      <div className="text-sm font-medium text-[var(--v2-ink)] whitespace-nowrap v2-tabular">
         {formatCompactAmount(amount)} {symbol}
       </div>
       {usd && (
         <span
-          className="inline-block mt-0.5 px-1.5 py-px rounded-full text-[10px] tabular-nums"
-          style={{
-            color: 'var(--fp-3)',
-            background: 'rgba(255, 255, 255, 0.04)',
-            border: '1px solid rgba(255, 255, 255, 0.06)',
-          }}
+          className="inline-block mt-0.5 px-1.5 py-px rounded-full text-[10px] v2-tabular"
+          style={USD_BADGE_STYLE}
         >
           {usd}
         </span>
@@ -245,6 +237,7 @@ export default function BorrowMarketsTable({
   activeLoanMarketIds,
   walletConnected,
   walletAssetBalances,
+  walletStatus, catalogError, onRefresh, onRetryBalances,
   tokenPrices,
   isLoading,
   onSelectMarket,
@@ -271,25 +264,6 @@ export default function BorrowMarketsTable({
     }
   }, [walletConnected, filters.inWalletOnly])
 
-  useEffect(() => {
-    const handlePointerDown = (event: MouseEvent) => {
-      if (openPopover && toolbarRef.current && !toolbarRef.current.contains(event.target as Node)) {
-        setOpenPopover(null)
-      }
-    }
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && openPopover) {
-        setOpenPopover(null)
-      }
-    }
-    document.addEventListener('mousedown', handlePointerDown)
-    document.addEventListener('keydown', handleKeyDown)
-    return () => {
-      document.removeEventListener('mousedown', handlePointerDown)
-      document.removeEventListener('keydown', handleKeyDown)
-    }
-  }, [openPopover])
-
   const facets = useMemo(() => {
     const protocolSet = new Set<string>()
     const loanAssetSet = new Set<string>()
@@ -302,16 +276,17 @@ export default function BorrowMarketsTable({
     for (const m of markets) {
       protocolSet.add(m.protocol.toUpperCase())
       const loanSym = m.loanAsset.symbol.toUpperCase()
-      const colSym = m.collateralAsset.symbol
       loanAssetSet.add(loanSym)
-      collateralSet.add(colSym)
       loanCounts.set(loanSym, (loanCounts.get(loanSym) ?? 0) + 1)
-      collateralCounts.set(colSym, (collateralCounts.get(colSym) ?? 0) + 1)
+      for (const asset of eligibleCollateral(m)) {
+        const colSym = asset.symbol
+        if (!colSym) continue
+        collateralSet.add(colSym)
+        collateralCounts.set(colSym, (collateralCounts.get(colSym) ?? 0) + 1)
+        if (!collateralLogoBySymbol.get(colSym) && asset.logoUri) collateralLogoBySymbol.set(colSym, asset.logoUri)
+      }
       if (!loanLogoBySymbol.get(loanSym) && m.loanAsset.logoUri) {
         loanLogoBySymbol.set(loanSym, m.loanAsset.logoUri)
-      }
-      if (!collateralLogoBySymbol.get(colSym) && m.collateralAsset.logoUri) {
-        collateralLogoBySymbol.set(colSym, m.collateralAsset.logoUri)
       }
     }
 
@@ -396,21 +371,13 @@ export default function BorrowMarketsTable({
   return (
     <div
       data-testid="borrow-markets-table"
-      className="w-full rounded-[28px] overflow-hidden"
-      style={{
-        background: 'linear-gradient(180deg, rgba(16, 20, 36, 0.96) 0%, rgba(11, 14, 25, 0.99) 100%)',
-        backdropFilter: 'blur(24px)',
-        WebkitBackdropFilter: 'blur(24px)',
-        border: '1px solid rgba(255, 255, 255, 0.08)',
-        boxShadow: '0 0 0 1px rgba(255, 255, 255, 0.04), 0 20px 48px -12px rgba(0, 0, 0, 0.65)',
-      }}
+      className="meridian-glass w-full rounded-2xl overflow-hidden"
     >
       {/* ── Table Toolbar (Protocol | Loan | Collateral | Advanced | In Wallet | Search | Column Settings) ── */}
       <div
         ref={toolbarRef}
         data-testid="listing-filters"
-        className="relative z-20 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 px-4 sm:px-5 py-3.5 border-b border-white/[0.08]"
-        style={{ background: 'rgba(255, 255, 255, 0.015)' }}
+        className="relative z-20 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 px-4 sm:px-5 py-3.5 border-b border-[var(--v2-border)] bg-[rgba(244,249,255,0.62)]"
       >
         {/* Left: Filter pills + In Wallet switch */}
         <div className="flex flex-wrap items-center gap-2">
@@ -419,71 +386,68 @@ export default function BorrowMarketsTable({
             <button
               type="button"
               data-testid="filter-trigger-protocol"
-              aria-haspopup="menu"
+              aria-haspopup="dialog"
               aria-expanded={openPopover === 'protocol'}
               onClick={() => setOpenPopover((p) => (p === 'protocol' ? null : 'protocol'))}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition-all cursor-pointer"
+              className="v2-focus-ring inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition-[background-color,border-color,color] duration-150 cursor-pointer hover:border-[var(--v2-border-strong)]"
               style={FILTER_PILL_STYLE(filters.protocols.length > 0)}
             >
-              <Filter size={12} style={{ color: 'var(--fp-4)' }} />
+              <Filter size={12} className="text-[var(--v2-ink-muted)]" />
               <span>Protocol{filters.protocols.length > 0 ? ` (${filters.protocols.length})` : ''}</span>
               <ChevronDown size={12} className={openPopover === 'protocol' ? 'rotate-180 transition-transform' : 'transition-transform'} />
             </button>
 
             {openPopover === 'protocol' && (
-              <div
-                role="menu"
-                className="absolute left-0 top-full mt-2 w-48 rounded-2xl p-2 z-50 space-y-1"
-                style={POPOVER_SURFACE_STYLE}
-              >
-                {facets.protocols.length === 0 ? (
-                  <div className="px-2.5 py-2 text-xs" style={{ color: 'var(--fp-4)' }}>No protocols</div>
-                ) : (
-                  facets.protocols.map((proto) => {
-                    const checked = filters.protocols.includes(proto)
-                    return (
-                      <button
-                        key={proto}
-                        type="button"
-                        role="menuitemcheckbox"
-                        aria-checked={checked}
-                        onClick={() =>
-                          setFilters((prev) => ({
-                            ...prev,
-                            protocols: toggleStringItem(prev.protocols, proto),
-                          }))
-                        }
-                        className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl text-xs text-white hover:bg-white/[0.06] cursor-pointer"
-                      >
-                        <span className="inline-flex items-center gap-2">
-                          <ProtocolIcon protocol={proto} size={12} />
-                          <span>{proto === 'MORPHO' ? 'Morpho' : proto}</span>
-                        </span>
-                        <span
-                          className="w-3.5 h-3.5 rounded border flex items-center justify-center text-[10px]"
-                          style={{
-                            borderColor: checked ? 'var(--purple-1)' : 'rgba(255,255,255,0.22)',
-                            background: checked ? 'rgba(152, 150, 255, 0.3)' : 'transparent',
-                            color: '#fff',
-                          }}
+              <FilterPanel anchor={toolbarRef} label="Filter by protocol" width={192} close={() => setOpenPopover(null)}>
+                <div className="p-2 space-y-1">
+                  {facets.protocols.length === 0 ? (
+                    <div className="px-2.5 py-2 text-xs text-[var(--v2-ink-muted)]">No protocols</div>
+                  ) : (
+                    facets.protocols.map((proto) => {
+                      const checked = filters.protocols.includes(proto)
+                      return (
+                        <button
+                          key={proto}
+                          type="button"
+                          role="checkbox"
+                          aria-checked={checked}
+                          onClick={() =>
+                            setFilters((prev) => ({
+                              ...prev,
+                              protocols: toggleStringItem(prev.protocols, proto),
+                            }))
+                          }
+                          className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs text-[var(--v2-ink)] hover:bg-[var(--v2-surface-subtle)] cursor-pointer transition-colors"
                         >
-                          {checked ? '✓' : ''}
-                        </span>
-                      </button>
-                    )
-                  })
-                )}
-                {filters.protocols.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setFilters((prev) => ({ ...prev, protocols: [] }))}
-                    className="w-full text-left px-2.5 pt-1.5 pb-1 text-[11px] border-t border-white/[0.06] hover:text-white cursor-pointer"
-                    style={{ color: 'var(--fp-4)' }}
-                  >
-                    Clear protocol
-                  </button>
-                )}
-              </div>
+                          <span className="inline-flex items-center gap-2">
+                            <ProtocolIcon protocol={proto} size={12} />
+                            <span>{proto === 'MORPHO' ? 'Morpho' : proto}</span>
+                          </span>
+                          <span
+                            className="w-3.5 h-3.5 rounded border flex items-center justify-center text-[10px]"
+                            style={{
+                              borderColor: checked ? 'var(--v2-accent)' : 'var(--v2-control-border)',
+                              background: checked ? 'var(--v2-accent)' : 'var(--v2-surface-solid)',
+                              color: '#fff',
+                            }}
+                          >
+                            {checked ? '✓' : ''}
+                          </span>
+                        </button>
+                      )
+                    })
+                  )}
+                  {filters.protocols.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setFilters((prev) => ({ ...prev, protocols: [] }))}
+                      className="w-full text-left px-2.5 pt-1.5 pb-1 text-[11px] border-t border-[var(--v2-border)] text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] cursor-pointer"
+                    >
+                      Clear protocol
+                    </button>
+                  )}
+                  </div>
+              </FilterPanel>
             )}
           </div>
 
@@ -492,13 +456,13 @@ export default function BorrowMarketsTable({
             <button
               type="button"
               data-testid="filter-trigger-loan"
-              aria-haspopup="menu"
+              aria-haspopup="dialog"
               aria-expanded={openPopover === 'loan'}
               onClick={() => setOpenPopover((p) => (p === 'loan' ? null : 'loan'))}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition-all cursor-pointer"
+              className="v2-focus-ring inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition-[background-color,border-color,color] duration-150 cursor-pointer hover:border-[var(--v2-border-strong)]"
               style={FILTER_PILL_STYLE(filters.loanAssets.length > 0)}
             >
-              <Filter size={12} style={{ color: 'var(--fp-4)' }} />
+              <Filter size={12} className="text-[var(--v2-ink-muted)]" />
               <span>Loan{filters.loanAssets.length > 0 ? ` (${filters.loanAssets.length})` : ''}</span>
               <ChevronDown size={12} className={openPopover === 'loan' ? 'rotate-180 transition-transform' : 'transition-transform'} />
             </button>
@@ -514,29 +478,23 @@ export default function BorrowMarketsTable({
                   : markets.length
 
               return (
-                <div
-                  role="dialog"
-                  aria-label="Filter by loan asset"
-                  className="absolute left-0 top-full mt-2 w-80 rounded-2xl overflow-hidden z-50"
-                  style={POPOVER_SURFACE_STYLE}
-                >
-                  <div className="flex items-center gap-2.5 px-3.5 py-2.5 border-b border-white/[0.08]">
-                    <Search size={14} className="shrink-0" style={{ color: 'var(--fp-4)' }} />
+                <FilterPanel anchor={toolbarRef} label="Filter by loan asset" width={320} close={() => setOpenPopover(null)}>
+                  <div className="flex items-center gap-2.5 px-3.5 py-2.5 border-b border-[var(--v2-border)]">
+                    <Search size={14} className="shrink-0 text-[var(--v2-ink-muted)]" />
                     <input
                       type="text"
                       value={loanSearch}
                       onChange={(e) => setLoanSearch(e.target.value)}
+                      aria-label="Search for loan asset"
                       placeholder="Search for loan asset"
-                      autoFocus
-                      className="w-full bg-transparent text-sm text-white placeholder-[var(--fp-4)] focus:outline-none"
+                      className="w-full bg-transparent text-sm text-[var(--v2-ink)] placeholder:text-[var(--v2-ink-subtle)] v2-focus-ring rounded-sm"
                     />
                     {loanSearch && (
                       <button
                         type="button"
                         aria-label="Clear loan search"
                         onClick={() => setLoanSearch('')}
-                        className="hover:text-white cursor-pointer"
-                        style={{ color: 'var(--fp-4)' }}
+                        className="text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] cursor-pointer rounded-sm"
                       >
                         <X size={13} />
                       </button>
@@ -545,7 +503,7 @@ export default function BorrowMarketsTable({
 
                   <div className="max-h-60 overflow-y-auto p-1.5 space-y-0.5">
                     {visibleAssets.length === 0 ? (
-                      <div className="px-3 py-3 text-xs text-center" style={{ color: 'var(--fp-4)' }}>
+                      <div className="px-3 py-3 text-xs text-center text-[var(--v2-ink-muted)]">
                         No loan assets found
                       </div>
                     ) : (
@@ -564,14 +522,14 @@ export default function BorrowMarketsTable({
                                 loanAssets: toggleStringItem(prev.loanAssets, asset),
                               }))
                             }
-                            className="w-full flex items-center justify-between gap-3 px-2.5 py-2 rounded-xl text-sm text-white hover:bg-white/[0.06] transition-colors cursor-pointer text-left"
+                            className="w-full flex items-center justify-between gap-3 px-2.5 py-2 rounded-lg text-sm text-[var(--v2-ink)] hover:bg-[var(--v2-surface-subtle)] transition-colors cursor-pointer text-left"
                           >
                             <span className="flex items-center gap-2.5 min-w-0">
                               <span
                                 className="w-4 h-4 shrink-0 rounded-[5px] border flex items-center justify-center text-[10px] transition-colors"
                                 style={{
-                                  borderColor: checked ? 'var(--purple-1)' : 'rgba(255,255,255,0.22)',
-                                  background: checked ? 'rgba(152, 150, 255, 0.3)' : 'rgba(255,255,255,0.03)',
+                                  borderColor: checked ? 'var(--v2-accent)' : 'var(--v2-control-border)',
+                                  background: checked ? 'var(--v2-accent)' : 'var(--v2-surface-solid)',
                                   color: '#fff',
                                 }}
                               >
@@ -580,10 +538,7 @@ export default function BorrowMarketsTable({
                               <TokenBadge symbol={asset} logoUri={facets.loanLogoBySymbol.get(asset)} showArcBadge />
                               <span className="truncate font-medium">{asset}</span>
                             </span>
-                            <span
-                              className="text-xs tabular-nums shrink-0"
-                              style={{ fontFamily: 'var(--fonts--space-grotesk)', color: 'var(--fp-3)' }}
-                            >
+                            <span className="text-xs v2-tabular shrink-0 text-[var(--v2-ink-muted)]">
                               {count}
                             </span>
                           </button>
@@ -592,8 +547,8 @@ export default function BorrowMarketsTable({
                     )}
                   </div>
 
-                  <div className="flex items-center justify-between px-3.5 py-2.5 border-t border-white/[0.08] text-xs">
-                    <span className="tabular-nums" style={{ color: 'var(--fp-3)' }}>
+                  <div className="flex items-center justify-between px-3.5 py-2.5 border-t border-[var(--v2-border)] text-xs">
+                    <span className="v2-tabular text-[var(--v2-ink-muted)]">
                       {selectedCount} {selectedCount === 1 ? 'market' : 'markets'}
                     </span>
                     <button
@@ -603,13 +558,12 @@ export default function BorrowMarketsTable({
                         setFilters((prev) => ({ ...prev, loanAssets: [] }))
                       }}
                       disabled={filters.loanAssets.length === 0 && !loanSearch}
-                      className="font-medium transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed hover:text-white"
-                      style={{ color: 'var(--fp-3)' }}
+                      className="font-medium text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                     >
                       Clear
                     </button>
                   </div>
-                </div>
+                </FilterPanel>
               )
             })()}
           </div>
@@ -619,13 +573,13 @@ export default function BorrowMarketsTable({
             <button
               type="button"
               data-testid="filter-trigger-collateral"
-              aria-haspopup="menu"
+              aria-haspopup="dialog"
               aria-expanded={openPopover === 'collateral'}
               onClick={() => setOpenPopover((p) => (p === 'collateral' ? null : 'collateral'))}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition-all cursor-pointer"
+              className="v2-focus-ring inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition-[background-color,border-color,color] duration-150 cursor-pointer hover:border-[var(--v2-border-strong)]"
               style={FILTER_PILL_STYLE(filters.collaterals.length > 0)}
             >
-              <Filter size={12} style={{ color: 'var(--fp-4)' }} />
+              <Filter size={12} className="text-[var(--v2-ink-muted)]" />
               <span>Collateral{filters.collaterals.length > 0 ? ` (${filters.collaterals.length})` : ''}</span>
               <ChevronDown size={12} className={openPopover === 'collateral' ? 'rotate-180 transition-transform' : 'transition-transform'} />
             </button>
@@ -637,33 +591,27 @@ export default function BorrowMarketsTable({
                 : facets.collaterals
               const selectedCount =
                 filters.collaterals.length > 0
-                  ? markets.filter((m) => filters.collaterals.includes(m.collateralAsset.symbol)).length
+                  ? markets.filter((m) => eligibleCollateral(m).some(asset => filters.collaterals.includes(asset.symbol))).length
                   : markets.length
 
               return (
-                <div
-                  role="dialog"
-                  aria-label="Filter by collateral"
-                  className="absolute left-0 top-full mt-2 w-80 rounded-2xl overflow-hidden z-50"
-                  style={POPOVER_SURFACE_STYLE}
-                >
-                  <div className="flex items-center gap-2.5 px-3.5 py-2.5 border-b border-white/[0.08]">
-                    <Search size={14} className="shrink-0" style={{ color: 'var(--fp-4)' }} />
+                <FilterPanel anchor={toolbarRef} label="Filter by collateral" width={320} close={() => setOpenPopover(null)}>
+                  <div className="flex items-center gap-2.5 px-3.5 py-2.5 border-b border-[var(--v2-border)]">
+                    <Search size={14} className="shrink-0 text-[var(--v2-ink-muted)]" />
                     <input
                       type="text"
                       value={collateralSearch}
                       onChange={(e) => setCollateralSearch(e.target.value)}
+                      aria-label="Search for collateral"
                       placeholder="Search for collateral"
-                      autoFocus
-                      className="w-full bg-transparent text-sm text-white placeholder-[var(--fp-4)] focus:outline-none"
+                      className="w-full bg-transparent text-sm text-[var(--v2-ink)] placeholder:text-[var(--v2-ink-subtle)] v2-focus-ring rounded-sm"
                     />
                     {collateralSearch && (
                       <button
                         type="button"
                         aria-label="Clear collateral search"
                         onClick={() => setCollateralSearch('')}
-                        className="hover:text-white cursor-pointer"
-                        style={{ color: 'var(--fp-4)' }}
+                        className="text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] cursor-pointer rounded-sm"
                       >
                         <X size={13} />
                       </button>
@@ -672,7 +620,7 @@ export default function BorrowMarketsTable({
 
                   <div className="max-h-60 overflow-y-auto p-1.5 space-y-0.5">
                     {visibleCollaterals.length === 0 ? (
-                      <div className="px-3 py-3 text-xs text-center" style={{ color: 'var(--fp-4)' }}>
+                      <div className="px-3 py-3 text-xs text-center text-[var(--v2-ink-muted)]">
                         No collateral assets found
                       </div>
                     ) : (
@@ -691,14 +639,14 @@ export default function BorrowMarketsTable({
                                 collaterals: toggleStringItem(prev.collaterals, sym),
                               }))
                             }
-                            className="w-full flex items-center justify-between gap-3 px-2.5 py-2 rounded-xl text-sm text-white hover:bg-white/[0.06] transition-colors cursor-pointer text-left"
+                            className="w-full flex items-center justify-between gap-3 px-2.5 py-2 rounded-lg text-sm text-[var(--v2-ink)] hover:bg-[var(--v2-surface-subtle)] transition-colors cursor-pointer text-left"
                           >
                             <span className="flex items-center gap-2.5 min-w-0">
                               <span
                                 className="w-4 h-4 shrink-0 rounded-[5px] border flex items-center justify-center text-[10px] transition-colors"
                                 style={{
-                                  borderColor: checked ? 'var(--purple-1)' : 'rgba(255,255,255,0.22)',
-                                  background: checked ? 'rgba(152, 150, 255, 0.3)' : 'rgba(255,255,255,0.03)',
+                                  borderColor: checked ? 'var(--v2-accent)' : 'var(--v2-control-border)',
+                                  background: checked ? 'var(--v2-accent)' : 'var(--v2-surface-solid)',
                                   color: '#fff',
                                 }}
                               >
@@ -707,10 +655,7 @@ export default function BorrowMarketsTable({
                               <TokenBadge symbol={sym} logoUri={facets.collateralLogoBySymbol.get(sym)} showArcBadge />
                               <span className="truncate font-medium">{sym}</span>
                             </span>
-                            <span
-                              className="text-xs tabular-nums shrink-0"
-                              style={{ fontFamily: 'var(--fonts--space-grotesk)', color: 'var(--fp-3)' }}
-                            >
+                            <span className="text-xs v2-tabular shrink-0 text-[var(--v2-ink-muted)]">
                               {count}
                             </span>
                           </button>
@@ -719,8 +664,8 @@ export default function BorrowMarketsTable({
                     )}
                   </div>
 
-                  <div className="flex items-center justify-between px-3.5 py-2.5 border-t border-white/[0.08] text-xs">
-                    <span className="tabular-nums" style={{ color: 'var(--fp-3)' }}>
+                  <div className="flex items-center justify-between px-3.5 py-2.5 border-t border-[var(--v2-border)] text-xs">
+                    <span className="v2-tabular text-[var(--v2-ink-muted)]">
                       {selectedCount} {selectedCount === 1 ? 'market' : 'markets'}
                     </span>
                     <button
@@ -730,13 +675,12 @@ export default function BorrowMarketsTable({
                         setFilters((prev) => ({ ...prev, collaterals: [] }))
                       }}
                       disabled={filters.collaterals.length === 0 && !collateralSearch}
-                      className="font-medium transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed hover:text-white"
-                      style={{ color: 'var(--fp-3)' }}
+                      className="font-medium text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                     >
                       Clear
                     </button>
                   </div>
-                </div>
+                </FilterPanel>
               )
             })()}
           </div>
@@ -749,282 +693,268 @@ export default function BorrowMarketsTable({
               aria-haspopup="dialog"
               aria-expanded={openPopover === 'advanced'}
               onClick={() => setOpenPopover((p) => (p === 'advanced' ? null : 'advanced'))}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition-all cursor-pointer"
+              className="v2-focus-ring inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition-[background-color,border-color,color] duration-150 cursor-pointer hover:border-[var(--v2-border-strong)]"
               style={FILTER_PILL_STYLE(activeAdvancedCount > 0)}
             >
-              <SlidersHorizontal size={12} style={{ color: 'var(--fp-4)' }} />
+              <SlidersHorizontal size={12} className="text-[var(--v2-ink-muted)]" />
               <span>Advanced{activeAdvancedCount > 0 ? ` (${activeAdvancedCount})` : ''}</span>
             </button>
 
             {openPopover === 'advanced' && (
-              <div
-                role="dialog"
-                aria-label="Advanced market filters"
-                className="absolute left-0 top-full mt-2 w-[316px] rounded-2xl p-4 z-50 space-y-3 max-h-[75vh] overflow-y-auto"
-                style={POPOVER_SURFACE_STYLE}
-              >
-                <div className="flex items-center justify-between gap-3">
-                  <Tooltip
-                    portal
-                    position="top"
-                    align="start"
-                    maxWidth={260}
-                    content="All markets are shown by default. Turn this on to hide markets with zero market liquidity."
-                  >
-                    <span
-                      className="text-[13px] font-medium text-white border-b border-dotted pb-px cursor-help"
-                      style={{ borderColor: 'rgba(255, 255, 255, 0.35)' }}
+              <FilterPanel anchor={toolbarRef} label="Advanced market filters" width={316} close={() => setOpenPopover(null)}>
+                <div className="p-4 space-y-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <Tooltip
+                      surface="light"
+                      portal
+                      position="top"
+                      align="start"
+                      maxWidth={260}
+                      content="All markets are shown by default. Turn this on to hide markets with zero market liquidity."
                     >
-                      Has liquidity only
-                    </span>
-                  </Tooltip>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={filters.hasLiquidityOnly}
-                    aria-label="Show markets with available liquidity only"
-                    onClick={() => setFilters((prev) => ({ ...prev, hasLiquidityOnly: !prev.hasLiquidityOnly }))}
-                    className="relative inline-flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition-colors cursor-pointer"
-                    style={{
-                      background: filters.hasLiquidityOnly
-                        ? 'linear-gradient(135deg, var(--purple-1) 0%, #6366f1 100%)'
-                        : 'rgba(255, 255, 255, 0.14)',
-                      border: '1px solid rgba(255, 255, 255, 0.12)',
-                    }}
-                  >
-                    <span
-                      className="block w-3.5 h-3.5 rounded-full bg-white transition-transform duration-200"
-                      style={{ transform: filters.hasLiquidityOnly ? 'translateX(16px)' : 'translateX(0)' }}
-                    />
-                  </button>
-                </div>
-
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[13px] font-medium text-white">Collateral exposure</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAdvancedCollateralSearch('')
-                      setAdvancedSubSection((s) => (s === 'exposure' ? null : 'exposure'))
-                    }}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium cursor-pointer hover:text-white transition-colors"
-                    style={{
-                      color: filters.collaterals.length > 0 || advancedSubSection === 'exposure' ? '#ffffff' : 'var(--fp-3)',
-                      background: advancedSubSection === 'exposure' ? 'rgba(255, 255, 255, 0.08)' : 'transparent',
-                      border: advancedSubSection === 'exposure' ? '1px solid rgba(255, 255, 255, 0.12)' : '1px solid transparent',
-                    }}
-                  >
-                    <Filter size={12} />
-                    <span>{filters.collaterals.length > 0 ? `${filters.collaterals.length} selected` : 'All'}</span>
-                  </button>
-                </div>
-
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[13px] font-medium text-white">Collateral exclusion</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAdvancedCollateralSearch('')
-                      setAdvancedSubSection((s) => (s === 'exclusion' ? null : 'exclusion'))
-                    }}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium cursor-pointer hover:text-white transition-colors"
-                    style={{
-                      color: filters.excludedCollaterals.length > 0 || advancedSubSection === 'exclusion' ? '#ffffff' : 'var(--fp-3)',
-                      background: advancedSubSection === 'exclusion' ? 'rgba(255, 255, 255, 0.08)' : 'transparent',
-                      border: advancedSubSection === 'exclusion' ? '1px solid rgba(255, 255, 255, 0.12)' : '1px solid transparent',
-                    }}
-                  >
-                    <Filter size={12} />
-                    <span>{filters.excludedCollaterals.length > 0 ? `${filters.excludedCollaterals.length} excluded` : 'None'}</span>
-                  </button>
-                </div>
-
-                {advancedSubSection !== null && (() => {
-                  const isExclusion = advancedSubSection === 'exclusion'
-                  const selectedList = isExclusion ? filters.excludedCollaterals : filters.collaterals
-                  const q = advancedCollateralSearch.trim().toLowerCase()
-                  const visibleCollaterals = q
-                    ? facets.collaterals.filter((sym) => sym.toLowerCase().includes(q))
-                    : facets.collaterals
-
-                  return (
-                    <div
-                      className="rounded-xl overflow-hidden"
-                      style={{ background: 'rgba(255, 255, 255, 0.03)', border: '1px solid rgba(255, 255, 255, 0.08)' }}
+                      <span className="text-[13px] font-medium text-[var(--v2-ink)] border-b border-dotted border-[var(--v2-control-border)] pb-px cursor-help">
+                        Has liquidity only
+                      </span>
+                    </Tooltip>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={filters.hasLiquidityOnly}
+                      aria-label="Show markets with available liquidity only"
+                      onClick={() => setFilters((prev) => ({ ...prev, hasLiquidityOnly: !prev.hasLiquidityOnly }))}
+                      className="relative inline-flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition-colors cursor-pointer"
+                      style={{
+                        background: filters.hasLiquidityOnly ? 'var(--v2-accent)' : 'rgba(100, 125, 155, 0.35)',
+                        border: filters.hasLiquidityOnly ? '1px solid var(--v2-accent)' : '1px solid rgba(11, 83, 191, 0.16)',
+                      }}
                     >
-                      <div className="flex items-center gap-2 px-3 py-2 border-b border-white/[0.08]">
-                        <Search size={13} style={{ color: 'var(--fp-4)' }} />
-                        <input
-                          type="text"
-                          value={advancedCollateralSearch}
-                          onChange={(e) => setAdvancedCollateralSearch(e.target.value)}
-                          placeholder={isExclusion ? 'Exclude collateral...' : 'Include collateral...'}
-                          className="w-full min-w-0 bg-transparent text-xs text-white placeholder-[var(--fp-4)] focus:outline-none"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setAdvancedCollateralSearch('')
-                            setFilters((prev) =>
-                              isExclusion ? { ...prev, excludedCollaterals: [] } : { ...prev, collaterals: [] }
-                            )
-                          }}
-                          className="text-[11px] hover:text-white cursor-pointer"
-                          style={{ color: 'var(--fp-3)' }}
-                        >
-                          Clear
-                        </button>
-                      </div>
-                      <div className="max-h-36 overflow-y-auto p-1 space-y-0.5">
-                        {visibleCollaterals.map((sym) => {
-                          const checked = selectedList.includes(sym)
-                          return (
-                            <button
-                              key={`${advancedSubSection}-${sym}`}
-                              type="button"
-                              role="checkbox"
-                              aria-checked={checked}
-                              onClick={() =>
-                                setFilters((prev) =>
-                                  isExclusion
-                                    ? { ...prev, excludedCollaterals: toggleStringItem(prev.excludedCollaterals, sym) }
-                                    : { ...prev, collaterals: toggleStringItem(prev.collaterals, sym) }
-                                )
-                              }
-                              className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-xs text-white hover:bg-white/[0.06] cursor-pointer text-left"
-                            >
-                              <span className="flex items-center gap-2 min-w-0">
-                                <span
-                                  className="w-3.5 h-3.5 shrink-0 rounded border flex items-center justify-center text-[9px]"
-                                  style={{
-                                    borderColor: checked ? 'var(--purple-1)' : 'rgba(255,255,255,0.22)',
-                                    background: checked ? 'rgba(152, 150, 255, 0.3)' : 'transparent',
-                                    color: '#fff',
-                                  }}
-                                >
-                                  {checked ? '✓' : ''}
+                      <span
+                        className="block w-3.5 h-3.5 rounded-full bg-white shadow-sm transition-transform duration-200"
+                        style={{ transform: filters.hasLiquidityOnly ? 'translateX(16px)' : 'translateX(0)' }}
+                      />
+                    </button>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[13px] font-medium text-[var(--v2-ink)]">Collateral exposure</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAdvancedCollateralSearch('')
+                        setAdvancedSubSection((s) => (s === 'exposure' ? null : 'exposure'))
+                      }}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium cursor-pointer hover:text-[var(--v2-ink)] transition-colors"
+                      style={{
+                        color: filters.collaterals.length > 0 || advancedSubSection === 'exposure' ? 'var(--v2-accent-hover)' : 'var(--v2-ink-muted)',
+                        background: advancedSubSection === 'exposure' ? 'var(--v2-accent-soft)' : 'transparent',
+                        border: advancedSubSection === 'exposure' ? '1px solid rgba(11, 83, 191, 0.2)' : '1px solid transparent',
+                      }}
+                    >
+                      <Filter size={12} />
+                      <span>{filters.collaterals.length > 0 ? `${filters.collaterals.length} selected` : 'All'}</span>
+                    </button>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[13px] font-medium text-[var(--v2-ink)]">Collateral exclusion</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAdvancedCollateralSearch('')
+                        setAdvancedSubSection((s) => (s === 'exclusion' ? null : 'exclusion'))
+                      }}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium cursor-pointer hover:text-[var(--v2-ink)] transition-colors"
+                      style={{
+                        color: filters.excludedCollaterals.length > 0 || advancedSubSection === 'exclusion' ? 'var(--v2-accent-hover)' : 'var(--v2-ink-muted)',
+                        background: advancedSubSection === 'exclusion' ? 'var(--v2-accent-soft)' : 'transparent',
+                        border: advancedSubSection === 'exclusion' ? '1px solid rgba(11, 83, 191, 0.2)' : '1px solid transparent',
+                      }}
+                    >
+                      <Filter size={12} />
+                      <span>{filters.excludedCollaterals.length > 0 ? `${filters.excludedCollaterals.length} excluded` : 'None'}</span>
+                    </button>
+                  </div>
+
+                  {advancedSubSection !== null && (() => {
+                    const isExclusion = advancedSubSection === 'exclusion'
+                    const selectedList = isExclusion ? filters.excludedCollaterals : filters.collaterals
+                    const q = advancedCollateralSearch.trim().toLowerCase()
+                    const visibleCollaterals = q
+                      ? facets.collaterals.filter((sym) => sym.toLowerCase().includes(q))
+                      : facets.collaterals
+
+                    return (
+                      <div className="rounded-xl overflow-hidden bg-[var(--v2-surface-solid)] border border-[var(--v2-border)]">
+                        <div className="flex items-center gap-2 px-3 py-2 border-b border-[var(--v2-border)]">
+                          <Search size={13} className="text-[var(--v2-ink-muted)]" />
+                          <input
+                            type="text"
+                            value={advancedCollateralSearch}
+                            onChange={(e) => setAdvancedCollateralSearch(e.target.value)}
+                            aria-label={isExclusion ? "Exclude collateral" : "Include collateral"}
+                            placeholder={isExclusion ? 'Exclude collateral...' : 'Include collateral...'}
+                            className="w-full min-w-0 bg-transparent text-xs text-[var(--v2-ink)] placeholder:text-[var(--v2-ink-subtle)] v2-focus-ring rounded-sm"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setAdvancedCollateralSearch('')
+                              setFilters((prev) =>
+                                isExclusion ? { ...prev, excludedCollaterals: [] } : { ...prev, collaterals: [] }
+                              )
+                            }}
+                            className="text-[11px] text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] cursor-pointer"
+                          >
+                            Clear
+                          </button>
+                        </div>
+                        <div className="max-h-36 overflow-y-auto p-1 space-y-0.5">
+                          {visibleCollaterals.map((sym) => {
+                            const checked = selectedList.includes(sym)
+                            return (
+                              <button
+                                key={`${advancedSubSection}-${sym}`}
+                                type="button"
+                                role="checkbox"
+                                aria-checked={checked}
+                                onClick={() =>
+                                  setFilters((prev) =>
+                                    isExclusion
+                                      ? { ...prev, excludedCollaterals: toggleStringItem(prev.excludedCollaterals, sym) }
+                                      : { ...prev, collaterals: toggleStringItem(prev.collaterals, sym) }
+                                  )
+                                }
+                                className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-xs text-[var(--v2-ink)] hover:bg-[var(--v2-surface-subtle)] cursor-pointer text-left"
+                              >
+                                <span className="flex items-center gap-2 min-w-0">
+                                  <span
+                                    className="w-3.5 h-3.5 shrink-0 rounded border flex items-center justify-center text-[9px]"
+                                    style={{
+                                      borderColor: checked ? 'var(--v2-accent)' : 'var(--v2-control-border)',
+                                      background: checked ? 'var(--v2-accent)' : 'var(--v2-surface-solid)',
+                                      color: '#fff',
+                                    }}
+                                  >
+                                    {checked ? '✓' : ''}
+                                  </span>
+                                  <TokenBadge symbol={sym} logoUri={facets.collateralLogoBySymbol.get(sym)} />
+                                  <span className="truncate">{sym}</span>
                                 </span>
-                                <TokenBadge symbol={sym} logoUri={facets.collateralLogoBySymbol.get(sym)} />
-                                <span className="truncate">{sym}</span>
-                              </span>
-                              <span className="tabular-nums" style={{ color: 'var(--fp-4)' }}>
-                                {facets.collateralCounts.get(sym) ?? 0}
-                              </span>
-                            </button>
-                          )
-                        })}
+                                <span className="v2-tabular text-[var(--v2-ink-muted)]">
+                                  {facets.collateralCounts.get(sym) ?? 0}
+                                </span>
+                              </button>
+                            )
+                          })}
+                        </div>
                       </div>
-                    </div>
-                  )
-                })()}
+                    )
+                  })()}
 
-                <RangeInputPair
-                  label="Outstanding Loans"
-                  minValue={filters.minOutstandingLoans}
-                  maxValue={filters.maxOutstandingLoans}
-                  onMinChange={(v) => setFilters((prev) => ({ ...prev, minOutstandingLoans: v }))}
-                  onMaxChange={(v) => setFilters((prev) => ({ ...prev, maxOutstandingLoans: v }))}
-                  suffix="$"
-                />
-                <RangeInputPair
-                  label="Total Liquidity"
-                  minValue={filters.minTotalLiquidity}
-                  maxValue={filters.maxTotalLiquidity}
-                  onMinChange={(v) => setFilters((prev) => ({ ...prev, minTotalLiquidity: v }))}
-                  onMaxChange={(v) => setFilters((prev) => ({ ...prev, maxTotalLiquidity: v }))}
-                  suffix="$"
-                />
-                <RangeInputPair
-                  label="Market Liquidity"
-                  minValue={filters.minMarketLiquidity}
-                  maxValue={filters.maxMarketLiquidity}
-                  onMinChange={(v) => setFilters((prev) => ({ ...prev, minMarketLiquidity: v }))}
-                  onMaxChange={(v) => setFilters((prev) => ({ ...prev, maxMarketLiquidity: v }))}
-                  suffix="$"
-                />
-                <RangeInputPair
-                  label="Total Collateral"
-                  minValue={filters.minTotalCollateral}
-                  maxValue={filters.maxTotalCollateral}
-                  onMinChange={(v) => setFilters((prev) => ({ ...prev, minTotalCollateral: v }))}
-                  onMaxChange={(v) => setFilters((prev) => ({ ...prev, maxTotalCollateral: v }))}
-                  suffix="$"
-                />
-                <RangeInputPair
-                  label="Borrow Rate (6h)"
-                  minValue={filters.minBorrowRate6h}
-                  maxValue={filters.maxBorrowRate6h}
-                  onMinChange={(v) => setFilters((prev) => ({ ...prev, minBorrowRate6h: v }))}
-                  onMaxChange={(v) => setFilters((prev) => ({ ...prev, maxBorrowRate6h: v }))}
-                  suffix="%"
-                  allowNegative
-                />
-                <RangeInputPair
-                  label="Lend Rate (6h)"
-                  minValue={filters.minLendRate6h}
-                  maxValue={filters.maxLendRate6h}
-                  onMinChange={(v) => setFilters((prev) => ({ ...prev, minLendRate6h: v }))}
-                  onMaxChange={(v) => setFilters((prev) => ({ ...prev, maxLendRate6h: v }))}
-                  suffix="%"
-                  allowNegative
-                />
-                <RangeInputPair
-                  label="LLTV"
-                  minValue={filters.minLltv}
-                  maxValue={filters.maxLltv}
-                  onMinChange={(v) => setFilters((prev) => ({ ...prev, minLltv: v }))}
-                  onMaxChange={(v) => setFilters((prev) => ({ ...prev, maxLltv: v }))}
-                  suffix="%"
-                />
-                <RangeInputPair
-                  label="Utilization"
-                  minValue={filters.minUtilization}
-                  maxValue={filters.maxUtilization}
-                  onMinChange={(v) => setFilters((prev) => ({ ...prev, minUtilization: v }))}
-                  onMaxChange={(v) => setFilters((prev) => ({ ...prev, maxUtilization: v }))}
-                  suffix="%"
-                />
+                  <RangeInputPair
+                    label="Outstanding Loans"
+                    minValue={filters.minOutstandingLoans}
+                    maxValue={filters.maxOutstandingLoans}
+                    onMinChange={(v) => setFilters((prev) => ({ ...prev, minOutstandingLoans: v }))}
+                    onMaxChange={(v) => setFilters((prev) => ({ ...prev, maxOutstandingLoans: v }))}
+                    suffix="$"
+                  />
+                  <RangeInputPair
+                    label="Hub / Total Liquidity"
+                    minValue={filters.minTotalLiquidity}
+                    maxValue={filters.maxTotalLiquidity}
+                    onMinChange={(v) => setFilters((prev) => ({ ...prev, minTotalLiquidity: v }))}
+                    onMaxChange={(v) => setFilters((prev) => ({ ...prev, maxTotalLiquidity: v }))}
+                    suffix="$"
+                  />
+                  <RangeInputPair
+                    label="Market Liquidity"
+                    minValue={filters.minMarketLiquidity}
+                    maxValue={filters.maxMarketLiquidity}
+                    onMinChange={(v) => setFilters((prev) => ({ ...prev, minMarketLiquidity: v }))}
+                    onMaxChange={(v) => setFilters((prev) => ({ ...prev, maxMarketLiquidity: v }))}
+                    suffix="$"
+                  />
+                  <RangeInputPair
+                    label="Reserve Supply / Total Collateral"
+                    minValue={filters.minTotalCollateral}
+                    maxValue={filters.maxTotalCollateral}
+                    onMinChange={(v) => setFilters((prev) => ({ ...prev, minTotalCollateral: v }))}
+                    onMaxChange={(v) => setFilters((prev) => ({ ...prev, maxTotalCollateral: v }))}
+                    suffix="$"
+                  />
+                  <RangeInputPair
+                    label="Borrow Rate (6h)"
+                    minValue={filters.minBorrowRate6h}
+                    maxValue={filters.maxBorrowRate6h}
+                    onMinChange={(v) => setFilters((prev) => ({ ...prev, minBorrowRate6h: v }))}
+                    onMaxChange={(v) => setFilters((prev) => ({ ...prev, maxBorrowRate6h: v }))}
+                    suffix="%"
+                    allowNegative
+                  />
+                  <RangeInputPair
+                    label="Lend Rate (6h)"
+                    minValue={filters.minLendRate6h}
+                    maxValue={filters.maxLendRate6h}
+                    onMinChange={(v) => setFilters((prev) => ({ ...prev, minLendRate6h: v }))}
+                    onMaxChange={(v) => setFilters((prev) => ({ ...prev, maxLendRate6h: v }))}
+                    suffix="%"
+                    allowNegative
+                  />
+                  <RangeInputPair
+                    label="Morpho LLTV"
+                    minValue={filters.minLltv}
+                    maxValue={filters.maxLltv}
+                    onMinChange={(v) => setFilters((prev) => ({ ...prev, minLltv: v }))}
+                    onMaxChange={(v) => setFilters((prev) => ({ ...prev, maxLltv: v }))}
+                    suffix="%"
+                  />
+                  <RangeInputPair
+                    label="Utilization"
+                    minValue={filters.minUtilization}
+                    maxValue={filters.maxUtilization}
+                    onMinChange={(v) => setFilters((prev) => ({ ...prev, minUtilization: v }))}
+                    onMaxChange={(v) => setFilters((prev) => ({ ...prev, maxUtilization: v }))}
+                    suffix="%"
+                  />
 
-                <div className="pt-1">
-                  <button
-                    type="button"
-                    disabled={activeAdvancedCount === 0}
-                    onClick={() => {
-                      setAdvancedSubSection(null)
-                      setFilters((prev) => ({
-                        ...prev,
-                        collaterals: [],
-                        excludedCollaterals: [],
-                        hasLiquidityOnly: false,
-                        minOutstandingLoans: '',
-                        maxOutstandingLoans: '',
-                        minTotalLiquidity: '',
-                        maxTotalLiquidity: '',
-                        minMarketLiquidity: '',
-                        maxMarketLiquidity: '',
-                        minTotalCollateral: '',
-                        maxTotalCollateral: '',
-                        minBorrowRate6h: '',
-                        maxBorrowRate6h: '',
-                        minLendRate6h: '',
-                        maxLendRate6h: '',
-                        minLltv: '',
-                        maxLltv: '',
-                        minUtilization: '',
-                        maxUtilization: '',
-                      }))
-                    }}
-                    className="px-3.5 py-1.5 rounded-xl text-xs font-medium transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed hover:bg-white/[0.08]"
-                    style={{
-                      color: activeAdvancedCount > 0 ? '#ffffff' : 'var(--fp-3)',
-                      background: 'rgba(255, 255, 255, 0.05)',
-                      border: '1px solid rgba(255, 255, 255, 0.08)',
-                    }}
-                  >
-                    Reset
-                  </button>
-                </div>
-              </div>
+                  <div className="pt-1">
+                    <button
+                      type="button"
+                      disabled={activeAdvancedCount === 0}
+                      onClick={() => {
+                        setAdvancedSubSection(null)
+                        setFilters((prev) => ({
+                          ...prev,
+                          collaterals: [],
+                          excludedCollaterals: [],
+                          hasLiquidityOnly: false,
+                          minOutstandingLoans: '',
+                          maxOutstandingLoans: '',
+                          minTotalLiquidity: '',
+                          maxTotalLiquidity: '',
+                          minMarketLiquidity: '',
+                          maxMarketLiquidity: '',
+                          minTotalCollateral: '',
+                          maxTotalCollateral: '',
+                          minBorrowRate6h: '',
+                          maxBorrowRate6h: '',
+                          minLendRate6h: '',
+                          maxLendRate6h: '',
+                          minLltv: '',
+                          maxLltv: '',
+                          minUtilization: '',
+                          maxUtilization: '',
+                        }))
+                      }}
+                      className="px-3.5 py-1.5 rounded-full text-xs font-medium transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed bg-[var(--v2-surface-subtle)] hover:bg-[var(--v2-accent-soft)] border border-[var(--v2-border)]"
+                      style={{ color: activeAdvancedCount > 0 ? 'var(--v2-ink)' : 'var(--v2-ink-muted)' }}
+                    >
+                      Reset
+                    </button>
+                  </div>
+                  </div>
+              </FilterPanel>
             )}
           </div>
 
@@ -1033,11 +963,11 @@ export default function BorrowMarketsTable({
             className="inline-flex items-center gap-2 pl-2 pr-1 py-1 rounded-full"
             title={
               walletConnected
-                ? 'Show only markets whose collateral asset is currently in your Arc Mainnet wallet'
+                ? 'Show only markets whose collateral asset is currently in your Arc wallet'
                 : 'Connect a wallet to filter by collateral assets in your wallet'
             }
           >
-            <span className="text-xs font-medium" style={{ color: walletConnected ? 'var(--fp-3)' : 'var(--fp-4)' }}>
+            <span className="text-xs font-medium" style={{ color: walletConnected ? 'var(--v2-ink)' : 'var(--v2-ink-muted)' }}>
               In Wallet:
             </span>
             <button
@@ -1046,18 +976,16 @@ export default function BorrowMarketsTable({
               data-testid="in-wallet-filter-switch"
               aria-checked={filters.inWalletOnly}
               aria-label="Filter markets by collateral assets in wallet"
-              disabled={!walletConnected}
+              disabled={!walletConnected || walletStatus === 'loading' || (walletStatus === 'error' && !filters.inWalletOnly)}
               onClick={() => setFilters((prev) => ({ ...prev, inWalletOnly: !prev.inWalletOnly }))}
-              className="relative inline-flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+              className="relative inline-flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed v2-focus-ring"
               style={{
-                background: filters.inWalletOnly
-                  ? 'linear-gradient(135deg, var(--purple-1) 0%, #6366f1 100%)'
-                  : 'rgba(255, 255, 255, 0.12)',
-                border: '1px solid rgba(255, 255, 255, 0.12)',
+                background: filters.inWalletOnly ? 'var(--v2-accent)' : 'rgba(100, 125, 155, 0.35)',
+                border: filters.inWalletOnly ? '1px solid var(--v2-accent)' : '1px solid rgba(11, 83, 191, 0.16)',
               }}
             >
               <span
-                className="block w-3.5 h-3.5 rounded-full bg-white transition-transform duration-200"
+                className="block w-3.5 h-3.5 rounded-full bg-white shadow-sm transition-transform duration-200"
                 style={{ transform: filters.inWalletOnly ? 'translateX(16px)' : 'translateX(0)' }}
               />
             </button>
@@ -1067,8 +995,7 @@ export default function BorrowMarketsTable({
             <button
               type="button"
               onClick={() => setFilters(EMPTY_BORROW_FILTERS)}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium hover:text-white cursor-pointer"
-              style={{ color: 'var(--secondary-colors--sky-sync)' }}
+              className="v2-focus-ring inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold text-[var(--v2-accent-hover)] hover:bg-[var(--v2-accent-soft)] cursor-pointer transition-colors"
             >
               <RotateCcw size={11} />
               <span>Clear ({activeFilterCount})</span>
@@ -1084,7 +1011,7 @@ export default function BorrowMarketsTable({
               data-testid="sort-by-direction"
               aria-label={`Sort direction: ${sortDirection === 'asc' ? 'ascending' : 'descending'}`}
               onClick={() => setSortDirection((prev) => (prev === 'desc' ? 'asc' : 'desc'))}
-              className="p-2 rounded-full cursor-pointer"
+              className="p-2 rounded-full cursor-pointer v2-focus-ring"
               style={FILTER_PILL_STYLE(false)}
             >
               <ArrowDown size={13} className={`transition-transform ${sortDirection === 'asc' ? 'rotate-180' : ''}`} />
@@ -1094,8 +1021,7 @@ export default function BorrowMarketsTable({
               aria-label="Sort markets by"
               value={sortField}
               onChange={(e) => setSortField(e.target.value as BorrowSortField)}
-              className="px-2.5 py-1.5 rounded-full text-xs text-white focus:outline-none cursor-pointer"
-              style={{ background: 'rgba(15, 18, 32, 0.9)', border: '1px solid rgba(255, 255, 255, 0.1)' }}
+              className="px-2.5 py-1.5 rounded-full text-xs text-[var(--v2-ink)] bg-[var(--v2-surface-solid)] border border-[var(--v2-border)] v2-focus-ring cursor-pointer"
             >
               {sortableColumns.map((col) => (
                 <option key={col.id} value={col.sortField}>
@@ -1106,31 +1032,22 @@ export default function BorrowMarketsTable({
           </div>
 
           <div className="relative flex-1 sm:w-56 sm:flex-none min-w-[160px]">
-            <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" style={{ color: 'var(--fp-4)' }} />
+            <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none text-[var(--v2-ink-muted)]" />
             <input
               type="text"
               data-testid="table-search"
               value={filters.search}
               onChange={(e) => setFilters((prev) => ({ ...prev, search: e.target.value }))}
+              aria-label="Filter markets"
               placeholder="Filter markets"
-              className="w-full pl-8 pr-7 py-1.5 rounded-full text-xs text-white placeholder-[var(--fp-4)] focus:outline-none transition-all"
-              style={{ background: 'rgba(11, 13, 24, 0.8)', border: '1px solid rgba(255, 255, 255, 0.08)' }}
-              onFocus={(e) => {
-                e.currentTarget.style.borderColor = 'rgba(152, 150, 255, 0.45)'
-                e.currentTarget.style.boxShadow = '0 0 12px rgba(152, 150, 255, 0.15)'
-              }}
-              onBlur={(e) => {
-                e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.08)'
-                e.currentTarget.style.boxShadow = 'none'
-              }}
+              className="w-full pl-8 pr-7 py-1.5 rounded-full text-xs text-[var(--v2-ink)] placeholder:text-[var(--v2-ink-subtle)] bg-[var(--v2-surface-solid)] border border-[var(--v2-control-border)] focus:border-[var(--v2-accent)] focus:outline-none focus:ring-2 focus:ring-[var(--v2-accent)]/15 transition-[border-color,box-shadow]"
             />
             {filters.search && (
               <button
                 type="button"
                 aria-label="Clear search"
                 onClick={() => setFilters((prev) => ({ ...prev, search: '' }))}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 hover:text-white cursor-pointer"
-                style={{ color: 'var(--fp-4)' }}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] cursor-pointer rounded-sm"
               >
                 <X size={12} />
               </button>
@@ -1142,10 +1059,10 @@ export default function BorrowMarketsTable({
               type="button"
               data-testid="table-properties-trigger"
               aria-label="Table properties"
-              aria-haspopup="menu"
+              aria-haspopup="dialog"
               aria-expanded={openPopover === 'columns'}
               onClick={() => setOpenPopover((p) => (p === 'columns' ? null : 'columns'))}
-              className="inline-flex items-center justify-center w-8 h-8 rounded-full transition-colors cursor-pointer hover:text-white"
+              className="inline-flex items-center justify-center w-8 h-8 rounded-full transition-colors cursor-pointer hover:text-[var(--v2-ink)] v2-focus-ring"
               style={FILTER_PILL_STYLE(openPopover === 'columns')}
             >
               <Settings size={14} />
@@ -1160,29 +1077,23 @@ export default function BorrowMarketsTable({
               const hasHidden = BORROW_TABLE_COLUMNS.some((col) => !col.locked && !visibleColumns[col.id])
 
               return (
-                <div
-                  role="menu"
-                  aria-label="Toggle and reorder columns"
-                  className="absolute right-0 top-full mt-2 w-64 rounded-2xl overflow-hidden z-50"
-                  style={POPOVER_SURFACE_STYLE}
-                >
-                  <div className="flex items-center gap-2.5 px-3.5 py-2.5 border-b border-white/[0.08]">
-                    <Search size={14} className="shrink-0" style={{ color: 'var(--fp-4)' }} />
+                <FilterPanel anchor={toolbarRef} label="Toggle and reorder columns" width={256} close={() => setOpenPopover(null)}>
+                  <div className="flex items-center gap-2.5 px-3.5 py-2.5 border-b border-[var(--v2-border)]">
+                    <Search size={14} className="shrink-0 text-[var(--v2-ink-muted)]" />
                     <input
                       type="text"
                       value={columnSearch}
                       onChange={(e) => setColumnSearch(e.target.value)}
+                      aria-label="Search columns"
                       placeholder="Search"
-                      autoFocus
-                      className="w-full bg-transparent text-sm text-white placeholder-[var(--fp-4)] focus:outline-none"
+                      className="w-full bg-transparent text-sm text-[var(--v2-ink)] placeholder:text-[var(--v2-ink-subtle)] v2-focus-ring rounded-sm"
                     />
                     {columnSearch && (
                       <button
                         type="button"
                         aria-label="Clear column search"
                         onClick={() => setColumnSearch('')}
-                        className="hover:text-white cursor-pointer"
-                        style={{ color: 'var(--fp-4)' }}
+                        className="text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] cursor-pointer rounded-sm"
                       >
                         <X size={13} />
                       </button>
@@ -1191,7 +1102,7 @@ export default function BorrowMarketsTable({
 
                   <div className="p-1.5 space-y-0.5 max-h-96 overflow-y-auto">
                     {filteredCols.length === 0 ? (
-                      <div className="px-3 py-3 text-xs text-center" style={{ color: 'var(--fp-4)' }}>
+                      <div className="px-3 py-3 text-xs text-center text-[var(--v2-ink-muted)]">
                         No columns found
                       </div>
                     ) : (
@@ -1219,27 +1130,26 @@ export default function BorrowMarketsTable({
                               setDraggedColumnId(null)
                             }}
                             onDragEnd={() => setDraggedColumnId(null)}
-                            className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl text-sm transition-colors ${
-                              isDragging ? 'opacity-50 bg-white/[0.08]' : 'hover:bg-white/[0.05]'
+                            className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-sm transition-colors ${
+                              isDragging ? 'opacity-50 bg-[var(--v2-accent-soft)]' : 'hover:bg-[var(--v2-surface-subtle)]'
                             }`}
                           >
                             <div className="flex items-center gap-2 min-w-0">
                               <GripVertical
                                 size={14}
-                                className={`shrink-0 ${!q ? 'cursor-grab active:cursor-grabbing' : 'opacity-30'}`}
-                                style={{ color: 'var(--fp-4)' }}
+                                className={`shrink-0 text-[var(--v2-ink-muted)] ${!q ? 'cursor-grab active:cursor-grabbing' : 'opacity-30'}`}
                                 aria-hidden="true"
                               />
                               <span
                                 className="font-medium truncate"
-                                style={{ color: isVisible ? '#ffffff' : 'var(--fp-4)' }}
+                                style={{ color: isVisible ? 'var(--v2-ink)' : 'var(--v2-ink-muted)' }}
                               >
                                 {col.label}
                               </span>
                             </div>
                             <button
                               type="button"
-                              role="menuitemcheckbox"
+                              role="checkbox"
                               aria-checked={isVisible}
                               aria-label={
                                 col.locked
@@ -1248,8 +1158,8 @@ export default function BorrowMarketsTable({
                               }
                               disabled={col.locked}
                               onClick={() => handleToggleColumn(col.id)}
-                              className="inline-flex items-center justify-center p-1 rounded-lg transition-colors cursor-pointer hover:bg-white/[0.08] disabled:cursor-not-allowed disabled:opacity-45"
-                              style={{ color: isVisible ? 'var(--fp-2)' : 'var(--fp-4)' }}
+                              className="inline-flex items-center justify-center p-1 rounded-lg transition-colors cursor-pointer hover:bg-[var(--v2-accent-soft)] disabled:cursor-not-allowed disabled:opacity-45"
+                              style={{ color: isVisible ? 'var(--v2-ink)' : 'var(--v2-ink-muted)' }}
                             >
                               {isVisible ? <Eye size={15} /> : <EyeOff size={15} />}
                             </button>
@@ -1260,7 +1170,7 @@ export default function BorrowMarketsTable({
                   </div>
 
                   {(!isDefaultOrder || hasHidden) && (
-                    <div className="px-3 py-2 border-t border-white/[0.08] flex justify-end">
+                    <div className="px-3 py-2 border-t border-[var(--v2-border)] flex justify-end">
                       <button
                         type="button"
                         onClick={() => {
@@ -1272,14 +1182,13 @@ export default function BorrowMarketsTable({
                           setColumnOrder([...DEFAULT_BORROW_COLUMN_ORDER])
                           saveBorrowColumnOrder(DEFAULT_BORROW_COLUMN_ORDER)
                         }}
-                        className="text-[11px] font-medium hover:text-white cursor-pointer"
-                        style={{ color: 'var(--secondary-colors--sky-sync)' }}
+                        className="text-[11px] font-semibold text-[var(--v2-accent-hover)] hover:underline cursor-pointer"
                       >
                         Reset columns
                       </button>
                     </div>
                   )}
-                </div>
+                </FilterPanel>
               )
             })()}
           </div>
@@ -1287,28 +1196,16 @@ export default function BorrowMarketsTable({
       </div>
 
       {/* ── Scrollable 14-Column Table Container with Sticky Header ── */}
+      {!isLoading && <BalanceNotice walletStatus={walletStatus} onRetryBalances={onRetryBalances} />}
       {isLoading ? (
         <div className="p-4 space-y-3">
           {Array.from({ length: 4 }).map((_, idx) => (
-            <div key={idx} className="h-14 rounded-2xl animate-pulse" style={{ background: 'rgba(255, 255, 255, 0.04)' }} />
+            <div key={idx} className="h-14 rounded-xl animate-pulse bg-[var(--v2-surface-subtle)]" />
           ))}
         </div>
       ) : rows.length === 0 ? (
-        <div className="p-10 text-center flex flex-col items-center justify-center space-y-3" style={{ minHeight: 453 }}>
-          <p className="text-sm" style={{ color: 'var(--fp-3)' }}>
-            No Morpho credit markets match your current filters.
-          </p>
-          {activeFilterCount > 0 && (
-            <button
-              type="button"
-              onClick={() => setFilters(EMPTY_BORROW_FILTERS)}
-              className="ub-action-btn inline-flex items-center gap-1.5 text-xs cursor-pointer"
-            >
-              <RotateCcw size={12} />
-              <span>Clear filters</span>
-            </button>
-          )}
-        </div>
+        <CatalogNotice noun="markets" catalogError={catalogError} onRefresh={onRefresh}
+          filtered={activeFilterCount > 0 && markets.length > 0} clear={() => setFilters(EMPTY_BORROW_FILTERS)} />
       ) : (
         <div
           data-testid="table-scroll-container"
@@ -1319,11 +1216,8 @@ export default function BorrowMarketsTable({
             className="w-full text-left border-separate border-spacing-0 table-fixed"
             style={{ minWidth: `${tableMinWidth}px` }}
           >
-            <thead data-testid="listing-table-header" className="sticky top-0 z-10" style={{ background: '#101424' }}>
-              <tr
-                className="text-xs"
-                style={{ fontFamily: 'var(--fonts--space-mono)', color: 'var(--fp-4)' }}
-              >
+            <thead data-testid="listing-table-header" className="sticky top-0 z-10 bg-[#F2F7FD]">
+              <tr className="text-xs text-[var(--v2-ink-muted)]">
                 {activeColumns.map((col, idx) => {
                   const isFirst = idx === 0
                   const isLast = idx === activeColumns.length - 1
@@ -1345,25 +1239,25 @@ export default function BorrowMarketsTable({
                           : undefined
                       }
                       style={{ width: `${col.width}px` }}
-                      className={`group/header py-3 ${padClass} border-b border-white/[0.08] font-normal whitespace-nowrap select-none`}
+                      className={`group/header py-3 ${padClass} border-b border-[var(--v2-border)] font-semibold whitespace-nowrap select-none`}
                     >
                       {col.sortField ? (
                         <button
                           type="button"
                           aria-label={`Sort by ${col.label}`}
                           onClick={() => handleSort(col.sortField!)}
-                          className="inline-flex items-center gap-1 hover:text-white transition-colors cursor-pointer"
-                          style={{ color: isSorted ? '#ffffff' : 'var(--fp-4)' }}
+                          className="inline-flex items-center gap-1 hover:text-[var(--v2-ink)] transition-colors cursor-pointer rounded-sm v2-focus-ring"
+                          style={{ color: isSorted ? 'var(--v2-ink)' : 'var(--v2-ink-muted)' }}
                         >
                           <span>{col.label}</span>
                           <ArrowDown
                             size={12}
-                            className={`transition-all duration-200 ${
+                            className={`transition-[transform,opacity] duration-200 ${
                               isSorted
                                 ? `opacity-100 ${sortDirection === 'asc' ? 'rotate-180' : ''}`
                                 : 'opacity-0 group-hover/header:opacity-70'
                             }`}
-                            style={{ color: isSorted ? 'var(--purple-1)' : 'var(--fp-4)' }}
+                            style={{ color: isSorted ? 'var(--v2-accent)' : 'var(--v2-ink-muted)' }}
                             aria-hidden="true"
                           />
                         </button>
@@ -1380,20 +1274,12 @@ export default function BorrowMarketsTable({
               {rows.map((market) => {
                 const hasActiveLoan = activeLoanMarketIds.has(market.marketId)
                 const trustedBy = market.trustedBy ?? []
-                const outstandingUsd = formatCompactUsdBadge(
-                  resolveLoanAssetUsdValue(market.totalBorrowedAmount, market.loanAsset.symbol, market.loanAsset.priceUsd, tokenPrices)
-                )
-                const totalLiquidityUsd = formatCompactUsdBadge(
-                  resolveLoanAssetUsdValue(market.totalLiquidityAmount, market.loanAsset.symbol, market.loanAsset.priceUsd, tokenPrices)
-                )
-                const marketLiquidityUsd = formatCompactUsdBadge(
-                  resolveLoanAssetUsdValue(market.liquidityAmount, market.loanAsset.symbol, market.loanAsset.priceUsd, tokenPrices)
-                )
-                const totalCollateralUsd = formatCompactUsdBadge(
-                  market.totalCollateralUsd ??
-                    resolveLoanAssetUsdValue(market.totalCollateralAmount, market.collateralAsset.symbol, market.collateralAsset.priceUsd, tokenPrices)
-                )
-                const walletCollBal = walletAssetBalances[market.collateralAsset.symbol.toUpperCase()] ?? 0
+                const usd = marketUsd(market, tokenPrices)
+                const outstandingUsd = formatCompactUsdBadge(usd.outstandingLoans)
+                const totalLiquidityUsd = formatCompactUsdBadge(usd.totalLiquidity)
+                const marketLiquidityUsd = formatCompactUsdBadge(usd.marketLiquidity)
+                const totalCollateralUsd = formatCompactUsdBadge(usd.totalCollateral)
+                const walletCollBal = walletAssetBalances[market.collateralAsset.address.toLowerCase()]
 
                 return (
                   <tr
@@ -1401,28 +1287,28 @@ export default function BorrowMarketsTable({
                     data-testid="table-row"
                     role="button"
                     tabIndex={0}
-                    aria-label={`Borrow ${market.loanAsset.symbol} against ${market.collateralAsset.symbol}`}
+                    aria-label={`Borrow ${market.loanAsset.symbol} against ${eligibleCollateral(market).map(asset => asset.symbol).join(", ")}`}
                     onClick={() => onSelectMarket(market)}
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
+                      if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
                         e.preventDefault()
                         onSelectMarket(market)
                       }
                     }}
-                    className="group hover:bg-white/[0.035] transition-colors cursor-pointer focus:outline-none focus-visible:bg-white/[0.06]"
+                    className="pool-row group hover:bg-[var(--v2-surface-subtle)]/65 transition-colors cursor-pointer v2-focus-ring focus-visible:bg-[var(--v2-accent-soft)]/70"
                   >
                     {activeColumns.map((col, idx) => {
                       const isFirst = idx === 0
                       const isLast = idx === activeColumns.length - 1
                       const padClass = `${isFirst || col.id === 'loan' ? 'pl-5' : 'pl-3'} ${isLast ? 'pr-5' : col.id === 'network' ? 'pr-6' : 'pr-3'}`
-                      const cellBase = `py-3.5 ${padClass} border-b border-white/[0.04] group-last:border-b-0 align-middle`
+                      const cellBase = `py-3.5 ${padClass} border-b border-[var(--v2-border)] group-last:border-b-0 align-middle`
 
                       if (col.id === 'network') {
                         return (
                           <td key={col.id} className={cellBase}>
                             <span
                               title={market.chain}
-                              className="inline-flex items-center justify-center w-7 h-7 rounded-full overflow-hidden ring-1 ring-white/10"
+                              className="inline-flex items-center justify-center w-7 h-7 rounded-full overflow-hidden ring-1 ring-[var(--v2-border)]"
                             >
                               <NetworkArc variant="background" size={28} aria-label={market.chain} />
                             </span>
@@ -1442,16 +1328,12 @@ export default function BorrowMarketsTable({
                                   <img
                                     src={loanIcon}
                                     alt={market.loanAsset.symbol}
-                                    className="absolute -bottom-1 -right-1 w-[17px] h-[17px] rounded-full bg-[#141727] ring-2 ring-[#0f1324] object-contain"
+                                    className="absolute -bottom-1 -right-1 w-[17px] h-[17px] rounded-full bg-[var(--v2-surface-solid)] ring-2 ring-[var(--v2-surface-solid)] object-contain"
                                   />
                                 ) : (
                                   <span
-                                    className="absolute -bottom-1 -right-1 inline-flex items-center justify-center w-[17px] h-[17px] rounded-full text-[7px] font-semibold ring-2 ring-[#0f1324]"
-                                    style={{
-                                      fontFamily: 'var(--fonts--space-mono)',
-                                      background: '#1c2038',
-                                      color: 'var(--purple-1)',
-                                    }}
+                                    className="absolute -bottom-1 -right-1 inline-flex items-center justify-center w-[17px] h-[17px] rounded-full text-[7px] font-semibold ring-2 ring-[var(--v2-surface-solid)] bg-[var(--v2-accent-soft)] text-[var(--v2-accent-hover)]"
+                                    style={{ fontFamily: 'var(--v2-font-mono)' }}
                                   >
                                     {market.loanAsset.symbol.slice(0, 2).toUpperCase()}
                                   </span>
@@ -1459,21 +1341,13 @@ export default function BorrowMarketsTable({
                               </div>
                               <div className="flex flex-col min-w-0">
                                 <div className="flex items-center gap-1.5 min-w-0">
-                                  <span
-                                    className="text-sm font-semibold text-white truncate"
-                                    style={{ fontFamily: 'var(--font-display)' }}
-                                  >
+                                  <span className="text-sm font-semibold text-[var(--v2-ink)] truncate">
                                     {market.loanAsset.symbol}
                                   </span>
                                   {hasActiveLoan && (
                                     <span
-                                      className="px-1.5 py-px rounded-full text-[9px] font-semibold uppercase tracking-wide shrink-0"
-                                      style={{
-                                        fontFamily: 'var(--fonts--space-mono)',
-                                        color: 'var(--purple-1)',
-                                        background: 'rgba(152, 150, 255, 0.14)',
-                                        border: '1px solid rgba(152, 150, 255, 0.3)',
-                                      }}
+                                      className="px-1.5 py-px rounded-full text-[9px] font-semibold uppercase tracking-wide shrink-0 bg-[var(--v2-accent-soft)] text-[var(--v2-accent-hover)] border border-[var(--v2-accent)]/20"
+                                      style={{ fontFamily: 'var(--v2-font-mono)' }}
                                     >
                                       Active
                                     </span>
@@ -1481,8 +1355,8 @@ export default function BorrowMarketsTable({
                                 </div>
                                 {isAave && market.spokeName && (
                                   <span
-                                    className="text-[10px] truncate"
-                                    style={{ color: 'var(--fp-4)', fontFamily: 'var(--fonts--space-mono)' }}
+                                    className="text-[10px] text-[var(--v2-ink-muted)] truncate"
+                                    style={{ fontFamily: 'var(--v2-font-mono)' }}
                                   >
                                     {market.spokeName}
                                   </span>
@@ -1495,30 +1369,30 @@ export default function BorrowMarketsTable({
 
                       if (col.id === 'collateral') {
                         const isAave = market.protocol.toUpperCase() === 'AAVE'
-                        const multiCollaterals = market.collateralAssets ?? []
+                        const multiCollaterals = eligibleCollateral(market)
                         if (isAave) {
                           if (multiCollaterals.length === 0) {
                             return (
                               <td key={col.id} className={cellBase}>
-                                <span className="text-xs" style={{ color: 'var(--fp-4)' }}>—</span>
+                                <span className="text-xs text-[var(--v2-ink-muted)]">—</span>
                               </td>
                             )
                           }
                           const aaveCollTooltip = (
                             <div className="space-y-1.5 text-[11px] min-w-[190px]">
                               <div
-                                className="text-[10px] uppercase tracking-wider pb-1 border-b border-white/[0.08]"
-                                style={{ color: 'var(--fp-4)', fontFamily: 'var(--fonts--space-mono)' }}
+                                className="text-[10px] uppercase tracking-wider pb-1 border-b border-[var(--v2-border)] text-[var(--v2-ink-muted)]"
+                                style={{ fontFamily: 'var(--v2-font-mono)' }}
                               >
                                 {market.spokeName ? `${market.spokeName} Spoke` : 'Accepted'} Collateral
                               </div>
                               {multiCollaterals.map((c) => (
                                 <div key={`${market.marketId}-${c.symbol}`} className="flex items-center justify-between gap-3">
-                                  <span className="inline-flex items-center gap-1.5 text-white">
+                                  <span className="inline-flex items-center gap-1.5 text-[var(--v2-ink)]">
                                     <TokenBadge symbol={c.symbol} logoUri={c.logoUri} size={20} />
                                     <span>{c.symbol}</span>
                                   </span>
-                                  <span className="tabular-nums" style={{ color: 'var(--secondary-colors--sky-sync)' }}>
+                                  <span className="v2-tabular text-[var(--v2-accent-hover)] font-medium">
                                     {c.collateralFactor != null ? `${formatPct(c.collateralFactor, 0)} CF` : '—'}
                                   </span>
                                 </div>
@@ -1527,17 +1401,14 @@ export default function BorrowMarketsTable({
                           )
                           return (
                             <td key={col.id} className={cellBase}>
-                              <Tooltip portal content={aaveCollTooltip} position="top" maxWidth={260}>
+                              <Tooltip surface="light" portal content={aaveCollTooltip} position="top" maxWidth={260}>
                                 <div className="inline-flex items-center gap-2 min-w-0 max-w-full">
                                   <div className="inline-flex items-center -space-x-1.5">
                                     {multiCollaterals.slice(0, 3).map((c) => (
                                       <TokenBadge key={`${market.marketId}-ic-${c.symbol}`} symbol={c.symbol} logoUri={c.logoUri} size={24} />
                                     ))}
                                   </div>
-                                  <span
-                                    className="text-sm font-semibold text-white truncate"
-                                    style={{ fontFamily: 'var(--font-display)' }}
-                                  >
+                                  <span className="text-sm font-semibold text-[var(--v2-ink)] truncate">
                                     {multiCollaterals[0].symbol}
                                   </span>
                                 </div>
@@ -1548,28 +1419,28 @@ export default function BorrowMarketsTable({
                         const collateralTooltip = (
                           <div className="space-y-1 text-[11px] min-w-[190px]">
                             <div className="flex justify-between gap-4">
-                              <span style={{ color: 'var(--fp-4)' }}>Market ID</span>
-                              <span className="font-mono text-white">
+                              <span className="text-[var(--v2-ink-muted)]">Market ID</span>
+                              <span className="font-mono text-[var(--v2-ink)]">
                                 {market.marketId.slice(0, 8)}…{market.marketId.slice(-4)}
                               </span>
                             </div>
                             {market.oracleAddress && (
                               <div className="flex justify-between gap-4">
-                                <span style={{ color: 'var(--fp-4)' }}>Oracle</span>
-                                <span className="font-mono text-white">
+                                <span className="text-[var(--v2-ink-muted)]">Oracle</span>
+                                <span className="font-mono text-[var(--v2-ink)]">
                                   {market.oracleAddress.slice(0, 6)}…{market.oracleAddress.slice(-4)}
                                 </span>
                               </div>
                             )}
                             <div className="flex justify-between gap-4">
-                              <span style={{ color: 'var(--fp-4)' }}>Decimals</span>
-                              <span className="tabular-nums text-white">{market.collateralAsset.decimals}</span>
+                              <span className="text-[var(--v2-ink-muted)]">Decimals</span>
+                              <span className="v2-tabular text-[var(--v2-ink)]">{market.collateralAsset.decimals}</span>
                             </div>
                             {walletConnected && (
-                              <div className="flex justify-between gap-4 pt-1 border-t border-white/[0.08]">
-                                <span style={{ color: 'var(--fp-4)' }}>In Wallet</span>
-                                <span className="tabular-nums text-white">
-                                  {walletCollBal > 0 ? `${walletCollBal.toFixed(4)} ${market.collateralAsset.symbol}` : '0'}
+                              <div className="flex justify-between gap-4 pt-1 border-t border-[var(--v2-border)]">
+                                <span className="text-[var(--v2-ink-muted)]">In Wallet</span>
+                                <span className="v2-tabular text-[var(--v2-ink)]">
+                                  {walletCollBal == null ? 'Unavailable' : walletCollBal > 0 ? `${walletCollBal.toFixed(4)} ${market.collateralAsset.symbol}` : '0'}
                                 </span>
                               </div>
                             )}
@@ -1578,17 +1449,14 @@ export default function BorrowMarketsTable({
 
                         return (
                           <td key={col.id} className={cellBase}>
-                            <Tooltip portal content={collateralTooltip} position="top" maxWidth={260}>
+                            <Tooltip surface="light" portal content={collateralTooltip} position="top" maxWidth={260}>
                               <div className="inline-flex items-center gap-2 min-w-0 max-w-full">
                                 <TokenBadge
                                   symbol={market.collateralAsset.symbol}
                                   logoUri={market.collateralAsset.logoUri}
                                   size={24}
                                 />
-                                <span
-                                  className="text-sm font-semibold text-white truncate"
-                                  style={{ fontFamily: 'var(--font-display)' }}
-                                >
+                                <span className="text-sm font-semibold text-[var(--v2-ink)] truncate">
                                   {market.collateralAsset.symbol}
                                 </span>
                               </div>
@@ -1604,13 +1472,14 @@ export default function BorrowMarketsTable({
                         return (
                           <td
                             key={col.id}
-                            className={`${cellBase} tabular-nums text-sm font-medium whitespace-nowrap`}
-                            style={{
-                              fontFamily: 'var(--fonts--space-grotesk)',
-                              color: isAaveNoCol ? 'var(--fp-4)' : 'var(--secondary-colors--sky-sync)',
-                            }}
+                            className={`${cellBase} v2-tabular text-sm font-medium whitespace-nowrap`}
+                            style={{ color: isAaveNoCol ? 'var(--v2-ink-muted)' : 'var(--v2-accent-hover)' }}
                           >
-                            {isAaveNoCol ? '—' : formatPct(market.lltv, 2)}
+                            {market.protocol === 'AAVE'
+                              ? eligibleCollateral(market).length ? eligibleCollateral(market).map(c => (
+                                  <div key={c.reserveId}>{c.symbol} {formatPct(c.collateralFactor, 2)}</div>
+                                )) : '—'
+                              : formatPct(market.lltv, 2)}
                           </td>
                         )
                       }
@@ -1619,7 +1488,7 @@ export default function BorrowMarketsTable({
                         if (trustedBy.length === 0) {
                           return (
                             <td key={col.id} className={cellBase}>
-                              <span className="text-xs" style={{ color: 'var(--fp-4)' }}>—</span>
+                              <span className="text-xs text-[var(--v2-ink-muted)]">—</span>
                             </td>
                           )
                         }
@@ -1627,26 +1496,26 @@ export default function BorrowMarketsTable({
                         const extraCount = trustedBy.length - visibleCurators.length
                         const trustTooltip = (
                           <div className="w-[230px] space-y-1.5 text-[11px]">
-                            <div className="text-[10px] uppercase tracking-wider pb-1 border-b border-white/[0.08]" style={{ color: 'var(--fp-4)', fontFamily: 'var(--fonts--space-mono)' }}>
+                            <div
+                              className="text-[10px] uppercase tracking-wider pb-1 border-b border-[var(--v2-border)] text-[var(--v2-ink-muted)]"
+                              style={{ fontFamily: 'var(--v2-font-mono)' }}
+                            >
                               Trusted by {trustedBy.length} {trustedBy.length === 1 ? 'curator' : 'curators'}
                             </div>
                             {trustedBy.map((c) => (
                               <div key={c.name} className="flex items-center justify-between gap-2">
                                 <span className="flex items-center gap-1.5 min-w-0">
                                   {c.imageUrl ? (
-                                    <img src={c.imageUrl} alt={c.name} className="w-4 h-4 rounded-full object-cover shrink-0 bg-[#141727]" />
+                                    <img src={c.imageUrl} alt={c.name} className="w-4 h-4 rounded-full object-cover shrink-0 bg-[var(--v2-surface-subtle)]" />
                                   ) : (
-                                    <span
-                                      className="inline-flex items-center justify-center w-4 h-4 rounded-full text-[8px] font-semibold shrink-0"
-                                      style={{ background: 'rgba(172, 198, 233, 0.14)', color: 'var(--secondary-colors--sky-sync)' }}
-                                    >
+                                    <span className="inline-flex items-center justify-center w-4 h-4 rounded-full text-[8px] font-semibold shrink-0 bg-[var(--v2-accent-soft)] text-[var(--v2-accent-hover)]">
                                       {(c.name[0] || '?').toUpperCase()}
                                     </span>
                                   )}
-                                  <span className="text-white truncate">{c.name}</span>
-                                  {c.verified && <BadgeCheck size={11} className="shrink-0" style={{ color: 'var(--purple-1)' }} />}
+                                  <span className="text-[var(--v2-ink)] truncate">{c.name}</span>
+                                  {c.verified && <BadgeCheck size={11} className="shrink-0 text-[var(--v2-accent)]" />}
                                 </span>
-                                <span className="tabular-nums shrink-0" style={{ color: 'var(--fp-3)' }}>
+                                <span className="v2-tabular shrink-0 text-[var(--v2-ink-muted)]">
                                   {c.allocatedAmount !== null && c.allocatedAmount > 0
                                     ? formatCompactAmount(c.allocatedAmount)
                                     : `${c.vaultCount}v`}
@@ -1658,7 +1527,7 @@ export default function BorrowMarketsTable({
 
                         return (
                           <td key={col.id} className={cellBase}>
-                            <Tooltip portal content={trustTooltip} position="top" maxWidth={260}>
+                            <Tooltip surface="light" portal content={trustTooltip} position="top" maxWidth={260}>
                               <div className="inline-flex items-center -space-x-1.5">
                                 {visibleCurators.map((c) =>
                                   c.imageUrl ? (
@@ -1666,17 +1535,13 @@ export default function BorrowMarketsTable({
                                       key={c.name}
                                       src={c.imageUrl}
                                       alt={c.name}
-                                      className="w-6 h-6 rounded-full object-cover bg-[#141727] ring-2 ring-[#0f1324]"
+                                      className="w-6 h-6 rounded-full object-cover bg-[var(--v2-surface-solid)] ring-2 ring-[var(--v2-surface-solid)]"
                                     />
                                   ) : (
                                     <span
                                       key={c.name}
-                                      className="inline-flex items-center justify-center w-6 h-6 rounded-full text-[9px] font-semibold ring-2 ring-[#0f1324]"
-                                      style={{
-                                        fontFamily: 'var(--fonts--space-mono)',
-                                        background: 'rgba(172, 198, 233, 0.14)',
-                                        color: 'var(--secondary-colors--sky-sync)',
-                                      }}
+                                      className="inline-flex items-center justify-center w-6 h-6 rounded-full text-[9px] font-semibold ring-2 ring-[var(--v2-surface-solid)] bg-[var(--v2-accent-soft)] text-[var(--v2-accent-hover)]"
+                                      style={{ fontFamily: 'var(--v2-font-mono)' }}
                                     >
                                       {(c.name[0] || '?').toUpperCase()}
                                     </span>
@@ -1684,12 +1549,8 @@ export default function BorrowMarketsTable({
                                 )}
                                 {extraCount > 0 && (
                                   <span
-                                    className="inline-flex items-center justify-center px-1.5 h-6 rounded-full text-[10px] font-semibold ring-2 ring-[#0f1324]"
-                                    style={{
-                                      fontFamily: 'var(--fonts--space-mono)',
-                                      background: 'rgba(255, 255, 255, 0.08)',
-                                      color: 'var(--fp-2)',
-                                    }}
+                                    className="inline-flex items-center justify-center px-1.5 h-6 rounded-full text-[10px] font-semibold ring-2 ring-[var(--v2-surface-solid)] bg-[var(--v2-surface-subtle)] text-[var(--v2-ink-muted)]"
+                                    style={{ fontFamily: 'var(--v2-font-mono)' }}
                                   >
                                     +{extraCount}
                                   </span>
@@ -1724,37 +1585,34 @@ export default function BorrowMarketsTable({
                         const rateTooltip = (
                           <div className="space-y-1 text-[11px] min-w-[180px]">
                             <div className="flex justify-between gap-4">
-                              <span style={{ color: 'var(--fp-4)' }}>Instant</span>
-                              <span className="tabular-nums text-white">{formatPct(market.borrowApy)}</span>
+                              <span className="text-[var(--v2-ink-muted)]">Instant</span>
+                              <span className="v2-tabular text-[var(--v2-ink)]">{formatPct(market.borrowApy)}</span>
                             </div>
                             <div className="flex justify-between gap-4">
-                              <span style={{ color: 'var(--fp-4)' }}>6h Avg</span>
-                              <span className="tabular-nums text-white">{formatPct(market.borrowRate6h)}</span>
+                              <span className="text-[var(--v2-ink-muted)]">6h Avg</span>
+                              <span className="v2-tabular text-[var(--v2-ink)]">{formatPct(market.borrowRate6h)}</span>
                             </div>
                             <div className="flex justify-between gap-4">
-                              <span style={{ color: 'var(--fp-4)' }}>24h Avg</span>
-                              <span className="tabular-nums text-white">{formatPct(market.borrowRate24h)}</span>
+                              <span className="text-[var(--v2-ink-muted)]">24h Avg</span>
+                              <span className="v2-tabular text-[var(--v2-ink)]">{formatPct(market.borrowRate24h)}</span>
                             </div>
                             <div className="flex justify-between gap-4">
-                              <span style={{ color: 'var(--fp-4)' }}>7d Avg</span>
-                              <span className="tabular-nums text-white">{formatPct(market.borrowRate7d)}</span>
+                              <span className="text-[var(--v2-ink-muted)]">7d Avg</span>
+                              <span className="v2-tabular text-[var(--v2-ink)]">{formatPct(market.borrowRate7d)}</span>
                             </div>
                             <div className="flex justify-between gap-4">
-                              <span style={{ color: 'var(--fp-4)' }}>30d Avg</span>
-                              <span className="tabular-nums text-white">{formatPct(market.borrowRate30d)}</span>
+                              <span className="text-[var(--v2-ink-muted)]">30d Avg</span>
+                              <span className="v2-tabular text-[var(--v2-ink)]">{formatPct(market.borrowRate30d)}</span>
                             </div>
                           </div>
                         )
                         return (
                           <td
                             key={col.id}
-                            className={`${cellBase} tabular-nums text-sm font-semibold whitespace-nowrap`}
-                            style={{
-                              fontFamily: 'var(--fonts--space-grotesk)',
-                              color: market.borrowRate6h == null ? 'var(--fp-4)' : '#ffffff',
-                            }}
+                            className={`${cellBase} v2-tabular text-sm font-semibold whitespace-nowrap`}
+                            style={{ color: market.borrowRate6h == null ? 'var(--v2-ink-muted)' : 'var(--v2-ink)' }}
                           >
-                            <Tooltip portal content={rateTooltip} position="top" align="start" maxWidth={230}>
+                            <Tooltip surface="light" portal content={rateTooltip} position="top" align="start" maxWidth={230}>
                               <span>{formatPct(market.borrowRate6h)}</span>
                             </Tooltip>
                           </td>
@@ -1765,33 +1623,30 @@ export default function BorrowMarketsTable({
                         const lendTooltip = (
                           <div className="space-y-1 text-[11px] min-w-[170px]">
                             <div className="flex justify-between gap-4">
-                              <span style={{ color: 'var(--fp-4)' }}>6h Avg</span>
-                              <span className="tabular-nums text-white">{formatPct(market.lendRate6h)}</span>
+                              <span className="text-[var(--v2-ink-muted)]">6h Avg</span>
+                              <span className="v2-tabular text-[var(--v2-ink)]">{formatPct(market.lendRate6h)}</span>
                             </div>
                             <div className="flex justify-between gap-4">
-                              <span style={{ color: 'var(--fp-4)' }}>24h Avg</span>
-                              <span className="tabular-nums text-white">{formatPct(market.lendRate24h)}</span>
+                              <span className="text-[var(--v2-ink-muted)]">24h Avg</span>
+                              <span className="v2-tabular text-[var(--v2-ink)]">{formatPct(market.lendRate24h)}</span>
                             </div>
                             <div className="flex justify-between gap-4">
-                              <span style={{ color: 'var(--fp-4)' }}>7d Avg</span>
-                              <span className="tabular-nums text-white">{formatPct(market.lendRate7d)}</span>
+                              <span className="text-[var(--v2-ink-muted)]">7d Avg</span>
+                              <span className="v2-tabular text-[var(--v2-ink)]">{formatPct(market.lendRate7d)}</span>
                             </div>
                             <div className="flex justify-between gap-4">
-                              <span style={{ color: 'var(--fp-4)' }}>30d Avg</span>
-                              <span className="tabular-nums text-white">{formatPct(market.lendRate30d)}</span>
+                              <span className="text-[var(--v2-ink-muted)]">30d Avg</span>
+                              <span className="v2-tabular text-[var(--v2-ink)]">{formatPct(market.lendRate30d)}</span>
                             </div>
                           </div>
                         )
                         return (
                           <td
                             key={col.id}
-                            className={`${cellBase} tabular-nums text-sm font-semibold whitespace-nowrap`}
-                            style={{
-                              fontFamily: 'var(--fonts--space-grotesk)',
-                              color: market.lendRate6h == null ? 'var(--fp-4)' : 'var(--earned-green)',
-                            }}
+                            className={`${cellBase} v2-tabular text-sm font-semibold whitespace-nowrap`}
+                            style={{ color: market.lendRate6h == null ? 'var(--v2-ink-muted)' : 'var(--v2-mainnet-text)' }}
                           >
-                            <Tooltip portal content={lendTooltip} position="top" align="start" maxWidth={220}>
+                            <Tooltip surface="light" portal content={lendTooltip} position="top" align="start" maxWidth={220}>
                               <span>{formatPct(market.lendRate6h)}</span>
                             </Tooltip>
                           </td>
@@ -1802,8 +1657,7 @@ export default function BorrowMarketsTable({
                         return (
                           <td
                             key={col.id}
-                            className={`${cellBase} tabular-nums text-sm text-white/90 whitespace-nowrap`}
-                            style={{ fontFamily: 'var(--fonts--space-grotesk)' }}
+                            className={`${cellBase} v2-tabular text-sm text-[var(--v2-ink)] whitespace-nowrap`}
                           >
                             {formatPct(market.utilization, 2)}
                           </td>
@@ -1822,8 +1676,8 @@ export default function BorrowMarketsTable({
                         return (
                           <td key={col.id} className={cellBase}>
                             <AmountWithUsdCell
-                              amount={market.totalCollateralAmount}
-                              symbol={market.collateralAsset.symbol}
+                              amount={market.reserveSupplyAmount ?? market.totalCollateralAmount}
+                              symbol={market.protocol === 'AAVE' ? market.loanAsset.symbol : market.collateralAsset.symbol}
                               usd={totalCollateralUsd}
                             />
                           </td>
@@ -1834,8 +1688,7 @@ export default function BorrowMarketsTable({
                         return (
                           <td
                             key={col.id}
-                            className={`${cellBase} tabular-nums text-sm text-white/90 whitespace-nowrap`}
-                            style={{ fontFamily: 'var(--fonts--space-grotesk)' }}
+                            className={`${cellBase} v2-tabular text-sm text-[var(--v2-ink)] whitespace-nowrap`}
                           >
                             {formatPct(market.borrowApy)}
                           </td>
@@ -1845,11 +1698,7 @@ export default function BorrowMarketsTable({
                       return (
                         <td
                           key={col.id}
-                          className={`${cellBase} tabular-nums text-sm whitespace-nowrap`}
-                          style={{
-                            fontFamily: 'var(--fonts--space-grotesk)',
-                            color: market.borrowRate7d == null ? 'var(--fp-4)' : 'var(--fp-2)',
-                          }}
+                          className={`${cellBase} v2-tabular text-sm text-[var(--v2-ink-muted)] whitespace-nowrap`}
                         >
                           {formatPct(market.borrowRate7d)}
                         </td>

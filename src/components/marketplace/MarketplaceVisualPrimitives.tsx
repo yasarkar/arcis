@@ -1,6 +1,6 @@
 // src/components/marketplace/MarketplaceVisualPrimitives.tsx
-// Reusable DESIGN.md visual primitives for AI Services:
-// prominent Outfit section headers, semantic status pills, coin/pair/route icons, and chain badges.
+// Reusable USDC Liquid Meridian visual primitives for AI Services:
+// IBM Plex section headers, semantic status pills, coin/pair/route icons, and chain badges.
 
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -36,9 +36,9 @@ export function StatusBadge({
 
   return (
     <span
-      className={`inline-flex items-center rounded-full border font-mono font-semibold uppercase tracking-[0.08em] shrink-0 select-none ${paddingClass} ${className}`}
+      className={`inline-flex items-center rounded-full border font-semibold uppercase tracking-[0.06em] shrink-0 select-none ${paddingClass} ${className}`}
       style={{
-        fontFamily: 'var(--fonts--space-mono)',
+        fontFamily: 'var(--v2-font-mono)',
         color: style.fg,
         backgroundColor: style.pillBg,
         borderColor: style.pillBorder,
@@ -87,8 +87,8 @@ export function SectionHeader({
         compact ? 'px-4 py-3' : 'px-5 py-3.5'
       }`}
       style={{
-        borderColor: 'rgba(152, 150, 255, 0.12)',
-        background: 'linear-gradient(90deg, rgba(22, 25, 38, 0.65) 0%, rgba(15, 17, 26, 0.4) 100%)',
+        borderColor: 'var(--v2-border)',
+        background: 'linear-gradient(90deg, rgba(247, 251, 255, 0.72) 0%, rgba(232, 241, 253, 0.42) 100%)',
       }}
     >
       <div className="flex items-center gap-3 min-w-0">
@@ -96,8 +96,8 @@ export function SectionHeader({
           <div
             className="w-8 h-8 rounded-xl border flex items-center justify-center shrink-0"
             style={{
-              backgroundColor: 'rgba(22, 25, 38, 0.9)',
-              borderColor: 'rgba(152, 150, 255, 0.18)',
+              backgroundColor: 'var(--v2-accent-soft)',
+              borderColor: 'var(--v2-border)',
               color: style.accent,
             }}
           >
@@ -107,10 +107,10 @@ export function SectionHeader({
         <div className="min-w-0">
           {eyebrow && (
             <span
-              className="block text-[9.5px] font-mono uppercase tracking-[1.8px] leading-none mb-1"
+              className="block text-[10px] font-medium uppercase tracking-[0.12em] leading-none mb-1"
               style={{
-                fontFamily: 'var(--fonts--space-mono)',
-                color: 'var(--purple-1, #9896ff)',
+                fontFamily: 'var(--v2-font-mono)',
+                color: 'var(--v2-accent-hover)',
               }}
             >
               {eyebrow}
@@ -118,19 +118,19 @@ export function SectionHeader({
           )}
           <div className="flex items-center gap-2 min-w-0">
             <h4
-              className={`${compact ? 'text-sm sm:text-base' : 'text-base sm:text-lg'} font-semibold text-white tracking-tight truncate`}
-              style={{ fontFamily: 'var(--font-display, Outfit, sans-serif)' }}
+              className={`${compact ? 'text-sm sm:text-base' : 'text-base sm:text-lg'} font-semibold text-[var(--v2-ink)] tracking-tight truncate`}
+              style={{ fontFamily: 'var(--v2-font-sans)' }}
             >
               {title}
             </h4>
             {typeof count === 'number' && (
               <span
-                className="px-2 py-0.5 rounded-full text-[10px] font-mono font-medium tabular-nums border"
+                className="px-2 py-0.5 rounded-full text-[10px] font-medium v2-tabular border"
                 style={{
-                  fontFamily: 'var(--fonts--space-mono)',
-                  color: 'var(--secondary-colors--sky-sync, #acc6e9)',
-                  backgroundColor: 'rgba(22, 25, 38, 0.9)',
-                  borderColor: 'rgba(152, 150, 255, 0.18)',
+                  fontFamily: 'var(--v2-font-mono)',
+                  color: 'var(--v2-accent-hover)',
+                  backgroundColor: 'var(--v2-accent-soft)',
+                  borderColor: 'var(--v2-border)',
                 }}
               >
                 {count}
@@ -157,11 +157,11 @@ export function TokenIconBadge({
   const boxSize = size + 6
   return (
     <span
-      className={`inline-flex items-center justify-center rounded-full shrink-0 border border-white/10 overflow-hidden ${className}`}
+      className={`inline-flex items-center justify-center rounded-full shrink-0 border border-[var(--v2-border)] overflow-hidden ${className}`}
       style={{
         width: boxSize,
         height: boxSize,
-        backgroundColor: 'rgba(11, 13, 24, 0.92)',
+        backgroundColor: 'var(--v2-surface-solid)',
       }}
       title={clean}
     >
@@ -189,7 +189,7 @@ export function TokenPairIcons({
           key={`${sym}-${idx}`}
           symbol={sym}
           size={size}
-          className="ring-2 ring-[#0c0f1c]"
+          className="ring-2 ring-[var(--v2-surface-solid)]"
         />
       ))}
     </span>
@@ -209,10 +209,10 @@ export function InlineTokenChip({
 }) {
   return (
     <span
-      className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg border border-white/10 text-[11px] font-mono font-semibold text-white/90 ${className}`}
+      className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg border border-[var(--v2-border)] text-[11px] font-semibold text-[var(--v2-ink)] ${className}`}
       style={{
-        backgroundColor: 'rgba(11, 13, 24, 0.85)',
-        fontFamily: 'var(--fonts--space-mono)',
+        backgroundColor: 'var(--v2-surface-solid)',
+        fontFamily: 'var(--v2-font-mono)',
       }}
     >
       <PortfolioAssetIcon symbol={symbol} size={size} className="w-3.5 h-3.5 object-contain shrink-0" />
@@ -232,7 +232,7 @@ export function RouteTokenFlow({
 }) {
   const list = symbols && symbols.length > 0 ? symbols : parseRouteTokenSequence(path)
   if (list.length === 0) {
-    return path ? <span className="text-xs font-semibold text-white font-mono">{path}</span> : null
+    return path ? <span className="text-xs font-semibold text-[var(--v2-ink)]" style={{ fontFamily: 'var(--v2-font-mono)' }}>{path}</span> : null
   }
   return (
     <span className="inline-flex items-center gap-1.5 flex-wrap">
@@ -241,17 +241,17 @@ export function RouteTokenFlow({
           {idx > 0 && (
             <ArrowRight
               className="w-3 h-3 shrink-0"
-              style={{ color: 'var(--secondary-colors--sky-sync)' }}
+              style={{ color: 'var(--v2-accent-mid)' }}
             />
           )}
           <span
-            className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg border border-white/[0.08]"
-            style={{ backgroundColor: 'rgba(11, 13, 24, 0.85)' }}
+            className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg border border-[var(--v2-border)]"
+            style={{ backgroundColor: 'var(--v2-surface-solid)' }}
           >
             <PortfolioAssetIcon symbol={sym} size={size} className="w-4 h-4 object-contain shrink-0" />
             <span
-              className="text-xs font-bold text-white tracking-tight"
-              style={{ fontFamily: 'var(--fonts--space-mono)' }}
+              className="text-xs font-semibold text-[var(--v2-ink)] tracking-tight"
+              style={{ fontFamily: 'var(--v2-font-mono)' }}
             >
               {sym}
             </span>
@@ -276,8 +276,8 @@ export function ChainPill({
   const display = label ?? (getChainDisplayName(chainKey) || chainKey.replace(/_/g, ' '))
   return (
     <span
-      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-white/10 text-[11px] font-semibold text-white/90 ${className}`}
-      style={{ backgroundColor: 'rgba(11, 13, 24, 0.85)' }}
+      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[var(--v2-border)] text-[11px] font-semibold text-[var(--v2-ink)] ${className}`}
+      style={{ backgroundColor: 'var(--v2-surface-solid)' }}
       title={display}
     >
       <span className="w-4 h-4 rounded-full overflow-hidden inline-flex items-center justify-center shrink-0">
@@ -303,13 +303,13 @@ export interface ParsedRatingTooltip {
 /**
  * Splits rating tooltip strings produced by TradeExecutionTicketReport / SpreadScannerTicketReport
  * (e.g. `"3.5/5 (AMM impact -1.0★, Depth -0.5★): Reason..."` or `"5.0/5 — Reason..."`)
- * into structured deduction chips and clean body copy for the Obsidian glass popover.
+ * into structured deduction chips and clean body copy for the Meridian popover.
  */
 export function parseRatingTooltip(raw: string): ParsedRatingTooltip {
   const trimmed = raw.trim()
   if (!trimmed) return { deductions: [], body: '' }
 
-  // Strip optional leading "X.X/5" score prefix (rendered as a dedicated Space Grotesk pill in the header)
+  // Strip optional leading "X.X/5" score prefix (rendered as a dedicated pill in the header)
   const withoutScore = trimmed.replace(/^\d+(?:\.\d+)?\/\d+\s*/, '')
 
   // Match optional "(deduction1, deduction2)" (allowing nested parens like "Pool depth (-0.5)") followed by ":" or "—"
@@ -335,10 +335,10 @@ interface FloatingTooltipCoords {
 }
 
 /**
- * Overlapping 5-star execution quality indicator styled in the signature Arcis violet
- * gradient (`linear-gradient(135deg, #9896ff 0%, #7c3aed 100%)`), inspired by Google Reviews.
- * Supports full and half-star fills with dark obsidian edge separation for crisp overlap,
- * and renders a DESIGN.md Obsidian glass popover via portal (never native OS `title` chrome).
+ * Overlapping 5-star execution quality indicator styled in the Meridian cobalt
+ * gradient (`linear-gradient(135deg, #0B53BF 0%, #2775CA 100%)`), inspired by Google Reviews.
+ * Supports full and half-star fills with white halo separation for crisp overlap,
+ * and renders a Meridian frosted popover via portal (never native OS `title` chrome).
  */
 export function ExecutionStarRating({
   rating,
@@ -432,12 +432,12 @@ export function ExecutionStarRating({
 
   const scoreAccentColor =
     clamped >= 4
-      ? 'var(--purple-1, #9896ff)'
+      ? 'var(--v2-accent, #0B53BF)'
       : clamped >= 2.5
-        ? 'var(--secondary-colors--sky-sync, #acc6e9)'
+        ? 'var(--v2-accent-hover, #084196)'
         : clamped >= 1.5
-          ? '#c9b896'
-          : '#e88c8c'
+          ? 'var(--v2-testnet, #A3510A)'
+          : 'var(--v2-danger, #C81E1E)'
 
   return (
     <>
@@ -453,7 +453,7 @@ export function ExecutionStarRating({
         onBlur={closeTooltip}
         className={`inline-flex items-center gap-2 shrink-0 select-none ${
           hasTooltip
-            ? 'cursor-help ai-focus-ring rounded-md px-1 -mx-1 py-0.5 -my-0.5 transition-colors hover:bg-white/[0.04]'
+            ? 'cursor-help v2-focus-ring rounded-md px-1 -mx-1 py-0.5 -my-0.5 transition-colors hover:bg-[var(--v2-accent-soft)]'
             : ''
         } ${className}`}
       >
@@ -478,14 +478,14 @@ export function ExecutionStarRating({
               style={{
                 marginLeft: idx === 0 ? 0 : `-${overlapPx}px`,
                 zIndex: maxRating - idx,
-                filter: isFilled ? 'drop-shadow(0 1px 6px rgba(152, 150, 255, 0.32))' : undefined,
+                filter: isFilled ? 'drop-shadow(0 1px 4px rgba(11, 83, 191, 0.24))' : undefined,
               }}
             >
               <defs>
                 {isFilled && (
                   <linearGradient id={starGradId} x1="0%" y1="0%" x2="100%" y2="100%">
-                    <stop offset="0%" stopColor="#9896ff" />
-                    <stop offset="100%" stopColor="#7c3aed" />
+                    <stop offset="0%" stopColor="#0B53BF" />
+                    <stop offset="100%" stopColor="#2775CA" />
                   </linearGradient>
                 )}
                 {fillFraction > 0 && fillFraction < 1 && (
@@ -495,33 +495,30 @@ export function ExecutionStarRating({
                 )}
               </defs>
 
-              {/* Obsidian halo stroke separates slightly overlapping stars cleanly */}
               <path
                 d={STAR_PATH_D}
-                fill="rgba(152, 150, 255, 0.14)"
-                stroke="#0f111a"
-                strokeWidth="2.6"
+                fill="rgba(11, 83, 191, 0.10)"
+                stroke="#FFFFFF"
+                strokeWidth="2.4"
                 strokeLinejoin="round"
                 strokeLinecap="round"
                 paintOrder="stroke fill"
               />
-              {/* Subtle violet inner outline keeps empty star slots crisp against obsidian */}
               <path
                 d={STAR_PATH_D}
                 fill="none"
-                stroke="rgba(152, 150, 255, 0.28)"
+                stroke="rgba(11, 83, 191, 0.28)"
                 strokeWidth="0.9"
                 strokeLinejoin="round"
               />
 
-              {/* Gradient fill (full or clipped half-star) matching linear-gradient(135deg, #9896ff 0%, #7c3aed 100%) */}
               {isFilled && (
                 <path
                   d={STAR_PATH_D}
                   fill={`url(#${starGradId})`}
                   clipPath={fillFraction < 1 ? `url(#${clipId})` : undefined}
-                  stroke="#0f111a"
-                  strokeWidth="1.35"
+                  stroke="#FFFFFF"
+                  strokeWidth="1.25"
                   strokeLinejoin="round"
                   strokeLinecap="round"
                   paintOrder="stroke fill"
@@ -534,14 +531,11 @@ export function ExecutionStarRating({
 
       {showScore && (
         <span
-          className="text-xs font-bold tabular-nums leading-none tracking-tight"
-          style={{ fontFamily: 'var(--fonts--space-grotesk)', color: '#f4f4fb' }}
+          className="text-xs font-semibold v2-tabular leading-none tracking-tight text-[var(--v2-ink)]"
+          style={{ fontFamily: 'var(--v2-font-sans)' }}
         >
           {formattedScore}
-          <span
-            className="text-[10px] font-medium ml-0.5"
-            style={{ color: 'var(--fp-4)' }}
-          >
+          <span className="text-[10px] font-medium ml-0.5 text-[var(--v2-ink-muted)]">
             /{maxRating}
           </span>
         </span>
@@ -553,6 +547,7 @@ export function ExecutionStarRating({
             <div
               id={tooltipId}
               role="tooltip"
+              data-arcis-surface="light"
               className="fixed z-[9999999] pointer-events-none select-none animate-fade-in"
               style={{
                 top: `${coords.top}px`,
@@ -564,73 +559,56 @@ export function ExecutionStarRating({
               }}
             >
               <div
-                className="relative rounded-[14px] overflow-hidden text-left"
+                className="relative rounded-xl overflow-hidden text-left bg-[var(--v2-surface-solid)] border border-[var(--v2-border)]"
                 style={{
-                  background:
-                    'linear-gradient(155deg, rgba(22, 25, 42, 0.97) 0%, rgba(12, 14, 24, 0.99) 100%)',
-                  backdropFilter: 'blur(20px)',
-                  WebkitBackdropFilter: 'blur(20px)',
-                  border: '1px solid rgba(152, 150, 255, 0.24)',
                   boxShadow:
-                    '0 18px 42px -12px rgba(0, 0, 0, 0.88), 0 0 0 1px rgba(255, 255, 255, 0.04), 0 0 24px rgba(152, 150, 255, 0.14)',
+                    '0 18px 42px -12px rgba(11, 26, 51, 0.22), 0 0 0 1px rgba(11, 83, 191, 0.06)',
                 }}
               >
-                {/* Signature Arcis top violet hairline */}
                 <div
                   className="h-px w-full"
                   style={{
                     background:
-                      'linear-gradient(90deg, transparent 0%, rgba(152, 150, 255, 0.55) 50%, transparent 100%)',
+                      'linear-gradient(90deg, transparent 0%, rgba(11, 83, 191, 0.42) 50%, transparent 100%)',
                   }}
                 />
 
                 <div className="px-3.5 py-2.5 space-y-2">
-                  {/* Header: Space Mono Eyebrow + Space Grotesk Score Pill */}
                   <div
-                    className="flex items-center justify-between gap-2 pb-1.5 border-b"
-                    style={{ borderColor: 'rgba(152, 150, 255, 0.14)' }}
+                    className="flex items-center justify-between gap-2 pb-1.5 border-b border-[var(--v2-border)]"
                   >
                     <span
-                      className="text-[9px] font-mono font-semibold uppercase tracking-[1.6px]"
-                      style={{
-                        fontFamily: 'var(--fonts--space-mono)',
-                        color: 'var(--secondary-colors--sky-sync, #acc6e9)',
-                      }}
+                      className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[var(--v2-ink-muted)]"
+                      style={{ fontFamily: 'var(--v2-font-mono)' }}
                     >
                       {parsedTooltip.deductions.length > 0 ? 'Rating Breakdown' : scoreTitle}
                     </span>
 
                     <span
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10.5px] font-bold tabular-nums leading-none"
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-[var(--v2-border)] bg-[var(--v2-accent-soft)] text-[11px] font-semibold v2-tabular leading-none"
                       style={{
-                        fontFamily: 'var(--fonts--space-grotesk)',
-                        backgroundColor: 'rgba(15, 17, 26, 0.9)',
-                        borderColor: 'rgba(152, 150, 255, 0.24)',
+                        fontFamily: 'var(--v2-font-sans)',
                         color: scoreAccentColor,
                       }}
                     >
                       <span>{formattedScore}</span>
-                      <span
-                        className="text-[9.5px] font-medium"
-                        style={{ color: 'var(--fp-4)' }}
-                      >
+                      <span className="text-[10px] font-medium text-[var(--v2-ink-muted)]">
                         /{maxRating}
                       </span>
                     </span>
                   </div>
 
-                  {/* Optional Deduction Chips (Trade Execution Advisor breakdown) */}
                   {parsedTooltip.deductions.length > 0 && (
                     <div className="flex flex-wrap gap-1.5">
                       {parsedTooltip.deductions.map((item, idx) => (
                         <span
                           key={`${item}-${idx}`}
-                          className="inline-flex items-center px-2 py-0.5 rounded-md border text-[9.5px] font-mono tabular-nums"
+                          className="inline-flex items-center px-2 py-0.5 rounded-md border text-[10px] v2-tabular"
                           style={{
-                            fontFamily: 'var(--fonts--space-mono)',
-                            backgroundColor: '#161926',
-                            borderColor: 'rgba(201, 184, 150, 0.26)',
-                            color: '#c9b896',
+                            fontFamily: 'var(--v2-font-mono)',
+                            backgroundColor: 'var(--v2-testnet-soft)',
+                            borderColor: 'rgba(163, 81, 10, 0.24)',
+                            color: 'var(--v2-testnet)',
                           }}
                         >
                           {item}
@@ -639,37 +617,30 @@ export function ExecutionStarRating({
                     </div>
                   )}
 
-                  {/* Narrative Body (Inter, DESIGN.md §2) */}
                   <p
-                    className="text-[11.5px] leading-[1.5] whitespace-normal"
-                    style={{
-                      fontFamily: 'var(--font-app, Inter, sans-serif)',
-                      color: 'rgba(255, 255, 255, 0.86)',
-                    }}
+                    className="text-[11.5px] leading-[1.5] whitespace-normal text-[var(--v2-ink)]"
+                    style={{ fontFamily: 'var(--v2-font-sans)' }}
                   >
                     {parsedTooltip.body}
                   </p>
                 </div>
               </div>
 
-              {/* Obsidian Pointer Arrow */}
               <span
                 aria-hidden="true"
-                className="absolute w-2.5 h-2.5 rotate-45"
+                className="absolute w-2.5 h-2.5 rotate-45 bg-[var(--v2-surface-solid)]"
                 style={{
                   left: `${coords.arrowLeft - 5}px`,
                   ...(coords.placement === 'top'
                     ? {
                         bottom: '-5px',
-                        backgroundColor: '#0e101c',
-                        borderRight: '1px solid rgba(152, 150, 255, 0.24)',
-                        borderBottom: '1px solid rgba(152, 150, 255, 0.24)',
+                        borderRight: '1px solid rgba(11, 83, 191, 0.13)',
+                        borderBottom: '1px solid rgba(11, 83, 191, 0.13)',
                       }
                     : {
                         top: '-5px',
-                        backgroundColor: '#16192a',
-                        borderLeft: '1px solid rgba(152, 150, 255, 0.24)',
-                        borderTop: '1px solid rgba(152, 150, 255, 0.24)',
+                        borderLeft: '1px solid rgba(11, 83, 191, 0.13)',
+                        borderTop: '1px solid rgba(11, 83, 191, 0.13)',
                       }),
                 }}
               />

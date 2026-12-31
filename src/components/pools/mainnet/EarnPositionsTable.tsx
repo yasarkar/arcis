@@ -1,5 +1,5 @@
 // src/components/pools/mainnet/EarnPositionsTable.tsx
-// Collapsible Morpho Portfolio-inspired active positions table styled with Arcis obsidian tokens.
+// Collapsible Morpho Portfolio-inspired active positions table styled with USDC Liquid Meridian tokens.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -44,17 +44,16 @@ import {
 const POSITIONS_OPEN_STORAGE_KEY = 'arcis:earn-positions-open:v1'
 
 const POPOVER_SURFACE_STYLE: React.CSSProperties = {
-  background: 'rgba(13, 16, 28, 0.96)',
-  backdropFilter: 'blur(24px)',
-  WebkitBackdropFilter: 'blur(24px)',
-  border: '1px solid rgba(255, 255, 255, 0.1)',
-  boxShadow: '0 20px 48px -12px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.04)',
+  background: 'var(--v2-surface-solid)',
+  border: '1px solid var(--v2-border)',
+  boxShadow: '0 20px 44px -12px rgba(11, 26, 51, 0.16), 0 4px 12px -4px rgba(11, 83, 191, 0.08)',
+  fontFamily: 'var(--v2-font-sans)',
 }
 
 const USD_BADGE_STYLE: React.CSSProperties = {
-  color: 'var(--fp-3)',
-  background: 'rgba(255, 255, 255, 0.04)',
-  border: '1px solid rgba(255, 255, 255, 0.06)',
+  color: 'var(--v2-ink-muted)',
+  background: 'var(--v2-surface-subtle)',
+  border: '1px solid var(--v2-border)',
 }
 
 export interface EarnPositionsTableProps {
@@ -160,7 +159,7 @@ export default function EarnPositionsTable({
       map.set(key, existing)
     }
     for (const entry of map.values()) {
-      entry.vaults.sort((a, b) => (b.usd ?? b.vault.totalDeposits) - (a.usd ?? a.vault.totalDeposits))
+      entry.vaults.sort((a, b) => (b.usd ?? -1) - (a.usd ?? -1))
     }
     return map
   }, [allVaults, tokenPrices])
@@ -222,18 +221,18 @@ export default function EarnPositionsTable({
           type="button"
           aria-label={`Sort by ${label}`}
           onClick={() => handleSort(field)}
-          className="inline-flex items-center gap-1 hover:text-white transition-colors cursor-pointer"
-          style={{ color: isSorted ? '#ffffff' : 'var(--fp-4)' }}
+          className="inline-flex items-center gap-1 hover:text-[var(--v2-ink)] transition-colors cursor-pointer rounded-sm v2-focus-ring"
+          style={{ color: isSorted ? 'var(--v2-ink)' : 'var(--v2-ink-muted)' }}
         >
           <span>{label}</span>
           <ArrowDown
             size={12}
-            className={`transition-all duration-200 ${
+            className={`transition-[transform,opacity] duration-200 ${
               isSorted
                 ? `opacity-100 ${sortDirection === 'asc' ? 'rotate-180' : ''}`
                 : 'opacity-0 group-hover/header:opacity-70'
             }`}
-            style={{ color: isSorted ? 'var(--purple-1)' : 'var(--fp-4)' }}
+            style={{ color: isSorted ? 'var(--v2-accent)' : 'var(--v2-ink-muted)' }}
             aria-hidden="true"
           />
         </button>
@@ -244,14 +243,7 @@ export default function EarnPositionsTable({
   return (
     <section
       data-testid="earn-positions-section"
-      className="w-full rounded-[28px] overflow-hidden"
-      style={{
-        background: 'linear-gradient(180deg, rgba(16, 20, 36, 0.96) 0%, rgba(11, 14, 25, 0.99) 100%)',
-        backdropFilter: 'blur(24px)',
-        WebkitBackdropFilter: 'blur(24px)',
-        border: '1px solid rgba(255, 255, 255, 0.08)',
-        boxShadow: '0 0 0 1px rgba(255, 255, 255, 0.04), 0 20px 48px -12px rgba(0, 0, 0, 0.65)',
-      }}
+      className="meridian-glass w-full rounded-2xl overflow-hidden"
     >
       {/* ── Collapsible Header Bar ── */}
       <button
@@ -260,27 +252,18 @@ export default function EarnPositionsTable({
         aria-expanded={isOpen}
         aria-controls="earn-positions-panel"
         onClick={handleToggleOpen}
-        className={`w-full flex items-center justify-between gap-4 px-5 py-3.5 text-left transition-colors hover:bg-white/[0.025] focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[rgba(152,150,255,0.65)] cursor-pointer ${
-          isOpen ? 'border-b border-white/[0.08]' : ''
+        className={`w-full flex items-center justify-between gap-4 px-5 py-3.5 text-left transition-colors hover:bg-[var(--v2-surface-subtle)]/55 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--v2-accent)] cursor-pointer bg-[rgba(244,249,255,0.62)] ${
+          isOpen ? 'border-b border-[var(--v2-border)]' : ''
         }`}
-        style={{ background: 'rgba(255, 255, 255, 0.015)' }}
       >
         <div className="flex items-center gap-2.5 min-w-0">
-          <h3
-            className="text-sm sm:text-base font-semibold text-white tracking-tight truncate"
-            style={{ fontFamily: 'var(--font-display)' }}
-          >
+          <h3 className="text-sm sm:text-base font-semibold text-[var(--v2-ink)] tracking-[-0.015em] truncate">
             Your Deposits
           </h3>
           <span
             data-testid="earn-positions-count"
-            className="inline-flex items-center justify-center min-w-[22px] h-[20px] px-1.5 rounded-full text-[11px] font-medium tabular-nums shrink-0"
-            style={{
-              fontFamily: 'var(--fonts--space-mono)',
-              color: 'var(--purple-1)',
-              background: 'rgba(152, 150, 255, 0.14)',
-              border: '1px solid rgba(152, 150, 255, 0.3)',
-            }}
+            className="inline-flex items-center justify-center min-w-[22px] h-[20px] px-1.5 rounded-full text-[11px] font-semibold v2-tabular shrink-0 bg-[var(--v2-accent-soft)] text-[var(--v2-accent-hover)] border border-[var(--v2-accent)]/20"
+            style={{ fontFamily: 'var(--v2-font-mono)' }}
           >
             {rows.length}
           </span>
@@ -289,8 +272,8 @@ export default function EarnPositionsTable({
         <div className="flex items-center gap-3 shrink-0">
           <ChevronDown
             size={16}
-            className={`transition-transform duration-200 ${isOpen ? 'rotate-180' : ''}`}
-            style={{ color: 'var(--fp-3)', willChange: 'transform' }}
+            className={`text-[var(--v2-ink-muted)] transition-transform duration-200 ${isOpen ? 'rotate-180' : ''}`}
+            style={{ willChange: 'transform' }}
             aria-hidden="true"
           />
         </div>
@@ -303,11 +286,8 @@ export default function EarnPositionsTable({
             data-testid="earn-positions-table"
             className="w-full text-left border-collapse min-w-[860px]"
           >
-            <thead style={{ background: '#101424' }}>
-              <tr
-                className="border-b border-white/[0.08] text-xs"
-                style={{ fontFamily: 'var(--fonts--space-mono)', color: 'var(--fp-4)' }}
-              >
+            <thead className="bg-[rgba(244,249,255,0.55)]">
+              <tr className="border-b border-[var(--v2-border)] text-xs text-[var(--v2-ink-muted)]">
                 {renderSortHeader('Network', 'network', 'pl-5 pr-3 w-[96px]')}
                 {renderSortHeader('Vault', 'vault', 'px-3 min-w-[200px]')}
                 {renderSortHeader('Deposits', 'deposits', 'px-3 min-w-[140px]')}
@@ -356,18 +336,18 @@ export default function EarnPositionsTable({
                 const earnedUsdLabel = formatSignedUsdBadge(row.earnedUsd)
                 const apy7dColor =
                   vault.apy7d === null
-                    ? 'var(--fp-3)'
+                    ? 'var(--v2-ink-muted)'
                     : vault.apy7d < 0
-                      ? '#f87171'
-                      : 'var(--earned-green)'
+                      ? 'var(--v2-danger)'
+                      : 'var(--v2-mainnet-text)'
                 const earnedColor =
                   row.earnedAmount === null
-                    ? 'var(--fp-4)'
+                    ? 'var(--v2-ink-muted)'
                     : row.earnedAmount < 0
-                      ? '#f87171'
+                      ? 'var(--v2-danger)'
                       : row.earnedAmount > 0
-                        ? 'var(--earned-green)'
-                        : 'var(--fp-2)'
+                        ? 'var(--v2-mainnet-text)'
+                        : 'var(--v2-ink)'
                 const hasWarnings = vault.warnings.length > 0
 
                 const circleIdle = vault.collateral.find((c) => c.asset.toLowerCase() === 'idle')
@@ -381,7 +361,7 @@ export default function EarnPositionsTable({
                 const idlePct =
                   vault.idleAllocationPct !== null
                     ? vault.idleAllocationPct
-                    : circleIdle && circleIdle.allocationPct > 0
+                    : circleIdle?.allocationPct != null
                       ? circleIdle.allocationPct
                       : null
                 const hasIdle = idleAmt !== null || (idleUsd !== null && idleUsd > 0)
@@ -395,30 +375,23 @@ export default function EarnPositionsTable({
                           <img
                             src={assetIcon}
                             alt={vault.asset}
-                            className="w-5 h-5 rounded-full bg-[#141727] shrink-0 object-contain"
+                            className="w-5 h-5 rounded-full bg-[var(--v2-surface-subtle)] shrink-0 object-contain"
                           />
-                          <span className="font-medium text-white">{vault.asset}</span>
+                          <span className="font-medium text-[var(--v2-ink)]">{vault.asset}</span>
                           <span
                             className="px-1.5 py-px rounded-full text-[10px] font-medium"
-                            style={{
-                              color: 'var(--fp-3)',
-                              background: 'rgba(255, 255, 255, 0.08)',
-                              border: '1px solid rgba(255, 255, 255, 0.08)',
-                            }}
+                            style={USD_BADGE_STYLE}
                           >
                             Idle
                           </span>
                         </div>
                         <div className="flex items-center gap-2 shrink-0">
-                          <span
-                            className="tabular-nums font-medium text-white"
-                            style={{ fontFamily: 'var(--fonts--space-grotesk)' }}
-                          >
+                          <span className="v2-tabular font-medium text-[var(--v2-ink)]">
                             {idleUsd !== null
                               ? formatCompactUsdBadge(idleUsd)
                               : `${formatCompactAmount(idleAmt ?? 0)} ${vault.asset}`}
                           </span>
-                          {idlePct !== null && <MiniDonutRing pct={idlePct} color="var(--usdc-1)" />}
+                          {idlePct !== null && <MiniDonutRing pct={idlePct} color="var(--v2-accent-mid)" />}
                         </div>
                       </div>
                     )}
@@ -445,30 +418,23 @@ export default function EarnPositionsTable({
                               <img
                                 src={icon}
                                 alt={c.asset}
-                                className="w-5 h-5 rounded-full bg-[#141727] shrink-0 object-contain"
+                                className="w-5 h-5 rounded-full bg-[var(--v2-surface-subtle)] shrink-0 object-contain"
                               />
                             ) : (
                               <span
-                                className="inline-flex items-center justify-center w-5 h-5 rounded-full text-[8px] font-semibold shrink-0"
-                                style={{
-                                  fontFamily: 'var(--fonts--space-mono)',
-                                  background: 'rgba(152, 150, 255, 0.2)',
-                                  color: 'var(--purple-1)',
-                                }}
+                                className="inline-flex items-center justify-center w-5 h-5 rounded-full text-[8px] font-semibold shrink-0 bg-[var(--v2-accent-soft)] text-[var(--v2-accent-hover)]"
+                                style={{ fontFamily: 'var(--v2-font-mono)' }}
                               >
                                 {c.asset.slice(0, 2).toUpperCase()}
                               </span>
                             )}
-                            <span className="font-medium text-white truncate">{c.asset}</span>
+                            <span className="font-medium text-[var(--v2-ink)] truncate">{c.asset}</span>
                           </div>
                           <div className="flex items-center gap-2 shrink-0">
-                            <span
-                              className="tabular-nums font-medium text-white"
-                              style={{ fontFamily: 'var(--fonts--space-grotesk)' }}
-                            >
+                            <span className="v2-tabular font-medium text-[var(--v2-ink)]">
                               {amountLabel}
                             </span>
-                            {c.allocationPct > 0 && (
+                            {c.allocationPct == null ? '—' : (
                               <MiniDonutRing
                                 pct={c.allocationPct}
                                 color={EXPOSURE_RING_COLORS[i % EXPOSURE_RING_COLORS.length]}
@@ -483,32 +449,25 @@ export default function EarnPositionsTable({
 
                 const curatorTooltip = cSummary ? (
                   <div className="w-[260px] space-y-2.5 text-left">
-                    <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/[0.08]">
+                    <div className="flex items-center justify-between gap-2 pb-2 border-b border-[var(--v2-border)]">
                       <div className="flex items-center gap-2 min-w-0">
                         {curatorImgSrc ? (
                           <img
                             src={curatorImgSrc}
                             alt={vault.curatorName}
-                            className="w-5 h-5 rounded-full shrink-0 object-contain p-0.5 bg-[#141727]"
+                            className="w-5 h-5 rounded-full shrink-0 object-contain p-0.5 bg-[var(--v2-surface-subtle)]"
                           />
                         ) : (
                           <span
-                            className="inline-flex items-center justify-center w-5 h-5 rounded-full text-[9px] font-semibold shrink-0"
-                            style={{
-                              fontFamily: 'var(--fonts--space-mono)',
-                              background: 'rgba(172, 198, 233, 0.12)',
-                              color: 'var(--secondary-colors--sky-sync)',
-                            }}
+                            className="inline-flex items-center justify-center w-5 h-5 rounded-full text-[9px] font-semibold shrink-0 bg-[var(--v2-accent-soft)] text-[var(--v2-accent-hover)]"
+                            style={{ fontFamily: 'var(--v2-font-mono)' }}
                           >
                             {curatorInitial}
                           </span>
                         )}
-                        <span className="text-xs font-semibold text-white truncate">{vault.curatorName}</span>
+                        <span className="text-xs font-semibold text-[var(--v2-ink)] truncate">{vault.curatorName}</span>
                       </div>
-                      <span
-                        className="text-xs font-semibold text-white tabular-nums shrink-0"
-                        style={{ fontFamily: 'var(--fonts--space-grotesk)' }}
-                      >
+                      <span className="text-xs font-semibold text-[var(--v2-ink)] v2-tabular shrink-0">
                         {curatorTotalLabel}
                       </span>
                     </div>
@@ -529,20 +488,17 @@ export default function EarnPositionsTable({
                                 <img
                                   src={cvIcon}
                                   alt={cv.asset}
-                                  className="w-5 h-5 rounded-full bg-[#141727] object-contain"
+                                  className="w-5 h-5 rounded-full bg-[var(--v2-surface-subtle)] object-contain"
                                 />
                                 <img
                                   src={ArcIcon}
                                   alt="Arc"
-                                  className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-[#0f1324] ring-1 ring-[#0f1324] object-contain"
+                                  className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-[var(--v2-surface-solid)] ring-1 ring-[var(--v2-surface-solid)] object-contain"
                                 />
                               </div>
-                              <span className="text-white/90 truncate">{cv.name}</span>
+                              <span className="text-[var(--v2-ink)] truncate">{cv.name}</span>
                             </div>
-                            <span
-                              className="tabular-nums shrink-0"
-                              style={{ fontFamily: 'var(--fonts--space-grotesk)', color: 'var(--fp-3)' }}
-                            >
+                            <span className="v2-tabular shrink-0 text-[var(--v2-ink-muted)]">
                               {cvAmount}
                             </span>
                           </div>
@@ -555,22 +511,19 @@ export default function EarnPositionsTable({
                 const apyTooltip = (
                   <div className="space-y-1 text-[11px]">
                     <div className="flex justify-between gap-4">
-                      <span style={{ color: 'var(--fp-4)' }}>Variable Current</span>
-                      <span className="tabular-nums text-white">{formatApyPct(vault.currentApy)}</span>
+                      <span className="text-[var(--v2-ink-muted)]">Variable Current</span>
+                      <span className="v2-tabular text-[var(--v2-ink)]">{formatApyPct(vault.currentApy)}</span>
                     </div>
                     <div className="flex justify-between gap-4">
-                      <span style={{ color: 'var(--fp-4)' }}>Variable 7d Avg</span>
-                      <span className="tabular-nums text-white">{formatApyPct(vault.apy7d)}</span>
+                      <span className="text-[var(--v2-ink-muted)]">Variable 7d Avg</span>
+                      <span className="v2-tabular text-[var(--v2-ink)]">{formatApyPct(vault.apy7d)}</span>
                     </div>
                     <div className="flex justify-between gap-4">
-                      <span style={{ color: 'var(--fp-4)' }}>Variable 30d Avg</span>
-                      <span className="tabular-nums text-white">{formatApyPct(vault.apy30d)}</span>
+                      <span className="text-[var(--v2-ink-muted)]">Variable 30d Avg</span>
+                      <span className="v2-tabular text-[var(--v2-ink)]">{formatApyPct(vault.apy30d)}</span>
                     </div>
                     {hasWarnings && (
-                      <div
-                        className="pt-1 border-t border-white/[0.08] text-[10px]"
-                        style={{ color: 'var(--secondary-colors--blockstream-gold)' }}
-                      >
+                      <div className="pt-1 border-t border-[var(--v2-border)] text-[10px] text-[var(--v2-testnet)]">
                         {vault.warnings[0]}
                       </div>
                     )}
@@ -586,12 +539,12 @@ export default function EarnPositionsTable({
                 const earnedTooltip =
                   row.earnedSource === 'morpho-rest' && row.earnedAmount !== null ? (
                     <div className="space-y-1 text-[11px]">
-                      <div className="font-medium text-white">Net Earnings (average cost)</div>
-                      <div className="tabular-nums" style={{ color: 'var(--fp-3)' }}>
+                      <div className="font-medium text-[var(--v2-ink)]">Net Earnings (average cost)</div>
+                      <div className="v2-tabular text-[var(--v2-ink-muted)]">
                         Exact: {row.earnedFormatted ?? formatPositionAmount(row.earnedAmount)} {vault.asset}
                       </div>
                       {row.earnedLastIndexedBlock && (
-                        <div className="tabular-nums text-[10px]" style={{ color: 'var(--fp-4)', fontFamily: 'var(--fonts--space-mono)' }}>
+                        <div className="v2-tabular text-[10px] text-[var(--v2-ink-subtle)]" style={{ fontFamily: 'var(--v2-font-mono)' }}>
                           Indexed block #{row.earnedLastIndexedBlock}
                         </div>
                       )}
@@ -611,18 +564,18 @@ export default function EarnPositionsTable({
                     aria-label={`Manage ${vault.name} position`}
                     onClick={() => onSelectVault(vault, 'withdraw')}
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
+                      if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
                         e.preventDefault()
                         onSelectVault(vault, 'withdraw')
                       }
                     }}
-                    className="group border-b border-white/[0.04] last:border-b-0 hover:bg-white/[0.035] transition-colors cursor-pointer focus:outline-none focus-visible:bg-white/[0.06]"
+                    className="pool-row group border-b border-[var(--v2-border)] last:border-b-0 hover:bg-[var(--v2-surface-subtle)]/65 transition-colors cursor-pointer focus-visible:bg-[var(--v2-accent-soft)]/70"
                   >
                     {/* 1. Network */}
                     <td className="py-3.5 pl-5 pr-3">
                       <span
                         title={vault.chain}
-                        className="inline-flex items-center justify-center w-7 h-7 rounded-full overflow-hidden ring-1 ring-white/10"
+                        className="inline-flex items-center justify-center w-7 h-7 rounded-full overflow-hidden ring-1 ring-[var(--v2-border)]"
                       >
                         <NetworkArc variant="background" size={28} aria-label={vault.chain} />
                       </span>
@@ -636,14 +589,11 @@ export default function EarnPositionsTable({
                           <img
                             src={assetIcon}
                             alt={vault.asset}
-                            className="absolute -bottom-1 -right-1 w-[17px] h-[17px] rounded-full bg-[#141727] ring-2 ring-[#0f1324] object-contain"
+                            className="absolute -bottom-1 -right-1 w-[17px] h-[17px] rounded-full bg-[var(--v2-surface-solid)] ring-2 ring-[var(--v2-surface-solid)] object-contain"
                           />
                         </div>
                         <div className="flex items-center gap-2 min-w-0">
-                          <span
-                            className="text-sm font-semibold text-white truncate max-w-[200px]"
-                            style={{ fontFamily: 'var(--font-display)' }}
-                          >
+                          <span className="text-sm font-semibold text-[var(--v2-ink)] truncate max-w-[200px]">
                             {vault.name}
                           </span>
                           {(vault.circleGuarded || vault.circleSentinel) && (
@@ -660,11 +610,9 @@ export default function EarnPositionsTable({
                     </td>
 
                     {/* 3. Deposits */}
-                    <td
-                      className="py-3.5 px-3 tabular-nums"
-                      style={{ fontFamily: 'var(--fonts--space-grotesk)' }}
-                    >
+                    <td className="py-3.5 px-3 v2-tabular">
                       <Tooltip
+                        surface="light"
                         portal
                         content={`Exact: ${row.depositedFormatted} ${vault.asset}`}
                         position="top"
@@ -672,7 +620,7 @@ export default function EarnPositionsTable({
                         maxWidth={260}
                       >
                         <div>
-                          <div className="text-sm font-medium text-white whitespace-nowrap">
+                          <div className="text-sm font-medium text-[var(--v2-ink)] whitespace-nowrap">
                             {formatPositionAmount(row.depositedAmount)} {vault.asset}
                           </div>
                           {depositUsdLabel ? (
@@ -684,8 +632,7 @@ export default function EarnPositionsTable({
                             </span>
                           ) : (
                             <span
-                              className="inline-block mt-0.5 text-[11px] cursor-help"
-                              style={{ color: 'var(--fp-4)' }}
+                              className="inline-block mt-0.5 text-[11px] text-[var(--v2-ink-muted)] cursor-help"
                               title="USD price unavailable"
                             >
                               —
@@ -697,23 +644,18 @@ export default function EarnPositionsTable({
 
                     {/* 4. Curator */}
                     <td className="py-3.5 px-3">
-                      <Tooltip portal content={curatorTooltip} position="top" maxWidth={300}>
+                      <Tooltip surface="light" portal content={curatorTooltip} position="top" maxWidth={300}>
                         <div className="inline-flex items-center gap-1.5" aria-label={vault.curatorName}>
                           {curatorImgSrc ? (
                             <img
                               src={curatorImgSrc}
                               alt={vault.curatorName}
-                              className="w-6 h-6 rounded-full shrink-0 object-contain p-0.5 bg-[#141727] ring-1 ring-white/10"
+                              className="w-6 h-6 rounded-full shrink-0 object-contain p-0.5 bg-[var(--v2-surface-solid)] ring-1 ring-[var(--v2-border)]"
                             />
                           ) : (
                             <span
-                              className="inline-flex items-center justify-center w-6 h-6 rounded-full text-[10px] font-semibold shrink-0"
-                              style={{
-                                fontFamily: 'var(--fonts--space-mono)',
-                                background: 'rgba(172, 198, 233, 0.12)',
-                                border: '1px solid rgba(172, 198, 233, 0.22)',
-                                color: 'var(--secondary-colors--sky-sync)',
-                              }}
+                              className="inline-flex items-center justify-center w-6 h-6 rounded-full text-[10px] font-semibold shrink-0 bg-[var(--v2-accent-soft)] border border-[var(--v2-border)] text-[var(--v2-accent-hover)]"
+                              style={{ fontFamily: 'var(--v2-font-mono)' }}
                               aria-hidden="true"
                             >
                               {curatorInitial}
@@ -722,8 +664,7 @@ export default function EarnPositionsTable({
                           {vault.curatorVerified && (
                             <BadgeCheck
                               size={13}
-                              className="shrink-0"
-                              style={{ color: 'var(--purple-1)' }}
+                              className="shrink-0 text-[var(--v2-accent)]"
                               aria-label="Verified curator"
                             />
                           )}
@@ -736,18 +677,19 @@ export default function EarnPositionsTable({
                       {!hasAnyExposure ? (
                         vault.protocol.toUpperCase() === 'VEDA' ? (
                           <Tooltip
+                            surface="light"
                             portal
                             content="Veda does not expose live strategy allocations via Circle API."
                             position="top"
                             maxWidth={260}
                           >
-                            <span className="text-xs cursor-help" style={{ color: 'var(--fp-4)' }}>—</span>
+                            <span className="text-xs text-[var(--v2-ink-muted)] cursor-help">—</span>
                           </Tooltip>
                         ) : (
-                          <span className="text-xs" style={{ color: 'var(--fp-4)' }}>—</span>
+                          <span className="text-xs text-[var(--v2-ink-muted)]">—</span>
                         )
                       ) : (
-                        <Tooltip portal content={exposureTooltip} position="top" maxWidth={300}>
+                        <Tooltip surface="light" portal content={exposureTooltip} position="top" maxWidth={300}>
                           <div className="inline-flex items-center -space-x-1.5">
                             {(exposureAssets.length > 0 ? exposureAssets.slice(0, 4) : []).map((c) => {
                               const icon = c.logoUri ?? getTokenIcon(c.asset)
@@ -756,17 +698,13 @@ export default function EarnPositionsTable({
                                   key={`${row.rowKey}-${c.asset}`}
                                   src={icon}
                                   alt={c.asset}
-                                  className="w-6 h-6 rounded-full bg-[#141727] ring-2 ring-[#0f1324] object-contain"
+                                  className="w-6 h-6 rounded-full bg-[var(--v2-surface-solid)] ring-2 ring-[var(--v2-surface-solid)] object-contain"
                                 />
                               ) : (
                                 <span
                                   key={`${row.rowKey}-${c.asset}`}
-                                  className="inline-flex items-center justify-center w-6 h-6 rounded-full text-[9px] font-semibold ring-2 ring-[#0f1324]"
-                                  style={{
-                                    fontFamily: 'var(--fonts--space-mono)',
-                                    background: 'rgba(152, 150, 255, 0.2)',
-                                    color: 'var(--purple-1)',
-                                  }}
+                                  className="inline-flex items-center justify-center w-6 h-6 rounded-full text-[9px] font-semibold ring-2 ring-[var(--v2-surface-solid)] bg-[var(--v2-accent-soft)] text-[var(--v2-accent-hover)]"
+                                  style={{ fontFamily: 'var(--v2-font-mono)' }}
                                 >
                                   {c.asset.slice(0, 2).toUpperCase()}
                                 </span>
@@ -776,17 +714,13 @@ export default function EarnPositionsTable({
                               <img
                                 src={assetIcon}
                                 alt={`${vault.asset} Idle`}
-                                className="w-6 h-6 rounded-full bg-[#141727] ring-2 ring-[#0f1324] object-contain"
+                                className="w-6 h-6 rounded-full bg-[var(--v2-surface-solid)] ring-2 ring-[var(--v2-surface-solid)] object-contain"
                               />
                             )}
                             {exposureAssets.length > 4 && (
                               <span
-                                className="inline-flex items-center justify-center w-6 h-6 rounded-full text-[9px] font-semibold ring-2 ring-[#0f1324]"
-                                style={{
-                                  fontFamily: 'var(--fonts--space-mono)',
-                                  background: 'rgba(255, 255, 255, 0.08)',
-                                  color: 'var(--fp-3)',
-                                }}
+                                className="inline-flex items-center justify-center w-6 h-6 rounded-full text-[9px] font-semibold ring-2 ring-[var(--v2-surface-solid)] bg-[var(--v2-surface-subtle)] text-[var(--v2-ink-muted)]"
+                                style={{ fontFamily: 'var(--v2-font-mono)' }}
                               >
                                 +{exposureAssets.length - 4}
                               </span>
@@ -798,16 +732,16 @@ export default function EarnPositionsTable({
 
                     {/* 6. APY (7d) */}
                     <td
-                      className="py-3.5 px-3 text-left tabular-nums text-sm font-semibold whitespace-nowrap"
-                      style={{ fontFamily: 'var(--fonts--space-grotesk)', color: apy7dColor }}
+                      className="py-3.5 px-3 text-left v2-tabular text-sm font-semibold whitespace-nowrap"
+                      style={{ color: apy7dColor }}
                     >
-                      <Tooltip portal content={apyTooltip} position="top" align="start" maxWidth={220}>
+                      <Tooltip surface="light" portal content={apyTooltip} position="top" align="start" maxWidth={220}>
                         <span className="inline-flex items-center gap-1">
                           <span>{formatApyPct(vault.apy7d)}</span>
                           {hasWarnings && (
                             <AlertTriangle
                               size={12}
-                              style={{ color: 'var(--secondary-colors--blockstream-gold)' }}
+                              className="text-[var(--v2-testnet)]"
                               aria-label="Vault warning"
                             />
                           )}
@@ -817,8 +751,8 @@ export default function EarnPositionsTable({
 
                     {/* 7. Earned Interest */}
                     <td
-                      className="py-3.5 px-3 tabular-nums whitespace-nowrap"
-                      style={{ fontFamily: 'var(--fonts--space-grotesk)', color: earnedColor }}
+                      className="py-3.5 px-3 v2-tabular whitespace-nowrap"
+                      style={{ color: earnedColor }}
                     >
                       {isMorpho && isLoadingPerformance && row.earnedAmount === null ? (
                         <div
@@ -826,24 +760,18 @@ export default function EarnPositionsTable({
                           aria-label="Loading net earnings"
                           data-testid="earned-interest-skeleton"
                         >
-                          <div
-                            className="h-4 w-20 rounded-md animate-pulse"
-                            style={{ background: 'rgba(255, 255, 255, 0.08)' }}
-                          />
-                          <div
-                            className="h-3 w-12 rounded-full animate-pulse"
-                            style={{ background: 'rgba(255, 255, 255, 0.05)' }}
-                          />
+                          <div className="h-4 w-20 rounded-md animate-pulse bg-[var(--v2-surface-subtle)]" />
+                          <div className="h-3 w-12 rounded-full animate-pulse bg-[var(--v2-surface-subtle)]" />
                         </div>
                       ) : (
-                        <Tooltip portal content={earnedTooltip} position="top" align="start" maxWidth={260}>
+                        <Tooltip surface="light" portal content={earnedTooltip} position="top" align="start" maxWidth={260}>
                           {row.earnedAmount !== null ? (
                             <div>
                               <div className="inline-flex items-center gap-2 whitespace-nowrap">
                                 <img
                                   src={assetIcon}
                                   alt={vault.asset}
-                                  className="w-4 h-4 rounded-full bg-[#141727] shrink-0 object-contain"
+                                  className="w-4 h-4 rounded-full bg-[var(--v2-surface-subtle)] shrink-0 object-contain"
                                 />
                                 <span className="text-sm font-medium">
                                   {formatPositionAmount(row.earnedAmount)} {vault.asset}
@@ -879,8 +807,8 @@ export default function EarnPositionsTable({
                         aria-haspopup="menu"
                         aria-expanded={isMenuOpen}
                         onClick={(e) => handleOpenMenu(row.rowKey, e)}
-                        className="inline-flex items-center justify-center w-8 h-8 rounded-full transition-colors cursor-pointer hover:bg-white/[0.08] hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgba(152,150,255,0.65)]"
-                        style={{ color: isMenuOpen ? '#ffffff' : 'var(--fp-3)' }}
+                        className="inline-flex items-center justify-center w-8 h-8 rounded-full transition-colors cursor-pointer hover:bg-[var(--v2-surface-subtle)] hover:text-[var(--v2-ink)] v2-focus-ring"
+                        style={{ color: isMenuOpen ? 'var(--v2-ink)' : 'var(--v2-ink-muted)' }}
                       >
                         <MoreHorizontal size={16} />
                       </button>
@@ -900,9 +828,10 @@ export default function EarnPositionsTable({
         createPortal(
           <div
             ref={menuRef}
+            data-arcis-surface="light"
             role="menu"
             aria-label={`Actions for ${activeMenuRow.vault.name}`}
-            className="fixed z-[9999] w-48 rounded-2xl p-1.5 space-y-0.5"
+            className="fixed z-[9999] w-48 rounded-xl p-1.5 space-y-0.5"
             style={{
               ...POPOVER_SURFACE_STYLE,
               top: menuState.top,
@@ -914,26 +843,28 @@ export default function EarnPositionsTable({
             <button
               type="button"
               role="menuitem"
+              disabled={activeMenuRow.vault.canSupply === false}
               onClick={() => {
                 closeMenu()
                 onSelectVault(activeMenuRow.vault, 'deposit')
               }}
-              className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-white hover:bg-white/[0.07] transition-colors cursor-pointer"
+              className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium text-[var(--v2-ink)] hover:bg-[var(--v2-surface-subtle)] transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed v2-focus-ring"
             >
-              <ArrowDownLeft size={14} style={{ color: 'var(--purple-1)' }} />
+              <ArrowDownLeft size={14} className="text-[var(--v2-accent)]" />
               <span>Deposit</span>
             </button>
 
             <button
               type="button"
               role="menuitem"
+              disabled={activeMenuRow.vault.canWithdraw === false}
               onClick={() => {
                 closeMenu()
                 onSelectVault(activeMenuRow.vault, 'withdraw')
               }}
-              className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-white hover:bg-white/[0.07] transition-colors cursor-pointer"
+              className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium text-[var(--v2-ink)] hover:bg-[var(--v2-surface-subtle)] transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed v2-focus-ring"
             >
-              <ArrowUpRight size={14} style={{ color: 'var(--secondary-colors--sky-sync)' }} />
+              <ArrowUpRight size={14} className="text-[var(--v2-accent-mid)]" />
               <span>Withdraw</span>
             </button>
 
@@ -950,9 +881,9 @@ export default function EarnPositionsTable({
                     closeMenu()
                     onClaimRewards(activeMenuRow.vault)
                   }}
-                  className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-white hover:bg-white/[0.07] transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium text-[var(--v2-ink)] hover:bg-[var(--v2-surface-subtle)] transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed v2-focus-ring"
                 >
-                  <Gift size={14} style={{ color: 'var(--earned-green)' }} />
+                  <Gift size={14} className="text-[var(--v2-mainnet-text)]" />
                   <span>{isClaimingThis ? 'Claiming…' : 'Claim Rewards'}</span>
                 </button>
               )
@@ -968,8 +899,7 @@ export default function EarnPositionsTable({
               target="_blank"
               rel="noopener noreferrer"
               onClick={closeMenu}
-              className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium hover:text-white hover:bg-white/[0.07] transition-colors"
-              style={{ color: 'var(--fp-3)' }}
+              className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] hover:bg-[var(--v2-surface-subtle)] transition-colors v2-focus-ring"
             >
               <ExternalLink size={14} />
               <span>View on Explorer</span>

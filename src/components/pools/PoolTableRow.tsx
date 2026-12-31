@@ -96,8 +96,8 @@ export const PoolTableRow: React.FC<PoolTableRowProps> = ({
   return (
     <tr
       onClick={() => onSelect(pool)}
-      className="group transition-all duration-200 cursor-pointer border-b border-white/[0.04] hover:bg-white/[0.035]"
-      style={{ fontFamily: 'var(--font-app)' }}
+      className="group transition-colors duration-150 cursor-pointer hover:bg-[var(--v2-surface-subtle)]/65"
+      style={{ fontFamily: 'var(--v2-font-sans)' }}
     >
       {/* ── 1. Pool Column (Overlapping Avatars + Name + Badges) ── */}
       <td className="py-4 sm:py-5 pl-5 sm:pl-7 pr-4">
@@ -105,7 +105,7 @@ export const PoolTableRow: React.FC<PoolTableRowProps> = ({
           {/* Overlapping Token Avatars */}
           <div className="relative flex items-center shrink-0">
             {/* Token 1 */}
-            <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-[#141727] border border-white/10 flex items-center justify-center p-1 shadow-md z-10 overflow-hidden">
+            <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-[var(--v2-surface-solid)] border border-[var(--v2-border)] flex items-center justify-center p-1 shadow-sm z-10 overflow-hidden">
               <img
                 src={token1Icon}
                 alt="Token 1"
@@ -118,7 +118,7 @@ export const PoolTableRow: React.FC<PoolTableRowProps> = ({
 
             {/* Token 2 (Overlapping) */}
             {token2Icon && (
-              <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-[#141727] border border-white/10 flex items-center justify-center p-1 shadow-md -ml-3 z-0 overflow-hidden">
+              <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-[var(--v2-surface-solid)] border border-[var(--v2-border)] flex items-center justify-center p-1 shadow-sm -ml-3 z-0 overflow-hidden">
                 <img
                   src={token2Icon}
                   alt="Token 2"
@@ -130,30 +130,22 @@ export const PoolTableRow: React.FC<PoolTableRowProps> = ({
 
           {/* Name & Badges */}
           <div className="flex items-center gap-2 flex-wrap">
-            <span className="font-bold text-white text-sm sm:text-base tracking-tight group-hover:text-[var(--purple-1)] transition-colors">
+            <span className="font-semibold text-[var(--v2-ink)] text-sm sm:text-base tracking-tight group-hover:text-[var(--v2-accent-hover)] transition-colors">
               {primaryName}
             </span>
 
-            {/* Version Badge (Orange V3 pill matching screenshot) */}
+            {/* Version Badge */}
             <span
-              className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider select-none"
-              style={{
-                background: 'rgba(249, 115, 22, 0.18)',
-                color: '#fb923c',
-                border: '1px solid rgba(249, 115, 22, 0.35)',
-              }}
+              className="px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wider select-none bg-[var(--v2-testnet-soft)] text-[var(--v2-testnet)] border border-[var(--v2-testnet)]/25"
+              style={{ fontFamily: 'var(--v2-font-mono)' }}
             >
               {version}
             </span>
 
-            {/* Fee Tier Badge (Peach/Amber pill matching screenshot) */}
+            {/* Fee Tier Badge */}
             <span
-              className="px-2 py-0.5 rounded-full text-[10px] font-medium select-none"
-              style={{
-                background: 'rgba(251, 191, 36, 0.1)',
-                color: '#fde68a',
-                border: '1px solid rgba(251, 191, 36, 0.22)',
-              }}
+              className="px-2 py-0.5 rounded-full text-[10px] font-medium select-none bg-[var(--v2-accent-soft)] text-[var(--v2-accent-hover)] border border-[var(--v2-accent)]/20 v2-tabular"
+              style={{ fontFamily: 'var(--v2-font-mono)' }}
             >
               {feeTier}
             </span>
@@ -162,36 +154,33 @@ export const PoolTableRow: React.FC<PoolTableRowProps> = ({
       </td>
 
       {/* ── 2. Liquidity Column ── */}
-      <td className="py-4 sm:py-5 px-4 text-sm font-semibold text-white/90 tabular-nums">
+      <td className="py-4 sm:py-5 px-4 text-sm font-semibold text-[var(--v2-ink)] v2-tabular">
         {formatLiquidity(displayLiquidity)}
       </td>
 
       {/* ── 3. 24h Volume Column ── */}
-      <td className="py-4 sm:py-5 px-4 text-sm font-medium text-white/80 tabular-nums">
+      <td className="py-4 sm:py-5 px-4 text-sm font-medium text-[var(--v2-ink-muted)] v2-tabular">
         {formatUsdTwoDecimals(displayVolume)}
       </td>
 
       {/* ── 4. 24h Fees Column ── */}
-      <td className="py-4 sm:py-5 px-4 text-sm font-medium text-white/80 tabular-nums">
+      <td className="py-4 sm:py-5 px-4 text-sm font-medium text-[var(--v2-ink-muted)] v2-tabular">
         {formatUsdTwoDecimals(displayFees)}
       </td>
 
-      {/* ── 5. APR Column (Bold text matching screenshot) ── */}
+      {/* ── 5. APR Column ── */}
       <td className="py-4 sm:py-5 px-4 text-right">
-        <span
-          className="text-sm sm:text-base font-bold text-white tabular-nums tracking-tight transition-colors"
-          style={{ fontFamily: 'var(--fonts--space-grotesk, var(--font-app))' }}
-        >
+        <span className="text-sm sm:text-base font-semibold text-[var(--v2-mainnet-text)] v2-tabular tracking-tight">
           {pool.apy.toFixed(2)}%
         </span>
       </td>
 
       {/* ── 6. Chevron Action Column ── */}
       <td className="py-4 sm:py-5 pr-5 sm:pr-7 pl-2 text-right">
-        <div className="inline-flex items-center justify-center w-7 h-7 rounded-xl group-hover:bg-white/[0.08] transition-all">
+        <div className="inline-flex items-center justify-center w-7 h-7 rounded-lg group-hover:bg-[var(--v2-accent-soft)] transition-colors">
           <ChevronRight
             size={18}
-            className="text-white/40 group-hover:text-white group-hover:translate-x-0.5 transition-all"
+            className="text-[var(--v2-ink-muted)] group-hover:text-[var(--v2-accent)] group-hover:translate-x-0.5 transition-[color,transform]"
           />
         </div>
       </td>

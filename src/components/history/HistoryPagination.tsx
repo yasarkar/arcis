@@ -64,14 +64,10 @@ export function HistoryPagination({
 
   return (
     <div
-      className="flex flex-col sm:flex-row items-center justify-between gap-3 px-4 py-3.5 rounded-b-2xl border-t border-white/[0.08] text-xs"
-      style={{
-        background: 'rgba(255, 255, 255, 0.02)',
-        fontFamily: 'var(--font-app)',
-      }}
+      className="flex flex-col sm:flex-row items-center justify-between gap-3 px-4 sm:px-5 py-3.5 rounded-b-2xl border-t border-[var(--v2-border)] bg-[var(--v2-surface-subtle)]/40 text-xs"
     >
       {/* Left: Show [ 10 v ] per page */}
-      <div className="flex items-center gap-2 text-xs text-slate-400 font-medium">
+      <div className="flex items-center gap-2 text-xs text-[var(--v2-ink-muted)] font-medium">
         <span>Show</span>
         <div className="relative inline-block" ref={pageSizeRef}>
           <button
@@ -80,14 +76,15 @@ export function HistoryPagination({
             aria-label="Rows per page"
             aria-haspopup="listbox"
             aria-expanded={isPageSizeOpen}
-            className="inline-flex items-center gap-2 px-2.5 py-1 rounded-lg bg-black/40 hover:bg-black/60 border border-white/10 hover:border-white/20 text-xs font-mono text-white transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--purple-1)]"
-            style={{ fontFamily: 'var(--fonts--space-mono, monospace)' }}
+            className="inline-flex items-center gap-2 px-2.5 py-1 rounded-lg bg-[var(--v2-surface-solid)] hover:bg-[var(--v2-surface-subtle)] border border-[var(--v2-control-border)] hover:border-[var(--v2-ink-muted)] text-xs font-mono font-medium v2-tabular text-[var(--v2-ink)] transition-[background-color,border-color,color] duration-150 cursor-pointer v2-focus-ring"
+            style={{ fontFamily: 'var(--v2-font-mono)' }}
           >
             <span>{pageSize}</span>
             <ChevronDown
-              className={`w-3 h-3 text-slate-400 transition-transform duration-150 ${
-                isPageSizeOpen ? 'rotate-180 text-[var(--purple-1)]' : ''
+              className={`w-3 h-3 text-[var(--v2-ink-muted)] transition-transform duration-150 ${
+                isPageSizeOpen ? 'rotate-180 text-[var(--v2-accent)]' : ''
               }`}
+              aria-hidden="true"
             />
           </button>
 
@@ -95,11 +92,7 @@ export function HistoryPagination({
             <div
               role="listbox"
               aria-label="Select rows per page"
-              className="absolute left-0 bottom-full mb-1.5 z-50 min-w-[70px] rounded-lg p-1 shadow-2xl backdrop-blur-2xl border border-white/10 animate-fade-in"
-              style={{
-                background: 'rgba(12, 15, 26, 0.98)',
-                boxShadow: '0 12px 32px -4px rgba(0, 0, 0, 0.8), 0 0 0 1px rgba(255, 255, 255, 0.08)',
-              }}
+              className="absolute left-0 bottom-full mb-1.5 z-50 min-w-[74px] rounded-xl p-1 bg-[var(--v2-surface-solid)] border border-[var(--v2-border)] shadow-[0_18px_40px_-12px_rgba(11,26,51,0.2)] animate-fade-in"
             >
               {options.map((size) => (
                 <button
@@ -111,12 +104,12 @@ export function HistoryPagination({
                     onPageSizeChange(size)
                     setIsPageSizeOpen(false)
                   }}
-                  className={`w-full px-2.5 py-1 rounded text-left text-xs font-mono transition-colors cursor-pointer flex items-center justify-between ${
+                  className={`w-full px-2.5 py-1.5 rounded-lg text-left text-xs font-mono v2-tabular transition-colors cursor-pointer flex items-center justify-between v2-focus-ring ${
                     pageSize === size
-                      ? 'bg-[var(--purple-1)]/20 text-white font-semibold'
-                      : 'text-white/70 hover:text-white hover:bg-white/[0.08]'
+                      ? 'bg-[var(--v2-accent-soft)] text-[var(--v2-accent-hover)] font-semibold'
+                      : 'text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] hover:bg-[var(--v2-surface-subtle)]'
                   }`}
-                  style={{ fontFamily: 'var(--fonts--space-mono, monospace)' }}
+                  style={{ fontFamily: 'var(--v2-font-mono)' }}
                 >
                   <span>{size}</span>
                 </button>
@@ -128,16 +121,16 @@ export function HistoryPagination({
       </div>
 
       {/* Right: [|<] [<] Page X of Y [>] [>|] */}
-      <div className="flex items-center gap-1.5 text-xs text-slate-400 font-medium">
+      <div className="flex items-center gap-1.5 text-xs text-[var(--v2-ink-muted)] font-medium">
         <button
           type="button"
           disabled={currentPage <= 1}
           onClick={() => onPageChange(1)}
           aria-label="First page"
           title="First page"
-          className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg border border-white/10 bg-white/[0.04] hover:bg-white/[0.08] hover:border-white/20 text-slate-300 hover:text-white flex items-center justify-center transition-all cursor-pointer disabled:opacity-25 disabled:cursor-not-allowed disabled:hover:bg-white/[0.04] disabled:hover:border-white/10 disabled:hover:text-slate-300"
+          className="w-8 h-8 rounded-lg border border-[var(--v2-border)] bg-[var(--v2-surface-solid)] hover:bg-[var(--v2-surface-subtle)] hover:border-[var(--v2-border-strong)] text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] flex items-center justify-center transition-[background-color,border-color,color] duration-150 cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed disabled:hover:bg-[var(--v2-surface-solid)] disabled:hover:border-[var(--v2-border)] disabled:hover:text-[var(--v2-ink-muted)] v2-focus-ring"
         >
-          <ChevronFirst className="w-4 h-4" />
+          <ChevronFirst className="w-4 h-4" aria-hidden="true" />
         </button>
 
         <button
@@ -146,14 +139,14 @@ export function HistoryPagination({
           onClick={() => onPageChange(Math.max(currentPage - 1, 1))}
           aria-label="Previous page"
           title="Previous page"
-          className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg border border-white/10 bg-white/[0.04] hover:bg-white/[0.08] hover:border-white/20 text-slate-300 hover:text-white flex items-center justify-center transition-all cursor-pointer disabled:opacity-25 disabled:cursor-not-allowed disabled:hover:bg-white/[0.04] disabled:hover:border-white/10 disabled:hover:text-slate-300"
+          className="w-8 h-8 rounded-lg border border-[var(--v2-border)] bg-[var(--v2-surface-solid)] hover:bg-[var(--v2-surface-subtle)] hover:border-[var(--v2-border-strong)] text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] flex items-center justify-center transition-[background-color,border-color,color] duration-150 cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed disabled:hover:bg-[var(--v2-surface-solid)] disabled:hover:border-[var(--v2-border)] disabled:hover:text-[var(--v2-ink-muted)] v2-focus-ring"
         >
-          <ChevronLeft className="w-4 h-4" />
+          <ChevronLeft className="w-4 h-4" aria-hidden="true" />
         </button>
 
-        <span className="text-xs text-slate-300 font-medium px-2 select-none whitespace-nowrap">
-          Page <span className="text-white font-semibold tabular-nums">{currentPage}</span> of{' '}
-          <span className="text-white font-semibold tabular-nums">{safeTotalPages}</span>
+        <span className="text-xs text-[var(--v2-ink-muted)] font-medium px-2 select-none whitespace-nowrap">
+          Page <span className="text-[var(--v2-ink)] font-semibold v2-tabular">{currentPage}</span> of{' '}
+          <span className="text-[var(--v2-ink)] font-semibold v2-tabular">{safeTotalPages}</span>
         </span>
 
         <button
@@ -162,9 +155,9 @@ export function HistoryPagination({
           onClick={() => onPageChange(Math.min(currentPage + 1, safeTotalPages))}
           aria-label="Next page"
           title="Next page"
-          className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg border border-white/10 bg-white/[0.04] hover:bg-white/[0.08] hover:border-white/20 text-slate-300 hover:text-white flex items-center justify-center transition-all cursor-pointer disabled:opacity-25 disabled:cursor-not-allowed disabled:hover:bg-white/[0.04] disabled:hover:border-white/10 disabled:hover:text-slate-300"
+          className="w-8 h-8 rounded-lg border border-[var(--v2-border)] bg-[var(--v2-surface-solid)] hover:bg-[var(--v2-surface-subtle)] hover:border-[var(--v2-border-strong)] text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] flex items-center justify-center transition-[background-color,border-color,color] duration-150 cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed disabled:hover:bg-[var(--v2-surface-solid)] disabled:hover:border-[var(--v2-border)] disabled:hover:text-[var(--v2-ink-muted)] v2-focus-ring"
         >
-          <ChevronRight className="w-4 h-4" />
+          <ChevronRight className="w-4 h-4" aria-hidden="true" />
         </button>
 
         <button
@@ -173,9 +166,9 @@ export function HistoryPagination({
           onClick={() => onPageChange(safeTotalPages)}
           aria-label="Last page"
           title="Last page"
-          className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg border border-white/10 bg-white/[0.04] hover:bg-white/[0.08] hover:border-white/20 text-slate-300 hover:text-white flex items-center justify-center transition-all cursor-pointer disabled:opacity-25 disabled:cursor-not-allowed disabled:hover:bg-white/[0.04] disabled:hover:border-white/10 disabled:hover:text-slate-300"
+          className="w-8 h-8 rounded-lg border border-[var(--v2-border)] bg-[var(--v2-surface-solid)] hover:bg-[var(--v2-surface-subtle)] hover:border-[var(--v2-border-strong)] text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] flex items-center justify-center transition-[background-color,border-color,color] duration-150 cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed disabled:hover:bg-[var(--v2-surface-solid)] disabled:hover:border-[var(--v2-border)] disabled:hover:text-[var(--v2-ink-muted)] v2-focus-ring"
         >
-          <ChevronLast className="w-4 h-4" />
+          <ChevronLast className="w-4 h-4" aria-hidden="true" />
         </button>
       </div>
     </div>

@@ -18,20 +18,33 @@ export interface SwapAlertsProps {
   error: string | null
   isCanceledError: boolean
   estimateError: string | null
+  surface?: 'light' | 'dark'
 }
 
-export function SwapErrorAlert({ error, isCanceledError }: { error: string; isCanceledError: boolean }) {
+export function SwapErrorAlert({
+  error,
+  isCanceledError,
+}: {
+  error: string
+  isCanceledError: boolean
+  surface?: 'light' | 'dark'
+}) {
   const Icon = isCanceledError ? Ban : AlertTriangle
 
   return (
     <div
-      className={`p-3 rounded-2xl border text-xs flex items-center gap-2.5 animate-fade-in ${
+      role={isCanceledError ? 'status' : 'alert'}
+      className={`p-3 border text-xs flex items-center gap-2.5 animate-fade-in rounded-xl ${
         isCanceledError
-          ? 'bg-amber-500/10 border-amber-500/25 text-amber-300/90'
-          : 'bg-rose-500/10 border-rose-500/25 text-rose-400'
+          ? 'bg-[var(--v2-testnet-soft)] border-[var(--v2-testnet)]/25 text-[var(--v2-testnet)]'
+          : 'bg-[var(--v2-danger-soft)] border-[var(--v2-danger)]/25 text-[var(--v2-danger)]'
       }`}
     >
-      <Icon className={`w-4 h-4 shrink-0 ${isCanceledError ? 'text-amber-400' : 'text-rose-400'}`} />
+      <Icon
+        className={`w-4 h-4 shrink-0 ${
+          isCanceledError ? 'text-[var(--v2-testnet)]' : 'text-[var(--v2-danger)]'
+        }`}
+      />
       <span className="flex-1 leading-relaxed">{error}</span>
     </div>
   )
@@ -45,11 +58,14 @@ export const SwapAlerts: React.FC<SwapAlertsProps> = ({
   return (
     <>
       {/* Error / Rejection Alert */}
-      {error && <SwapErrorAlert error={error} isCanceledError={isCanceledError} />}
+      {error && <SwapErrorAlert error={error} isCanceledError={isCanceledError} surface="light" />}
 
       {/* Route Error Alert */}
       {estimateError && !error && (
-        <div className="p-3 bg-amber-500/10 rounded-2xl border border-amber-500/25 text-amber-300 text-xs flex items-center gap-2.5 animate-fade-in">
+        <div
+          role="status"
+          className="p-3 border text-xs flex items-center gap-2.5 animate-fade-in bg-[var(--v2-testnet-soft)] rounded-xl border-[var(--v2-testnet)]/25 text-[var(--v2-testnet)]"
+        >
           <AlertTriangle className="w-4 h-4 shrink-0" />
           <span className="flex-1">
             {estimateError.includes('INPUT_AMOUNT_OUT_OF_RANGE')

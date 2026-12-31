@@ -12,7 +12,7 @@ import {
   ExternalLink,
   AlertCircle,
 } from 'lucide-react'
-import customLogo from '../../assets/Arcis-Icon.svg'
+import ArcisLogo from './ArcisLogo'
 
 interface Props {
   children: ReactNode
@@ -188,44 +188,48 @@ export class GlobalErrorBoundary extends Component<Props, State> {
       // Used for tabs, cards or modals so one component doesn't crash the whole page
       if (isSection) {
         return (
-          <div className="w-full my-4 rounded-2xl bg-[#0d111d]/90 border border-indigo-500/20 backdrop-blur-2xl p-5 sm:p-6 shadow-2xl text-left relative overflow-hidden">
-            {/* Ambient subtle glow */}
-            <div className="absolute top-0 right-0 w-48 h-48 bg-indigo-500/10 rounded-full blur-3xl pointer-events-none" />
+          <div
+            data-arcis-surface="light"
+            className="meridian-glass w-full my-4 rounded-2xl p-5 sm:p-6 text-left relative overflow-hidden"
+            style={{ fontFamily: 'var(--v2-font-sans)' }}
+          >
             <div className="flex items-start gap-4 relative z-10">
-              <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-indigo-500/20 to-purple-500/10 border border-indigo-500/30 flex items-center justify-center text-indigo-400 shrink-0 shadow-inner">
-                <AlertCircle className="w-5 h-5 text-indigo-400" />
+              <div className="w-10 h-10 rounded-xl bg-[var(--v2-danger-soft)] border border-[var(--v2-danger)]/20 flex items-center justify-center text-[var(--v2-danger)] shrink-0">
+                <AlertCircle className="w-5 h-5" />
               </div>
 
               <div className="flex-1 min-w-0">
-                <div className="flex items-center gap-2">
-                  <span className="px-2 py-0.5 rounded-full bg-indigo-500/10 border border-indigo-500/20 text-[10px] font-mono uppercase tracking-wider text-indigo-300">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="px-2 py-0.5 rounded-full bg-[var(--v2-accent-soft)] border border-[var(--v2-border)] text-[10px] font-mono uppercase tracking-wider text-[var(--v2-accent)]">
                     Isolated Section
                   </span>
-                  <span className="text-xs text-slate-500 font-mono">
-                    State Quarantined
+                  <span className="text-xs text-[var(--v2-ink-muted)] font-mono">
+                    State quarantined
                   </span>
                 </div>
 
-                <h3 className="text-base font-semibold text-white mt-1.5 tracking-tight">
+                <h3 className="text-base font-semibold text-[var(--v2-ink)] mt-1.5 tracking-[-0.015em]">
                   {fallbackTitle || 'Component Synchronizing Issue'}
                 </h3>
-                <p className="text-xs text-slate-400 mt-1 leading-relaxed">
+                <p className="text-xs text-[var(--v2-ink-muted)] mt-1 leading-relaxed">
                   {fallbackMessage ||
                     error?.message ||
                     'An unexpected client render exception occurred in this isolated widget.'}
                 </p>
 
-                <div className="mt-4 flex items-center gap-3">
+                <div className="mt-4 flex items-center gap-3 flex-wrap">
                   <button
+                    type="button"
                     onClick={this.handleReset}
-                    className="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium transition-all shadow-md shadow-indigo-500/25 flex items-center gap-1.5 cursor-pointer"
+                    className="meridian-cta-btn v2-focus-ring px-4 py-2 rounded-full bg-[var(--v2-accent)] hover:bg-[var(--v2-accent-hover)] text-white text-xs font-semibold transition-[background-color,box-shadow] duration-150 flex items-center gap-1.5 cursor-pointer"
                   >
                     <RefreshCw className="w-3.5 h-3.5" />
                     Retry Component
                   </button>
                   <button
+                    type="button"
                     onClick={this.handleReload}
-                    className="px-3.5 py-1.5 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-slate-300 text-xs font-medium transition-all flex items-center gap-1.5 cursor-pointer"
+                    className="v2-focus-ring px-4 py-2 rounded-full bg-[var(--v2-surface-solid)] hover:bg-[var(--v2-surface-subtle)] border border-[var(--v2-border)] hover:border-[var(--v2-border-strong)] text-[var(--v2-ink)] text-xs font-medium transition-[background-color,border-color,color] duration-150 flex items-center gap-1.5 cursor-pointer"
                   >
                     Reload Page
                   </button>
@@ -236,160 +240,141 @@ export class GlobalErrorBoundary extends Component<Props, State> {
         )
       }
 
-      // ── FULL-SCREEN WEB3-DEFI RESILIENCE SCREEN ──
+      // ── FULL-SCREEN MERIDIAN RESILIENCE SCREEN ──
       return (
-        <div className="min-h-screen w-full bg-[#07080d] text-slate-100 flex flex-col items-center justify-center p-4 sm:p-6 md:p-8 relative overflow-hidden font-sans select-none">
-          {/* Ambient Cybernetic Lighting Grid & Gradients */}
-          <div className="absolute -top-32 -left-32 w-[520px] h-[520px] bg-indigo-600/15 rounded-full blur-[160px] pointer-events-none" />
-          <div className="absolute top-1/3 -right-32 w-[560px] h-[560px] bg-purple-600/12 rounded-full blur-[170px] pointer-events-none" />
-          <div className="absolute -bottom-40 left-1/3 w-[600px] h-[600px] bg-cyan-600/10 rounded-full blur-[180px] pointer-events-none" />
-          
-          {/* Cybernetic Tech Grid */}
-          <div className="absolute inset-0 bg-[linear-gradient(to_right,#ffffff08_1px,transparent_1px),linear-gradient(to_bottom,#ffffff08_1px,transparent_1px)] bg-[size:3.5rem_3.5rem] [mask-image:radial-gradient(ellipse_75%_65%_at_50%_45%,#000_60%,transparent_100%)] pointer-events-none" />
-
-          {/* Top Brand & Network Telemetry Bar */}
+        <div
+          data-arcis-surface="light"
+          className="meridian-operate-backdrop min-h-screen w-full text-[var(--v2-ink)] flex flex-col items-center justify-center p-4 sm:p-6 md:p-8 relative overflow-hidden select-none"
+          style={{ fontFamily: 'var(--v2-font-sans)' }}
+        >
+          {/* Top Brand Bar */}
           <div className="w-full max-w-2xl mb-4 flex items-center justify-between px-2 relative z-10">
-            <div className="flex items-center gap-3">
-              <img
-                src={customLogo}
-                alt="Arcis Protocol"
-                className="h-15 w-auto object-contain brightness-110 drop-shadow-[0_0_12px_rgba(99,102,241,0.5)]"
-              />
-            </div>
+            <ArcisLogo variant="light" className="h-7 w-auto" />
           </div>
 
-          {/* Main Titanium Glassmorphism Card */}
-          <div className="relative w-full max-w-2xl rounded-[32px] bg-[#0d101e]/85 border border-white/[0.08] backdrop-blur-3xl p-10 sm:p-9 shadow-[0_30px_90px_rgba(0,0,0,0.75),0_0_0_1px_rgba(255,255,255,0.04),inset_0_1px_0_rgba(255,255,255,0.12)] flex flex-col items-center text-center z-10 transition-all">
-            
-            {/* Holographic Cyber Shield Centerpiece */}
-            <div className="relative mb-10 mt-5 flex items-center justify-center">
-              {/* Outer Dashed Orbiting Ring */}
-              <div className="absolute w-40 h-40 rounded-full border border-dashed border-indigo-400/30 animate-[spin_40s_linear_infinite]" />
-              
-              {/* Ambient Glow Aura */}
-              <div className="absolute inset-0 rounded-2xl bg-gradient-to-tr from-indigo-500/30 via-purple-500/25 to-cyan-400/20 blur-xl scale-125 animate-pulse" />
-              
-              {/* Core Shield Emblem */}
-              <div className="relative w-25 h-25 rounded-2xl bg-gradient-to-b from-[#181c31] to-[#0d101d] border border-white/15 shadow-[inset_0_1px_2px_rgba(255,255,255,0.25),0_8px_24px_rgba(0,0,0,0.5)] flex items-center justify-center">
-                <ShieldCheck className="w-20 h-20 text-indigo-400 filter drop-shadow-[0_0_12px_rgba(52,211,153,0.6)]" />
+          {/* Main Frosted Glass Card */}
+          <div className="meridian-glass relative w-full max-w-2xl rounded-2xl p-8 sm:p-10 flex flex-col items-center text-center z-10">
+            {/* Shield Emblem */}
+            <div className="relative mb-6 flex items-center justify-center">
+              <div className="w-20 h-20 rounded-2xl bg-[var(--v2-accent-soft)] border border-[var(--v2-border-strong)] flex items-center justify-center text-[var(--v2-accent)]">
+                <ShieldCheck className="w-11 h-11" />
               </div>
             </div>
 
             {/* Headline Titles */}
-            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white mb-2 font-display">
+            <h1 className="text-2xl sm:text-3xl font-semibold tracking-[-0.02em] text-[var(--v2-ink)] mb-2">
               Interface Safeguard Activated
             </h1>
-            <p className="text-xs sm:text-sm text-slate-300 max-w-lg mb-6 leading-relaxed">
+            <p className="text-xs sm:text-sm text-[var(--v2-ink-muted)] max-w-lg mb-7 leading-relaxed">
               Arcis client resilience intercepted an unexpected view render anomaly. Your on-chain session has been cleanly isolated to protect interface consistency.
-            </p>         
+            </p>
 
-            {/* ── 3-TIER RECOVERY ACTION COMMAND DECK ── */}
-            <div className="w-full flex flex-col sm:flex-row gap-3 mb-10">
-              {/* Primary Action: Reload */}
+            {/* Recovery Action Deck */}
+            <div className="w-full flex flex-col sm:flex-row gap-3 mb-8">
               <button
+                type="button"
                 onClick={this.handleReload}
-                className="flex-1 py-3.5 px-5 rounded-2xl bg-gradient-to-r from-indigo-600 via-purple-600 to-indigo-600 hover:brightness-110 active:scale-[0.98] text-white text-xs sm:text-sm font-semibold transition-all shadow-[0_0_28px_rgba(99,102,241,0.38)] flex items-center justify-center gap-2.5 cursor-pointer group"
+                className="meridian-cta-btn v2-focus-ring flex-1 py-3 px-5 rounded-full bg-[var(--v2-accent)] hover:bg-[var(--v2-accent-hover)] text-white text-xs sm:text-sm font-semibold transition-[background-color,box-shadow] duration-150 flex items-center justify-center gap-2 cursor-pointer group"
               >
                 <RefreshCw className="w-4 h-4 transition-transform duration-300 group-hover:rotate-180" />
                 <span>Reload</span>
               </button>
 
-              {/* Secondary Action: Purge Cache & Reconnect */}
               <button
+                type="button"
                 onClick={this.handleClearCacheAndReload}
-                className="py-3.5 px-5 rounded-2xl bg-white/[0.05] hover:bg-white/[0.1] active:scale-[0.98] border border-white/10 hover:border-cyan-500/40 text-slate-200 text-xs sm:text-sm font-medium transition-all flex items-center justify-center gap-2.5 cursor-pointer shadow-sm group"
+                className="v2-focus-ring py-3 px-5 rounded-full bg-[var(--v2-surface-solid)] hover:bg-[var(--v2-surface-subtle)] border border-[var(--v2-border)] hover:border-[var(--v2-border-strong)] text-[var(--v2-ink)] text-xs sm:text-sm font-medium transition-[background-color,border-color,color] duration-150 flex items-center justify-center gap-2 cursor-pointer group"
                 title="Clears stale RPC queries and restarts session"
               >
-                <Zap className="w-4 h-4 text-cyan-400 transition-transform duration-300 group-hover:scale-110" />
-                <span>Purge Cache & Restart</span>
+                <Zap className="w-4 h-4 text-[var(--v2-accent)] transition-transform duration-300 group-hover:scale-110" />
+                <span>Purge Cache &amp; Restart</span>
               </button>
             </div>
 
-            {/* Tertiary Utility Links*/}
-            <div className="w-full flex items-center justify-between pt-1 pb-4 text-xs text-slate-400 border-b border-white/[0.06]">
+            {/* Utility Links */}
+            <div className="w-full flex items-center justify-between pt-1 pb-4 text-xs text-[var(--v2-ink-muted)] border-b border-[var(--v2-border)]">
               <button
+                type="button"
                 onClick={this.handleReturnHome}
-                className="inline-flex items-center gap-1.5 text-sm text-slate-300 hover:text-white transition-colors cursor-pointer"
+                className="v2-focus-ring rounded-sm inline-flex items-center gap-1.5 text-sm text-[var(--v2-ink)] hover:text-[var(--v2-accent)] transition-colors cursor-pointer"
               >
-                <Home className="w-3.5 h-3.5 text-slate-400" />
+                <Home className="w-3.5 h-3.5 text-[var(--v2-ink-muted)]" />
                 <span>Return to Safe Hub</span>
               </button>
 
               <button
+                type="button"
                 onClick={this.handleReportIssue}
-                className="inline-flex items-center gap-1.5 hover:text-indigo-400 transition-colors cursor-pointer"
+                className="v2-focus-ring rounded-sm inline-flex items-center gap-1.5 hover:text-[var(--v2-accent)] transition-colors cursor-pointer"
               >
                 <ExternalLink className="w-3.5 h-3.5" />
                 <span>Report to Arcis Protocol</span>
               </button>
             </div>
 
-            {/* ── COLLAPSIBLE WEB3 DIAGNOSTIC TERMINAL ── */}
+            {/* Collapsible Diagnostic Log */}
             <div className="w-full pt-4 text-left">
               <div className="flex items-center justify-between">
                 <button
+                  type="button"
                   onClick={() => this.setState((prev) => ({ showDetails: !prev.showDetails }))}
-                  className="text-xs text-slate-400 hover:text-slate-200 transition-colors flex items-center gap-2 cursor-pointer font-mono"
+                  className="v2-focus-ring rounded-sm text-xs text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] transition-colors flex items-center gap-2 cursor-pointer font-mono"
                 >
-                  <Terminal className="w-3.5 h-3.5 text-indigo-400" />
+                  <Terminal className="w-3.5 h-3.5 text-[var(--v2-accent)]" />
                   <span>Error Log</span>
                   {showDetails ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
                 </button>
 
                 <button
+                  type="button"
+                  aria-label="Copy error log"
                   onClick={this.handleCopy}
-                  className="text-sm text-slate-400 hover:text-indigo-400 transition-colors flex items-center gap-1.5 cursor-pointer font-mono"
+                  className="v2-focus-ring rounded-sm text-sm text-[var(--v2-ink-muted)] hover:text-[var(--v2-accent)] transition-colors flex items-center gap-1.5 cursor-pointer font-mono"
                 >
                   {copied ? (
-                    <>
-                      <Check className="w-3.5 h-3.5 text-indigo-400" />
-                    </>
+                    <Check className="w-3.5 h-3.5 text-[var(--v2-mainnet-text)]" />
                   ) : (
-                    <>
-                      <Copy className="w-3.5 h-3.5" />
-                    </>
+                    <Copy className="w-3.5 h-3.5" />
                   )}
                 </button>
               </div>
 
-              {/* Terminal Code Body */}
               {showDetails && (
-                <div className="mt-3.5 rounded-2xl bg-[#06080f] border border-white/[0.08] p-4 text-[11px] font-mono text-slate-400 overflow-x-auto max-h-56 scrollbar-thin select-text shadow-2xl relative">
-                  <div className="flex items-center justify-between pb-2 mb-2 border-b border-white/[0.06] text-[10px] text-slate-500">
+                <div className="mt-3.5 rounded-xl bg-[var(--v2-surface-solid)] border border-[var(--v2-border)] p-4 text-[11px] font-mono text-[var(--v2-ink-muted)] overflow-x-auto max-h-56 select-text relative">
+                  <div className="flex items-center justify-between pb-2 mb-2 border-b border-[var(--v2-border)] text-[10px] text-[var(--v2-ink-subtle)]">
                     <div className="flex items-center gap-1.5">
-                      <span className="w-2.5 h-2.5 rounded-full bg-red-500/80 inline-block" />
-                      <span className="w-2.5 h-2.5 rounded-full bg-amber-500/80 inline-block" />
-                      <span className="w-2.5 h-2.5 rounded-full bg-emerald-500/80 inline-block" />
-                      <span className="ml-2 text-slate-400">arcis-telemetry://crash-dump.log</span>
+                      <span className="w-2.5 h-2.5 rounded-full bg-[var(--v2-danger)]/80 inline-block" />
+                      <span className="w-2.5 h-2.5 rounded-full bg-[var(--v2-testnet)]/70 inline-block" />
+                      <span className="w-2.5 h-2.5 rounded-full bg-[var(--v2-mainnet)]/80 inline-block" />
+                      <span className="ml-2 text-[var(--v2-ink-muted)]">arcis-telemetry://crash-dump.log</span>
                     </div>
-                    <span>{new Date().toLocaleTimeString()}</span>
+                    <span className="v2-tabular">{new Date().toLocaleTimeString()}</span>
                   </div>
 
-                  <div className="text-rose-400 font-semibold mb-2 flex items-start gap-1.5">
-                    <span className="text-rose-500 shrink-0">&gt;</span>
+                  <div className="text-[var(--v2-danger)] font-semibold mb-2 flex items-start gap-1.5">
+                    <span className="shrink-0">&gt;</span>
                     <span>{error?.name || 'Error'}: {error?.message || 'Unknown runtime error'}</span>
                   </div>
 
                   {error?.stack && (
-                    <div className="text-slate-400 text-[10px] whitespace-pre-wrap leading-relaxed mt-1 opacity-90 pl-3 border-l border-white/10">
+                    <div className="text-[var(--v2-ink-muted)] text-[10px] whitespace-pre-wrap leading-relaxed mt-1 pl-3 border-l border-[var(--v2-border)]">
                       {error.stack.split('\n').slice(0, 10).join('\n')}
                     </div>
                   )}
 
                   {this.state.errorInfo?.componentStack && (
-                    <div className="mt-3 pt-2 border-t border-white/[0.06] text-slate-400 text-[10px] whitespace-pre-wrap pl-3 border-l border-purple-500/30">
-                      <div className="text-purple-400 font-semibold mb-1">// Component Stack Hierarchy:</div>
+                    <div className="mt-3 pt-2 border-t border-[var(--v2-border)] text-[var(--v2-ink-muted)] text-[10px] whitespace-pre-wrap pl-3 border-l border-[var(--v2-accent)]/30">
+                      <div className="text-[var(--v2-accent)] font-semibold mb-1">// Component Stack Hierarchy:</div>
                       {this.state.errorInfo.componentStack.split('\n').slice(0, 6).join('\n')}
                     </div>
                   )}
                 </div>
               )}
             </div>
-
           </div>
 
-          {/* Subtle Bottom System Watermark */}
-          <div className="mt-5 text-center text-[12px] font-mono text-slate-400 tracking-wider">
+          {/* Subtle Bottom Watermark */}
+          <div className="mt-5 text-center text-[12px] font-mono text-[var(--v2-ink-muted)] tracking-wider">
             Arcis Protocol // Decentralized Multi-Chain Stability Mesh
           </div>
         </div>

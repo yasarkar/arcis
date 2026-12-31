@@ -110,23 +110,23 @@ export const ConcentratedLiquidityModal: React.FC<ConcentratedLiquidityModalProp
   const tokenAPrecision = isTokenACirBtc ? 6 : isTokenAWeth ? 4 : 2
   const counterPrecision = isCounterCirBtc ? 6 : isCounterWeth ? 4 : 2
 
-  // UI Theme tokens
-  const accentBorderColor = isWeth ? 'border-indigo-500/40' : 'border-orange-500/40'
-  const accentBadgeBg = isWeth ? 'rgba(99, 102, 241, 0.2)' : 'rgba(249, 115, 22, 0.2)'
-  const accentBadgeColor = isWeth ? '#818cf8' : '#fb923c'
-  const accentBadgeBorder = isWeth ? '1px solid rgba(99, 102, 241, 0.35)' : '1px solid rgba(249, 115, 22, 0.35)'
-  const accentDotClass = isWeth ? 'bg-indigo-400' : 'bg-orange-500'
-  const accentIndicatorBorder = isWeth ? 'border-indigo-400/80' : 'border-orange-500/80'
-  const accentTextClass = isWeth ? 'text-indigo-400' : 'text-orange-400'
+  // UI Theme tokens (USDC Liquid Meridian light surface)
+  const accentBorderColor = isWeth ? 'border-[rgba(59,91,219,0.34)]' : 'border-[rgba(163,81,10,0.34)]'
+  const accentBadgeBg = isWeth ? 'rgba(59, 91, 219, 0.10)' : 'var(--v2-testnet-soft)'
+  const accentBadgeColor = isWeth ? '#3B5BDB' : 'var(--v2-testnet)'
+  const accentBadgeBorder = isWeth ? '1px solid rgba(59, 91, 219, 0.28)' : '1px solid rgba(163, 81, 10, 0.28)'
+  const accentDotClass = isWeth ? 'bg-[#3B5BDB]' : 'bg-[var(--v2-testnet)]'
+  const accentIndicatorBorder = isWeth ? 'border-[#3B5BDB]/70' : 'border-[var(--v2-testnet)]/70'
+  const accentTextClass = isWeth ? 'text-[#3B5BDB]' : 'text-[var(--v2-testnet)]'
   const barGradientActive = isWeth
-    ? 'bg-gradient-to-t from-indigo-700/60 via-indigo-500/80 to-sky-400 group-hover:brightness-125'
-    : 'bg-gradient-to-t from-orange-700/60 via-orange-500/80 to-amber-400 group-hover:brightness-125'
+    ? 'bg-gradient-to-t from-[#0B53BF]/55 via-[#3B5BDB]/75 to-[#0EA5E9] group-hover:brightness-105'
+    : 'bg-gradient-to-t from-[#A3510A]/55 via-[#D97706]/75 to-[#F59E0B] group-hover:brightness-105'
   const ratioBarGradient = isWeth
-    ? 'linear-gradient(90deg, #4338ca 0%, #6366f1 100%)'
-    : 'linear-gradient(90deg, #c2410c 0%, #ea580c 100%)'
+    ? 'linear-gradient(90deg, #0B53BF 0%, #3B5BDB 100%)'
+    : 'linear-gradient(90deg, #A3510A 0%, #D97706 100%)'
   const buttonGradientActive = isWeth
-    ? { background: 'linear-gradient(135deg, #4f46e5 0%, #6366f1 100%)', boxShadow: '0 6px 20px -4px rgba(99, 102, 241, 0.45)' }
-    : { background: 'linear-gradient(135deg, #f97316 0%, #ea580c 100%)', boxShadow: '0 6px 20px -4px rgba(249, 115, 22, 0.45)' }
+    ? { background: 'var(--v2-accent)', boxShadow: '0 14px 32px -10px rgba(11, 83, 191, 0.48)' }
+    : { background: 'var(--v2-testnet)', boxShadow: '0 14px 32px -10px rgba(163, 81, 10, 0.40)' }
 
   // USD Prices of individual tokens
   const tokenAPriceUsd = useMemo(() => {
@@ -388,8 +388,8 @@ export const ConcentratedLiquidityModal: React.FC<ConcentratedLiquidityModalProp
 
   const getButtonText = () => {
     if (!walletAddress) return 'CONNECT WALLET'
-    if (isSwitchingClammChain) return 'SWITCHING TO ARC TESTNET...'
-    if (isWrongClammChain) return 'SWITCH TO ARC TESTNET'
+    if (isSwitchingClammChain) return 'SWITCHING TO ARC...'
+    if (isWrongClammChain) return 'SWITCH TO ARC'
     if (!hasEnteredAmount) return 'ENTER AMOUNT'
     if (isCounterExceeded) return `INSUFFICIENT ${counterSymbol} BALANCE`
     if (isTokenAExceeded) return `INSUFFICIENT ${tokenASymbol} BALANCE`
@@ -408,7 +408,7 @@ export const ConcentratedLiquidityModal: React.FC<ConcentratedLiquidityModalProp
       setErrorMessage(null)
       const res = await triggerClammSwitch()
       if (!res.success && !res.isCanceled) {
-        setErrorMessage(res.error || 'Failed to switch to Arc Testnet.')
+        setErrorMessage(res.error || 'Failed to switch to Arc.')
       }
       return
     }
@@ -463,7 +463,7 @@ export const ConcentratedLiquidityModal: React.FC<ConcentratedLiquidityModalProp
 
       setDepositSuccess(true)
     } catch (err: any) {
-      setErrorMessage(err?.message || 'Failed to deposit liquidity. Please verify testnet gas.')
+      setErrorMessage(err?.message || 'Failed to deposit liquidity. Please verify network gas.')
     } finally {
       setIsSubmitting(false)
     }
@@ -473,27 +473,24 @@ export const ConcentratedLiquidityModal: React.FC<ConcentratedLiquidityModalProp
 
   const modalContent = (
     <div
-      className="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-5 bg-black/80 backdrop-blur-md overflow-y-auto overscroll-contain touch-none animate-in fade-in duration-200"
+      data-arcis-surface="light"
+      className="modal-unzoom-100 fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-5 backdrop-blur-sm overflow-y-auto overscroll-contain touch-none animate-in fade-in duration-200"
+      style={{ backgroundColor: 'var(--v2-scrim)' }}
       onClick={onClose}
     >
       <div
-        className="relative w-full max-w-5xl my-auto rounded-[32px] overflow-hidden transition-all shadow-2xl border"
-        style={{
-          background: 'linear-gradient(160deg, #0e111d 0%, #090b14 100%)',
-          borderColor: 'rgba(255, 255, 255, 0.08)',
-          boxShadow: '0 25px 70px -15px rgba(0, 0, 0, 0.8), 0 0 0 1px rgba(255, 255, 255, 0.05)',
-          fontFamily: 'var(--font-app)',
-        }}
+        className="relative w-full max-w-5xl my-auto rounded-[28px] overflow-hidden border border-[var(--v2-border)] bg-[var(--v2-surface-solid)] shadow-[0_28px_64px_-16px_rgba(11,26,51,0.22)]"
+        style={{ fontFamily: 'var(--v2-font-sans)' }}
         onClick={(e) => e.stopPropagation()}
       >
         {/* ── TOP HEADER ── */}
-        <div className="flex flex-wrap items-center justify-between px-6 py-4 border-b border-white/[0.08] bg-white/[0.02]">
+        <div className="flex flex-wrap items-center justify-between px-6 py-4 border-b border-[var(--v2-border)] bg-[#F7FAFF]">
           {/* Pair info */}
           <div className="flex items-center gap-3">
             <button
               type="button"
               onClick={onClose}
-              className="p-1.5 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] text-white/70 hover:text-white transition-colors cursor-pointer"
+              className="v2-focus-ring p-1.5 rounded-xl bg-[var(--v2-surface-solid)] border border-[var(--v2-border)] hover:bg-[var(--v2-accent-soft)] text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] transition-colors cursor-pointer"
               title="Back"
             >
               <ChevronLeft size={18} />
@@ -501,16 +498,16 @@ export const ConcentratedLiquidityModal: React.FC<ConcentratedLiquidityModalProp
 
             {/* Overlapping token avatars */}
             <div className="flex items-center">
-              <div className={`w-8 h-8 rounded-full bg-[#141727] border ${isTokenACirBtc ? 'border-amber-500/40' : isTokenAWeth ? 'border-indigo-500/40' : isTokenAEurc ? 'border-blue-400/40' : 'border-sky-500/40'} p-1 flex items-center justify-center shadow-md z-10`}>
+              <div className={`w-8 h-8 rounded-full bg-[var(--v2-surface-solid)] border ${isTokenACirBtc ? 'border-[rgba(163,81,10,0.34)]' : isTokenAWeth ? 'border-[rgba(59,91,219,0.34)]' : 'border-[var(--v2-border)]'} p-1 flex items-center justify-center shadow-sm z-10`}>
                 <img src={tokenAIcon} alt={tokenASymbol} className="w-full h-full object-contain" />
               </div>
-              <div className={`w-8 h-8 rounded-full bg-[#141727] border ${accentBorderColor} p-1 flex items-center justify-center shadow-md -ml-2.5 z-0`}>
+              <div className={`w-8 h-8 rounded-full bg-[var(--v2-surface-solid)] border ${accentBorderColor} p-1 flex items-center justify-center shadow-sm -ml-2.5 z-0`}>
                 <img src={counterIcon} alt={counterSymbol} className="w-full h-full object-contain" />
               </div>
             </div>
 
             <div className="flex items-center gap-2">
-              <span className="text-lg font-bold text-white tracking-tight">{pool?.name}</span>
+              <span className="text-lg font-semibold text-[var(--v2-ink)] tracking-tight">{pool?.name}</span>
               <span
                 className="px-1.5 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider select-none shrink-0"
                 style={{
@@ -522,11 +519,11 @@ export const ConcentratedLiquidityModal: React.FC<ConcentratedLiquidityModalProp
                 {POOL_VERSION_V4 ? 'V4' : 'V3'}
               </span>
               <span
-                className="px-1.5 py-0.5 rounded-md text-[10px] font-medium select-none shrink-0"
+                className="v2-tabular px-1.5 py-0.5 rounded-md text-[10px] font-semibold select-none shrink-0"
                 style={{
-                  background: 'rgba(251, 191, 36, 0.1)',
-                  color: '#fde68a',
-                  border: '1px solid rgba(251, 191, 36, 0.22)',
+                  background: 'var(--v2-accent-soft)',
+                  color: 'var(--v2-accent-hover)',
+                  border: '1px solid rgba(11, 83, 191, 0.22)',
                 }}
               >
                 {`${(pool?.feeTierPercent || (isWeth ? 0.30 : 0.25)).toFixed(2)}%`}
@@ -537,38 +534,34 @@ export const ConcentratedLiquidityModal: React.FC<ConcentratedLiquidityModalProp
           {/* Top stats (Liquidity, Volume 24h, Fees 24h) */}
           <div className="flex items-center gap-6 sm:gap-8 mt-2 sm:mt-0">
             <div>
-              <p className="text-[11px] text-[var(--fp-4)] font-medium">Liquidity</p>
-              <p className="text-sm sm:text-base font-bold text-white tracking-tight">
+              <p className="text-[11px] text-[var(--v2-ink-muted)] font-medium">Liquidity</p>
+              <p className="v2-tabular text-sm sm:text-base font-semibold text-[var(--v2-ink)] tracking-tight">
                 {formatDollar(modalLiquidity, modalLiquidity > 0 && modalLiquidity < 1000 ? 2 : 0)}
               </p>
             </div>
             <div>
-              <p className="text-[11px] text-[var(--fp-4)] font-medium">Volume 24h</p>
-              <p className="text-sm sm:text-base font-bold text-white tracking-tight">
+              <p className="text-[11px] text-[var(--v2-ink-muted)] font-medium">Volume 24h</p>
+              <p className="v2-tabular text-sm sm:text-base font-semibold text-[var(--v2-ink)] tracking-tight">
                 {formatDollar(modalVolume, 2)}
               </p>
             </div>
             <div>
-              <p className="text-[11px] text-[var(--fp-4)] font-medium">Fees 24h</p>
-              <p className="text-sm sm:text-base font-bold text-white tracking-tight">
+              <p className="text-[11px] text-[var(--v2-ink-muted)] font-medium">Fees 24h</p>
+              <p className="v2-tabular text-sm sm:text-base font-semibold text-[var(--v2-ink)] tracking-tight">
                 {formatDollar(modalFees, 2)}
               </p>
             </div>
             <div className="flex items-center gap-2 ml-2">
-              <Tooltip content="Slippage Settings" position="bottom" align="end">
+              <Tooltip surface="light" content="Slippage Settings" position="bottom" align="end">
                 <button
                   onClick={() => setShowSettings((prev) => !prev)}
                   disabled={isSubmitting}
                   type="button"
-                  className="ub-action-btn"
-                  style={{
-                    padding: 8,
-                    borderRadius: '50%',
-                    background: showSettings ? 'rgba(152, 150, 255, 0.25)' : undefined,
-                    borderColor: showSettings ? 'rgba(152, 150, 255, 0.5)' : undefined,
-                    color: showSettings ? '#fff' : 'var(--fp-3)',
-                    transition: 'all 0.15s ease',
-                  }}
+                  className={`v2-focus-ring w-9 h-9 rounded-full inline-flex items-center justify-center border transition-colors cursor-pointer disabled:opacity-50 ${
+                    showSettings
+                      ? 'bg-[var(--v2-accent-soft)] border-[rgba(11,83,191,0.34)] text-[var(--v2-accent-hover)]'
+                      : 'bg-[var(--v2-surface-solid)] border-[var(--v2-border)] text-[var(--v2-ink-muted)] hover:bg-[var(--v2-accent-soft)] hover:text-[var(--v2-ink)]'
+                  }`}
                 >
                   <Settings size={15} />
                 </button>
@@ -578,8 +571,7 @@ export const ConcentratedLiquidityModal: React.FC<ConcentratedLiquidityModalProp
                 type="button"
                 onClick={onClose}
                 disabled={isSubmitting}
-                className="ub-action-btn"
-                style={{ padding: 8, borderRadius: '50%' }}
+                className="v2-focus-ring w-9 h-9 rounded-full inline-flex items-center justify-center border bg-[var(--v2-surface-solid)] border-[var(--v2-border)] text-[var(--v2-ink-muted)] hover:bg-[var(--v2-accent-soft)] hover:text-[var(--v2-ink)] transition-colors cursor-pointer disabled:opacity-50"
               >
                 <X size={16} />
               </button>
@@ -620,18 +612,18 @@ export const ConcentratedLiquidityModal: React.FC<ConcentratedLiquidityModalProp
 
         {depositSuccess ? (
           <div className="p-12 text-center space-y-4">
-            <div className="w-16 h-16 rounded-full bg-emerald-500/20 border border-emerald-500/40 text-emerald-400 mx-auto flex items-center justify-center shadow-lg">
+            <div className="w-16 h-16 rounded-full bg-[var(--v2-mainnet-soft)] border border-[rgba(8,115,81,0.28)] text-[var(--v2-mainnet-text)] mx-auto flex items-center justify-center shadow-sm">
               <Check size={32} />
             </div>
-            <h3 className="text-xl font-bold text-white">Liquidity Position Initialized!</h3>
-            <p className="text-sm text-[var(--fp-3)] max-w-md mx-auto">
-              Your concentrated liquidity position for <strong>{pool?.name}</strong> has been successfully deployed within the range <strong>{parsedMinPrice.toLocaleString('en-US', { minimumFractionDigits: pricePrecision, maximumFractionDigits: pricePrecision })} - {parsedMaxPrice.toLocaleString('en-US', { minimumFractionDigits: pricePrecision, maximumFractionDigits: pricePrecision })} {tokenASymbol} per {counterSymbol}</strong>.
+            <h3 className="text-xl font-semibold text-[var(--v2-ink)]">Liquidity Position Initialized!</h3>
+            <p className="text-sm text-[var(--v2-ink-muted)] max-w-md mx-auto">
+              Your concentrated liquidity position for <strong className="text-[var(--v2-ink)]">{pool?.name}</strong> has been successfully deployed within the range <strong className="v2-tabular text-[var(--v2-ink)]">{parsedMinPrice.toLocaleString('en-US', { minimumFractionDigits: pricePrecision, maximumFractionDigits: pricePrecision })} - {parsedMaxPrice.toLocaleString('en-US', { minimumFractionDigits: pricePrecision, maximumFractionDigits: pricePrecision })} {tokenASymbol} per {counterSymbol}</strong>.
             </p>
             <div className="pt-4 flex justify-center gap-3">
               <button
                 type="button"
                 onClick={onClose}
-                className="px-6 py-3 rounded-2xl font-bold text-xs uppercase tracking-wider text-white bg-indigo-600 hover:bg-indigo-500 transition-all cursor-pointer shadow-lg"
+                className="meridian-cta-btn v2-focus-ring px-6 py-3 rounded-full font-semibold text-xs uppercase tracking-wider text-white bg-[var(--v2-accent)] hover:bg-[var(--v2-accent-hover)] transition-[transform,background-color] duration-200 cursor-pointer shadow-[0_14px_32px_-10px_rgba(11,83,191,0.48)]"
               >
                 Close & View Position
               </button>
@@ -647,10 +639,10 @@ export const ConcentratedLiquidityModal: React.FC<ConcentratedLiquidityModalProp
               {/* Header with price and controls */}
               <div className="flex items-center justify-between">
                 <div>
-                  <h3 className="text-base sm:text-lg font-bold text-white">Set price range</h3>
-                  <div className="flex items-center gap-1.5 text-xs text-[var(--fp-3)] mt-0.5">
+                  <h3 className="text-base sm:text-lg font-semibold text-[var(--v2-ink)]">Set price range</h3>
+                  <div className="flex items-center gap-1.5 text-xs text-[var(--v2-ink-muted)] mt-0.5">
                     <span>Price:</span>
-                    <strong className="text-white font-mono">
+                    <strong className="v2-tabular text-[var(--v2-ink)]" style={{ fontFamily: 'var(--v2-font-mono)' }}>
                       {isTokenAPerCounter
                         ? liveCounterPrice.toLocaleString('en-US', { minimumFractionDigits: Math.min(2, pricePrecision), maximumFractionDigits: pricePrecision })
                         : (liveCounterPrice > 0 ? 1 / liveCounterPrice : 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 })}
@@ -659,7 +651,7 @@ export const ConcentratedLiquidityModal: React.FC<ConcentratedLiquidityModalProp
                     <button
                       type="button"
                       onClick={() => setIsTokenAPerCounter(!isTokenAPerCounter)}
-                      className="p-1 rounded-md hover:bg-white/[0.08] text-white/60 hover:text-white transition-colors cursor-pointer"
+                      className="v2-focus-ring p-1 rounded-md hover:bg-[var(--v2-accent-soft)] text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] transition-colors cursor-pointer"
                       title="Switch Price Currency"
                     >
                       <ArrowRightLeft size={12} />
@@ -668,11 +660,11 @@ export const ConcentratedLiquidityModal: React.FC<ConcentratedLiquidityModalProp
                 </div>
 
                 {/* Reset & Zoom buttons */}
-                <div className="flex items-center gap-1 bg-white/[0.04] p-1 rounded-xl border border-white/[0.06]">
+                <div className="flex items-center gap-1 bg-[#F1F6FD] p-1 rounded-xl border border-[var(--v2-border)]">
                   <button
                     type="button"
                     onClick={handleResetZoom}
-                    className="p-1.5 rounded-lg hover:bg-white/[0.08] text-white/70 hover:text-white transition-colors cursor-pointer"
+                    className="v2-focus-ring p-1.5 rounded-lg hover:bg-[var(--v2-surface-solid)] text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] transition-colors cursor-pointer"
                     title="Reset Range"
                   >
                     <RotateCcw size={14} />
@@ -683,7 +675,7 @@ export const ConcentratedLiquidityModal: React.FC<ConcentratedLiquidityModalProp
                       adjustMinPrice(5)
                       adjustMaxPrice(-5)
                     }}
-                    className="p-1.5 rounded-lg hover:bg-white/[0.08] text-white/70 hover:text-white transition-colors cursor-pointer"
+                    className="v2-focus-ring p-1.5 rounded-lg hover:bg-[var(--v2-surface-solid)] text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] transition-colors cursor-pointer"
                     title="Zoom in (Narrow Range)"
                   >
                     <Plus size={14} />
@@ -694,7 +686,7 @@ export const ConcentratedLiquidityModal: React.FC<ConcentratedLiquidityModalProp
                       adjustMinPrice(-5)
                       adjustMaxPrice(5)
                     }}
-                    className="p-1.5 rounded-lg hover:bg-white/[0.08] text-white/70 hover:text-white transition-colors cursor-pointer"
+                    className="v2-focus-ring p-1.5 rounded-lg hover:bg-[var(--v2-surface-solid)] text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] transition-colors cursor-pointer"
                     title="Zoom out (Widen Range)"
                   >
                     <Minus size={14} />
@@ -703,15 +695,15 @@ export const ConcentratedLiquidityModal: React.FC<ConcentratedLiquidityModalProp
               </div>
 
               {/* ── Interactive Depth Chart (Histogram) ── */}
-              <div className="relative w-full h-[220px] rounded-2xl bg-black/40 border border-white/[0.06] p-3 flex flex-col justify-between overflow-hidden">
+              <div className="relative w-full h-[220px] rounded-2xl bg-[#F7FAFF] border border-[var(--v2-border)] p-3 flex flex-col justify-between overflow-hidden">
                 {/* Min tag (-18.83%) handle */}
-                <div className="absolute top-2 left-4 z-20 flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-black/80 border border-white/20 text-[11px] font-mono text-white shadow-md">
+                <div className="v2-tabular absolute top-2 left-4 z-20 flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-[var(--v2-surface-solid)] border border-[var(--v2-border)] text-[11px] text-[var(--v2-ink)] shadow-sm" style={{ fontFamily: 'var(--v2-font-mono)' }}>
                   <span className={`w-1.5 h-1.5 rounded-full ${accentDotClass}`} />
                   <span>{minPercentDiff < 0 ? `${minPercentDiff}%` : `-${Math.abs(minPercentDiff)}%`}</span>
                 </div>
 
                 {/* Max tag (+22.80%) handle */}
-                <div className="absolute top-2 right-4 z-20 flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-black/80 border border-white/20 text-[11px] font-mono text-white shadow-md">
+                <div className="v2-tabular absolute top-2 right-4 z-20 flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-[var(--v2-surface-solid)] border border-[var(--v2-border)] text-[11px] text-[var(--v2-ink)] shadow-sm" style={{ fontFamily: 'var(--v2-font-mono)' }}>
                   <span className={`w-1.5 h-1.5 rounded-full ${accentDotClass}`} />
                   <span>+{Math.abs(maxPercentDiff)}%</span>
                 </div>
@@ -730,13 +722,13 @@ export const ConcentratedLiquidityModal: React.FC<ConcentratedLiquidityModalProp
                       className="flex-1 flex flex-col justify-end h-full group relative"
                     >
                       <div
-                        className={`w-full rounded-t-sm transition-all duration-200 ${
-                          bar.inRange ? barGradientActive : 'bg-white/[0.06] group-hover:bg-white/[0.12]'
+                        className={`w-full rounded-t-sm transition-[height,background-color] duration-200 ${
+                          bar.inRange ? barGradientActive : 'bg-[rgba(11,26,51,0.08)] group-hover:bg-[rgba(11,26,51,0.16)]'
                         }`}
                         style={{ height: `${bar.heightPct}%` }}
                       />
                       {/* Tooltip on hover */}
-                      <div className="pointer-events-none absolute -top-8 left-1/2 -translate-x-1/2 opacity-0 group-hover:opacity-100 transition-opacity bg-black/90 text-white text-[10px] font-mono px-1.5 py-0.5 rounded border border-white/10 whitespace-nowrap z-30 shadow-lg">
+                      <div className="v2-tabular pointer-events-none absolute -top-8 left-1/2 -translate-x-1/2 opacity-0 group-hover:opacity-100 transition-opacity bg-[var(--v2-ink)] text-white text-[10px] px-1.5 py-0.5 rounded whitespace-nowrap z-30 shadow-md" style={{ fontFamily: 'var(--v2-font-mono)' }}>
                         {bar.priceFormatted} {tokenASymbol}
                       </div>
                     </div>
@@ -744,7 +736,7 @@ export const ConcentratedLiquidityModal: React.FC<ConcentratedLiquidityModalProp
                 </div>
 
                 {/* Bottom X-Axis price labels */}
-                <div className="flex items-center justify-between text-[10px] text-white/40 font-mono pt-1 border-t border-white/[0.05]">
+                <div className="v2-tabular flex items-center justify-between text-[10px] text-[var(--v2-ink-muted)] pt-1 border-t border-[var(--v2-border)]" style={{ fontFamily: 'var(--v2-font-mono)' }}>
                   <span>{parsedMinPrice.toLocaleString('en-US', { maximumFractionDigits: pricePrecision })}</span>
                   <span>{((parsedMinPrice + liveCounterPrice) / 2).toLocaleString('en-US', { maximumFractionDigits: pricePrecision })}</span>
                   <span className={`${accentTextClass} font-bold`}>{liveCounterPrice.toLocaleString('en-US', { maximumFractionDigits: pricePrecision })}</span>
@@ -753,14 +745,14 @@ export const ConcentratedLiquidityModal: React.FC<ConcentratedLiquidityModalProp
                 </div>
 
                 {/* Bottom Right Mode Toggle: Liquidity vs Price */}
-                <div className="absolute bottom-2.5 right-3 flex items-center bg-black/60 p-0.5 rounded-lg border border-white/[0.08] text-[10px] z-20">
+                <div className="absolute bottom-2.5 right-3 flex items-center bg-[var(--v2-surface-solid)] p-0.5 rounded-lg border border-[var(--v2-border)] text-[10px] z-20 shadow-sm">
                   <button
                     type="button"
                     onClick={() => setChartViewMode('liquidity')}
-                    className={`px-2 py-0.5 rounded-md font-semibold transition-all ${
+                    className={`v2-focus-ring px-2 py-0.5 rounded-md font-semibold transition-colors cursor-pointer ${
                       chartViewMode === 'liquidity'
-                        ? 'bg-white/15 text-white shadow-sm'
-                        : 'text-white/50 hover:text-white'
+                        ? 'bg-[var(--v2-accent-soft)] text-[var(--v2-accent-hover)]'
+                        : 'text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)]'
                     }`}
                   >
                     Liquidity
@@ -768,10 +760,10 @@ export const ConcentratedLiquidityModal: React.FC<ConcentratedLiquidityModalProp
                   <button
                     type="button"
                     onClick={() => setChartViewMode('price')}
-                    className={`px-2 py-0.5 rounded-md font-semibold transition-all ${
+                    className={`v2-focus-ring px-2 py-0.5 rounded-md font-semibold transition-colors cursor-pointer ${
                       chartViewMode === 'price'
-                        ? 'bg-white/15 text-white shadow-sm'
-                        : 'text-white/50 hover:text-white'
+                        ? 'bg-[var(--v2-accent-soft)] text-[var(--v2-accent-hover)]'
+                        : 'text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)]'
                     }`}
                   >
                     Price
@@ -782,14 +774,14 @@ export const ConcentratedLiquidityModal: React.FC<ConcentratedLiquidityModalProp
               {/* ── Bottom 3 Range Input & APR Cards ── */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 {/* Min Price Card */}
-                <div className="p-3.5 rounded-2xl bg-white/[0.03] border border-white/[0.06] hover:border-white/[0.12] transition-colors">
-                  <div className="flex items-center justify-between text-xs text-[var(--fp-4)] font-medium mb-1">
+                <div className="p-3.5 rounded-2xl bg-[#F7FAFF] border border-[var(--v2-border)] hover:border-[rgba(11,83,191,0.28)] transition-colors">
+                  <div className="flex items-center justify-between text-xs text-[var(--v2-ink-muted)] font-medium mb-1">
                     <span>Min</span>
                     <div className="flex gap-1">
                       <button
                         type="button"
                         onClick={() => adjustMinPrice(-2)}
-                        className="w-5 h-5 rounded flex items-center justify-center bg-white/[0.06] hover:bg-white/[0.1] text-white/70 transition-colors cursor-pointer"
+                        className="v2-focus-ring w-5 h-5 rounded flex items-center justify-center bg-[var(--v2-surface-solid)] border border-[var(--v2-border)] hover:bg-[var(--v2-accent-soft)] text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] transition-colors cursor-pointer"
                         title="Decrease Min Price"
                       >
                         <Minus size={11} />
@@ -797,7 +789,7 @@ export const ConcentratedLiquidityModal: React.FC<ConcentratedLiquidityModalProp
                       <button
                         type="button"
                         onClick={() => adjustMinPrice(2)}
-                        className="w-5 h-5 rounded flex items-center justify-center bg-white/[0.06] hover:bg-white/[0.1] text-white/70 transition-colors cursor-pointer"
+                        className="v2-focus-ring w-5 h-5 rounded flex items-center justify-center bg-[var(--v2-surface-solid)] border border-[var(--v2-border)] hover:bg-[var(--v2-accent-soft)] text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] transition-colors cursor-pointer"
                         title="Increase Min Price"
                       >
                         <Plus size={11} />
@@ -808,20 +800,21 @@ export const ConcentratedLiquidityModal: React.FC<ConcentratedLiquidityModalProp
                     type="text"
                     value={minPriceInput}
                     onChange={(e) => setMinPriceInput(e.target.value)}
-                    className="w-full text-base sm:text-lg font-bold text-white bg-transparent outline-none font-mono"
+                    className="v2-tabular v2-focus-ring w-full text-base sm:text-lg font-semibold text-[var(--v2-ink)] bg-transparent outline-none rounded"
+                    style={{ fontFamily: 'var(--v2-font-mono)' }}
                   />
-                  <p className="text-[11px] text-[var(--fp-4)] mt-0.5">{tokenASymbol} per {counterSymbol}</p>
+                  <p className="text-[11px] text-[var(--v2-ink-muted)] mt-0.5">{tokenASymbol} per {counterSymbol}</p>
                 </div>
 
                 {/* Max Price Card */}
-                <div className="p-3.5 rounded-2xl bg-white/[0.03] border border-white/[0.06] hover:border-white/[0.12] transition-colors">
-                  <div className="flex items-center justify-between text-xs text-[var(--fp-4)] font-medium mb-1">
+                <div className="p-3.5 rounded-2xl bg-[#F7FAFF] border border-[var(--v2-border)] hover:border-[rgba(11,83,191,0.28)] transition-colors">
+                  <div className="flex items-center justify-between text-xs text-[var(--v2-ink-muted)] font-medium mb-1">
                     <span>Max</span>
                     <div className="flex gap-1">
                       <button
                         type="button"
                         onClick={() => adjustMaxPrice(-2)}
-                        className="w-5 h-5 rounded flex items-center justify-center bg-white/[0.06] hover:bg-white/[0.1] text-white/70 transition-colors cursor-pointer"
+                        className="v2-focus-ring w-5 h-5 rounded flex items-center justify-center bg-[var(--v2-surface-solid)] border border-[var(--v2-border)] hover:bg-[var(--v2-accent-soft)] text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] transition-colors cursor-pointer"
                         title="Decrease Max Price"
                       >
                         <Minus size={11} />
@@ -829,7 +822,7 @@ export const ConcentratedLiquidityModal: React.FC<ConcentratedLiquidityModalProp
                       <button
                         type="button"
                         onClick={() => adjustMaxPrice(2)}
-                        className="w-5 h-5 rounded flex items-center justify-center bg-white/[0.06] hover:bg-white/[0.1] text-white/70 transition-colors cursor-pointer"
+                        className="v2-focus-ring w-5 h-5 rounded flex items-center justify-center bg-[var(--v2-surface-solid)] border border-[var(--v2-border)] hover:bg-[var(--v2-accent-soft)] text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] transition-colors cursor-pointer"
                         title="Increase Max Price"
                       >
                         <Plus size={11} />
@@ -840,31 +833,32 @@ export const ConcentratedLiquidityModal: React.FC<ConcentratedLiquidityModalProp
                     type="text"
                     value={maxPriceInput}
                     onChange={(e) => setMaxPriceInput(e.target.value)}
-                    className="w-full text-base sm:text-lg font-bold text-white bg-transparent outline-none font-mono"
+                    className="v2-tabular v2-focus-ring w-full text-base sm:text-lg font-semibold text-[var(--v2-ink)] bg-transparent outline-none rounded"
+                    style={{ fontFamily: 'var(--v2-font-mono)' }}
                   />
-                  <p className="text-[11px] text-[var(--fp-4)] mt-0.5">{tokenASymbol} per {counterSymbol}</p>
+                  <p className="text-[11px] text-[var(--v2-ink-muted)] mt-0.5">{tokenASymbol} per {counterSymbol}</p>
                 </div>
 
                 {/* Estimated APR Card */}
-                <div className={`p-3.5 rounded-2xl flex flex-col justify-between transition-all duration-200 ${
+                <div className={`p-3.5 rounded-2xl flex flex-col justify-between transition-colors duration-200 ${
                   estimatedApr > 0
-                    ? 'bg-emerald-500/[0.04] border border-emerald-500/20'
-                    : 'bg-amber-500/[0.04] border border-amber-500/20'
+                    ? 'bg-[var(--v2-mainnet-soft)] border border-[rgba(8,115,81,0.22)]'
+                    : 'bg-[var(--v2-testnet-soft)] border border-[rgba(163,81,10,0.24)]'
                 }`}>
                   <div className="flex items-center justify-between">
-                    <span className="text-xs text-[var(--fp-4)] font-medium">Estimated APR</span>
-                    <span className={`w-2.5 h-2.5 rounded-full border animate-pulse ${
+                    <span className="text-xs text-[var(--v2-ink-muted)] font-medium">Estimated APR</span>
+                    <span className={`w-2.5 h-2.5 rounded-full border ${
                       estimatedApr > 0
-                        ? 'border-emerald-400 bg-emerald-400/20'
-                        : 'border-amber-400 bg-amber-400/20'
+                        ? 'border-[var(--v2-mainnet-text)] bg-[var(--v2-mainnet)]/25'
+                        : 'border-[var(--v2-testnet)] bg-[var(--v2-testnet)]/25'
                     }`} />
                   </div>
-                  <div className={`text-xl sm:text-2xl font-bold tracking-tight my-0.5 ${
-                    estimatedApr > 0 ? 'text-emerald-400' : 'text-amber-400'
+                  <div className={`v2-tabular text-xl sm:text-2xl font-semibold tracking-tight my-0.5 ${
+                    estimatedApr > 0 ? 'text-[var(--v2-mainnet-text)]' : 'text-[var(--v2-testnet)]'
                   }`}>
                     {estimatedApr > 0 ? `${estimatedApr.toFixed(2)}%` : '0.00%'}
                   </div>
-                  <p className="text-[10px] text-[var(--fp-4)]">
+                  <p className="text-[10px] text-[var(--v2-ink-muted)]">
                     {estimatedApr > 0 ? 'Scaled by liquidity concentration' : 'Out of active range (0% fee)'}
                   </p>
                 </div>
@@ -877,15 +871,15 @@ export const ConcentratedLiquidityModal: React.FC<ConcentratedLiquidityModalProp
             <div className="lg:col-span-5 flex flex-col justify-between space-y-4">
               {/* Header */}
               <div className="flex items-center justify-between">
-                <h3 className="text-base sm:text-lg font-bold text-white">Add deposit amount</h3>
+                <h3 className="text-base sm:text-lg font-semibold text-[var(--v2-ink)]">Add deposit amount</h3>
               </div>
 
               {/* ── Token B / Counter Deposit Input (WETH or cirBTC) ── */}
-              <div className="p-4 rounded-2xl bg-white/[0.03] border border-white/[0.08] hover:border-white/[0.15] transition-colors space-y-2">
-                <div className="flex items-center justify-between text-xs text-[var(--fp-4)]">
+              <div className="p-4 rounded-2xl bg-[#F7FAFF] border border-[var(--v2-border)] hover:border-[rgba(11,83,191,0.28)] transition-colors space-y-2">
+                <div className="flex items-center justify-between text-xs text-[var(--v2-ink-muted)]">
                   <div className="flex items-center gap-1.5">
                     <Wallet size={12} />
-                    <span className="font-mono">{userCounterBal.toFixed(counterPrecision)} {counterSymbol}</span>
+                    <span className="v2-tabular" style={{ fontFamily: 'var(--v2-font-mono)' }}>{userCounterBal.toFixed(counterPrecision)} {counterSymbol}</span>
                   </div>
                   <div className="flex items-center gap-1">
                     {[25, 50, 75, 100].map((pct) => (
@@ -893,7 +887,7 @@ export const ConcentratedLiquidityModal: React.FC<ConcentratedLiquidityModalProp
                         key={pct}
                         type="button"
                         onClick={() => handleCounterPercent(pct)}
-                        className="px-2 py-0.5 rounded-md bg-white/[0.06] hover:bg-white/[0.12] text-white/80 text-[10px] font-semibold transition-colors cursor-pointer"
+                        className="v2-focus-ring px-2 py-0.5 rounded-md bg-[var(--v2-surface-solid)] border border-[var(--v2-border)] hover:bg-[var(--v2-accent-soft)] hover:text-[var(--v2-accent-hover)] text-[var(--v2-ink-muted)] text-[10px] font-semibold transition-colors cursor-pointer"
                       >
                         {pct === 100 ? 'Max' : `${pct}%`}
                       </button>
@@ -903,10 +897,10 @@ export const ConcentratedLiquidityModal: React.FC<ConcentratedLiquidityModalProp
 
                 <div className="flex items-center justify-between gap-3">
                   <div className="flex items-center gap-2 shrink-0">
-                    <div className={`w-8 h-8 rounded-full bg-[#141727] border ${accentBorderColor} p-1 flex items-center justify-center shadow-sm`}>
+                    <div className={`w-8 h-8 rounded-full bg-[var(--v2-surface-solid)] border ${accentBorderColor} p-1 flex items-center justify-center shadow-sm`}>
                       <img src={counterIcon} alt={counterSymbol} className="w-full h-full object-contain" />
                     </div>
-                    <span className="font-bold text-white text-base">{counterSymbol}</span>
+                    <span className="font-semibold text-[var(--v2-ink)] text-base">{counterSymbol}</span>
                   </div>
 
                   <input
@@ -914,21 +908,22 @@ export const ConcentratedLiquidityModal: React.FC<ConcentratedLiquidityModalProp
                     placeholder="0"
                     value={counterAmount}
                     onChange={(e) => handleCounterChange(e.target.value)}
-                    className="w-full text-right text-xl font-bold text-white bg-transparent outline-none font-mono"
+                    className="v2-tabular v2-focus-ring w-full text-right text-xl font-semibold text-[var(--v2-ink)] bg-transparent outline-none rounded"
+                    style={{ fontFamily: 'var(--v2-font-mono)' }}
                   />
                 </div>
 
-                <div className="text-right text-xs text-[var(--fp-4)]">
+                <div className="v2-tabular text-right text-xs text-[var(--v2-ink-muted)]">
                   ${((parseFloat(counterAmount) || 0) * counterPriceUsd).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 </div>
               </div>
 
               {/* ── Token A Deposit Input (cirBTC / EURC / USDC) ── */}
-              <div className="p-4 rounded-2xl bg-white/[0.03] border border-white/[0.08] hover:border-white/[0.15] transition-colors space-y-2">
-                <div className="flex items-center justify-between text-xs text-[var(--fp-4)]">
+              <div className="p-4 rounded-2xl bg-[#F7FAFF] border border-[var(--v2-border)] hover:border-[rgba(11,83,191,0.28)] transition-colors space-y-2">
+                <div className="flex items-center justify-between text-xs text-[var(--v2-ink-muted)]">
                   <div className="flex items-center gap-1.5">
                     <Wallet size={12} />
-                    <span className="font-mono">{userTokenABal.toFixed(tokenAPrecision)} {tokenASymbol}</span>
+                    <span className="v2-tabular" style={{ fontFamily: 'var(--v2-font-mono)' }}>{userTokenABal.toFixed(tokenAPrecision)} {tokenASymbol}</span>
                   </div>
                   <div className="flex items-center gap-1">
                     {[25, 50, 75, 100].map((pct) => (
@@ -936,7 +931,7 @@ export const ConcentratedLiquidityModal: React.FC<ConcentratedLiquidityModalProp
                         key={pct}
                         type="button"
                         onClick={() => handleTokenAPercent(pct)}
-                        className="px-2 py-0.5 rounded-md bg-white/[0.06] hover:bg-white/[0.12] text-white/80 text-[10px] font-semibold transition-colors cursor-pointer"
+                        className="v2-focus-ring px-2 py-0.5 rounded-md bg-[var(--v2-surface-solid)] border border-[var(--v2-border)] hover:bg-[var(--v2-accent-soft)] hover:text-[var(--v2-accent-hover)] text-[var(--v2-ink-muted)] text-[10px] font-semibold transition-colors cursor-pointer"
                       >
                         {pct === 100 ? 'Max' : `${pct}%`}
                       </button>
@@ -946,10 +941,10 @@ export const ConcentratedLiquidityModal: React.FC<ConcentratedLiquidityModalProp
 
                 <div className="flex items-center justify-between gap-3">
                   <div className="flex items-center gap-2 shrink-0">
-                    <div className={`w-8 h-8 rounded-full bg-[#141727] border ${isTokenACirBtc ? 'border-amber-500/40' : isTokenAWeth ? 'border-indigo-500/40' : isTokenAEurc ? 'border-blue-400/30' : 'border-sky-500/30'} p-1 flex items-center justify-center shadow-sm`}>
+                    <div className={`w-8 h-8 rounded-full bg-[var(--v2-surface-solid)] border ${isTokenACirBtc ? 'border-[rgba(163,81,10,0.34)]' : isTokenAWeth ? 'border-[rgba(59,91,219,0.34)]' : 'border-[var(--v2-border)]'} p-1 flex items-center justify-center shadow-sm`}>
                       <img src={tokenAIcon} alt={tokenASymbol} className="w-full h-full object-contain" />
                     </div>
-                    <span className="font-bold text-white text-base">{tokenASymbol}</span>
+                    <span className="font-semibold text-[var(--v2-ink)] text-base">{tokenASymbol}</span>
                   </div>
 
                   <input
@@ -957,11 +952,12 @@ export const ConcentratedLiquidityModal: React.FC<ConcentratedLiquidityModalProp
                     placeholder="0"
                     value={tokenAAmount}
                     onChange={(e) => handleTokenAChange(e.target.value)}
-                    className="w-full text-right text-xl font-bold text-white bg-transparent outline-none font-mono"
+                    className="v2-tabular v2-focus-ring w-full text-right text-xl font-semibold text-[var(--v2-ink)] bg-transparent outline-none rounded"
+                    style={{ fontFamily: 'var(--v2-font-mono)' }}
                   />
                 </div>
 
-                <div className="text-right text-xs text-[var(--fp-4)]">
+                <div className="v2-tabular text-right text-xs text-[var(--v2-ink-muted)]">
                   ${((parseFloat(tokenAAmount) || 0) * tokenAPriceUsd).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 </div>
               </div>
@@ -975,10 +971,10 @@ export const ConcentratedLiquidityModal: React.FC<ConcentratedLiquidityModalProp
                       alt={counterSymbol}
                       className="w-4 h-4 rounded-full object-contain shrink-0 shadow-sm"
                     />
-                    <span className="tabular-nums">{ratioResult.percentA}% {counterSymbol}</span>
+                    <span className="v2-tabular">{ratioResult.percentA}% {counterSymbol}</span>
                   </div>
-                  <div className={`flex items-center gap-1.5 ${isTokenACirBtc ? 'text-amber-400' : 'text-sky-400'}`}>
-                    <span className="tabular-nums">{ratioResult.percentB}% {tokenASymbol}</span>
+                  <div className={`flex items-center gap-1.5 ${isTokenACirBtc ? 'text-[var(--v2-testnet)]' : 'text-[var(--v2-accent-hover)]'}`}>
+                    <span className="v2-tabular">{ratioResult.percentB}% {tokenASymbol}</span>
                     <img
                       src={tokenAIcon}
                       alt={tokenASymbol}
@@ -988,36 +984,36 @@ export const ConcentratedLiquidityModal: React.FC<ConcentratedLiquidityModalProp
                 </div>
 
                 {/* Split Dual-Tone Bar */}
-                <div className="h-1.5 w-full rounded-full bg-white/[0.06] flex overflow-hidden">
+                <div className="h-1.5 w-full rounded-full bg-[rgba(11,26,51,0.08)] flex overflow-hidden">
                   <div
-                    className="h-full transition-all duration-300"
+                    className="h-full transition-[width] duration-300"
                     style={{
                       width: `${ratioResult.percentA}%`,
                       background: ratioBarGradient,
                     }}
                   />
                   <div
-                    className="h-full transition-all duration-300"
+                    className="h-full transition-[width] duration-300"
                     style={{
                       width: `${ratioResult.percentB}%`,
                       background: isTokenACirBtc
-                        ? 'linear-gradient(90deg, #c2410c 0%, #f59e0b 100%)'
-                        : 'linear-gradient(90deg, #0284c7 0%, #38bdf8 100%)',
+                        ? 'linear-gradient(90deg, #A3510A 0%, #D97706 100%)'
+                        : 'linear-gradient(90deg, #0B53BF 0%, #2775CA 100%)',
                     }}
                   />
                 </div>
               </div>
 
               {/* Total Deposit Display */}
-              <div className="flex items-center justify-between pt-2 border-t border-white/[0.06]">
-                <span className="text-sm font-medium text-[var(--fp-3)]">Total deposit</span>
-                <span className="text-base sm:text-lg font-bold text-white font-mono">
+              <div className="flex items-center justify-between pt-2 border-t border-[var(--v2-border)]">
+                <span className="text-sm font-medium text-[var(--v2-ink-muted)]">Total deposit</span>
+                <span className="v2-tabular text-base sm:text-lg font-semibold text-[var(--v2-ink)]" style={{ fontFamily: 'var(--v2-font-mono)' }}>
                   ${totalDepositUsd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 </span>
               </div>
 
               {errorMessage && (
-                <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 text-xs flex items-center gap-2">
+                <div className="p-3 rounded-xl bg-[var(--v2-danger-soft)] border border-[rgba(200,30,30,0.24)] text-[var(--v2-danger)] text-xs flex items-center gap-2">
                   <AlertCircle size={14} className="shrink-0" />
                   <span>{errorMessage}</span>
                 </div>
@@ -1028,20 +1024,12 @@ export const ConcentratedLiquidityModal: React.FC<ConcentratedLiquidityModalProp
                 type="button"
                 onClick={handleDeposit}
                 disabled={isButtonDisabled}
-                className={`w-full py-4 px-6 rounded-full font-semibold text-sm sm:text-base tracking-wide transition-all duration-200 flex items-center justify-center gap-2 select-none ${
+                className={`v2-focus-ring w-full py-4 px-6 rounded-full font-semibold text-sm sm:text-base tracking-wide transition-[transform,background-color] duration-200 flex items-center justify-center gap-2 select-none ${
                   isButtonDisabled
-                    ? 'bg-white/[0.04] text-slate-500 border border-white/[0.06] cursor-not-allowed opacity-80'
-                    : 'text-white shadow-lg shadow-purple-500/25 hover:shadow-purple-500/35 hover:scale-[1.01] hover:brightness-110 active:scale-[0.98] cursor-pointer'
+                    ? 'bg-[rgba(11,26,51,0.06)] text-[var(--v2-ink-muted)] border border-[var(--v2-border)] cursor-not-allowed opacity-70'
+                    : 'meridian-cta-btn bg-[var(--v2-accent)] hover:bg-[var(--v2-accent-hover)] text-white shadow-[0_14px_32px_-10px_rgba(11,83,191,0.48)] active:scale-[0.98] cursor-pointer'
                 }`}
-                style={{
-                  fontFamily: 'var(--font-app)',
-                  ...(!isButtonDisabled
-                    ? {
-                        background: 'linear-gradient(135deg, #9896ff 0%, #7c3aed 100%)',
-                        boxShadow: '0 6px 24px rgba(152, 150, 255, 0.3)',
-                      }
-                    : {}),
-                }}
+                style={{ fontFamily: 'var(--v2-font-sans)' }}
               >
                 {isWrongClammChain && !isSwitchingClammChain && <Globe size={16} />}
                 <span>{getButtonText()}</span>

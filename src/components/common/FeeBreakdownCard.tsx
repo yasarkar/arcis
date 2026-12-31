@@ -27,6 +27,7 @@ export interface FeeBreakdownCardProps {
   isGatewayMode?: boolean
   showRevenueShare?: boolean
   showItemIcons?: boolean
+  surface?: 'light' | 'dark'
 }
 
 export const FeeBreakdownCard: React.FC<FeeBreakdownCardProps> = ({
@@ -36,7 +37,6 @@ export const FeeBreakdownCard: React.FC<FeeBreakdownCardProps> = ({
   defaultOpen = false,
   className = '',
   isGaslessSponsored = false,
-  isGatewayMode = false,
 }) => {
   const [isOpen, setIsOpen] = useState(defaultOpen)
 
@@ -44,39 +44,36 @@ export const FeeBreakdownCard: React.FC<FeeBreakdownCardProps> = ({
 
   return (
     <div
-      className={`rounded-2xl border border-white/[0.08] transition-all duration-200 ${
-        isOpen ? 'overflow-visible' : 'overflow-hidden'
-      } ${className}`}
-      style={{
-        background: 'rgba(14, 16, 28, 0.72)',
-        backdropFilter: 'blur(16px)',
-      }}
+      className={`rounded-2xl border border-[var(--v2-border)] bg-[var(--v2-surface-subtle)]/60 transition-[border-color,background-color] duration-150 ${isOpen ? 'overflow-visible' : 'overflow-hidden'} ${className}`}
     >
       {/* Clickable Header / Summary Bar */}
       <button
         type="button"
+        aria-expanded={isOpen}
         onClick={() => setIsOpen((prev) => !prev)}
-        className="w-full px-3.5 py-3 flex items-center justify-between text-slate-300 hover:text-white transition-colors cursor-pointer group"
+        className="w-full px-3.5 py-3 flex items-center justify-between transition-colors cursor-pointer group text-[var(--v2-ink)] hover:text-[var(--v2-accent)] v2-focus-ring rounded-2xl"
       >
         <div className="flex items-center gap-2 min-w-0">
           <span
-            className="font-semibold tracking-wide truncate text-[13px] text-slate-200 group-hover:text-white"
-            style={{ fontFamily: 'var(--font-app)' }}
+            className="font-semibold truncate text-[13px] text-[var(--v2-ink)] group-hover:text-[var(--v2-accent)]"
+            style={{ fontFamily: 'var(--v2-font-sans)' }}
           >
             {summaryTitle}
           </span>
           {summaryBadge}
         </div>
 
-        <div className="flex items-center gap-2 shrink-0 text-slate-400">
+        <div className="flex items-center gap-2 shrink-0 text-[var(--v2-ink-muted)]">
           {isGaslessSponsored && (
-            <span className="text-[10px] font-semibold text-indigo-400 border border-indigo-500/25 px-2 py-0.5 rounded-full">
+            <span className="text-[10px] font-semibold text-[var(--v2-accent)] bg-[var(--v2-accent-soft)] border border-[var(--v2-accent)]/25 px-2 py-0.5 rounded-full">
               100% Sponsored
             </span>
           )}
           <ChevronDown
             className={`w-4 h-4 transition-transform duration-200 ${
-              isOpen ? 'rotate-180 text-white' : 'text-slate-400 group-hover:text-slate-200'
+              isOpen
+                ? 'rotate-180 text-[var(--v2-ink)]'
+                : 'text-[var(--v2-ink-muted)] group-hover:text-[var(--v2-accent)]'
             }`}
           />
         </div>
@@ -84,34 +81,29 @@ export const FeeBreakdownCard: React.FC<FeeBreakdownCardProps> = ({
 
       {/* Accordion Drawer Content */}
       {isOpen && (
-        <div className="px-3.5 pb-3.5 pt-2 space-y-2.5 border-t border-white/[0.05] text-[13px] animate-fade-in relative z-20">
+        <div
+          className="px-3.5 border-t animate-fade-in relative z-20 py-1 border-[var(--v2-border)] text-left"
+          style={{ fontFamily: 'var(--v2-font-sans)' }}
+        >
           {items.map((item, idx) => {
             return (
               <div
                 key={idx}
-                className={`flex items-center justify-between py-1 text-slate-300 transition-colors relative hover:z-50`}
+                className="flex items-center justify-between transition-colors relative hover:z-50 gap-3 py-2 text-xs font-medium text-[var(--v2-ink-muted)]"
               >
-                {/* Left Label + Optional Tooltip Popover */}
+                {/* Left Label */}
                 <div className="flex items-center gap-1.5 min-w-0 relative">
-                  <span className="truncate text-slate-300 font-medium">{item.label}</span>
+                  <span className="truncate">{item.label}</span>
 
                   {item.badge && (
-                    <span className="text-[10px] font-mono font-medium px-1.5 py-0.5 rounded bg-white/[0.06] text-slate-300 border border-white/10 shrink-0">
+                    <span className="text-[10px] font-medium px-1.5 py-0.5 rounded border shrink-0 bg-[var(--v2-surface-solid)] text-[var(--v2-ink-muted)] border-[var(--v2-border)]">
                       {item.badge}
                     </span>
-                  )}
-
-                  {item.tooltip && (
-                    <InfoTooltip
-                      content={item.tooltip}
-                      position={idx === 0 ? 'bottom' : 'top'}
-                      align="start"
-                    />
                   )}
                 </div>
 
                 {/* Right Value */}
-           <div      className={`font-mono text-right tabular-nums text-[13px]`}         >
+                <div className="text-right text-xs font-medium text-[var(--v2-ink)] v2-tabular">
                   {item.value}
                 </div>
               </div>

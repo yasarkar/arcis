@@ -32,6 +32,7 @@ vi.mock('../../../hooks/useClearOnWalletDisconnect', () => ({
 }))
 
 import ArcCopilotDrawer from '../ArcCopilotDrawer'
+import { createArcisWelcomeMessage } from '../../../config/copilotTopics'
 import type { SessionKeyConfig } from '../../../types/sessionKey'
 
 describe('ArcCopilotDrawer Header & Dynamic Rotate-CCW Layer', () => {
@@ -68,7 +69,10 @@ describe('ArcCopilotDrawer Header & Dynamic Rotate-CCW Layer', () => {
 
     expect(html).toContain('Ask Arco')
     expect(html).toContain('lucide-bot')
-    expect(html).toContain('Arcis Autonomous Intelligence')
+    expect(html).toContain('Arcis autonomous intelligence')
+    // Phones: the panel is measured against the zoomed body, and the title gives way before the buttons do.
+    expect(html).toContain('max-width:calc(100vw / 0.9 - 48px)')
+    expect(html).toMatch(/shrink-0">\s*<button[^>]*aria-label="Ask Arco transaction settings"/)
   })
 
   it('renders dynamic RotateCcw reset button with title, aria-label, and visual layer', () => {
@@ -92,8 +96,8 @@ describe('ArcCopilotDrawer Header & Dynamic Rotate-CCW Layer', () => {
     // Verify the reset button's accessible label and RotateCcw icon
     expect(html).toContain('Clear chat history')
     expect(html).toContain('lucide-rotate-ccw')
-    // Verify dynamic visual layer styling (cyber rounded-xl, gradient aura)
-    expect(html).toContain('from-indigo-500/25')
+    // Verify dynamic visual layer styling (Meridian rounded-xl control)
+    expect(html).toContain('hover:bg-[var(--v2-accent-soft)]')
   })
 
   it('renders Session Budget value accurately in the header when session is active', () => {
@@ -148,5 +152,30 @@ describe('ArcCopilotDrawer Header & Dynamic Rotate-CCW Layer', () => {
 
     // Verify initial width is 880px
     expect(html).toContain('width:880px')
+  })
+
+  it('presents Mainnet supported operations as an Arco chat message without a Testnet Mode bar or button', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(ArcCopilotDrawer, {
+        isOpen: true,
+        onClose: () => {},
+        messages: [createArcisWelcomeMessage('mainnet')],
+        currentSteps: [],
+        isAnalyzing: false,
+        sessionConfig: baseSessionConfig,
+        networkMode: 'mainnet',
+        onSendMessage: async () => {},
+        onClearChat: () => {},
+        onActivateSession: async () => baseSessionConfig,
+        onRevokeSession: () => {},
+        onToggleAutoExecute: () => {},
+        onExecuteInline: async () => {},
+      })
+    )
+
+    expect(html).not.toContain('Testnet Mode')
+    expect(html).not.toContain('Mainnet supports')
+    expect(html).toContain('Bridge, Send &amp; Swap')
+    expect(html).toContain('Earn / Borrow')
   })
 })

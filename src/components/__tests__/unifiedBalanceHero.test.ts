@@ -97,7 +97,7 @@ describe('Unified Balance hero states', () => {
 
     expect(markup).not.toContain('ub-freshness')
     expect(markup).not.toContain('Stale')
-    expect(markup).toContain('25.00 USDC PENDING')
+    expect(markup).toContain('25.00 USDC pending')
   })
 
   it('falls back to an em dash without a connected wallet', () => {
@@ -113,5 +113,32 @@ describe('Unified Balance hero states', () => {
 
     expect(markup).toContain('—')
     expect(markup).not.toContain('Updated')
+  })
+
+  it('uses USDC Liquid Meridian light primitives without legacy dark hero classes or transition-all', () => {
+    mocks.gateway = {
+      ...mocks.gateway,
+      loading: false,
+      hasData: true,
+      totalBalance: '1234.50',
+      dataUpdatedAt: Date.now(),
+    }
+
+    const markup = renderHero()
+
+    expect(markup).toContain('meridian-glass')
+    expect(markup).toContain('meridian-cta-btn')
+    expect(markup).toContain('v2-tabular')
+    expect(markup).not.toContain('Unified cross-chain USDC balance')
+    expect(markup).not.toContain('Total spendable balance')
+    expect(markup).toMatch(/<header class="meridian-glass[^>]*>[\s\S]*Unified Balance[\s\S]*1,234\.50[\s\S]*<\/header>/)
+    expect(markup).not.toContain('>USDC<')
+    expect(markup).toContain('ub-usdc-coin-body')
+    expect(markup).toContain('ub-usdc-coin-rim-facet')
+    expect(markup).toContain('aria-label="USDC"')
+    expect(markup).not.toContain('ub-hero-card')
+    expect(markup).not.toContain('animate-hero-shimmer')
+    expect(markup).not.toContain('transition-all')
+    expect(markup).not.toMatch(/bg-white\/(80|85|86|88|94)/)
   })
 })

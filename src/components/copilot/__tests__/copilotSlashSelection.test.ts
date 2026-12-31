@@ -13,7 +13,7 @@ vi.mock('../../../hooks/useClearOnWalletDisconnect', () => ({ useClearOnWalletDi
 vi.mock('../../../services/soundService', () => ({ playSound: vi.fn(), soundService: { isEnabled: () => false, isMuted: () => true } }))
 
 import ArcCopilotDrawer from '../ArcCopilotDrawer'
-import { COPILOT_SLASH_COMMANDS } from '../../../config/copilotSlashCommands'
+import { COPILOT_SLASH_COMMANDS, getCopilotSlashCommands, resolveSlashCommand } from '../../../config/copilotSlashCommands'
 
 function findElement(node: React.ReactNode, predicate: (element: React.ReactElement<any>) => boolean): React.ReactElement<any> | undefined {
   for (const child of React.Children.toArray(node)) {
@@ -164,6 +164,68 @@ describe('Ask Arco slash command selection on Enter & Tab', () => {
     expect(commands).not.toContain('/faucet')
     expect(commands).not.toContain('/gateway')
     expect(commands).not.toContain('/settings')
+  })
+
+  it.each([
+    ['/claim', 'Claim all fees'],
+    ['/strategy ', 'Analyze my wallet portfolio and propose the optimal DeFi yield strategy.'],
+    ['/swap 10 USDC to EURC', '/swap 10 USDC to EURC'],
+    // Only the chat can answer this one, so it goes through as typed.
+    ['/swap', '/swap'],
+    ['hello', 'hello'],
+  ])('the Send button resolves %s like the menu does', async (typed, sent) => {
+    harness.input = typed
+    vi.stubGlobal('document', { body: {} })
+    vi.stubGlobal('localStorage', { getItem: () => null, setItem: vi.fn(), removeItem: vi.fn() })
+    const send = vi.fn(async () => {})
+    const session = { isActive: false, expiresAt: 0 } as SessionKeyConfig
+    renderToStaticMarkup(React.createElement(ArcCopilotDrawer, {
+      isOpen: true, onClose: vi.fn(), messages: [], currentSteps: [], isAnalyzing: false, sessionConfig: session,
+      onSendMessage: send, onClearChat: vi.fn(), onActivateSession: async () => session, onRevokeSession: vi.fn(),
+      onToggleAutoExecute: vi.fn(), onExecuteInline: async () => {},
+    }))
+    await findElement(harness.portal, e => e.type === 'form')!.props.onSubmit({ preventDefault: vi.fn() })
+    expect(send).toHaveBeenCalledExactlyOnceWith(sent)
+  })
+
+  it('resolves slash commands per network and never widens a named pool to all pools', () => {
+    expect(resolveSlashCommand('/claim USDC/EURC')).toEqual({ prompt: 'Claim fees from USDC/EURC' })
+    expect(resolveSlashCommand('/CLEAR')).toEqual({ directActionKey: 'clear' })
+    expect(resolveSlashCommand('/earn 100 USDC', 'mainnet')).toEqual({ prompt: 'Deposit 100 USDC into an earn vault' })
+    expect(resolveSlashCommand('/vault 100 USDC', 'mainnet')).toEqual({ prompt: 'Deposit 100 USDC into an earn vault' })
+    expect(resolveSlashCommand('/earn')).toMatchObject({ message: expect.stringContaining('works only on Mainnet') })
+    expect(resolveSlashCommand('swap 10 USDC to EURC')).toBeNull()
+    for (const mode of ['testnet', 'mainnet'] as const) {
+      for (const item of getCopilotSlashCommands(mode)) {
+        const bare = resolveSlashCommand(item.command, mode)!
+        // A command without details runs, or says how to write it.
+        if ('message' in bare) expect(bare.message).toContain(item.syntax)
+      }
+    }
+  })
+
+  it('scopes slash commands to Mainnet by omitting Testnet-only commands and adding /earn & /borrow', () => {
+    const testnetCommands = COPILOT_SLASH_COMMANDS.map((c) => c.command)
+    expect(testnetCommands).not.toContain('/earn')
+    expect(testnetCommands).not.toContain('/borrow')
+
+    const mainnetItems = getCopilotSlashCommands('mainnet')
+    for (const item of mainnetItems) {
+      expect(item.syntax.startsWith(item.command)).toBe(true)
+    }
+    const mainnetCommands = mainnetItems.map((c) => c.command)
+    expect(mainnetCommands).toContain('/strategy')
+    expect(mainnetCommands).toContain('/bridge')
+    expect(mainnetCommands).toContain('/swap')
+    expect(mainnetCommands).toContain('/send')
+    expect(mainnetCommands).toContain('/earn')
+    expect(mainnetCommands).toContain('/borrow')
+    expect(mainnetCommands).not.toContain('/vault')
+    expect(mainnetCommands).not.toContain('/add-lp')
+    expect(mainnetCommands).not.toContain('/remove-lp')
+    expect(mainnetCommands).not.toContain('/claim')
+    expect(mainnetCommands).not.toContain('/arbitrage')
+    expect(mainnetCommands).not.toContain('/session')
   })
 })
 

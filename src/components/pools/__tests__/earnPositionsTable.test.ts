@@ -81,7 +81,8 @@ describe('EarnPositionsTable helpers', () => {
   })
 
   it('resolves USD for USDC and EURC without turning missing prices into zero', () => {
-    expect(resolveUsdValue(10, 'USDC', null)).toBe(10)
+    expect(resolveUsdValue(10, 'USDC', null)).toBeNull()
+    expect(resolveUsdValue(10, 'USDC', { USDC: 1 })).toBe(10)
     expect(resolveUsdValue(10, 'EURC', { EURC: 1.08 })).toBeCloseTo(10.8)
     expect(resolveUsdValue(10, 'EURC', null)).toBeNull()
     expect(resolveUsdValue(0, 'EURC', null)).toBe(0)
@@ -200,7 +201,7 @@ describe('EarnPositionsTable SSR markup', () => {
     expect(html).toContain('aria-label="Manage your position"')
     expect(html).toContain('0.000412 USDC')
     // Both Deposits and Earned Interest stack the USD badge beneath the coin amount inside a block wrapper.
-    expect(html).toContain('<div><div class="text-sm font-medium text-white whitespace-nowrap">1.00 USDC</div><span class="inline-block mt-0.5 px-1.5 py-px rounded-full text-[10px]"')
+    expect(html).toContain('<div><div class="text-sm font-medium text-[var(--v2-ink)] whitespace-nowrap">1.00 USDC</div><span class="inline-block mt-0.5 px-1.5 py-px rounded-full text-[10px]"')
     expect(html).toContain('Galaxy USDC')
     expect(html).toContain('Arc Earn')
     // Unknown Veda earned interest must show dash, never fake $0.00.

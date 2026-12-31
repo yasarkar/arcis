@@ -23,85 +23,56 @@ export const PoolSlippagePanel: React.FC<PoolSlippagePanelProps> = ({
   if (!showSettings) return null
 
   return (
-    <div
-      className="animate-in fade-in slide-in-from-top-2 duration-200"
-      style={{
-        background: 'rgba(15, 18, 35, 0.95)',
-        border: '1px solid rgba(152, 150, 255, 0.3)',
-        borderRadius: 16,
-        padding: '14px 16px',
-        marginBottom: 16,
-        boxShadow: '0 8px 24px rgba(0, 0, 0, 0.4)',
-      }}
-    >
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-          <SlidersHorizontal className="w-4 h-4 text-indigo-400" />
-          <span style={{ fontSize: 12, fontWeight: 600, color: '#fff', letterSpacing: '0.5px' }}>
-            SLIPPAGE
+    <div className="animate-in fade-in slide-in-from-top-2 duration-200 rounded-xl p-4 mb-4 bg-[#F7FAFF] border border-[var(--v2-border)]">
+      <div className="flex items-center justify-between mb-2.5">
+        <div className="flex items-center gap-1.5">
+          <SlidersHorizontal className="w-4 h-4 text-[var(--v2-accent)]" />
+          <span className="text-xs font-semibold text-[var(--v2-ink)]">
+            Slippage tolerance
           </span>
         </div>
         <span
-          style={{
-            fontSize: 12,
-            fontFamily: 'monospace',
-            fontWeight: 600,
-            color: 'var(--purple-1)',
-            background: 'rgba(152, 150, 255, 0.15)',
-            border: '1px solid rgba(152, 150, 255, 0.3)',
-            padding: '4px 10px',
-            borderRadius: 99,
-          }}
+          className="text-xs font-semibold text-[var(--v2-accent-hover)] bg-[var(--v2-accent-soft)] border border-[var(--v2-accent)]/20 px-2.5 py-0.5 rounded-full v2-tabular"
+          style={{ fontFamily: 'var(--v2-font-mono)' }}
         >
           {slippage.toFixed(1)}%
         </span>
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8 }}>
-        {(['0.1', '0.5', '1.0'] as const).map((type) => (
-          <button
-            key={type}
-            type="button"
-            onClick={() => onSelectSlippageType(type)}
-            style={{
-              padding: '6px 0',
-              borderRadius: 10,
-              border: selectedSlippageType === type ? '1px solid rgba(152, 150, 255, 0.6)' : '1px solid rgba(255, 255, 255, 0.08)',
-              background: selectedSlippageType === type ? 'linear-gradient(135deg, #9896ff 0%, #7c3aed 100%)' : 'rgba(255, 255, 255, 0.04)',
-              boxShadow: selectedSlippageType === type ? '0 4px 14px rgba(124, 58, 237, 0.35)' : 'none',
-              color: selectedSlippageType === type ? '#fff' : 'var(--fp-3)',
-              fontSize: 12,
-              fontWeight: 600,
-              cursor: 'pointer',
-              transition: 'all 0.15s ease',
-            }}
-          >
-            {type}%
-          </button>
-        ))}
+      <div className="grid grid-cols-4 gap-2">
+        {(['0.1', '0.5', '1.0'] as const).map((type) => {
+          const active = selectedSlippageType === type
+          return (
+            <button
+              key={type}
+              type="button"
+              onClick={() => onSelectSlippageType(type)}
+              className={`py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-[background-color,border-color,color] duration-150 v2-focus-ring border ${
+                active
+                  ? 'bg-[var(--v2-accent)] border-[var(--v2-accent)] text-white shadow-sm'
+                  : 'bg-[var(--v2-surface-solid)] border-[var(--v2-border)] text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] hover:border-[var(--v2-border-strong)]'
+              }`}
+            >
+              {type}%
+            </button>
+          )
+        })}
         <button
           type="button"
           onClick={() => onSelectSlippageType('custom')}
-          style={{
-            padding: '6px 0',
-            borderRadius: 10,
-            border: selectedSlippageType === 'custom' ? '1px solid rgba(152, 150, 255, 0.6)' : '1px solid rgba(255, 255, 255, 0.08)',
-            background: selectedSlippageType === 'custom' ? 'linear-gradient(135deg, #9896ff 0%, #7c3aed 100%)' : 'rgba(255, 255, 255, 0.04)',
-            boxShadow: selectedSlippageType === 'custom' ? '0 4px 14px rgba(124, 58, 237, 0.35)' : 'none',
-            color: selectedSlippageType === 'custom' ? '#fff' : 'var(--fp-3)',
-            fontSize: 12,
-            fontWeight: 600,
-            cursor: 'pointer',
-            transition: 'all 0.15s ease',
-          }}
+          className={`py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-[background-color,border-color,color] duration-150 v2-focus-ring border ${
+            selectedSlippageType === 'custom'
+              ? 'bg-[var(--v2-accent)] border-[var(--v2-accent)] text-white shadow-sm'
+              : 'bg-[var(--v2-surface-solid)] border-[var(--v2-border)] text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] hover:border-[var(--v2-border-strong)]'
+          }`}
         >
           Custom
         </button>
       </div>
 
       {selectedSlippageType === 'custom' && (
-        <div style={{ marginTop: 10 }}>
-          <div style={{ position: 'relative' }}>
+        <div className="mt-2.5">
+          <div className="relative">
             <input
               type="number"
               step="0.1"
@@ -111,24 +82,15 @@ export const PoolSlippagePanel: React.FC<PoolSlippagePanelProps> = ({
               value={customSlippage}
               onChange={(e) => onChangeCustomSlippage(e.target.value)}
               autoFocus
-              style={{
-                width: '100%',
-                background: 'rgba(255, 255, 255, 0.05)',
-                border: '1px solid rgba(152, 150, 255, 0.4)',
-                borderRadius: 10,
-                padding: '7px 28px 7px 12px',
-                fontSize: 12,
-                color: '#fff',
-                outline: 'none',
-              }}
+              className="w-full bg-[var(--v2-surface-solid)] border border-[var(--v2-control-border)] focus:border-[var(--v2-accent)] focus:ring-2 focus:ring-[var(--v2-accent)]/15 rounded-lg py-2 pl-3 pr-7 text-xs font-semibold text-[var(--v2-ink)] placeholder:text-[var(--v2-ink-subtle)] v2-tabular outline-none"
             />
-            <span style={{ position: 'absolute', right: 12, top: '50%', transform: 'translateY(-50%)', fontSize: 12, color: 'var(--fp-3)', fontWeight: 600 }}>
+            <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-[var(--v2-ink-muted)] font-semibold">
               %
             </span>
           </div>
           {slippage > 1.5 && (
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 6, fontSize: 11, color: '#f59e0b' }}>
-              <AlertTriangle size={12} />
+            <div className="flex items-center gap-1.5 mt-2 text-[11px] text-[var(--v2-testnet)]">
+              <AlertTriangle size={12} className="shrink-0" />
               <span>High slippage may result in unfavorable execution (strictly capped at 2.0% max).</span>
             </div>
           )}

@@ -47,7 +47,7 @@ describe('Send Again and Action Again command dispatch', () => {
       })
     )
 
-    expect(html).toContain('SEND AGAIN')
+    expect(html).toContain('Send again')
   })
 
   describe('buildActionAgainCommand helper', () => {

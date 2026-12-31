@@ -65,6 +65,7 @@ interface TokenSelectorModalProps {
   onSelectChain?: (chainKey: string) => void
   /** Optional source chain key to surface a quick "Same Chain" shortcut below "All Chains" */
   sameChainKey?: string
+  surface?: 'light' | 'dark'
 }
 
 export function validateCustomErc20Metadata(
@@ -163,6 +164,7 @@ export const TokenSelectorModal: React.FC<TokenSelectorModalProps> = ({
   selectedChain,
   onSelectChain,
   sameChainKey,
+  surface = 'light',
 }) => {
   const [view, setView] = useState<'list' | 'custom'>('list')
   const [search, setSearch] = useState('')
@@ -515,24 +517,24 @@ export const TokenSelectorModal: React.FC<TokenSelectorModalProps> = ({
                 }
                 onClose()
               }}
-              className={`group w-full text-left px-3.5 py-2.5 rounded-xl transition-all flex items-center justify-between cursor-pointer ${
+              className={`group w-full text-left px-3.5 py-2.5 rounded-xl flex items-center justify-between cursor-pointer transition-colors ${
                 isSelected
-                  ? 'bg-indigo-500/15 border border-indigo-500/30 text-white'
-                  : 'hover:bg-white/[0.05] border border-transparent text-slate-300 hover:text-white'
+                  ? 'bg-[var(--v2-accent-soft)] border border-[var(--v2-accent)]/25 text-[var(--v2-ink)]'
+                  : 'hover:bg-[var(--v2-surface-subtle)] border border-transparent text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)]'
               }`}
             >
               <div className="flex items-center gap-3 min-w-0">
-                <div className="w-7 h-7 rounded-full bg-indigo-500/20 border border-indigo-500/40 flex items-center justify-center font-bold text-xs text-indigo-300 shrink-0">
+                <div className="w-7 h-7 rounded-full border flex items-center justify-center font-bold text-xs shrink-0 bg-[var(--v2-accent-soft)] border-[var(--v2-border-strong)] text-[var(--v2-accent)]">
                   T
                 </div>
                 <div className="min-w-0">
-                  <div className="font-semibold text-xs text-white flex items-center gap-1.5 truncate">
+                  <div className="font-semibold text-xs flex items-center gap-1.5 truncate text-[var(--v2-ink)]">
                     <span>{st.symbol}</span>
-                    <span className="text-[9px] px-1.5 py-0.5 rounded bg-indigo-500/25 text-indigo-300 font-normal shrink-0">
+                    <span className="text-[9px] px-1.5 py-0.5 rounded font-medium shrink-0 bg-[var(--v2-accent-soft)] text-[var(--v2-accent)] border border-[var(--v2-accent)]/20">
                       Custom
                     </span>
                   </div>
-                  <div className="text-[10px] text-slate-400 font-mono truncate">
+                  <div className="text-[10px] font-mono truncate text-[var(--v2-ink-muted)]">
                     {st.address.slice(0, 6)}...{st.address.slice(-4)}
                   </div>
                 </div>
@@ -553,35 +555,35 @@ export const TokenSelectorModal: React.FC<TokenSelectorModalProps> = ({
               onSelectToken(selectedCustomToken.symbol)
               onClose()
             }}
-            className={`w-full text-left px-3.5 py-2.5 rounded-xl transition-all flex items-center justify-between cursor-pointer ${
+            className={`w-full text-left px-3.5 py-2.5 rounded-xl flex items-center justify-between cursor-pointer transition-colors v2-focus-ring ${
               selectedToken === selectedCustomToken.symbol
-                ? 'bg-indigo-500/15 border border-indigo-500/30 text-white'
-                : 'hover:bg-white/[0.05] border border-transparent text-slate-300 hover:text-white'
+                ? 'bg-[var(--v2-accent-soft)] border border-[var(--v2-accent)]/25 text-[var(--v2-ink)]'
+                : 'hover:bg-[var(--v2-surface-subtle)] border border-transparent text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)]'
             }`}
           >
             <div className="flex items-center gap-3 min-w-0">
-              <div className="w-7 h-7 rounded-full bg-indigo-500/20 border border-indigo-500/40 flex items-center justify-center font-bold text-xs text-indigo-300 shrink-0">
+              <div className="w-7 h-7 rounded-full border flex items-center justify-center font-bold text-xs shrink-0 bg-[var(--v2-accent-soft)] border-[var(--v2-border-strong)] text-[var(--v2-accent)]">
                 T
               </div>
               <div className="min-w-0">
-                <div className="font-semibold text-xs text-white flex items-center gap-1.5 truncate">
+                <div className="font-semibold text-xs flex items-center gap-1.5 truncate text-[var(--v2-ink)]">
                   <span>{selectedCustomToken.symbol}</span>
-                  <span className="text-[9px] px-1.5 py-0.5 rounded bg-indigo-500/25 text-indigo-300 font-normal shrink-0">
+                  <span className="text-[9px] px-1.5 py-0.5 rounded font-medium shrink-0 bg-[var(--v2-accent-soft)] text-[var(--v2-accent)] border border-[var(--v2-accent)]/20">
                     Custom
                   </span>
                 </div>
-                <div className="text-[10px] text-slate-400 font-mono truncate">
+                <div className="text-[10px] font-mono truncate text-[var(--v2-ink-muted)]">
                   {selectedCustomToken.address.slice(0, 6)}...{selectedCustomToken.address.slice(-4)}
                 </div>
               </div>
             </div>
 
             <div className="text-right flex items-center gap-2 shrink-0 ml-2">
-              <div className="tabular-nums text-xs font-medium text-slate-300">
+              <div className="text-xs font-medium v2-tabular text-[var(--v2-ink-muted)]">
                 {selectedCustomToken.balance}
               </div>
               {selectedToken === selectedCustomToken.symbol && (
-                <Check className="w-4 h-4 text-indigo-400" />
+                <Check className="w-4 h-4 text-[var(--v2-accent)]" />
               )}
             </div>
           </button>
@@ -591,7 +593,9 @@ export const TokenSelectorModal: React.FC<TokenSelectorModalProps> = ({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[300] flex items-center justify-center p-4 bg-black/75 backdrop-blur-md animate-fade-in overscroll-contain touch-none"
+      data-arcis-surface="light"
+      className="fixed inset-0 z-[300] flex items-center justify-center p-4 animate-fade-in overscroll-contain touch-none backdrop-blur-md"
+      style={{ backgroundColor: 'var(--v2-scrim)' }}
       onClickCapture={(e) => {
         if (!chainContextMenu || chainMenuActionRef.current?.contains(e.target as Node)) return
         // Consume the dismissal click before it selects a token or closes the modal.
@@ -602,48 +606,48 @@ export const TokenSelectorModal: React.FC<TokenSelectorModalProps> = ({
       onClick={onClose}
     >
       <div
-        className={`w-full ${hasChainSwitcher && view === 'list' ? 'max-w-[780px]' : 'max-w-[400px]'} rounded-3xl p-5 shadow-2xl relative border flex flex-col space-y-4 animate-scale-in`}
-        style={{
-          background: 'linear-gradient(180deg, rgba(16, 20, 36, 0.98) 0%, rgba(10, 12, 22, 0.99) 100%)',
-          borderColor: 'rgba(255, 255, 255, 0.1)',
-          boxShadow: '0 24px 64px -12px rgba(0, 0, 0, 0.9), 0 0 32px rgba(99, 102, 241, 0.12)',
-          fontFamily: 'var(--font-app)',
-        }}
+        role="dialog"
+        aria-modal="true"
+        aria-label={view === 'custom' ? 'Import Custom Token' : title}
+        className={`w-full ${hasChainSwitcher && view === 'list' ? 'max-w-[780px]' : 'max-w-[400px]'} p-5 relative border flex flex-col space-y-4 animate-scale-in modal-unzoom-100 rounded-2xl bg-[var(--v2-surface-solid)] border-[var(--v2-border)] shadow-[0_28px_64px_-16px_rgba(11,26,51,0.22)]`}
+        style={{ fontFamily: 'var(--v2-font-sans)' }}
         onClick={(e) => e.stopPropagation()}
       >
         {view === 'custom' ? (
           <>
             {/* Custom Token View Header */}
-            <div className="flex items-center justify-between pb-3 border-b border-white/[0.06]">
+            <div className="flex items-center justify-between pb-3 border-b border-[var(--v2-border)]">
               <div className="flex items-center gap-2">
                 <button
                   type="button"
+                  aria-label="Back to token list"
                   onClick={() => {
                     setView('list')
                     setInspectionError(null)
                   }}
-                  className="w-8 h-8 rounded-full flex items-center justify-center text-slate-400 hover:text-white bg-white/[0.04] hover:bg-white/[0.1] border border-white/[0.06] transition-all cursor-pointer"
+                  className="w-8 h-8 rounded-full flex items-center justify-center cursor-pointer text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] bg-[var(--v2-surface-subtle)] hover:bg-[var(--v2-accent-soft)] border border-[var(--v2-border)] transition-colors v2-focus-ring"
                   title="Back to token list"
                 >
                   <ArrowLeft className="w-4 h-4" />
                 </button>
-                <h3 className="text-base font-semibold text-white tracking-wide">
+                <h3 className="text-base font-semibold text-[var(--v2-ink)] tracking-[-0.015em]">
                   Import Custom Token
                 </h3>
               </div>
               <button
                 type="button"
+                aria-label="Close token selector"
                 onClick={onClose}
-                className="w-8 h-8 rounded-full flex items-center justify-center text-slate-400 hover:text-white bg-white/[0.04] hover:bg-white/[0.1] border border-white/[0.06] transition-all cursor-pointer"
+                className="w-8 h-8 rounded-full flex items-center justify-center cursor-pointer text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] bg-[var(--v2-surface-subtle)] hover:bg-[var(--v2-accent-soft)] border border-[var(--v2-border)] transition-colors v2-focus-ring"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
             {/* Network Notice */}
-            <div className="flex items-center justify-between px-3 py-1.5 rounded-xl bg-white/[0.03] border border-white/[0.06] text-[11px] text-slate-400">
+            <div className="flex items-center justify-between px-3 py-2 rounded-xl border text-[11px] bg-[var(--v2-surface-subtle)]/75 border-[var(--v2-border)] text-[var(--v2-ink-muted)]">
               <span>Active Network</span>
-              <div className="flex items-center gap-1.5 font-semibold text-indigo-300">
+              <div className="flex items-center gap-1.5 font-semibold text-[var(--v2-accent)]">
                 <div className="w-3.5 h-3.5 rounded-full overflow-hidden flex items-center justify-center shrink-0">
                   <ChainIcon
                     chainKeyOrIconId={chainKey}
@@ -658,7 +662,7 @@ export const TokenSelectorModal: React.FC<TokenSelectorModalProps> = ({
 
             {/* Contract Address Input */}
             <div className="space-y-1.5">
-              <label className="text-[11px] font-medium text-slate-300">
+              <label className="text-xs font-medium text-[var(--v2-ink-muted)]">
                 Contract Address
               </label>
               <div className="relative">
@@ -668,7 +672,7 @@ export const TokenSelectorModal: React.FC<TokenSelectorModalProps> = ({
                   placeholder="0x..."
                   value={customAddress}
                   onChange={(e) => setCustomAddress(e.target.value.trim())}
-                  className="w-full rounded-xl px-3.5 py-2.5 text-xs font-mono text-white bg-white/[0.04] hover:bg-white/[0.06] focus:bg-white/[0.08] border border-white/[0.08] focus:border-indigo-500/50 focus:outline-none transition-all pr-14"
+                  className="w-full rounded-xl px-3.5 py-2.5 text-base sm:text-xs font-mono text-[var(--v2-ink)] placeholder:text-[var(--v2-ink-subtle)] bg-[var(--v2-surface-solid)] border border-[var(--v2-control-border)] hover:border-[var(--v2-ink-muted)] focus:border-[var(--v2-accent)] focus:ring-2 focus:ring-[var(--v2-accent)]/15 focus:outline-none transition-[border-color,box-shadow] duration-150 pr-14"
                 />
                 {customAddress && (
                   <button
@@ -678,7 +682,7 @@ export const TokenSelectorModal: React.FC<TokenSelectorModalProps> = ({
                       setInspectionResult(null)
                       setInspectionError(null)
                     }}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white text-xs px-1.5 py-0.5 rounded cursor-pointer transition-colors"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs px-1.5 py-0.5 rounded cursor-pointer transition-colors text-[var(--v2-ink-muted)] hover:text-[var(--v2-danger)] v2-focus-ring"
                   >
                     Clear
                   </button>
@@ -688,38 +692,41 @@ export const TokenSelectorModal: React.FC<TokenSelectorModalProps> = ({
 
             {/* Inspection Status / Preview Card */}
             {isInspecting && (
-              <div className="p-3.5 rounded-2xl bg-indigo-500/10 border border-indigo-500/25 flex items-center gap-2.5 text-xs text-indigo-300 animate-fade-in">
-                <Loader2 className="w-4 h-4 animate-spin shrink-0 text-indigo-400" />
+              <div className="p-3.5 rounded-2xl border flex items-center gap-2.5 text-xs animate-fade-in bg-[var(--v2-accent-soft)] border-[var(--v2-accent)]/25 text-[var(--v2-accent)]">
+                <Loader2 className="w-4 h-4 animate-spin shrink-0 text-[var(--v2-accent)]" />
                 <span>Querying ERC-20 contract properties...</span>
               </div>
             )}
 
             {inspectionError && !isInspecting && (
-              <div className="p-3.5 rounded-2xl bg-rose-500/10 border border-rose-500/25 flex items-start gap-2.5 text-xs text-rose-400 animate-fade-in">
+              <div
+                role="alert"
+                className="p-3.5 rounded-2xl border flex items-start gap-2.5 text-xs animate-fade-in bg-[var(--v2-danger-soft)] border-[var(--v2-danger)]/25 text-[var(--v2-danger)]"
+              >
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                 <span className="leading-relaxed">{inspectionError}</span>
               </div>
             )}
 
             {inspectionResult && !isInspecting && (
-              <div className="p-3.5 rounded-2xl bg-white/[0.04] border border-indigo-500/30 space-y-2.5 animate-fade-in">
+              <div className="p-3.5 rounded-2xl border space-y-2.5 animate-fade-in bg-[var(--v2-surface-subtle)]/75 border-[var(--v2-border-strong)]">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2.5">
-                    <div className="w-9 h-9 rounded-full bg-indigo-500/20 border border-indigo-500/40 flex items-center justify-center font-bold text-sm text-indigo-300 shrink-0">
+                    <div className="w-9 h-9 rounded-full border flex items-center justify-center font-bold text-sm shrink-0 bg-[var(--v2-accent-soft)] border-[var(--v2-border-strong)] text-[var(--v2-accent)]">
                       T
                     </div>
                     <div>
-                      <div className="font-semibold text-xs text-white">
+                      <div className="font-semibold text-xs text-[var(--v2-ink)]">
                         {inspectionResult.symbol}
                       </div>
-                      <div className="text-[10px] text-slate-400">
+                      <div className="text-[10px] text-[var(--v2-ink-muted)]">
                         {inspectionResult.decimals} decimals
                       </div>
                     </div>
                   </div>
                   <div className="text-right">
-                    <div className="text-[10px] text-slate-400">Wallet Balance</div>
-                    <div className="text-xs font-semibold text-slate-200 tabular-nums">
+                    <div className="text-[10px] text-[var(--v2-ink-muted)]">Wallet Balance</div>
+                    <div className="text-xs font-semibold v2-tabular text-[var(--v2-ink)]">
                       {inspectionResult.balance} {inspectionResult.symbol}
                     </div>
                   </div>
@@ -749,10 +756,10 @@ export const TokenSelectorModal: React.FC<TokenSelectorModalProps> = ({
                     onClose()
                   }
                 }}
-                className={`w-full py-3 rounded-2xl font-semibold text-xs tracking-wider uppercase transition-all flex items-center justify-center gap-2 ${
+                className={`w-full py-3 font-semibold text-xs flex items-center justify-center gap-2 rounded-full transition-[transform,background-color,box-shadow,color] duration-150 v2-focus-ring ${
                   inspectionResult && !isInspecting
-                    ? 'bg-indigo-600 hover:bg-indigo-500 text-white shadow-lg shadow-indigo-500/25 cursor-pointer'
-                    : 'bg-white/[0.05] text-slate-500 border border-white/[0.06] cursor-not-allowed'
+                    ? 'meridian-cta-btn bg-[var(--v2-accent)] hover:bg-[var(--v2-accent-hover)] text-white shadow-[0_12px_24px_-10px_rgba(11,83,191,0.48)] cursor-pointer'
+                    : 'bg-[var(--v2-surface-subtle)] text-[var(--v2-ink-subtle)] border border-[var(--v2-border)] cursor-not-allowed'
                 }`}
               >
                 {inspectionResult
@@ -764,14 +771,15 @@ export const TokenSelectorModal: React.FC<TokenSelectorModalProps> = ({
         ) : (
           <>
             {/* Modal Header */}
-            <div className="flex items-center justify-between pb-3 border-b border-white/[0.06]">
-              <h3 className="text-base font-semibold text-white tracking-wide">
+            <div className="flex items-center justify-between pb-3 border-b border-[var(--v2-border)]">
+              <h3 className="text-base font-semibold text-[var(--v2-ink)] tracking-[-0.015em]">
                 {title}
               </h3>
               <button
                 type="button"
+                aria-label="Close token selector"
                 onClick={onClose}
-                className="w-8 h-8 rounded-full flex items-center justify-center text-slate-400 hover:text-white bg-white/[0.04] hover:bg-white/[0.1] border border-white/[0.06] transition-all cursor-pointer"
+                className="w-8 h-8 rounded-full flex items-center justify-center cursor-pointer text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] bg-[var(--v2-surface-subtle)] hover:bg-[var(--v2-accent-soft)] border border-[var(--v2-border)] transition-colors v2-focus-ring"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -780,15 +788,15 @@ export const TokenSelectorModal: React.FC<TokenSelectorModalProps> = ({
             <div className={hasChainSwitcher ? 'flex flex-col sm:flex-row gap-4 min-h-0' : 'flex flex-col space-y-4'}>
               {/* Left Pane: Chains Sidebar */}
               {hasChainSwitcher && onSelectChain && (
-                <div className="sm:w-[260px] shrink-0 rounded-2xl bg-white/[0.03] border border-white/[0.06] p-2.5 flex flex-col gap-2">
+                <div className="sm:w-[260px] shrink-0 rounded-2xl border p-2.5 flex flex-col gap-2 bg-[var(--v2-surface-subtle)]/60 border-[var(--v2-border)]">
                   <div className="relative">
-                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[var(--v2-ink-muted)]" />
                     <input
                       type="text"
                       placeholder="Search chains"
                       value={chainSearch}
                       onChange={(e) => setChainSearch(e.target.value)}
-                      className="w-full rounded-xl pl-8 pr-3 py-2 text-xs text-white bg-white/[0.04] hover:bg-white/[0.06] focus:bg-white/[0.08] border border-white/[0.08] focus:border-indigo-500/50 focus:outline-none transition-all placeholder-slate-500"
+                      className="w-full rounded-xl pl-8 pr-3 py-2 text-base sm:text-xs text-[var(--v2-ink)] placeholder:text-[var(--v2-ink-subtle)] bg-[var(--v2-surface-solid)] border border-[var(--v2-control-border)] hover:border-[var(--v2-ink-muted)] focus:border-[var(--v2-accent)] focus:ring-2 focus:ring-[var(--v2-accent)]/15 focus:outline-none transition-[border-color,box-shadow] duration-150"
                     />
                   </div>
 
@@ -800,15 +808,15 @@ export const TokenSelectorModal: React.FC<TokenSelectorModalProps> = ({
                       <button
                         type="button"
                         onClick={() => onSelectChain(ALL_CHAINS_KEY)}
-                        className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left transition-all border cursor-pointer ${
+                        className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left border cursor-pointer transition-colors v2-focus-ring ${
                           isAllChains
-                            ? 'bg-white/[0.1] border-white/[0.14] text-white'
-                            : 'border-transparent hover:bg-white/[0.05] text-slate-200 hover:text-white'
+                            ? 'bg-[var(--v2-accent-soft)] border-[var(--v2-accent)]/25 text-[var(--v2-ink)]'
+                            : 'border-transparent hover:bg-[var(--v2-surface-solid)] text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)]'
                         }`}
                       >
                         <div
                           aria-hidden="true"
-                          className="w-6 h-6 rounded-md bg-white/[0.06] border border-white/[0.08] p-[1px] grid grid-cols-2 grid-rows-2 shrink-0 overflow-hidden"
+                          className="w-6 h-6 rounded-md border p-[1px] grid grid-cols-2 grid-rows-2 shrink-0 overflow-hidden bg-[var(--v2-surface-solid)] border-[var(--v2-border)]"
                         >
                           <span className="flex items-center justify-center rounded-[2px] overflow-hidden">
                             <ChainIcon chainKeyOrIconId="Arc" name="Arc" size={12} className="rounded-[2px]" />
@@ -831,10 +839,10 @@ export const TokenSelectorModal: React.FC<TokenSelectorModalProps> = ({
                       <button
                         type="button"
                         onClick={() => onSelectChain(sameChainItem.chain)}
-                        className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-left transition-all border cursor-pointer ${
+                        className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-left border cursor-pointer transition-colors v2-focus-ring ${
                           activeChainKey === sameChainItem.chain
-                            ? 'bg-white/[0.1] border-white/[0.14] text-white'
-                            : 'border-transparent hover:bg-white/[0.05] text-slate-200 hover:text-white'
+                            ? 'bg-[var(--v2-accent-soft)] border-[var(--v2-accent)]/25 text-[var(--v2-ink)]'
+                            : 'border-transparent hover:bg-[var(--v2-surface-solid)] text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)]'
                         }`}
                       >
                         <div className="flex items-center gap-2.5 min-w-0">
@@ -853,8 +861,8 @@ export const TokenSelectorModal: React.FC<TokenSelectorModalProps> = ({
 
                     {featuredChains.length > 0 && (
                       <div className="pb-1.5">
-                        <div className="flex items-center gap-1.5 px-2 py-1 text-[11px] font-medium text-indigo-300">
-                          <Star className="w-3 h-3 fill-indigo-400 text-indigo-400" />
+                        <div className="flex items-center gap-1.5 px-2 py-1 text-[11px] font-medium text-[var(--v2-accent)]">
+                          <Star className="w-3 h-3 fill-[var(--v2-accent)] text-[var(--v2-accent)]" />
                           <span>Popular Chains</span>
                         </div>
                         <div className="space-y-0.5">
@@ -867,6 +875,7 @@ export const TokenSelectorModal: React.FC<TokenSelectorModalProps> = ({
                                 onContextMenu={(e) => openChainContextMenu(e, c.chain, 'popular')}
                               >
                                 <Tooltip
+                                  surface={surface}
                                   content={chainTooltipText(c, true)}
                                   hoverDelayMs={CHAIN_TOOLTIP_DELAY_MS}
                                   portal
@@ -881,14 +890,14 @@ export const TokenSelectorModal: React.FC<TokenSelectorModalProps> = ({
                                       if (c.disabled) return
                                       onSelectChain(c.chain)
                                     }}
-                                    className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left transition-all border ${
+                                    className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left border transition-colors v2-focus-ring ${
                                       isContextTarget
-                                        ? 'bg-white/[0.08] border-indigo-400/75 ring-1 ring-indigo-400/40 text-white'
+                                        ? 'bg-[var(--v2-accent-soft)] border-[var(--v2-accent)]/60 ring-1 ring-[var(--v2-accent)]/30 text-[var(--v2-ink)]'
                                         : c.disabled
-                                          ? 'pointer-events-none opacity-40 border-transparent text-slate-500'
+                                          ? 'pointer-events-none opacity-45 border-transparent text-[var(--v2-ink-muted)]'
                                           : isActive
-                                            ? 'bg-white/[0.1] border-white/[0.14] text-white cursor-pointer'
-                                            : 'border-transparent hover:bg-white/[0.05] text-slate-200 hover:text-white cursor-pointer'
+                                            ? 'bg-[var(--v2-accent-soft)] border-[var(--v2-accent)]/25 text-[var(--v2-ink)] cursor-pointer'
+                                            : 'border-transparent hover:bg-[var(--v2-surface-solid)] text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] cursor-pointer'
                                     }`}
                                   >
                                     <div className="w-5 h-5 rounded-full overflow-hidden flex items-center justify-center shrink-0">
@@ -905,12 +914,12 @@ export const TokenSelectorModal: React.FC<TokenSelectorModalProps> = ({
                     )}
 
                     <div>
-                      <div className="px-2 py-1 text-[11px] font-medium text-slate-400">
+                      <div className="px-2 py-1 text-[11px] font-medium text-[var(--v2-ink-muted)]">
                         Chains A-Z
                       </div>
                       <div className="space-y-0.5">
                         {alphabeticalChains.length === 0 ? (
-                          <div className="px-2.5 py-4 text-center text-[14px] text-slate-500">
+                          <div className="px-2.5 py-4 text-center text-[14px] text-[var(--v2-ink-muted)]">
                             No chains found.
                           </div>
                         ) : (
@@ -924,6 +933,7 @@ export const TokenSelectorModal: React.FC<TokenSelectorModalProps> = ({
                                 onContextMenu={(e) => openChainContextMenu(e, c.chain, 'all')}
                               >
                                 <Tooltip
+                                  surface={surface}
                                   content={chainTooltipText(c, isFeatured)}
                                   hoverDelayMs={CHAIN_TOOLTIP_DELAY_MS}
                                   portal
@@ -938,14 +948,14 @@ export const TokenSelectorModal: React.FC<TokenSelectorModalProps> = ({
                                       if (c.disabled) return
                                       onSelectChain(c.chain)
                                     }}
-                                    className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-left transition-all border ${
+                                    className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-left border transition-colors v2-focus-ring ${
                                       isContextTarget
-                                        ? 'bg-white/[0.08] border-indigo-400/75 ring-1 ring-indigo-400/40 text-white'
+                                        ? 'bg-[var(--v2-accent-soft)] border-[var(--v2-accent)]/60 ring-1 ring-[var(--v2-accent)]/30 text-[var(--v2-ink)]'
                                         : c.disabled
-                                          ? 'pointer-events-none opacity-40 border-transparent text-slate-500'
+                                          ? 'pointer-events-none opacity-45 border-transparent text-[var(--v2-ink-muted)]'
                                           : isActive
-                                            ? 'bg-white/[0.1] border-white/[0.14] text-white cursor-pointer'
-                                            : 'border-transparent hover:bg-white/[0.05] text-slate-300 hover:text-white cursor-pointer'
+                                            ? 'bg-[var(--v2-accent-soft)] border-[var(--v2-accent)]/25 text-[var(--v2-ink)] cursor-pointer'
+                                            : 'border-transparent hover:bg-[var(--v2-surface-solid)] text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] cursor-pointer'
                                     }`}
                                   >
                                     <div className="flex items-center gap-2.5 min-w-0">
@@ -955,7 +965,7 @@ export const TokenSelectorModal: React.FC<TokenSelectorModalProps> = ({
                                       <span className="text-[14px] font-medium truncate">{c.name}</span>
                                     </div>
                                     {isFeatured && (
-                                      <Star className="w-3 h-3 shrink-0 fill-indigo-400/90 text-indigo-400/90" />
+                                      <Star className="w-3 h-3 shrink-0 fill-[var(--v2-accent)] text-[var(--v2-accent)]" />
                                     )}
                                   </button>
                                 </Tooltip>
@@ -973,14 +983,14 @@ export const TokenSelectorModal: React.FC<TokenSelectorModalProps> = ({
               <div className={hasChainSwitcher ? 'flex-1 min-w-0 flex flex-col gap-3' : 'flex flex-col space-y-4'}>
                 {/* Search Input */}
                 <div className="relative">
-                  <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--v2-ink-muted)]" />
                   <input
                     ref={searchInputRef}
                     type="text"
                     placeholder="Search for a token or paste address"
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
-                    className="w-full rounded-xl pl-9.5 pr-4 py-2.5 text-xs text-white bg-white/[0.04] hover:bg-white/[0.06] focus:bg-white/[0.08] border border-white/[0.08] focus:border-indigo-500/50 focus:outline-none transition-all placeholder-slate-500"
+                    className="w-full rounded-xl pl-9.5 pr-4 py-2.5 text-base sm:text-xs text-[var(--v2-ink)] placeholder:text-[var(--v2-ink-subtle)] bg-[var(--v2-surface-solid)] border border-[var(--v2-control-border)] hover:border-[var(--v2-ink-muted)] focus:border-[var(--v2-accent)] focus:ring-2 focus:ring-[var(--v2-accent)]/15 focus:outline-none transition-[border-color,box-shadow] duration-150"
                   />
                 </div>
 
@@ -999,10 +1009,10 @@ export const TokenSelectorModal: React.FC<TokenSelectorModalProps> = ({
                             onSelectToken(t.symbol, t.chainKey)
                             onClose()
                           }}
-                          className={`inline-flex items-center gap-2 pl-1.5 pr-3 py-1 rounded-full border transition-all cursor-pointer ${
+                          className={`inline-flex items-center gap-2 pl-1.5 pr-3 py-1 rounded-full border cursor-pointer transition-colors v2-focus-ring ${
                             isSelected
-                              ? 'bg-indigo-500/20 border-indigo-400/50 text-white'
-                              : 'bg-white/[0.04] hover:bg-white/[0.09] border-white/[0.09] text-slate-100'
+                              ? 'bg-[var(--v2-accent-soft)] border-[var(--v2-accent)]/35 text-[var(--v2-accent)]'
+                              : 'bg-[var(--v2-surface-subtle)] hover:bg-[var(--v2-accent-soft)] border-[var(--v2-border)] hover:border-[var(--v2-border-strong)] text-[var(--v2-ink)]'
                           }`}
                         >
                           <span className="relative inline-flex shrink-0">
@@ -1013,13 +1023,13 @@ export const TokenSelectorModal: React.FC<TokenSelectorModalProps> = ({
                                 <PinnedTokenIcon symbol={t.web3TokenSymbol} variant="branded" size={24} className="rounded-full" />
                               </span>
                             ) : (
-                              <span className="w-6 h-6 rounded-full bg-white/[0.08] flex items-center justify-center font-bold text-[10px]">
+                              <span className="w-6 h-6 rounded-full flex items-center justify-center font-bold text-[10px] bg-[var(--v2-accent-soft)] text-[var(--v2-accent)]">
                                 {t.symbol.slice(0, 2)}
                               </span>
                             )}
                             <span
                               aria-hidden="true"
-                              className="absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full bg-[#121626] ring-1 ring-[#1a1f36] flex items-center justify-center overflow-hidden"
+                              className="absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full ring-1 flex items-center justify-center overflow-hidden bg-[var(--v2-surface-solid)] ring-[var(--v2-surface-solid)]"
                             >
                               <ChainIcon chainKeyOrIconId={rowChainKey} name={rowChainName} size={12} className="rounded-full" />
                             </span>
@@ -1033,10 +1043,10 @@ export const TokenSelectorModal: React.FC<TokenSelectorModalProps> = ({
 
                 {/* Fast detected contract card when address is pasted in search */}
                 {isSearchAddress && supportsCustom && (
-                  <div className="p-3 rounded-2xl bg-indigo-500/10 border border-indigo-500/25 flex items-center justify-between animate-fade-in">
+                  <div className="p-3 rounded-2xl border flex items-center justify-between animate-fade-in bg-[var(--v2-accent-soft)] border-[var(--v2-accent)]/25">
                     <div className="min-w-0 pr-2">
-                      <div className="text-xs font-semibold text-white">ERC-20 Address Detected</div>
-                      <div className="text-[10px] text-indigo-300 font-mono truncate">{trimmedSearch}</div>
+                      <div className="text-xs font-semibold text-[var(--v2-ink)]">ERC-20 Address Detected</div>
+                      <div className="text-[10px] font-mono truncate text-[var(--v2-accent)]">{trimmedSearch}</div>
                     </div>
                     <button
                       type="button"
@@ -1044,7 +1054,7 @@ export const TokenSelectorModal: React.FC<TokenSelectorModalProps> = ({
                         setCustomAddress(trimmedSearch)
                         setView('custom')
                       }}
-                      className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium shrink-0 transition-all cursor-pointer"
+                      className="px-3 py-1.5 text-white text-xs font-semibold shrink-0 cursor-pointer rounded-full bg-[var(--v2-accent)] hover:bg-[var(--v2-accent-hover)] transition-colors v2-focus-ring"
                     >
                       Inspect
                     </button>
@@ -1059,10 +1069,10 @@ export const TokenSelectorModal: React.FC<TokenSelectorModalProps> = ({
                       setView('custom')
                       setInspectionError(null)
                     }}
-                    className="w-full px-4 py-2 rounded-xl border border-dashed border-white/[0.12] hover:border-indigo-500/40 hover:bg-white/[0.04] text-[11px] text-slate-400 hover:text-indigo-300 transition-all cursor-pointer flex items-center justify-between group"
+                    className="w-full px-4 py-2 rounded-xl border border-dashed text-[11px] cursor-pointer flex items-center justify-between group border-[var(--v2-border-strong)] hover:border-[var(--v2-accent)] hover:bg-[var(--v2-accent-soft)]/50 text-[var(--v2-ink-muted)] hover:text-[var(--v2-accent)] transition-colors v2-focus-ring"
                   >
                     <div className="flex items-center gap-2.5">
-                      <Plus className="w-3.5 h-3.5 text-indigo-400 group-hover:rotate-90 transition-transform" />
+                      <Plus className="w-3.5 h-3.5 group-hover:rotate-90 transition-transform text-[var(--v2-accent)]" />
                       <span>Import custom ERC-20 contract…</span>
                     </div>
                   </button>
@@ -1075,13 +1085,13 @@ export const TokenSelectorModal: React.FC<TokenSelectorModalProps> = ({
                   {filteredTokens.length === 0 &&
                   filteredStoredTokens.length === 0 &&
                   (!selectedCustomToken || !supportsCustom) ? (
-                    <div className="py-8 text-center text-xs text-slate-400">
+                    <div className="py-8 text-center text-xs text-[var(--v2-ink-muted)]">
                       No tokens found.
                     </div>
                   ) : (
                     <>
                       {ownedTokens.length > 0 && (
-                        <div className="px-2 pt-0.5 pb-1 text-[11px] font-medium text-slate-400">
+                        <div className="px-2 pt-0.5 pb-1 text-[11px] font-medium text-[var(--v2-ink-muted)]">
                           Your Tokens
                         </div>
                       )}
@@ -1093,7 +1103,7 @@ export const TokenSelectorModal: React.FC<TokenSelectorModalProps> = ({
                       ]).map((section) => (
                         <React.Fragment key={section.key}>
                           {section.heading && (
-                            <div className="px-2 pt-2 pb-1 text-[11px] font-medium text-slate-400">
+                            <div className="px-2 pt-2 pb-1 text-[11px] font-medium text-[var(--v2-ink-muted)]">
                               {section.heading}
                             </div>
                           )}
@@ -1113,10 +1123,10 @@ export const TokenSelectorModal: React.FC<TokenSelectorModalProps> = ({
                                   onSelectToken(t.symbol, t.chainKey)
                                   onClose()
                                 }}
-                                className={`w-full text-left px-3 py-2.5 rounded-xl transition-all flex items-center justify-between gap-2 cursor-pointer ${
+                                className={`w-full text-left px-3 py-2.5 rounded-xl flex items-center justify-between gap-2 cursor-pointer transition-colors v2-focus-ring ${
                                   isSelected
-                                    ? 'bg-indigo-500/15 border border-indigo-500/30 text-white'
-                                    : 'hover:bg-white/[0.05] border border-transparent text-slate-300 hover:text-white'
+                                    ? 'bg-[var(--v2-accent-soft)] border border-[var(--v2-accent)]/25 text-[var(--v2-ink)]'
+                                    : 'hover:bg-[var(--v2-surface-subtle)] border border-transparent text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)]'
                                 }`}
                               >
                                 <div className="flex items-center gap-3 min-w-0">
@@ -1126,11 +1136,11 @@ export const TokenSelectorModal: React.FC<TokenSelectorModalProps> = ({
                                     ) : t.web3TokenSymbol ? (
                                       <div className={`${iconSize} rounded-full overflow-hidden flex items-center justify-center shrink-0`}>
                                         {t.web3TokenSymbol === 's' || t.web3TokenSymbol === 'sonic' ? (
-                                          <PinnedNetworkIcon name="sonic" variant="mono" size={24} className="text-white" />
+                                          <PinnedNetworkIcon name="sonic" variant="mono" size={24} className="text-[var(--v2-ink)]" />
                                         ) : t.web3TokenSymbol === 'xpl' || t.web3TokenSymbol === 'plasma' ? (
-                                          <PinnedTokenIcon symbol="xpl" variant="mono" size={24} className="text-white" />
+                                          <PinnedTokenIcon symbol="xpl" variant="mono" size={24} className="text-[var(--v2-ink)]" />
                                         ) : t.web3TokenSymbol === 'okb' || t.web3TokenSymbol === 'xlayer' || t.web3TokenSymbol === 'x-layer' ? (
-                                          <PinnedTokenIcon symbol="okb" variant="mono" size={24} className="text-white" />
+                                          <PinnedTokenIcon symbol="okb" variant="mono" size={24} className="text-[var(--v2-ink)]" />
                                         ) : (
                                           <PinnedTokenIcon
                                             symbol={t.web3TokenSymbol}
@@ -1141,14 +1151,14 @@ export const TokenSelectorModal: React.FC<TokenSelectorModalProps> = ({
                                         )}
                                       </div>
                                     ) : (
-                                      <div className={`${iconSize} rounded-full bg-white/[0.08] flex items-center justify-center font-bold text-xs`}>
+                                      <div className={`${iconSize} rounded-full flex items-center justify-center font-bold text-xs bg-[var(--v2-accent-soft)] text-[var(--v2-accent)]`}>
                                         {t.symbol.slice(0, 2)}
                                       </div>
                                     )}
                                     {hasChainSwitcher && (
                                       <span
                                         aria-hidden="true"
-                                        className="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full bg-[#121626] ring-2 ring-[#101424] flex items-center justify-center overflow-hidden"
+                                        className="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full ring-2 flex items-center justify-center overflow-hidden bg-[var(--v2-surface-solid)] ring-[var(--v2-surface-solid)]"
                                       >
                                         <ChainIcon chainKeyOrIconId={rowChainKey} name={rowChainName} size={14} className="rounded-full" />
                                       </span>
@@ -1156,16 +1166,16 @@ export const TokenSelectorModal: React.FC<TokenSelectorModalProps> = ({
                                   </span>
                                   <div className="min-w-0">
                                     <div className="flex items-center gap-1.5">
-                                      <span className="font-semibold text-xs sm:text-[13px] text-white leading-tight truncate">
+                                      <span className="font-semibold text-xs sm:text-[13px] leading-tight truncate text-[var(--v2-ink)]">
                                         {t.symbol}
                                       </span>
                                       {hasChainSwitcher && !isAllChains && t.isNative && (
-                                        <span className="px-1.5 py-0.5 rounded-md bg-white/[0.06] border border-white/[0.08] text-[9px] font-medium text-slate-300 leading-none shrink-0">
+                                        <span className="px-1.5 py-0.5 rounded-md border text-[9px] font-medium leading-none shrink-0 bg-[var(--v2-surface-subtle)] border-[var(--v2-border)] text-[var(--v2-ink-muted)]">
                                           Gas Token
                                         </span>
                                       )}
                                     </div>
-                                    <div className="text-[11px] text-slate-400 leading-tight truncate mt-0.5">
+                                    <div className="text-[11px] leading-tight truncate mt-0.5 text-[var(--v2-ink-muted)]">
                                       {isAllChains && t.chainName ? `${t.chainName} · ` : ''}{t.name}{shortAddr ? ` · ${shortAddr}` : ''}
                                     </div>
                                   </div>
@@ -1173,13 +1183,19 @@ export const TokenSelectorModal: React.FC<TokenSelectorModalProps> = ({
 
                                 <div className="text-right flex items-center gap-2 shrink-0">
                                   {(t.balanceDisplay || t.balance !== undefined) && (
-                                    <div className="flex flex-col items-end tabular-nums" title={t.balanceDisplay?.exact}>
+                                    <div className="flex flex-col items-end v2-tabular" title={t.balanceDisplay?.exact}>
                                       {usdLabel && (
-                                        <span className="text-xs font-semibold text-white leading-tight">
+                                        <span className="text-xs font-semibold leading-tight text-[var(--v2-ink)]">
                                           {usdLabel}
                                         </span>
                                       )}
-                                      <span className={`${usdLabel ? 'text-[11px] text-slate-400' : 'text-xs font-medium text-slate-300'} leading-tight`}>
+                                      <span
+                                        className={`${
+                                          usdLabel
+                                            ? 'text-[11px] text-[var(--v2-ink-muted)]'
+                                            : 'text-xs font-medium text-[var(--v2-ink)]'
+                                        } leading-tight`}
+                                      >
                                         {t.balanceDisplay?.text ?? t.balance}
                                       </span>
                                     </div>
@@ -1208,7 +1224,7 @@ export const TokenSelectorModal: React.FC<TokenSelectorModalProps> = ({
           style={chainContextMenu.bounds}
           onClick={(e) => e.stopPropagation()}
           onContextMenu={(e) => e.preventDefault()}
-          className="fixed z-[350] rounded-xl p-0.5 border border-white/[0.12] bg-[#161b30]/98 shadow-2xl shadow-black/70 backdrop-blur-md animate-scale-in"
+          className="fixed z-[350] rounded-xl p-0.5 border border-[var(--v2-border)] bg-[var(--v2-surface-solid)] shadow-[0_18px_40px_-14px_rgba(11,26,51,0.22)] animate-scale-in"
         >
           {(() => {
             const isStarred = starredChains.includes(chainContextMenu.chain)
@@ -1218,11 +1234,11 @@ export const TokenSelectorModal: React.FC<TokenSelectorModalProps> = ({
                 type="button"
                 role="menuitem"
                 onClick={() => handleToggleStarChain(chainContextMenu.chain)}
-                className="w-full h-full flex items-center gap-2.5 px-3 rounded-xl text-xs font-medium text-white hover:bg-white/[0.08] transition-colors cursor-pointer"
+                className="w-full h-full flex items-center gap-2.5 px-3 rounded-xl text-xs font-medium text-[var(--v2-ink)] hover:bg-[var(--v2-surface-subtle)] transition-colors cursor-pointer v2-focus-ring"
               >
                 <Star
                   className={`w-3.5 h-3.5 shrink-0 ${
-                    isStarred ? 'text-slate-400' : 'fill-indigo-400 text-indigo-400'
+                    isStarred ? 'text-[var(--v2-ink-muted)]' : 'fill-[var(--v2-accent)] text-[var(--v2-accent)]'
                   }`}
                 />
                 <span>{isStarred ? 'Unstar chain' : 'Star chain'}</span>

@@ -55,47 +55,47 @@ export function getTokenAssetConfig(
 ): TokenAssetConfig {
   const sym = (symbol || '').toUpperCase()
 
-  // EURC: Darker Blue (Koyu mavi)
+  // EURC: Deep Cobalt
   if (sym.includes('EUR') || iconType === 'eurc') {
     return {
       icon: EurcIcon,
-      textColorClass: 'text-blue-500',
-      barGradient: 'linear-gradient(90deg, #1e40af 0%, #2563eb 100%)',
+      textColorClass: 'text-[#084196]',
+      barGradient: 'linear-gradient(90deg, #084196 0%, #0B53BF 100%)',
     }
   }
 
-  // cirBTC: Dark Orange (Koyu turuncu)
+  // cirBTC: Amber
   if (sym.includes('BTC') || iconType === 'btc') {
     return {
       icon: CirBtcIcon || CircleIcon,
-      textColorClass: 'text-orange-500',
-      barGradient: 'linear-gradient(90deg, #c2410c 0%, #ea580c 100%)',
+      textColorClass: 'text-[#A3510A]',
+      barGradient: 'linear-gradient(90deg, #A3510A 0%, #D97706 100%)',
     }
   }
 
-  // WETH: Purple / Indigo (Ethereum)
+  // WETH: Deep Indigo-Blue
   if (sym.includes('ETH') || iconType === 'weth') {
     return {
       icon: WethIcon,
-      textColorClass: 'text-indigo-400',
-      barGradient: 'linear-gradient(90deg, #6366f1 0%, #8b5cf6 100%)',
+      textColorClass: 'text-[#3B5BDB]',
+      barGradient: 'linear-gradient(90deg, #3B5BDB 0%, #4C6EF5 100%)',
     }
   }
 
-  // USDC: Lighter Blue (Açık mavi)
+  // USDC: Meridian Blue
   if (sym.includes('USD') || iconType === 'usdc') {
     return {
       icon: UsdcIcon,
-      textColorClass: 'text-sky-400',
-      barGradient: 'linear-gradient(90deg, #0284c7 0%, #38bdf8 100%)',
+      textColorClass: 'text-[#0B53BF]',
+      barGradient: 'linear-gradient(90deg, #0B53BF 0%, #2775CA 100%)',
     }
   }
 
   // Default fallback
   return {
     icon: UsdcIcon,
-    textColorClass: 'text-sky-400',
-    barGradient: 'linear-gradient(90deg, #0284c7 0%, #38bdf8 100%)',
+    textColorClass: 'text-[#0B53BF]',
+    barGradient: 'linear-gradient(90deg, #0B53BF 0%, #2775CA 100%)',
   }
 }
 
@@ -124,7 +124,7 @@ export const PositionCard: React.FC<PositionCardProps> = ({
 
     return (
       <div
-        className={`w-8 h-8 rounded-full bg-[#141727] border border-white/10 flex items-center justify-center p-1 shadow-md ${marginClass} shrink-0 overflow-hidden`}
+        className={`w-8 h-8 rounded-full bg-[var(--v2-surface-solid)] border border-[var(--v2-border)] flex items-center justify-center p-1 shadow-sm ${marginClass} shrink-0 overflow-hidden`}
       >
         <img src={src} alt="Token" className="w-full h-full object-contain" />
       </div>
@@ -146,15 +146,8 @@ export const PositionCard: React.FC<PositionCardProps> = ({
 
   return (
     <div
-      className="relative flex flex-col justify-between p-5 sm:p-6 rounded-[26px] transition-all duration-300 group"
-      style={{
-        background: 'linear-gradient(160deg, rgba(20, 24, 42, 0.94) 0%, rgba(14, 17, 30, 0.98) 100%)',
-        backdropFilter: 'blur(24px)',
-        WebkitBackdropFilter: 'blur(24px)',
-        border: '1px solid rgba(255, 255, 255, 0.08)',
-        boxShadow: '0 0 0 1px rgba(255, 255, 255, 0.04), 0 20px 40px -12px rgba(0, 0, 0, 0.6)',
-        fontFamily: 'var(--font-app)',
-      }}
+      className="meridian-glass relative flex flex-col justify-between p-5 sm:p-6 rounded-2xl group"
+      style={{ fontFamily: 'var(--v2-font-sans)' }}
     >
       {/* ── 1. Top Row: Token Pair & Badges & APR (Consistent 2-line layout) ── */}
       <div className="flex items-start justify-between gap-3 pb-4">
@@ -168,32 +161,24 @@ export const PositionCard: React.FC<PositionCardProps> = ({
 
           <div className="flex flex-col min-w-0 justify-center">
             {/* Title */}
-            <span className="font-bold text-white text-sm sm:text-base tracking-tight truncate leading-tight">
+            <span className="font-semibold text-[var(--v2-ink)] text-sm sm:text-base tracking-tight truncate leading-tight">
               {position.name}
             </span>
 
-            {/* Badges Row - Always clean on line 2, ensuring identical card heights */}
+            {/* Badges Row */}
             <div className="flex items-center gap-1.5 mt-1.5">
               {/* Version Badge */}
               <span
-                className="px-1.5 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider select-none shrink-0"
-                style={{
-                  background: 'rgba(249, 115, 22, 0.2)',
-                  color: '#fb923c',
-                  border: '1px solid rgba(249, 115, 22, 0.35)',
-                }}
+                className="px-1.5 py-0.5 rounded-md text-[10px] font-semibold uppercase tracking-wider select-none shrink-0 bg-[var(--v2-testnet-soft)] text-[var(--v2-testnet)] border border-[var(--v2-testnet)]/25"
+                style={{ fontFamily: 'var(--v2-font-mono)' }}
               >
                 {position.version}
               </span>
 
               {/* Fee Tier or Vault Type Badge */}
               <span
-                className="px-1.5 py-0.5 rounded-md text-[10px] font-medium select-none shrink-0"
-                style={{
-                  background: position.isVault ? 'rgba(56, 189, 248, 0.15)' : 'rgba(251, 191, 36, 0.1)',
-                  color: position.isVault ? '#7dd3fc' : '#fde68a',
-                  border: position.isVault ? '1px solid rgba(56, 189, 248, 0.3)' : '1px solid rgba(251, 191, 36, 0.22)',
-                }}
+                className="px-1.5 py-0.5 rounded-md text-[10px] font-medium select-none shrink-0 bg-[var(--v2-accent-soft)] text-[var(--v2-accent-hover)] border border-[var(--v2-accent)]/20 v2-tabular"
+                style={{ fontFamily: 'var(--v2-font-mono)' }}
               >
                 {position.feeTier}
               </span>
@@ -202,52 +187,32 @@ export const PositionCard: React.FC<PositionCardProps> = ({
         </div>
 
         {/* APR Pill in Top-Right */}
-        <div
-          className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-semibold shrink-0"
-          style={{
-            background: 'rgba(255, 255, 255, 0.05)',
-            border: '1px solid rgba(255, 255, 255, 0.08)',
-          }}
-        >
-          <span className="text-[10px] font-medium text-[var(--fp-4)] uppercase">APR</span>
-          <span className="font-bold text-white tabular-nums tracking-tight">
+        <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-semibold shrink-0 bg-[var(--v2-surface-solid)] border border-[var(--v2-border)]">
+          <span className="text-[10px] font-medium text-[var(--v2-ink-muted)] uppercase">APR</span>
+          <span className="font-semibold text-[var(--v2-mainnet-text)] v2-tabular tracking-tight">
             {position.apr.toFixed(2)}%
           </span>
         </div>
       </div>
 
       {/* ── 2. Unclaimed Fees Box with Adaptive Action Button ── */}
-      <div
-        className="rounded-2xl p-4 my-2 border flex flex-col gap-3 transition-colors"
-        style={{
-          background: 'rgba(10, 13, 24, 0.75)',
-          border: '1px solid rgba(255, 255, 255, 0.06)',
-        }}
-      >
+      <div className="rounded-xl p-4 my-2 bg-[#F7FAFF] border border-[var(--v2-border)] flex flex-col gap-3">
         <div>
-          <span className="text-[11px] font-medium text-[var(--fp-4)] block leading-tight">
+          <span className="text-xs font-medium text-[var(--v2-ink-muted)] block leading-tight">
             {position.isVault ? 'Accrued Yield' : 'Unclaimed Fees'}
           </span>
-          <span
-            className="text-2xl sm:text-[26px] font-bold text-white tracking-tight tabular-nums block mt-1"
-            style={{ fontFamily: 'var(--fonts--space-grotesk, var(--font-app))' }}
-          >
+          <span className="text-2xl sm:text-[26px] font-semibold text-[var(--v2-ink)] tracking-tight v2-tabular block mt-1">
             {displayUsd(position.unclaimedFeesUsd, 4)}
           </span>
         </div>
 
-        {/* Adaptive Claim / Harvest Button: Active when >= $0.01, informative disabled state when micro */}
+        {/* Adaptive Claim / Harvest Button */}
         {isClaimable ? (
           <button
             type="button"
             onClick={() => onClaim(position.poolId)}
             disabled={isThisClaiming}
-            className="w-full py-2.5 px-4 rounded-full font-semibold text-xs sm:text-sm tracking-wide text-white transition-all duration-200 flex items-center justify-center gap-2 select-none shadow-lg shadow-purple-500/25 hover:shadow-purple-500/35 hover:scale-[1.01] hover:brightness-110 active:scale-[0.98] cursor-pointer"
-            style={{
-              fontFamily: 'var(--font-app)',
-              background: 'linear-gradient(135deg, #9896ff 0%, #7c3aed 100%)',
-              boxShadow: '0 6px 24px rgba(152, 150, 255, 0.3)',
-            }}
+            className="meridian-cta-btn w-full py-2.5 px-4 rounded-full font-semibold text-xs sm:text-sm text-white bg-[var(--v2-accent)] hover:bg-[var(--v2-accent-hover)] transition-[transform,background-color,box-shadow] duration-150 flex items-center justify-center gap-2 select-none shadow-[0_10px_24px_-10px_rgba(11,83,191,0.48)] active:scale-[0.98] cursor-pointer v2-focus-ring"
           >
             {isThisClaiming ? (
               <>
@@ -262,8 +227,7 @@ export const PositionCard: React.FC<PositionCardProps> = ({
           <button
             type="button"
             disabled
-            className="w-full py-2.5 px-4 rounded-full font-medium text-xs tracking-wide transition-all flex items-center justify-center gap-2 select-none cursor-not-allowed bg-white/[0.04] text-slate-500 border border-white/[0.06] opacity-80"
-            style={{ fontFamily: 'var(--font-app)' }}
+            className="w-full py-2.5 px-4 rounded-full font-medium text-xs flex items-center justify-center gap-2 select-none cursor-not-allowed bg-[var(--v2-surface-subtle)] text-[var(--v2-ink-subtle)] border border-[var(--v2-border)]"
             title="Accrued fees are below the minimum threshold ($0.01 USDC) to claim."
           >
             <span>Min $0.01 to Claim</span>
@@ -272,8 +236,7 @@ export const PositionCard: React.FC<PositionCardProps> = ({
           <button
             type="button"
             disabled
-            className="w-full py-2.5 px-4 rounded-full font-medium text-xs sm:text-sm tracking-wide transition-all flex items-center justify-center gap-2 select-none cursor-not-allowed bg-white/[0.04] text-slate-500 border border-white/[0.06] opacity-80"
-            style={{ fontFamily: 'var(--font-app)' }}
+            className="w-full py-2.5 px-4 rounded-full font-medium text-xs sm:text-sm flex items-center justify-center gap-2 select-none cursor-not-allowed bg-[var(--v2-surface-subtle)] text-[var(--v2-ink-subtle)] border border-[var(--v2-border)]"
           >
             <span>{position.isVault ? 'No Yield to Harvest' : 'No Fees to Claim'}</span>
           </button>
@@ -283,11 +246,8 @@ export const PositionCard: React.FC<PositionCardProps> = ({
       {/* ── 3. Position Balance and Mini [ - ] / [ + ] Controls ── */}
       <div className="flex items-center justify-between pt-3 pb-2">
         <div className="flex items-baseline gap-1.5">
-          <span className="text-xs text-[var(--fp-4)] font-medium">Position</span>
-          <span
-            className="text-sm sm:text-base font-bold text-white tabular-nums tracking-tight"
-            style={{ fontFamily: 'var(--fonts--space-grotesk, var(--font-app))' }}
-          >
+          <span className="text-xs text-[var(--v2-ink-muted)] font-medium">Position</span>
+          <span className="text-sm sm:text-base font-semibold text-[var(--v2-ink)] v2-tabular tracking-tight">
             {displayUsd(position.positionUsd, 2)}
           </span>
         </div>
@@ -297,7 +257,7 @@ export const PositionCard: React.FC<PositionCardProps> = ({
           <button
             type="button"
             onClick={() => onRemoveLiquidity(position.poolConfig)}
-            className="w-7 h-7 rounded-lg bg-white/[0.04] hover:bg-white/[0.1] border border-white/[0.08] hover:border-white/20 text-white/70 hover:text-white flex items-center justify-center transition-all cursor-pointer active:scale-90"
+            className="w-7 h-7 rounded-lg bg-[var(--v2-surface-solid)] hover:bg-[var(--v2-accent-soft)] border border-[var(--v2-border)] hover:border-[var(--v2-border-strong)] text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] flex items-center justify-center transition-[color,background-color,border-color,transform] cursor-pointer active:scale-90 v2-focus-ring"
             title={position.isVault ? 'Withdraw from Vault' : 'Remove Liquidity'}
             aria-label={position.isVault ? 'Withdraw from Vault' : 'Remove Liquidity'}
           >
@@ -306,7 +266,7 @@ export const PositionCard: React.FC<PositionCardProps> = ({
           <button
             type="button"
             onClick={() => onAddLiquidity(position.poolConfig)}
-            className="w-7 h-7 rounded-lg bg-white/[0.04] hover:bg-white/[0.1] border border-white/[0.08] hover:border-white/20 text-white/70 hover:text-white flex items-center justify-center transition-all cursor-pointer active:scale-90"
+            className="w-7 h-7 rounded-lg bg-[var(--v2-surface-solid)] hover:bg-[var(--v2-accent-soft)] border border-[var(--v2-border)] hover:border-[var(--v2-border-strong)] text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] flex items-center justify-center transition-[color,background-color,border-color,transform] cursor-pointer active:scale-90 v2-focus-ring"
             title={position.isVault ? 'Deposit to Vault' : 'Add Liquidity'}
             aria-label={position.isVault ? 'Deposit to Vault' : 'Add Liquidity'}
           >
@@ -323,17 +283,17 @@ export const PositionCard: React.FC<PositionCardProps> = ({
               <img
                 src={token1Config.icon}
                 alt={position.token1Symbol || 'USDC'}
-                className="w-4 h-4 rounded-full object-contain shrink-0 shadow-sm"
+                className="w-4 h-4 rounded-full object-contain shrink-0"
               />
               <span>100% USDC Allocation</span>
             </div>
-            <span className="text-[11px] text-white/50 font-medium">Single-Asset Vault</span>
+            <span className="text-[11px] text-[var(--v2-ink-muted)] font-medium">Single-Asset Vault</span>
           </div>
 
           {/* Solid Single-Asset Progress Bar */}
-          <div className="w-full h-1.5 rounded-full bg-white/[0.06] overflow-hidden">
+          <div className="w-full h-1.5 rounded-full bg-[var(--v2-border)] overflow-hidden">
             <div
-              className="h-full w-full transition-all duration-500"
+              className="h-full w-full"
               style={{ background: token1Config.barGradient }}
             />
           </div>
@@ -346,37 +306,37 @@ export const PositionCard: React.FC<PositionCardProps> = ({
               <img
                 src={token1Config.icon}
                 alt={position.token1Symbol}
-                className="w-4 h-4 rounded-full object-contain shrink-0 shadow-sm"
+                className="w-4 h-4 rounded-full object-contain shrink-0"
               />
-              <span className="tabular-nums">
+              <span className="v2-tabular">
                 {position.token1Ratio}% {position.token1Symbol}
               </span>
             </div>
 
             {/* Token 2 Ratio */}
             <div className={`flex items-center gap-1.5 ${token2Config.textColorClass}`}>
-              <span className="tabular-nums">
+              <span className="v2-tabular">
                 {position.token2Ratio}% {position.token2Symbol}
               </span>
               <img
                 src={token2Config.icon}
                 alt={position.token2Symbol}
-                className="w-4 h-4 rounded-full object-contain shrink-0 shadow-sm"
+                className="w-4 h-4 rounded-full object-contain shrink-0"
               />
             </div>
           </div>
 
           {/* Dual-color Segmented Progress Bar */}
-          <div className="w-full h-1.5 rounded-full bg-white/[0.06] overflow-hidden flex">
+          <div className="w-full h-1.5 rounded-full bg-[var(--v2-border)] overflow-hidden flex">
             <div
-              className="h-full transition-all duration-500"
+              className="h-full"
               style={{
                 width: `${position.token1Ratio}%`,
                 background: token1Config.barGradient,
               }}
             />
             <div
-              className="h-full transition-all duration-500"
+              className="h-full"
               style={{
                 width: `${position.token2Ratio}%`,
                 background: token2Config.barGradient,
@@ -388,45 +348,37 @@ export const PositionCard: React.FC<PositionCardProps> = ({
 
       {/* ── 5. Min / Max Price Range or Vault Strategy Row ── */}
       {position.isVault ? (
-        <div className="flex items-center justify-between text-[11px] text-[var(--fp-4)] font-medium pt-2 pb-3">
-          <span>Strategy: <strong className="text-white/80">90% Protocol Revenue</strong></span>
-          <span>Lockup: <strong className="text-white/80">No Lock</strong></span>
+        <div className="flex items-center justify-between text-[11px] text-[var(--v2-ink-muted)] font-medium pt-2 pb-3">
+          <span>Strategy: <strong className="text-[var(--v2-ink)]">90% Protocol Revenue</strong></span>
+          <span>Lockup: <strong className="text-[var(--v2-ink)]">No Lock</strong></span>
         </div>
       ) : (
-        <div className="flex items-center justify-between text-[11px] text-[var(--fp-4)] font-medium pt-2 pb-3">
-          <span>Min <strong className="text-white/80 tabular-nums">{position.minRange}</strong></span>
-          <span>Max <strong className="text-white/80 tabular-nums">{position.maxRange}</strong></span>
+        <div className="flex items-center justify-between text-[11px] text-[var(--v2-ink-muted)] font-medium pt-2 pb-3">
+          <span>Min <strong className="text-[var(--v2-ink)] v2-tabular">{position.minRange}</strong></span>
+          <span>Max <strong className="text-[var(--v2-ink)] v2-tabular">{position.maxRange}</strong></span>
         </div>
       )}
 
       {/* ── 6. Bottom Price & Status Capsule ── */}
       {position.isVault ? (
-        <div
-          className="rounded-xl px-3 py-2 flex items-center justify-between text-xs font-medium border transition-colors"
-          style={{
-            background: 'rgba(56, 189, 248, 0.08)',
-            borderColor: 'rgba(56, 189, 248, 0.22)',
-            color: '#38bdf8',
-          }}
-        >
+        <div className="rounded-xl px-3 py-2 flex items-center justify-between text-xs font-medium border bg-[var(--v2-accent-soft)] border-[var(--v2-accent)]/20 text-[var(--v2-accent-hover)]">
           <span className="text-[11px] sm:text-xs truncate font-medium">
             {position.currentPriceDisplay || 'Auto-Compounding USDC Vault'}
           </span>
           <div className="flex items-center gap-1.5 shrink-0 ml-2">
-            <span className="w-2 h-2 rounded-full bg-[#38bdf8] animate-pulse" />
-            <span className="text-[10px] font-bold uppercase tracking-wider">
-              ACTIVE VAULT
+            <span className="w-2 h-2 rounded-full bg-[var(--v2-accent)] animate-pulse" />
+            <span className="text-[10px] font-semibold uppercase tracking-wider">
+              Active Vault
             </span>
           </div>
         </div>
       ) : (
         <div
-          className="rounded-xl px-3 py-2 flex items-center justify-between text-xs font-medium border transition-colors"
-          style={{
-            background: position.inRange ? 'rgba(1, 208, 98, 0.08)' : 'rgba(245, 158, 11, 0.08)',
-            borderColor: position.inRange ? 'rgba(1, 208, 98, 0.22)' : 'rgba(245, 158, 11, 0.25)',
-            color: position.inRange ? 'var(--earned-green)' : '#fbbf24',
-          }}
+          className={`rounded-xl px-3 py-2 flex items-center justify-between text-xs font-medium border ${
+            position.inRange
+              ? 'bg-[var(--v2-mainnet-soft)] border-[var(--v2-mainnet)]/25 text-[var(--v2-mainnet-text)]'
+              : 'bg-[var(--v2-testnet-soft)] border-[var(--v2-testnet)]/25 text-[var(--v2-testnet)]'
+          }`}
         >
           <span className="text-[11px] sm:text-xs truncate font-medium">
             {position.currentPriceDisplay}
@@ -434,10 +386,10 @@ export const PositionCard: React.FC<PositionCardProps> = ({
           <div className="flex items-center gap-1.5 shrink-0 ml-2">
             <span
               className={`w-2 h-2 rounded-full ${
-                position.inRange ? 'bg-[var(--earned-green)] animate-pulse' : 'bg-amber-400'
+                position.inRange ? 'bg-[var(--v2-mainnet)] animate-pulse' : 'bg-[var(--v2-testnet)]'
               }`}
             />
-            <span className="text-[10px] font-bold uppercase tracking-wider">
+            <span className="text-[10px] font-semibold uppercase tracking-wider">
               {position.inRange ? 'In Range' : 'Out of Range'}
             </span>
           </div>

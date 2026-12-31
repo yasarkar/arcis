@@ -19,7 +19,7 @@ describe('Swap Settings gas-fee infrastructure alignment', () => {
       })
     )
 
-    expect(markup).toContain('CIRCLE NETWORK FEE LEVEL')
+    expect(markup).toContain('Speed &amp; priority')
     expect(markup).toContain('Arc Testnet')
     expect(markup).toContain('LOW')
     expect(markup).toContain('MEDIUM')
@@ -43,7 +43,7 @@ describe('Swap Settings gas-fee infrastructure alignment', () => {
       })
     )
 
-    expect(markup).toContain('NETWORK GAS &amp; PRIORITY (GWEI)')
+    expect(markup).toContain('Speed &amp; priority')
     expect(markup).toContain('20 Gwei (Base)')
     expect(markup).toContain('25 Gwei (+2 Tip)')
     expect(markup).toContain('50 Gwei (+5 Tip)')

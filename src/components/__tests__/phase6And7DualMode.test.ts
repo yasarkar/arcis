@@ -107,7 +107,14 @@ describe('Phase 6 & 7 Dual-Mode Guards: AI Services (x402), Copilot, and Circle 
       )
       expect(mainnetRes.status).toBe(200)
       expect(fetchSpy).toHaveBeenCalledTimes(1)
-      expect(capturedBodies[0].tools).toBeUndefined()
+      expect(Array.isArray(capturedBodies[0].tools)).toBe(true)
+      expect(capturedBodies[0].tools.map((t: any) => t.function.name)).toEqual([
+        'execute_swap',
+        'execute_bridge',
+        'execute_send',
+        'recommend_earn',
+        'recommend_borrow',
+      ])
       expect(capturedBodies[0].messages[0].content).toContain('MAINNET ADVISORY MODE')
       expect(capturedBodies[0].messages[0].content).toContain('Chain ID: 5042')
 

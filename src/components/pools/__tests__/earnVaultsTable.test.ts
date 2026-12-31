@@ -17,7 +17,7 @@ function makeVault(overrides: Partial<EarnVault>): EarnVault {
     chain: 'Arc',
     name: 'Test Vault',
     protocol: 'MORPHO',
-    asset: 'USDC',
+    asset: 'USDC', assetPriceUsd: 1,
     assetAddress: '0x3600000000000000000000000000000000000000',
     assetDecimals: 6,
     currentApy: 0.04,
@@ -49,7 +49,7 @@ describe('earnTableConfig — filtering, sorting, and formatting', () => {
     vaultAddress: '0x0000000000000000000000000000000000000001',
     name: 'Galaxy USDC',
     protocol: 'MORPHO',
-    asset: 'USDC',
+    asset: 'USDC', assetPriceUsd: 1,
     curatorName: 'Galaxy Curation',
     totalDeposits: 105_000_000,
     availableLiquidity: 90_000_000,
@@ -64,7 +64,7 @@ describe('earnTableConfig — filtering, sorting, and formatting', () => {
     vaultAddress: '0x0000000000000000000000000000000000000002',
     name: 'Galaxy EURC',
     protocol: 'MORPHO',
-    asset: 'EURC',
+    asset: 'EURC', assetAddress: '0x0000000000000000000000000000000000000003', assetPriceUsd: 1.1,
     curatorName: 'Galaxy Curation',
     totalDeposits: 500_000,
     availableLiquidity: 297_000,
@@ -79,7 +79,7 @@ describe('earnTableConfig — filtering, sorting, and formatting', () => {
     vaultAddress: '0x0000000000000000000000000000000000000003',
     name: 'Arc Earn',
     protocol: 'VEDA',
-    asset: 'USDC',
+    asset: 'USDC', assetPriceUsd: 1,
     curatorName: 'Veda Curator',
     totalDeposits: 12_000_000,
     availableLiquidity: 5_000_000,
@@ -92,14 +92,27 @@ describe('earnTableConfig — filtering, sorting, and formatting', () => {
   })
   const all = [v1, v2, v3]
 
+  it('filters by Arc contract address even for same-symbol assets', () => {
+    const other = { ...v1, assetAddress: v2.assetAddress }
+    const testnet = { ...v1, chain: 'Arc_Testnet' }
+    const matches = filterAndSortEarnVaults([v1, other, testnet], { ...EMPTY_EARN_FILTERS, inWalletOnly: true },
+      { field: 'deposits', direction: 'desc' }, { [v1.assetAddress]: 1 })
+    expect(matches).toEqual([v1])
+  })
+
   it('filters by protocol, asset, curator, collateral, guarded, thresholds, inWallet, and search', () => {
+    const eurc = makeVault({ asset: 'EURC', totalDeposits: 1000, assetPriceUsd: 1.1 })
+    expect(filterAndSortEarnVaults([eurc], { ...EMPTY_EARN_FILTERS, minDeposits: '1050' },
+      { field: 'deposits', direction: 'desc' })).toEqual([eurc])
+    expect(filterAndSortEarnVaults([{ ...eurc, assetPriceUsd: null }], { ...EMPTY_EARN_FILTERS, minDeposits: '1' },
+      { field: 'deposits', direction: 'desc' })).toEqual([])
     expect(filterAndSortEarnVaults(all, { ...EMPTY_EARN_FILTERS, protocols: ['VEDA'] }, { field: 'deposits', direction: 'desc' }).map((v) => v.name)).toEqual(['Arc Earn'])
     expect(filterAndSortEarnVaults(all, { ...EMPTY_EARN_FILTERS, assets: ['EURC'] }, { field: 'deposits', direction: 'desc' }).map((v) => v.name)).toEqual(['Galaxy EURC'])
     expect(filterAndSortEarnVaults(all, { ...EMPTY_EARN_FILTERS, curators: ['Galaxy Curation'], minDeposits: '1000000' }, { field: 'deposits', direction: 'desc' }).map((v) => v.name)).toEqual(['Galaxy USDC'])
     expect(filterAndSortEarnVaults(all, { ...EMPTY_EARN_FILTERS, collaterals: ['syrupUSDC'] }, { field: 'deposits', direction: 'desc' }).map((v) => v.name)).toEqual(['Galaxy EURC'])
     expect(filterAndSortEarnVaults(all, { ...EMPTY_EARN_FILTERS, guardedOnly: true }, { field: 'deposits', direction: 'desc' }).map((v) => v.name)).toEqual(['Galaxy USDC'])
     expect(filterAndSortEarnVaults(all, { ...EMPTY_EARN_FILTERS, minLiquidity: '10000000' }, { field: 'deposits', direction: 'desc' }).map((v) => v.name)).toEqual(['Galaxy USDC'])
-    expect(filterAndSortEarnVaults(all, { ...EMPTY_EARN_FILTERS, inWalletOnly: true }, { field: 'deposits', direction: 'desc' }, { USDC: 0, EURC: 25 }).map((v) => v.name)).toEqual(['Galaxy EURC'])
+    expect(filterAndSortEarnVaults(all, { ...EMPTY_EARN_FILTERS, inWalletOnly: true }, { field: 'deposits', direction: 'desc' }, { [v1.assetAddress]: 0, [v2.assetAddress]: 25 }).map((v) => v.name)).toEqual(['Galaxy EURC'])
     expect(filterAndSortEarnVaults(all, { ...EMPTY_EARN_FILTERS, search: 'cirbtc' }, { field: 'deposits', direction: 'desc' }).map((v) => v.name)).toEqual(['Galaxy USDC'])
     expect(filterAndSortEarnVaults(all, { ...EMPTY_EARN_FILTERS, excludedCollaterals: ['cirBTC'] }, { field: 'deposits', direction: 'desc' }).map((v) => v.name)).toEqual(['Arc Earn', 'Galaxy EURC'])
     expect(filterAndSortEarnVaults(all, { ...EMPTY_EARN_FILTERS, maxDeposits: '15000000' }, { field: 'deposits', direction: 'desc' }).map((v) => v.name)).toEqual(['Arc Earn', 'Galaxy EURC'])
@@ -142,7 +155,7 @@ describe('EarnVaultsTable SSR markup', () => {
         vaults: [
           makeVault({
             name: 'Galaxy USDC',
-            asset: 'USDC',
+            asset: 'USDC', assetPriceUsd: 1,
             totalDeposits: 105_150_000,
             availableLiquidity: 105_150_000,
             creationTimestamp: 1781222400, // 2026-06-12
@@ -195,7 +208,7 @@ describe('EarnVaultsTable SSR markup', () => {
             vaultAddress: '0x99b24641fcde7a1914e801c64306c0a7e9e68117',
             name: 'Arc Earn',
             protocol: 'VEDA',
-            asset: 'USDC',
+            asset: 'USDC', assetPriceUsd: 1,
             collateral: [],
             creationTimestamp: 1793037116, // 2026-10-26 UTC
           }),

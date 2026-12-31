@@ -17,17 +17,21 @@ export function ProtocolIcon({
   size?: number
   className?: string
 }) {
-  const entry = PROTOCOL_ICON_MAP[protocol.trim().toUpperCase()]
+  const normalized = protocol.trim().toUpperCase()
+  const entry = PROTOCOL_ICON_MAP[normalized]
   if (!entry) {
     return (
       <span
-        className={`text-[10px] font-semibold uppercase ${className}`}
-        style={{ fontFamily: 'var(--fonts--space-mono)', color: 'var(--purple-1)' }}
+        className={`text-[10px] font-semibold uppercase text-[var(--v2-accent-hover)] ${className}`}
+        style={{ fontFamily: 'var(--v2-font-mono)' }}
       >
         {protocol}
       </span>
     )
   }
+
+  // Morpho's bundled SVG path is white, so keep a deep midnight well so the mark stays crisp on daylight glass.
+  const isLightMark = normalized === 'MORPHO'
 
   return (
     <span
@@ -36,8 +40,8 @@ export function ProtocolIcon({
       style={{
         width: size + 10,
         height: size + 10,
-        background: 'rgba(255, 255, 255, 0.05)',
-        border: '1px solid rgba(255, 255, 255, 0.1)',
+        background: isLightMark ? 'var(--v2-ink)' : 'var(--v2-accent-soft)',
+        border: isLightMark ? '1px solid rgba(11, 26, 51, 0.16)' : '1px solid var(--v2-border)',
       }}
     >
       <img

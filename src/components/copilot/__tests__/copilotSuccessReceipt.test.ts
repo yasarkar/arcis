@@ -82,8 +82,8 @@ describe('CopilotSuccessReceipt adapter', () => {
     })
 
     expect(html).toContain('Swap Completed Successfully')
-    expect(html).toContain('You Paid')
-    expect(html).toContain('You Received')
+    expect(html).toContain('You paid')
+    expect(html).toContain('You received')
     expect(html).toContain('25 USDC')
     expect(html).toContain('23.1 EURC')
   })
@@ -139,7 +139,7 @@ describe('CopilotSuccessReceipt adapter', () => {
     })
 
     expect(html).toContain('AI Service Completed Successfully')
-    expect(html).toContain('Amount Paid')
+    expect(html).toContain('Amount paid')
     expect(html).toContain('0.25 USDC')
   })
 
@@ -214,7 +214,7 @@ describe('CopilotSuccessReceipt adapter', () => {
     })
 
     expect(html).toContain('max-w-[620px]')
-    expect(html).toContain('Total Harvested')
+    expect(html).toContain('Total harvested')
     expect(html).toContain('alt="USDC"')
     expect(html).toContain('alt="EURC"')
     expect(html).toContain('alt="cirBTC"')
@@ -265,13 +265,35 @@ describe('CopilotSuccessReceipt adapter', () => {
 
     expect(html).toContain('max-w-[620px]')
     expect(html).toContain('USDC / EURC LP Removed')
-    expect(html).toContain('You Received')
+    expect(html).toContain('You received')
     expect(html).toContain('50 USDC')
     expect(html).toContain('45 EURC')
     expect(html).toContain('≈ $98.60 USD')
     expect(html).toContain('LP Burned')
     expect(html).toContain('50 afUSDC-EURC')
     expect(html).toContain('>+<')
+  })
+
+  it('uses Mainnet explorer URLs and labels when receipt networkMode is mainnet', () => {
+    const sendHtml = render({
+      ...baseSend,
+      networkMode: 'mainnet',
+    })
+    expect(sendHtml).toContain('https://explorer.arc.io/tx/0xabcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890')
+
+    const bridgeHtml = render({
+      actionType: 'bridge',
+      title: 'Bridge Completed Successfully',
+      fromChain: 'Arc',
+      toChain: 'Base',
+      networkMode: 'mainnet',
+      amountIn: 50,
+      sourceTxHash: '0x1111111111111111111111111111111111111111111111111111111111111111',
+      destTxHash: '0x2222222222222222222222222222222222222222222222222222222222222222',
+      txHash: '0x2222222222222222222222222222222222222222222222222222222222222222',
+    })
+    expect(bridgeHtml).toContain('https://explorer.arc.io/tx/0x1111111111111111111111111111111111111111111111111111111111111111')
+    expect(bridgeHtml).toContain('https://basescan.org/tx/0x2222222222222222222222222222222222222222222222222222222222222222')
   })
 })
 

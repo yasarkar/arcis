@@ -91,7 +91,7 @@ describe('SessionKeyModal Centered Screen Overlay', () => {
       })
     )
 
-    expect(html).toContain('0 OF 4 ENABLED')
+    expect(html).toContain('0 of 4 enabled')
   })
 
   it('correctly reports 0 of 4 enabled when allowedActions contains non-UI action like ai_service', () => {
@@ -109,7 +109,7 @@ describe('SessionKeyModal Centered Screen Overlay', () => {
       })
     )
 
-    expect(html).toContain('0 OF 4 ENABLED')
+    expect(html).toContain('0 of 4 enabled')
   })
 
   it('renders the luxury single-tx threshold slider with preset buttons and precision track', () => {
@@ -124,7 +124,7 @@ describe('SessionKeyModal Centered Screen Overlay', () => {
       })
     )
 
-    expect(html).toContain('SINGLE-TX THRESHOLD')
+    expect(html).toContain('Single-tx threshold')
     expect(html).toContain('50% of cap')
     expect(html).toContain('50 USDC')
     expect(html).toContain('aria-label="Single transaction threshold in USDC"')
@@ -151,11 +151,11 @@ describe('SessionKeyModal Centered Screen Overlay', () => {
       })
     )
 
-    expect(html).toContain('>INACTIVE SESSION<')
-    expect(html).not.toContain('>ACTIVE SESSION<')
-    expect(html).not.toContain('REMAINING')
-    expect(html).not.toContain('TOTAL CAP')
-    expect(html).not.toContain('PER-TX LIMIT')
+    expect(html).toContain('>Inactive session<')
+    expect(html).not.toContain('>Active session<')
+    expect(html).not.toContain('Remaining')
+    expect(html).not.toContain('Total cap')
+    expect(html).not.toContain('Per-tx limit')
     expect(html).not.toContain('Revoke Session')
     expect(html).not.toContain('Temporary Session Wallet')
   })
@@ -178,11 +178,11 @@ describe('SessionKeyModal Centered Screen Overlay', () => {
       })
     )
 
-    expect(html).toContain('>ACTIVE SESSION<')
-    expect(html).not.toContain('>INACTIVE SESSION<')
-    expect(html).toContain('REMAINING')
-    expect(html).toContain('TOTAL CAP')
-    expect(html).toContain('PER-TX LIMIT')
+    expect(html).toContain('>Active session<')
+    expect(html).not.toContain('>Inactive session<')
+    expect(html).toContain('Remaining')
+    expect(html).toContain('Total cap')
+    expect(html).toContain('Per-tx limit')
     expect(html).toContain('Revoke Session')
   })
 
@@ -199,7 +199,7 @@ describe('SessionKeyModal Centered Screen Overlay', () => {
     )
 
     expect(html).toContain('Save &amp; Fund (100 USDC)')
-    expect(html).toContain('SESSION ENCLAVE')
+    expect(html).toContain('Session enclave')
     expect(html).toContain('Autonomous Mode')
     expect(html).toContain('Zero-Popup')
   })
@@ -228,7 +228,7 @@ describe('SessionKeyModal Centered Screen Overlay', () => {
     expect(html).toContain('2.5 USDC')
     expect(html).toContain('(10% of cap)')
     // Only the 10% chip should carry the active selected highlight class, not 25%
-    const activeChipMatches = html.match(/bg-\[rgba\(152,150,255,0\.22\)\]/g) || []
+    const activeChipMatches = html.match(/px-2 py-0\.5 rounded-md text-\[11px\] font-mono font-medium cursor-pointer border v2-tabular transition-\[background-color,border-color,color\] duration-150 v2-focus-ring bg-\[var\(--v2-accent\)\] text-white border-\[var\(--v2-accent\)\]/g) || []
     expect(activeChipMatches).toHaveLength(1)
   })
 
@@ -282,7 +282,7 @@ describe('SessionKeyModal Centered Screen Overlay', () => {
 
     expect(html).toContain('(10% of cap)')
     expect(html).toContain('10 USDC')
-    const activeChipMatches = html.match(/bg-\[rgba\(152,150,255,0\.22\)\]/g) || []
+    const activeChipMatches = html.match(/px-2 py-0\.5 rounded-md text-\[11px\] font-mono font-medium cursor-pointer border v2-tabular transition-\[background-color,border-color,color\] duration-150 v2-focus-ring bg-\[var\(--v2-accent\)\] text-white border-\[var\(--v2-accent\)\]/g) || []
     expect(activeChipMatches).toHaveLength(1)
   })
 })

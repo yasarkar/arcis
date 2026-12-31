@@ -12,21 +12,22 @@ import { CopilotNetworkBadge, CopilotTokenIcon } from './CopilotTokenIcon'
 interface CopilotMessageContentProps {
   content: string
   className?: string
+  surface?: 'light' | 'dark'
 }
 
-export function CopilotMessageContent({ content, className = '' }: CopilotMessageContentProps) {
+export function CopilotMessageContent({ content, className = '', surface = 'light' }: CopilotMessageContentProps) {
   const segments = splitCopilotNetworkSegments(content)
 
   return (
     <span className={className}>
       {segments.map((segment, index) => {
         if (segment.type === 'network') {
-          return <CopilotNetworkBadge key={index} chainName={segment.value} className="align-middle mx-0.5" />
+          return <CopilotNetworkBadge key={index} chainName={segment.value} surface={surface} className="align-middle mx-0.5" />
         }
         if (segment.type === 'token') {
           return (
             <span key={index} className="inline-flex items-center align-middle mx-1 -mt-0.5">
-              <CopilotTokenIcon symbol={segment.value} className="w-4 h-4 object-contain inline-block" />
+              <CopilotTokenIcon symbol={segment.value} surface={surface} className="w-4 h-4 object-contain inline-block" />
             </span>
           )
         }

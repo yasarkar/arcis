@@ -6,7 +6,7 @@ import BorrowMarketsTable from '../mainnet/BorrowMarketsTable'
 import {
   BORROW_TABLE_COLUMNS,
   EMPTY_BORROW_FILTERS,
-  filterAndSortBorrowMarkets,
+  filterAndSortBorrowMarkets, stableLiquidity,
   loadBorrowVisibleColumns,
 } from '../mainnet/borrowTableConfig'
 
@@ -16,7 +16,7 @@ function makeMarket(overrides: Partial<BorrowMarket>): BorrowMarket {
     protocol: 'MORPHO',
     chain: 'Arc',
     collateralAsset: { symbol: 'cirBTC', address: '0x1', decimals: 8 },
-    loanAsset: { symbol: 'USDC', address: '0x2', decimals: 6 },
+    loanAsset: { symbol: 'USDC', address: '0x2', decimals: 6, priceUsd: 1 },
     lltv: 0.86,
     borrowApy: 0.0058,
     utilization: 0.4873,
@@ -51,7 +51,7 @@ describe('borrowTableConfig — Morpho 14-column filtering and sorting', () => {
   const m1 = makeMarket({
     marketId: '0x01',
     collateralAsset: { symbol: 'cirBTC', address: '0x1', decimals: 8 },
-    loanAsset: { symbol: 'USDC', address: '0x2', decimals: 6 },
+    loanAsset: { symbol: 'USDC', address: '0x2', decimals: 6, priceUsd: 1 },
     lltv: 0.86,
     borrowApy: 0.0058,
     borrowRate6h: 0.0059,
@@ -66,7 +66,7 @@ describe('borrowTableConfig — Morpho 14-column filtering and sorting', () => {
   const m2 = makeMarket({
     marketId: '0x02',
     collateralAsset: { symbol: 'WETH', address: '0x3', decimals: 18 },
-    loanAsset: { symbol: 'EURC', address: '0x4', decimals: 6 },
+    loanAsset: { symbol: 'EURC', address: '0x4', decimals: 6, priceUsd: 1.1 },
     lltv: 0.915,
     borrowApy: 0.0192,
     borrowRate6h: 0.0192,
@@ -81,7 +81,7 @@ describe('borrowTableConfig — Morpho 14-column filtering and sorting', () => {
   const m3 = makeMarket({
     marketId: '0x03',
     collateralAsset: { symbol: 'syrupUSDC', address: '0x5', decimals: 6 },
-    loanAsset: { symbol: 'USDC', address: '0x2', decimals: 6 },
+    loanAsset: { symbol: 'USDC', address: '0x2', decimals: 6, priceUsd: 1 },
     lltv: 0.77,
     borrowApy: 0.06,
     borrowRate6h: null,
@@ -95,6 +95,19 @@ describe('borrowTableConfig — Morpho 14-column filtering and sorting', () => {
     trustedBy: [],
   })
   const all = [m1, m2, m3]
+
+  it('includes a market with only the second eligible collateral in the wallet', () => {
+    const market = { ...m1, protocol: 'AAVE', collateralAssets: [
+      { ...m1.collateralAsset, reserveId: 'one', canSupply: true },
+      { ...m2.collateralAsset, reserveId: 'two', canSupply: true },
+    ] }
+    const filter = { ...EMPTY_BORROW_FILTERS, inWalletOnly: true }
+    const sort = { field: 'outstandingLoans', direction: 'desc' } as const
+    expect(filterAndSortBorrowMarkets([market], filter, sort, { '0x3': 1 })).toEqual([market])
+    expect(filterAndSortBorrowMarkets([market], { ...filter, collaterals: ['cirBTC'] }, sort, { '0x3': 1 })).toEqual([])
+    market.collateralAssets[1].canSupply = false
+    expect(filterAndSortBorrowMarkets([market], filter, sort, { '0x3': 1 })).toEqual([])
+  })
   const pair = (m: BorrowMarket) => `${m.collateralAsset.symbol}/${m.loanAsset.symbol}`
 
   it('defines the exact 14 Morpho Variable Rate Markets columns in order', () => {
@@ -102,15 +115,15 @@ describe('borrowTableConfig — Morpho 14-column filtering and sorting', () => {
       'Network',
       'Loan',
       'Collateral',
-      'LLTV',
+      'CF / LLTV',
       'Trusted by',
       'Outstanding Loans',
-      'Total Liquidity',
+      'Hub / Total Liquidity',
       'Borrow Rate (6h)',
       'Lend Rate (6h)',
       'Utilization',
-      'Market Liquidity',
-      'Total Collateral',
+      'Borrowable / Liquidity',
+      'Supply / Collateral',
       'Instant Rate',
       '7D Rate',
     ])
@@ -127,10 +140,15 @@ describe('borrowTableConfig — Morpho 14-column filtering and sorting', () => {
     expect(filterAndSortBorrowMarkets(all, { ...EMPTY_BORROW_FILTERS, minLendRate6h: '1' }, { field: 'outstandingLoans', direction: 'desc' }).map(pair)).toEqual(['WETH/EURC'])
     expect(filterAndSortBorrowMarkets(all, { ...EMPTY_BORROW_FILTERS, minLltv: '90' }, { field: 'outstandingLoans', direction: 'desc' }).map(pair)).toEqual(['WETH/EURC'])
     expect(filterAndSortBorrowMarkets(all, { ...EMPTY_BORROW_FILTERS, minUtilization: '90', maxUtilization: '95' }, { field: 'outstandingLoans', direction: 'desc' }).map(pair)).toEqual(['WETH/EURC'])
-    expect(filterAndSortBorrowMarkets(all, { ...EMPTY_BORROW_FILTERS, inWalletOnly: true }, { field: 'outstandingLoans', direction: 'desc' }, { WETH: 1.5, CIRBTC: 0 }).map(pair)).toEqual(['WETH/EURC'])
+    expect(filterAndSortBorrowMarkets(all, { ...EMPTY_BORROW_FILTERS, inWalletOnly: true }, { field: 'outstandingLoans', direction: 'desc' }, { '0x3': 1.5, '0x1': 0 }).map(pair)).toEqual(['WETH/EURC'])
     expect(filterAndSortBorrowMarkets(all, { ...EMPTY_BORROW_FILTERS, search: 'gauntlet' }, { field: 'outstandingLoans', direction: 'desc' }).map(pair)).toEqual(['cirBTC/USDC', 'WETH/EURC'])
   })
 
+  it('prices each asset and counts a shared Aave Hub only once', () => {
+    const [usdc, eurc] = all.map(m => ({ ...m, totalLiquidityAmount: 100, protocol: 'AAVE', hubAddress: '0x1' }))
+    expect(stableLiquidity([usdc, eurc, { ...eurc, marketId: 'second-spoke' }]).total).toBeCloseTo(210)
+    expect(stableLiquidity([{ ...eurc, loanAsset: { ...eurc.loanAsset, priceUsd: null } }])).toEqual({ total: null, missing: 1 })
+  })
   it('always sorts null enriched metrics to the bottom in both directions', () => {
     const b6Desc = filterAndSortBorrowMarkets(all, EMPTY_BORROW_FILTERS, { field: 'borrowRate6h', direction: 'desc' }).map(pair)
     const b6Asc = filterAndSortBorrowMarkets(all, EMPTY_BORROW_FILTERS, { field: 'borrowRate6h', direction: 'asc' }).map(pair)
@@ -196,15 +214,15 @@ describe('BorrowMarketsTable SSR markup', () => {
       'Network',
       'Loan',
       'Collateral',
-      'LLTV',
+      'CF / LLTV',
       'Trusted by',
       'Outstanding Loans',
-      'Total Liquidity',
+      'Hub / Total Liquidity',
       'Borrow Rate (6h)',
       'Lend Rate (6h)',
       'Utilization',
-      'Market Liquidity',
-      'Total Collateral',
+      'Borrowable / Liquidity',
+      'Supply / Collateral',
       'Instant Rate',
       '7D Rate',
     ]) {

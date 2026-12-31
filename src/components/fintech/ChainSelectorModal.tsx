@@ -25,6 +25,7 @@ interface ChainSelectorModalProps {
   onSelectChain: (chainKey: string) => void
   getChainIconId: (chainKey: string) => string
   title?: string
+  surface?: 'light' | 'dark'
 }
 
 export const ChainSelectorModal: React.FC<ChainSelectorModalProps> = ({
@@ -95,29 +96,29 @@ export const ChainSelectorModal: React.FC<ChainSelectorModalProps> = ({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[1100] flex items-center justify-center p-4 bg-black/75 backdrop-blur-md animate-fade-in overscroll-contain touch-none"
+      data-arcis-surface="light"
+      className="fixed inset-0 z-[1100] flex items-center justify-center p-4 animate-fade-in overscroll-contain touch-none backdrop-blur-md"
+      style={{ backgroundColor: 'var(--v2-scrim)' }}
       onClick={onClose}
     >
       <div
-        className="w-full max-w-[400px] rounded-3xl p-5 shadow-2xl relative border flex flex-col space-y-4 animate-scale-in"
-        style={{
-          background: 'linear-gradient(180deg, rgba(16, 20, 36, 0.98) 0%, rgba(10, 12, 22, 0.99) 100%)',
-          borderColor: 'rgba(255, 255, 255, 0.1)',
-          boxShadow: '0 24px 64px -12px rgba(0, 0, 0, 0.9), 0 0 32px rgba(99, 102, 241, 0.12)',
-          fontFamily: 'var(--font-app)',
-        }}
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        className="w-full max-w-[400px] p-5 relative flex flex-col space-y-4 animate-scale-in modal-unzoom-100 rounded-2xl bg-[var(--v2-surface-solid)] border border-[var(--v2-border)] shadow-[0_28px_64px_-16px_rgba(11,26,51,0.22)]"
+        style={{ fontFamily: 'var(--v2-font-sans)' }}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Modal Header */}
-        <div className="flex items-center justify-between pb-3 border-b border-white/[0.06]">
-          <h3 className="text-base font-semibold text-white tracking-wide">
+        <div className="flex items-center justify-between pb-3 border-b border-[var(--v2-border)]">
+          <h3 className="text-base font-semibold text-[var(--v2-ink)] tracking-[-0.015em]">
             {title}
           </h3>
           <button
             type="button"
             aria-label="Close network selector"
             onClick={onClose}
-            className="w-8 h-8 rounded-full flex items-center justify-center text-slate-400 hover:text-white bg-white/[0.04] hover:bg-white/[0.1] border border-white/[0.06] transition-all cursor-pointer"
+            className="w-8 h-8 rounded-full flex items-center justify-center cursor-pointer text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] bg-[var(--v2-surface-subtle)] hover:bg-[var(--v2-accent-soft)] border border-[var(--v2-border)] transition-colors v2-focus-ring"
           >
             <X className="w-4 h-4" />
           </button>
@@ -125,21 +126,21 @@ export const ChainSelectorModal: React.FC<ChainSelectorModalProps> = ({
 
         {/* Search Input */}
         <div className="relative">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+          <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--v2-ink-muted)]" />
           <input
             ref={searchInputRef}
             type="text"
             placeholder="Search network..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            className="w-full rounded-xl pl-9.5 pr-4 py-2.5 text-xs text-white bg-white/[0.04] hover:bg-white/[0.06] focus:bg-white/[0.08] border border-white/[0.08] focus:border-indigo-500/50 focus:outline-none transition-all"
+            className="w-full rounded-xl pl-9.5 pr-4 py-2.5 text-base sm:text-xs text-[var(--v2-ink)] placeholder:text-[var(--v2-ink-subtle)] bg-[var(--v2-surface-solid)] border border-[var(--v2-border)] hover:border-[var(--v2-border-strong)] focus:border-[var(--v2-accent)]/55 focus:ring-2 focus:ring-[var(--v2-accent)]/12 focus:outline-none transition-[border-color,box-shadow] duration-150"
           />
         </div>
 
         {/* Chain List */}
         <div className="max-h-[300px] overflow-y-auto overscroll-contain space-y-1 pr-1">
           {filteredChains.length === 0 ? (
-            <div className="py-8 text-center text-xs text-slate-400">
+            <div className="py-8 text-center text-xs text-[var(--v2-ink-muted)]">
               No networks found.
             </div>
           ) : (
@@ -158,12 +159,13 @@ export const ChainSelectorModal: React.FC<ChainSelectorModalProps> = ({
                     onSelectChain(c.chain)
                     onClose()
                   }}
-                  className={`w-full text-left px-3.5 py-2.5 rounded-xl transition-all flex items-center justify-between ${isDisabled
-                      ? 'opacity-35 cursor-not-allowed border border-transparent text-slate-500 hover:bg-transparent select-none'
+                  className={`w-full text-left px-3.5 py-2.5 rounded-xl flex items-center justify-between transition-colors v2-focus-ring ${
+                    isDisabled
+                      ? 'opacity-50 cursor-not-allowed border border-transparent text-[var(--v2-ink-muted)] select-none'
                       : isSelected
-                        ? 'bg-indigo-500/15 border border-indigo-500/30 text-white cursor-pointer'
-                        : 'hover:bg-white/[0.05] border border-transparent text-slate-300 hover:text-white cursor-pointer'
-                    }`}
+                        ? 'bg-[var(--v2-accent-soft)] border border-[var(--v2-accent)]/25 text-[var(--v2-ink)] cursor-pointer'
+                        : 'hover:bg-[var(--v2-surface-subtle)] border border-transparent text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] cursor-pointer'
+                  }`}
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
                     <div className={`w-6 h-6 rounded-full overflow-hidden flex items-center justify-center shrink-0 ${isDisabled ? 'grayscale opacity-50' : ''}`}>
@@ -175,7 +177,11 @@ export const ChainSelectorModal: React.FC<ChainSelectorModalProps> = ({
                       />
                     </div>
                     <div className="flex items-center gap-1.5 min-w-0 truncate">
-                      <span className={`font-semibold text-xs truncate ${isDisabled ? 'text-slate-400' : 'text-white'}`}>
+                      <span
+                        className={`font-semibold text-xs truncate ${
+                          isDisabled ? 'text-[var(--v2-ink-muted)]' : 'text-[var(--v2-ink)]'
+                        }`}
+                      >
                         {c.name}
                       </span>
                     </div>
@@ -183,24 +189,13 @@ export const ChainSelectorModal: React.FC<ChainSelectorModalProps> = ({
 
                   <div className="flex items-center gap-2 shrink-0">
                     {isDisabled ? (
-                      <span
-                        style={{
-                          fontSize: 10,
-                          fontFamily: 'var(--font-app)',
-                          color: 'rgba(255, 255, 255, 0.75)',
-                          background: 'rgba(255, 255, 255, 0.1)',
-                          border: '1px solid rgba(255, 255, 255, 0.1)',
-                          padding: '2px 8px',
-                          borderRadius: 99,
-                          fontWeight: 500,
-                          letterSpacing: '0.2px',
-                        }}>
-                          {c.disabledReason}
+                      <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-[var(--v2-surface-subtle)] border border-[var(--v2-border)] text-[var(--v2-ink-muted)]">
+                        {c.disabledReason}
                       </span>
                     ) : (
                       <div className="flex items-center gap-2" title={c.balanceDisplay?.exact}>
                         {(c.balanceDisplay || c.balance !== undefined) && (
-                          <span className="text-xs font-mono font-medium text-slate-300">
+                          <span className="text-xs font-mono font-medium v2-tabular text-[var(--v2-ink-muted)]">
                             {c.balanceDisplay?.text ?? c.balance} {c.balanceSymbol || 'USDC'}
                           </span>
                         )}

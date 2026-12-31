@@ -48,19 +48,23 @@ function renderUnifiedBalance(initialMode: 'testnet' | 'mainnet') {
 }
 
 describe('UnifiedBalance Dual-Mode (Testnet / Mainnet) Integration', () => {
-  it('renders Testnet mode badge, 13 testnet networks, and testnet chain rows', () => {
+  it('renders 13 testnet networks and testnet chain rows without a cosmetic mode badge', () => {
     const html = renderUnifiedBalance('testnet')
-    expect(html).toContain('Testnet')
-    expect(html).toContain('13 testnet networks via Circle Gateway')
+    expect(html).not.toContain('>Testnet<')
+    expect(html).toContain('>13<')
+    expect(html).not.toContain('13 networks via Circle Gateway')
+    expect(html).not.toContain('Total spendable balance')
     expect(html).toContain('Arc Testnet')
     expect(html).toContain('Ethereum Sepolia')
     expect(html).toContain('Base Sepolia')
   })
 
-  it('renders Mainnet mode badge, 13 mainnet networks, and mainnet chain rows without testnet leakage', () => {
+  it('renders 13 mainnet networks and mainnet chain rows without a cosmetic mode badge or testnet leakage', () => {
     const html = renderUnifiedBalance('mainnet')
-    expect(html).toContain('Mainnet')
-    expect(html).toContain('13 mainnet networks via Circle Gateway')
+    expect(html).not.toContain('>Mainnet<')
+    expect(html).toContain('>13<')
+    expect(html).not.toContain('13 networks via Circle Gateway')
+    expect(html).not.toContain('Total spendable balance')
     expect(html).toContain('Ethereum')
     expect(html).toContain('Arbitrum One')
     expect(html).not.toContain('Ethereum Sepolia')
@@ -187,7 +191,9 @@ describe('UnifiedBalance Dual-Mode (Testnet / Mainnet) Integration', () => {
         )
       )
     )
-    expect(html).toContain('Mainnet')
+    expect(html).not.toContain('>Mainnet<')
+    expect(html).toContain('>13<')
+    expect(html).not.toContain('13 networks via Circle Gateway')
     expect(html).toContain('Deposit')
     expect(html).not.toContain('Testnet-only')
   })

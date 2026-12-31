@@ -11,6 +11,7 @@ interface FintechActionButtonProps {
   icon?: React.ReactNode
   className?: string
   style?: React.CSSProperties
+  surface?: 'light' | 'dark'
 }
 
 export const FintechActionButton: React.FC<FintechActionButtonProps> = ({
@@ -31,26 +32,17 @@ export const FintechActionButton: React.FC<FintechActionButtonProps> = ({
       type={type}
       onClick={onClick}
       disabled={!isActionable}
-      className={`w-full py-4 px-6 rounded-full font-semibold text-sm sm:text-base tracking-wide transition-all duration-200 flex items-center justify-center gap-2 select-none ${
+      className={`w-full rounded-full font-semibold flex items-center justify-center gap-2 select-none py-3.5 px-6 text-sm transition-[transform,background-color,box-shadow,color] duration-150 v2-focus-ring ${
         isActionable
-          ? 'text-white shadow-lg shadow-purple-500/25 hover:shadow-purple-500/35 hover:scale-[1.01] hover:brightness-110 active:scale-[0.98] cursor-pointer'
-          : 'bg-white/[0.04] text-slate-500 border border-white/[0.06] cursor-not-allowed opacity-80'
+          ? 'meridian-cta-btn bg-[var(--v2-accent)] hover:bg-[var(--v2-accent-hover)] text-white shadow-[0_14px_32px_-10px_rgba(11,83,191,0.48)] active:scale-[0.98] cursor-pointer'
+          : 'bg-[var(--v2-surface-subtle)] text-[var(--v2-ink-subtle)] border border-[var(--v2-border)] cursor-not-allowed'
       } ${className}`}
-      style={{
-        fontFamily: 'var(--font-app)',
-        ...(isActionable
-          ? {
-              background: 'linear-gradient(135deg, #9896ff 0%, #7c3aed 100%)',
-              boxShadow: '0 6px 24px rgba(152, 150, 255, 0.3)',
-            }
-          : {}),
-        ...style,
-      }}
+      style={{ fontFamily: 'var(--v2-font-sans)', ...style }}
     >
       {loading ? (
         <>
-          <RefreshCw className="w-4 h-4 animate-spin text-white" />
-          <span>{loadingText || 'PROCESSING...'}</span>
+          <RefreshCw className="w-4 h-4 animate-spin text-[var(--v2-ink-subtle)]" />
+          <span>{loadingText || 'Processing…'}</span>
         </>
       ) : (
         <>

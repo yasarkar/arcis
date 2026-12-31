@@ -40,18 +40,16 @@ const baseReceipt: InlineExecutionReceipt = {
 }
 
 describe('InlineActionCard outcome themes', () => {
-  it('uses the green (emerald) theme for a successful transaction', () => {
+  it('uses the Meridian mainnet (green) theme for a successful transaction', () => {
     const html = render(baseReceipt)
 
-    // Success now renders through the shared corporate receipt template: the emerald
-    // glowing status ring, with no amber (cancel) or rose (error) borders anywhere.
-    expect(html).toContain('border-emerald-500/35')
-    expect(html).toContain('text-emerald-300')
-    expect(html).not.toContain('border-amber-500/40')
-    expect(html).not.toContain('border-rose-500/50')
+    expect(html).toContain('border-[var(--v2-mainnet)]/25')
+    expect(html).toContain('text-[var(--v2-mainnet-text)]')
+    expect(html).not.toContain('border-[var(--v2-testnet)]/30')
+    expect(html).not.toContain('border-[var(--v2-danger)]/25')
   })
 
-  it('uses the orange (amber) theme and cancel copy when the user cancels a transfer', () => {
+  it('uses the Meridian testnet/amber theme and cancel copy when the user cancels a transfer', () => {
     const html = render({
       ...baseReceipt,
       title: 'Transfer Cancelled',
@@ -60,14 +58,14 @@ describe('InlineActionCard outcome themes', () => {
       errorMessage: 'Transaction canceled by user. Try again whenever you are ready.',
     })
 
-    expect(html).toContain('border-amber-500/40')
-    expect(html).not.toContain('border-rose-500/50')
+    expect(html).toContain('border-[var(--v2-testnet)]/30')
+    expect(html).not.toContain('border-[var(--v2-danger)]/25')
     expect(html).toContain('Transfer Cancelled')
     expect(html).not.toContain('Transfer Failed')
     expect(html).toContain('Transaction canceled by user. Try again whenever you are ready.')
   })
 
-  it('uses the red (rose) theme for other errors', () => {
+  it('uses the Meridian danger theme for other errors', () => {
     const html = render({
       ...baseReceipt,
       title: 'Transfer Failed: 10 USDC',
@@ -76,8 +74,8 @@ describe('InlineActionCard outcome themes', () => {
       errorMessage: 'Insufficient USDC balance on Arc Testnet.',
     })
 
-    expect(html).toContain('border-rose-500/50')
-    expect(html).not.toContain('border-amber-500/40')
+    expect(html).toContain('border-[var(--v2-danger)]/25')
+    expect(html).not.toContain('border-[var(--v2-testnet)]/30')
   })
 
   it('shows the corporate send receipt: amount row, shortened recipient and a clean explorer link', () => {
@@ -125,8 +123,8 @@ describe('InlineActionCard outcome themes', () => {
       errorMessage: 'User rejected the request',
     })
 
-    expect(html).toContain('border-amber-500/40')
-    expect(html).not.toContain('border-rose-500/50')
+    expect(html).toContain('border-[var(--v2-testnet)]/30')
+    expect(html).not.toContain('border-[var(--v2-danger)]/25')
   })
 
   it('renders explorer tx URL with explorer branding for PENDING bridge receipts instead of raw hash', () => {
@@ -150,7 +148,7 @@ describe('InlineActionCard outcome themes', () => {
     expect(html).toContain('Source Burn Tx:')
     expect(html).toContain('ArcScan')
     expect(html).toContain('https://testnet.arcscan.app/tx/0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef')
-    expect(html).toContain('group-hover:text-indigo-400')
+    expect(html).toContain('group-hover:text-[var(--v2-accent)]')
     // No raw unlinked full hash paragraph or inline hash digits
     expect(html).not.toContain('<p class="text-[10px] font-mono text-slate-400 break-all">')
     expect(html).not.toContain('>0x1234567890abcdef')
@@ -167,7 +165,7 @@ describe('InlineActionCard outcome themes', () => {
         title: 'Unsupported Bridge Asset',
         data: {
           token: 'WETH',
-          reason: 'Ask Arco currently supports bridging for USDC only via Circle Gateway. To bridge WETH, please use the manual Bridge tab.',
+          reason: 'Ask Arco currently supports bridging for USDC only via Circle CCTP. To bridge WETH, please use the manual Bridge tab.',
         },
       },
     }
@@ -180,11 +178,11 @@ describe('InlineActionCard outcome themes', () => {
       })
     )
 
-    expect(html).toContain('border-rose-500/50')
+    expect(html).toContain('border-[var(--v2-danger)]/25')
     expect(html).toContain('Unsupported Bridge Asset')
     expect(html).toContain('USDC ONLY')
     expect(html).toContain('WETH')
-    expect(html).toContain('Circle Gateway (USDC Only)')
+    expect(html).toContain('Circle CCTP (USDC Only)')
     expect(html).toContain('Open Bridge Page')
   })
 
@@ -201,7 +199,7 @@ describe('InlineActionCard outcome themes', () => {
       errorMessage: 'Ask Arco supports bridging for USDC only.',
     })
 
-    expect(html).toContain('border-rose-500/50')
+    expect(html).toContain('border-[var(--v2-danger)]/25')
     expect(html).toContain('Unsupported Bridge Asset')
     expect(html).toContain('Open Bridge Page')
     expect(html).not.toContain('Try Again')

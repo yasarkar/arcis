@@ -50,11 +50,15 @@ export function resolveReceiptTokenIcon(symbol?: string, explicitIcon?: string):
   return undefined
 }
 
-export type ReceiptOperationType = 'send' | 'swap' | 'bridge' | 'deposit' | 'withdraw' | 'claim' | 'ai_service' | 'faucet'
+import { poolActionLabels } from '../../utils/poolAction'
+import type { PoolReceipt } from '../../services/poolReceipt'
+
+export type ReceiptOperationType = 'pool_action' | 'send' | 'swap' | 'bridge' | 'deposit' | 'withdraw' | 'claim' | 'ai_service' | 'faucet'
 export type ReceiptVisualStatus = 'success' | 'pending'
 
 export interface UnifiedSuccessReceiptProps {
   type: ReceiptOperationType
+  poolReceipt?: PoolReceipt
 
   // Header & Controls
   title?: string
@@ -65,6 +69,7 @@ export interface UnifiedSuccessReceiptProps {
   actionButtonText?: string
   onClose?: () => void
   isInline?: boolean
+  surface?: 'light' | 'dark'
 
   // Primary Amounts (Send & Bridge)
   amount?: string
@@ -154,12 +159,14 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
   type,
   title,
   subtitle,
+  poolReceipt,
   status = 'success',
   pendingStatusText,
   onActionAgain,
   actionButtonText,
   onClose,
   isInline = false,
+  surface = 'light',
 
   // Amounts
   amount,
@@ -373,18 +380,18 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
   const defaultBtnText =
     actionButtonText ||
     (type === 'send'
-      ? 'SEND AGAIN'
+      ? 'Send again'
       : type === 'swap'
-        ? 'SWAP AGAIN'
+        ? 'Swap again'
         : type === 'bridge'
-          ? 'BRIDGE AGAIN'
+          ? 'Bridge again'
           : type === 'deposit'
-            ? 'DEPOSIT AGAIN'
+            ? 'Deposit again'
             : type === 'withdraw'
-              ? 'REMOVE LP AGAIN'
+              ? 'Remove LP again'
               : type === 'claim'
-                ? 'CHECK FEES AGAIN'
-                : 'CALL AGAIN')
+                ? 'Check fees again'
+                : 'Call again')
 
   const ActionIcon =
     type === 'send'
@@ -457,40 +464,69 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
     })
   }, [actualGasUsdc])
 
+  const detailRowClass = 'flex items-center justify-between gap-3 py-3 text-xs font-medium text-[var(--v2-ink-muted)]'
+  const detailValueClass = 'text-xs font-medium text-[var(--v2-ink)] v2-tabular'
+
   return (
     <div
       className={`flex flex-col animate-fade-in text-center ${isInline ? 'py-0.5' : 'py-2'}`}
-      style={{ fontFamily: 'var(--font-app)' }}
+      style={{ fontFamily: 'var(--v2-font-sans)' }}
     >
       <div className={isInline ? 'space-y-3' : 'space-y-4'}>
         {/* Status icon: pending must not use success coloring or checkmark. */}
         <div className="flex justify-center">
-          <div className={status === 'pending'
-            ? `${isInline ? 'w-20 h-20 shadow-[0_0_12px_rgba(99,102,241,0.25)]' : 'w-7 h-7 shadow-[0_0_24px_rgba(99,102,241,0.25)]'} rounded-full bg-indigo-500/15 border border-indigo-500/35 flex items-center justify-center text-indigo-300`
-            : `${isInline ? 'w-20 h-20 shadow-[0_0_12px_rgba(16,185,129,0.25)]' : 'w-7 h-7 shadow-[0_0_24px_rgba(16,185,129,0.25)]'} rounded-full bg-emerald-500/15 border border-emerald-500/35 flex items-center justify-center text-emerald-300`}>
+          <div className={
+            status === 'pending'
+              ? `${isInline ? 'w-14 h-14' : 'w-12 h-12'} rounded-full bg-[var(--v2-accent-soft)] border border-[var(--v2-accent)]/25 flex items-center justify-center text-[var(--v2-accent)]`
+              : `${isInline ? 'w-14 h-14' : 'w-12 h-12'} rounded-full bg-[var(--v2-mainnet-soft)] border border-[var(--v2-mainnet)]/25 flex items-center justify-center text-[var(--v2-mainnet-text)]`
+          }>
             {status === 'pending' ? (
-              <Clock3 className={`${isInline ? 'w-18 h-18' : 'w-7 h-7'} text-indigo-400`} />
+              <Clock3 className="w-7 h-7 text-[var(--v2-accent)]" />
             ) : (
-              <CheckCircle2 className={`${isInline ? 'w-18 h-18' : 'w-7 h-7'} text-emerald-300 animate-pulse`} />
+              <CheckCircle2 className="w-7 h-7 text-[var(--v2-mainnet-text)]" />
             )}
           </div>
         </div>
 
         {/* Title & Subtitle */}
         <div>
-          <h3 className={`${isInline ? 'text-md sm:text-md font-bold' : 'text-2xl sm:text-3xl font-bold'} text-white tracking-wide`}>
+          <h3 className={`${isInline ? 'text-lg sm:text-xl' : 'text-2xl sm:text-3xl'} font-semibold tracking-[-0.02em] text-[var(--v2-ink)]`}>
             {defaultTitle}
           </h3>
-          <p className={`${isInline ? 'text-[10px] text-slate-400 mt-0.5' : 'text-sm sm:text-base text-slate-300/85 mt-1.5'} leading-snug`}>{defaultSubtitle}</p>
+          <p className={`${isInline ? 'text-xs sm:text-sm' : 'text-sm sm:text-base'} text-[var(--v2-ink-muted)] mt-1 leading-relaxed`}>{defaultSubtitle}</p>
         </div>
 
+        <div className={isInline ? 'pt-1' : ''}>
         {/* ── CARD 1: PRIMARY ASSET SUMMARY CARD ── */}
-        <div className={`${isInline ? 'bg-slate-900/90 border border-slate-800/80 rounded-xl p-2.5 sm:p-3 space-y-2' : 'bg-[#121626]/90 border border-white/[0.08] rounded-2xl p-4 space-y-3'} text-left shadow-inner`}>
-          {type === 'swap' ? (
+        <div className={
+          isInline
+            ? 'border-t border-[var(--v2-border)] divide-y divide-[var(--v2-border)] text-left'
+            : 'bg-[var(--v2-surface-solid)] border border-[var(--v2-border)] rounded-2xl px-5 divide-y divide-[var(--v2-border)] text-left'
+        }>
+          {poolReceipt ? (
+            <div className="space-y-2 text-sm tabular-nums text-[var(--v2-ink)] py-3">
+              <div>{poolReceipt.action.protocol} · {poolActionLabels[poolReceipt.action.action]}</div>
+              {poolReceipt.rewards?.length ? poolReceipt.rewards.map(reward => (
+                <div key={reward.symbol}>Received {reward.amount} {reward.symbol}</div>
+              )) : <>
+                <div>{poolReceipt.action.direction === 'out' || poolReceipt.action.action === 'close_loan' ? 'Paid' : 'Received'} · Gross {poolReceipt.action.gross} {poolReceipt.symbol}</div>
+                <div>Net {poolReceipt.action.net ?? '—'} {poolReceipt.symbol}</div>
+                <div>Protocol fee {poolReceipt.action.fee == null ? '—' : `${poolReceipt.action.fee} ${poolReceipt.symbol}`}</div>
+                {poolReceipt.action.collateral && <div>
+                  {poolReceipt.action.action === 'close_loan' ? 'Returned' : 'Supplied'} collateral{' '}
+                  {poolReceipt.action.collateral.amount} {poolReceipt.action.collateral.symbol}
+                </div>}
+              </>}
+              <div className="break-all">Product {poolReceipt.action.productId}</div>
+              {poolReceipt.action.loanId && <div className="break-all">Loan {poolReceipt.action.loanId}</div>}
+            </div>
+          ) : type === 'swap' ? (
             <>
               {/* Swap: You Paid */}
-              <div className={`flex items-center justify-between ${isInline ? 'pb-2 border-b border-slate-800/80' : 'pb-3 border-b border-white/[0.06]'}`}>
-                <div className={isInline ? 'text-[10px] text-slate-400 uppercase font-semibold' : 'text-xs sm:text-sm text-slate-400'}>You Paid</div>
+              <div className={`flex items-center justify-between gap-3 ${isInline ? 'py-3' : 'py-3.5'}`}>
+                <div className="text-xs font-medium text-[var(--v2-ink-muted)]">
+                  You paid
+                </div>
                 <div className="flex items-center gap-1.5">
                   {resolvedTokenInIcon && (
                     <img
@@ -499,15 +535,17 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
                       className={`${isInline ? 'w-5 h-5' : 'w-5 h-5 sm:w-6 sm:h-6'} object-contain rounded-full`}
                     />
                   )}
-                  <span className={`font-bold ${isInline ? 'text-xs sm:text-sm' : 'text-base sm:text-lg'} text-white tabular-nums`} >
+                  <span className="text-[var(--v2-ink)] font-semibold v2-tabular text-base sm:text-lg tracking-[-0.015em]">
                     {formatSubscriptZero(amountIn)} {tokenIn}
                   </span>
                 </div>
               </div>
 
               {/* Swap: You Received */}
-              <div className="flex items-center justify-between">
-                <div className={isInline ? 'text-[10px] text-slate-400 uppercase font-semibold' : 'text-xs sm:text-sm text-slate-400'}>{estimatedOutput ? 'Estimated output' : 'You Received'}</div>
+              <div className={`flex items-center justify-between gap-3 ${isInline ? 'py-3' : 'py-3.5'}`}>
+                <div className="text-xs font-medium text-[var(--v2-ink-muted)]">
+                  {estimatedOutput ? 'Estimated output' : 'You received'}
+                </div>
                 <div className="flex items-center gap-1.5">
                   {resolvedTokenOutIcon && (
                     <img
@@ -516,7 +554,7 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
                       className={`${isInline ? 'w-5 h-5' : 'w-5 h-5 sm:w-6 sm:h-6'} object-contain rounded-full`}
                     />
                   )}
-                  <span className={`font-bold ${isInline ? 'text-xs sm:text-sm' : 'text-base sm:text-lg'} text-white tabular-nums`}>
+                  <span className="text-[var(--v2-ink)] font-semibold v2-tabular text-base sm:text-lg tracking-[-0.015em]">
                     {amountOut ? <>{formatSubscriptZero(amountOut)} {tokenOut}</> : 'Amount unavailable'}
                   </span>
                 </div>
@@ -525,8 +563,10 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
           ) : type === 'bridge' ? (
             <>
               {/* Bridge: Bridged Amount */}
-              <div className={`flex items-center justify-between ${netReceived ? (isInline ? 'pb-2 border-b border-slate-800/80' : 'pb-3 border-b border-white/[0.06]') : ''}`}>
-                <div className={isInline ? 'text-[10px] text-slate-400 uppercase font-semibold' : 'text-xs sm:text-sm text-slate-400'}>Bridged Amount</div>
+              <div className={`flex items-center justify-between gap-3 ${isInline ? 'py-3' : 'py-3.5'}`}>
+                <div className="text-xs font-medium text-[var(--v2-ink-muted)]">
+                  Bridged amount
+                </div>
                 <div className="flex items-center gap-1.5">
                   {resolvedTokenIcon && (
                     <img
@@ -535,7 +575,7 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
                       className={`${isInline ? 'w-5 h-5' : 'w-5 h-5 sm:w-6 sm:h-6'} object-contain rounded-full`}
                     />
                   )}
-                  <span className={`font-bold ${isInline ? 'text-xs sm:text-sm' : 'text-base sm:text-lg'} text-white tabular-nums`}>
+                  <span className="text-[var(--v2-ink)] font-semibold v2-tabular text-base sm:text-lg tracking-[-0.015em]">
                     {formatSubscriptZero(amount)} {tokenSymbol}
                   </span>
                 </div>
@@ -543,8 +583,10 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
 
               {/* Bridge: Net Received */}
               {netReceived && (
-                <div className="flex items-center justify-between">
-                  <div className={isInline ? 'text-[10px] text-slate-400 uppercase font-semibold' : 'text-xs sm:text-sm text-slate-400'}>Net Received</div>
+                <div className={`flex items-center justify-between gap-3 ${isInline ? 'py-3' : 'py-3.5'}`}>
+                  <div className="text-xs font-medium text-[var(--v2-ink-muted)]">
+                    Net received
+                  </div>
                   <div className="flex items-center gap-1.5">
                     {resolvedTokenIcon && (
                       <img
@@ -553,7 +595,7 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
                         className={`${isInline ? 'w-5 h-5' : 'w-5 h-5 sm:w-6 sm:h-6'} object-contain rounded-full`}
                       />
                     )}
-                    <span className={`font-bold ${isInline ? 'text-xs sm:text-sm' : 'text-base sm:text-lg'} text-white tabular-nums`}>
+                    <span className="text-[var(--v2-ink)] font-semibold v2-tabular text-base sm:text-lg tracking-[-0.015em]">
                       {formatSubscriptZero(netReceived)} {tokenSymbol}
                     </span>
                   </div>
@@ -563,21 +605,21 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
           ) : type === 'deposit' ? (
             <>
 
-              {/* Deposit: Deposited Amount */}
-              <div className={`flex items-center justify-between ${apy || lpMinted || amountB ? (isInline ? 'pb-2 border-b border-slate-800/80' : 'pb-3 border-b border-white/[0.06]') : ''}`}>
-                <div className={isInline ? 'text-[10px] text-slate-400 uppercase font-semibold' : 'text-xs sm:text-sm text-slate-400'}>
+              {/* Deposit: Deposited Amount (single focal value, no icon on single-asset deposits) */}
+              <div className={`flex items-center justify-between gap-3 ${isInline ? 'py-3' : 'py-3.5'}`}>
+                <div className="text-xs font-medium text-[var(--v2-ink-muted)]">
                   {amountB && tokenB ? 'Supplied Assets' : 'Deposited Amount'}
                 </div>
                 <div className="flex flex-col items-end gap-0.5">
                   <div className="flex items-center gap-1.5">
-                    {resolvedTokenIcon && (
+                    {amountB && tokenB && resolvedTokenIcon && (
                       <img
                         src={resolvedTokenIcon}
                         alt={tokenSymbol}
                         className={`${isInline ? 'w-5 h-5' : 'w-5 h-5 sm:w-6 sm:h-6'} object-contain rounded-full`}
                       />
                     )}
-                    <span className={`font-bold ${isInline ? 'text-xs sm:text-sm' : 'text-base sm:text-lg'} text-white tabular-nums`}>
+                    <span className="text-[var(--v2-ink)] font-semibold v2-tabular text-lg sm:text-xl tracking-[-0.02em]">
                       {formatSubscriptZero(amount)} {tokenSymbol}
                     </span>
                   </div>
@@ -590,7 +632,7 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
                           className={`${isInline ? 'w-4 h-4' : 'w-5 h-5'} object-contain rounded-full`}
                         />
                       )}
-                      <span className={`font-bold ${isInline ? 'text-xs sm:text-sm' : 'text-sm sm:text-base'} text-slate-200 tabular-nums`}>
+                      <span className="text-[var(--v2-ink-muted)] font-semibold v2-tabular text-sm">
                         + {formatSubscriptZero(amountB)} {tokenB}
                       </span>
                     </div>
@@ -600,9 +642,9 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
 
               {/* Deposit: LP Tokens Minted */}
               {lpMinted && (
-                <div className={`flex items-center justify-between ${apy || poolSharePct != null ? (isInline ? 'pb-2 border-b border-slate-800/80' : 'pb-3 border-b border-white/[0.06]') : ''}`}>
-                  <div className={isInline ? 'text-[10px] text-slate-400 uppercase font-semibold' : 'text-xs sm:text-sm text-slate-400'}>LP Received</div>
-                  <span className={`font-bold ${isInline ? 'text-xs' : 'text-xs sm:text-sm'} text-white tabular-nums`}>
+                <div className={detailRowClass}>
+                  <span>LP Received</span>
+                  <span className={detailValueClass}>
                     +{formatSubscriptZero(lpMinted)} {lpTokenSymbol || 'LP'}
                   </span>
                 </div>
@@ -610,20 +652,18 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
 
               {/* Deposit: Vault / Pool APY */}
               {apy && (
-                <div className="flex items-center justify-between">
-                  <div className={isInline ? 'text-[10px] text-slate-400 uppercase font-semibold' : 'text-xs sm:text-sm text-slate-400'}>
-                    {poolName ? 'Est. Pool Yield' : 'Yield Vault APY'}
-                  </div>
-                  <span className={`font-bold ${isInline ? 'text-xs' : 'text-xs sm:text-sm'} text-white tabular-nums`}>{apy}</span>
+                <div className={detailRowClass}>
+                  <span>{poolName ? 'Est. Pool Yield' : 'Yield Vault APY'}</span>
+                  <span className={detailValueClass}>{apy}</span>
                 </div>
               )}
             </>
           ) : type === 'withdraw' ? (
             <>
               {/* Withdraw / Remove LP: Received Token A + Token B with icons + small USD */}
-              <div className={`text-left space-y-1.5 overflow-x-auto ${lpBurned ? (isInline ? 'pb-2 border-b border-slate-800/80' : 'pb-3 border-b border-white/[0.06]') : ''}`}>
-                <div className={isInline ? 'text-[10px] text-slate-400 uppercase font-semibold' : 'text-xs sm:text-sm text-slate-400'}>
-                  You Received
+              <div className={`text-left space-y-1.5 overflow-x-auto ${isInline ? 'py-2.5' : 'py-3'}`}>
+                <div className="text-xs font-medium text-[var(--v2-ink-muted)]">
+                  You received
                 </div>
                 <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
                   <div className="flex items-center gap-1.5 whitespace-nowrap shrink-0">
@@ -634,7 +674,7 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
                         className={`${isInline ? 'w-4 h-4' : 'w-5 h-5'} object-contain rounded-full shrink-0`}
                       />
                     )}
-                    <span className={`font-bold ${isInline ? 'text-xs sm:text-sm' : 'text-base sm:text-lg'} text-white tabular-nums`}>
+                    <span className="font-semibold text-base sm:text-lg text-[var(--v2-ink)] v2-tabular tracking-[-0.015em]">
                       {formatSubscriptZero(amount)} {tokenSymbol}
                     </span>
                   </div>
@@ -642,7 +682,7 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
                     <>
                       <span
                         aria-hidden="true"
-                        className="w-4 h-4 rounded-full bg-slate-800/90 border border-slate-700/70 flex items-center justify-center text-[10px] font-bold text-indigo-300 shrink-0 select-none"
+                        className="w-4 h-4 rounded-full bg-[var(--v2-accent-soft)] border border-[var(--v2-border)] flex items-center justify-center text-[10px] font-bold text-[var(--v2-accent)] shrink-0 select-none"
                       >
                         +
                       </span>
@@ -654,7 +694,7 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
                             className={`${isInline ? 'w-4 h-4' : 'w-5 h-5'} object-contain rounded-full shrink-0`}
                           />
                         )}
-                        <span className={`font-bold ${isInline ? 'text-xs sm:text-sm' : 'text-base sm:text-lg'} text-white tabular-nums`}>
+                        <span className="font-semibold text-base sm:text-lg text-[var(--v2-ink)] v2-tabular tracking-[-0.015em]">
                           {formatSubscriptZero(amountB)} {tokenB}
                         </span>
                       </div>
@@ -662,16 +702,16 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
                   )}
                 </div>
                 {withdrawnUsd != null && Number.isFinite(withdrawnUsd) && withdrawnUsd > 0 && (
-                  <div className="text-[10px] font-mono text-slate-400 tabular-nums">
+                  <div className="text-[11px] font-mono text-[var(--v2-ink-muted)] v2-tabular">
                     ≈ ${withdrawnUsd.toFixed(2)} USD
                   </div>
                 )}
               </div>
 
               {lpBurned && (
-                <div className="flex items-center justify-between text-xs pt-0.5">
-                  <span className="text-slate-400">LP Burned</span>
-                  <span className="font-bold text-slate-200 tabular-nums">
+                <div className={detailRowClass}>
+                  <span>{lpTokenSymbol === 'af-USDC' ? 'Shares Redeemed' : 'LP Burned'}</span>
+                  <span className={detailValueClass}>
                     {formatSubscriptZero(lpBurned)} {lpTokenSymbol || 'LP'}
                   </span>
                 </div>
@@ -723,9 +763,9 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
               return (
                 <>
                   {/* Claim Fees: Total Harvested with inline coin icons + small USD subtitle */}
-                  <div className={`text-left space-y-1.5 overflow-x-auto ${hasExtraFooter ? (isInline ? 'pb-2 border-b border-slate-800/80' : 'pb-3 border-b border-white/[0.06]') : ''}`}>
-                    <div className={isInline ? 'text-[10px] text-slate-400 uppercase font-semibold' : 'text-xs sm:text-sm text-slate-400'}>
-                      Total Harvested
+                  <div className={`text-left space-y-1.5 overflow-x-auto ${isInline ? 'py-2.5' : 'py-3'}`}>
+                    <div className="text-xs font-medium text-[var(--v2-ink-muted)]">
+                      Total harvested
                     </div>
                     {harvestedCoins.length > 0 ? (
                       <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
@@ -736,7 +776,7 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
                               {idx > 0 && (
                                 <span
                                   aria-hidden="true"
-                                  className="w-4 h-4 rounded-full bg-slate-800/90 border border-slate-700/70 flex items-center justify-center text-[10px] font-bold text-indigo-300 shrink-0 select-none"
+                                  className="w-4 h-4 rounded-full bg-[var(--v2-accent-soft)] border border-[var(--v2-border)] flex items-center justify-center text-[10px] font-bold text-[var(--v2-accent)] shrink-0 select-none"
                                 >
                                   +
                                 </span>
@@ -749,7 +789,7 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
                                     className={`${isInline ? 'w-4 h-4' : 'w-5 h-5'} object-contain rounded-full shrink-0`}
                                   />
                                 )}
-                                <span className={`font-bold ${isInline ? 'text-xs sm:text-sm' : 'text-base sm:text-lg'} text-white tabular-nums`}>
+                                <span className="font-semibold text-base sm:text-lg text-[var(--v2-ink)] v2-tabular tracking-[-0.015em]">
                                   {formatSubscriptZero(coin.decimal)} {coin.symbol}
                                 </span>
                               </div>
@@ -758,24 +798,24 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
                         })}
                       </div>
                     ) : (
-                      <span className={`font-bold ${isInline ? 'text-xs sm:text-sm' : 'text-base sm:text-lg'} text-white tabular-nums`}>
+                      <span className="font-semibold text-base sm:text-lg text-[var(--v2-ink)] v2-tabular tracking-[-0.015em]">
                         ${amount ? String(amount) : '0.0000'} USD
                       </span>
                     )}
-                    <div className="text-[10px] font-mono text-slate-400 tabular-nums">
+                    <div className="text-[11px] font-mono text-[var(--v2-ink-muted)] v2-tabular">
                       ≈ ${amount ? String(amount) : '0.0000'} USD
                     </div>
                   </div>
 
                   {txCount != null && txCount > 1 && (
-                    <div className="flex items-center justify-between text-[11px] pt-0.5">
-                      <span className="text-slate-400">Transactions</span>
-                      <span className="font-mono text-slate-200 tabular-nums">{txCount} confirmed</span>
+                    <div className={detailRowClass}>
+                      <span>Transactions</span>
+                      <span className={detailValueClass}>{txCount} confirmed</span>
                     </div>
                   )}
 
                   {failedPools && failedPools.length > 0 && (
-                    <div className="text-[10px] text-amber-300 pt-1 border-t border-slate-800/60">
+                    <div className="text-xs text-[var(--v2-testnet)] py-2">
                       Skipped/Failed: {failedPools.join(', ')}
                     </div>
                   )}
@@ -785,8 +825,8 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
           ) : type === 'ai_service' ? (
             <>
               {/* AI Service: Amount Paid */}
-              <div className={`flex items-center justify-between ${serviceSummary ? (isInline ? 'pb-2 border-b border-slate-800/80' : 'pb-3 border-b border-white/[0.06]') : ''}`}>
-                <div className={isInline ? 'text-[10px] text-slate-400 uppercase font-semibold' : 'text-xs sm:text-sm text-slate-400'}>Amount Paid</div>
+              <div className={`flex items-center justify-between gap-3 ${isInline ? 'py-2.5' : 'py-3'}`}>
+                <div className="text-xs font-medium text-[var(--v2-ink-muted)]">Amount paid</div>
                 <div className="flex items-center gap-1.5">
                   {resolvedTokenIcon && (
                     <img
@@ -795,7 +835,7 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
                       className={`${isInline ? 'w-5 h-5' : 'w-5 h-5 sm:w-6 sm:h-6'} object-contain rounded-full`}
                     />
                   )}
-                  <span className={`font-bold ${isInline ? 'text-xs sm:text-sm' : 'text-base sm:text-lg'} text-white tabular-nums`}>
+                  <span className="font-semibold text-base sm:text-lg text-[var(--v2-ink)] v2-tabular tracking-[-0.015em]">
                     {formatSubscriptZero(amount)} {tokenSymbol}
                   </span>
                 </div>
@@ -803,10 +843,10 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
 
               {/* AI Service: Executed service summary */}
               {serviceSummary && (
-                <div className="flex items-center justify-between">
-                  <div className={isInline ? 'text-[10px] text-slate-400 uppercase font-semibold' : 'text-xs sm:text-sm text-slate-400'}>Service</div>
+                <div className={detailRowClass}>
+                  <span>Service</span>
                   <span
-                    className={`${isInline ? 'text-[11px]' : 'text-xs sm:text-sm'} font-medium text-indigo-300 truncate max-w-[220px] text-right`}
+                    className={`${detailValueClass} truncate max-w-[220px] text-right`}
                     title={serviceSummary}
                   >
                     {serviceSummary}
@@ -818,8 +858,10 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
           ) : (
             <>
               {/* Send: Sent Amount */}
-              <div className={`flex items-center justify-between ${isExternalRecipient ? (isInline ? 'pb-2 border-b border-slate-800/80' : 'pb-3 border-b border-white/[0.06]') : ''}`}>
-                <div className={isInline ? 'text-[10px] text-slate-400 uppercase font-semibold' : 'text-xs sm:text-sm text-slate-400'}>Sent Amount</div>
+              <div className={`flex items-center justify-between gap-3 ${isInline ? 'py-3' : 'py-3.5'}`}>
+                <div className="text-xs font-medium text-[var(--v2-ink-muted)]">
+                  Sent Amount
+                </div>
                 <div className="flex items-center gap-1.5">
                   {resolvedTokenIcon && (
                     <img
@@ -828,7 +870,7 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
                       className={`${isInline ? 'w-5 h-5' : 'w-5 h-5 sm:w-6 sm:h-6'} object-contain rounded-full`}
                     />
                   )}
-                  <span className={`font-bold ${isInline ? 'text-xs sm:text-sm' : 'text-base sm:text-lg'} text-white tabular-nums`}>
+                  <span className="text-[var(--v2-ink)] font-semibold v2-tabular text-lg sm:text-xl tracking-[-0.02em]">
                     {formatSubscriptZero(amount)} {tokenSymbol}
                   </span>
                 </div>
@@ -836,10 +878,10 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
 
               {/* Send: Recipient (shown only when sending to an external wallet) */}
               {isExternalRecipient && recipient && (
-                <div className="flex items-center justify-between">
-                  <div className={isInline ? 'text-[10px] text-slate-400 uppercase font-semibold' : 'text-xs sm:text-sm text-slate-400'}>Recipient</div>
-                  <div className="flex items-center gap-1.5">
-                    <span className={`font-mono ${isInline ? 'text-[11px] font-semibold' : 'text-xs sm:text-sm'} text-slate-200`}>
+                <div className={detailRowClass}>
+                  <span>Recipient</span>
+                  <div className="flex items-center gap-1.5 font-mono">
+                    <span className={detailValueClass}>
                       {recipient.length > 16
                         ? `${recipient.slice(0, 8)}...${recipient.slice(-6)}`
                         : recipient}
@@ -847,12 +889,13 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
                     <button
                       type="button"
                       onClick={handleCopyRecipient}
-                      className="text-slate-400 hover:text-white transition-colors cursor-pointer"
+                      aria-label={copiedRecipient ? 'Recipient address copied' : 'Copy recipient address'}
+                      className="inline-flex items-center justify-center min-w-8 min-h-8 rounded-lg text-[var(--v2-ink-muted)] hover:text-[var(--v2-accent)] hover:bg-[var(--v2-surface-subtle)] transition-colors cursor-pointer v2-focus-ring"
                     >
                       {copiedRecipient ? (
-                        <Check className={`${isInline ? 'w-3 h-3' : 'w-3.5 h-3.5'} text-emerald-400`} />
+                        <Check className={`${isInline ? 'w-3.5 h-3.5' : 'w-4 h-4'} text-[var(--v2-mainnet-text)]`} />
                       ) : (
-                        <Copy className={`${isInline ? 'w-3 h-3' : 'w-3.5 h-3.5'}`} />
+                        <Copy className={`${isInline ? 'w-3.5 h-3.5' : 'w-4 h-4'}`} />
                       )}
                     </button>
                   </div>
@@ -863,12 +906,16 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
         </div>
 
         {/* ── CARD 2: TRANSACTION METADATA & DETAILS ── */}
-        <div className={`${isInline ? 'bg-slate-900/50 border border-slate-800/60 rounded-xl p-2.5 space-y-1.5 text-xs text-left' : 'bg-[#101323]/60 border border-white/[0.05] rounded-xl p-3 space-y-2.5 text-xs text-left'}`}>
+        <div className={
+          isInline
+            ? 'border-t border-[var(--v2-border)] divide-y divide-[var(--v2-border)] text-left'
+            : 'mt-3 bg-[var(--v2-surface-subtle)]/65 border border-[var(--v2-border)] rounded-2xl px-4 divide-y divide-[var(--v2-border)] text-left'
+        }>
           {/* Network / Route */}
-          <div className={`flex items-center justify-between ${isInline ? 'text-slate-400 text-[11px] font-medium' : 'text-slate-400 text-xs sm:text-[13px]'}`}>
+          <div className={detailRowClass}>
             <span>{isMultiChain ? 'Route:' : 'Network:'}</span>
             {isMultiChain && toChainDisplayName ? (
-              <div className={`flex items-center gap-1.5 ${isInline ? 'text-[11px]' : 'text-xs sm:text-[13px]'} text-slate-200 font-medium`}>
+              <div className={`flex items-center gap-1.5 ${detailValueClass}`}>
                 <div className={`${isInline ? 'w-3.5 h-3.5' : 'w-4 h-4'} rounded-full overflow-hidden flex items-center justify-center shrink-0`}>
                   <ChainIcon
                     chainKeyOrIconId={effectiveSourceChain || fromChainIcon}
@@ -878,7 +925,7 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
                   />
                 </div>
                 <span>{fromChainDisplayName}</span>
-                <span className={`text-indigo-400 font-bold ${isInline ? 'text-[10px]' : ''}`}>→</span>
+                <span className={`text-[var(--v2-accent)] font-bold ${isInline ? 'text-[10px]' : ''}`}>→</span>
                 <div className={`${isInline ? 'w-3.5 h-3.5' : 'w-4 h-4'} rounded-full overflow-hidden flex items-center justify-center shrink-0`}>
                   <ChainIcon
                     chainKeyOrIconId={effectiveDestChain || toChainIcon || 'ethereum'}
@@ -899,16 +946,16 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
                     className="rounded-full"
                   />
                 </div>
-                <span className={`text-slate-200 font-medium ${isInline ? 'text-[11px]' : 'text-xs sm:text-[13px]'}`}>{fromChainDisplayName}</span>
+                <span className={detailValueClass}>{fromChainDisplayName}</span>
               </div>
             )}
           </div>
 
           {/* Recipient in Card 2 (shown only when sending/bridging/swapping to an external wallet) */}
           {type !== 'send' && isExternalRecipient && recipient && (
-            <div className={`flex items-center justify-between text-slate-400 ${isInline ? 'text-[11px] font-medium pt-1 border-t border-slate-800/60' : 'text-xs sm:text-[13px] pt-1.5 border-t border-white/[0.04]'}`}>
+            <div className={detailRowClass}>
               <span>Recipient:</span>
-              <div className={`flex items-center gap-1.5 font-mono text-slate-200 ${isInline ? 'text-[11px] font-semibold' : 'text-xs sm:text-[13px]'}`}>
+              <div className={`flex items-center gap-1.5 font-mono ${detailValueClass}`}>
                 <span>
                   {recipient.length > 16
                     ? `${recipient.slice(0, 8)}...${recipient.slice(-6)}`
@@ -917,12 +964,13 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
                 <button
                   type="button"
                   onClick={handleCopyRecipient}
-                  className="text-slate-400 hover:text-white transition-colors cursor-pointer"
+                  aria-label={copiedRecipient ? 'Recipient address copied' : 'Copy recipient address'}
+                  className="inline-flex items-center justify-center min-w-8 min-h-8 rounded-lg transition-colors cursor-pointer text-[var(--v2-ink-muted)] hover:text-[var(--v2-accent)] hover:bg-[var(--v2-surface-subtle)] v2-focus-ring"
                 >
                   {copiedRecipient ? (
-                    <Check className={`${isInline ? 'w-3 h-3' : 'w-3.5 h-3.5'} text-emerald-400`} />
+                    <Check className={`${isInline ? 'w-3.5 h-3.5' : 'w-4 h-4'} text-[var(--v2-mainnet-text)]`} />
                   ) : (
-                    <Copy className={`${isInline ? 'w-3 h-3' : 'w-3.5 h-3.5'}`} />
+                    <Copy className={`${isInline ? 'w-3.5 h-3.5' : 'w-4 h-4'}`} />
                   )}
                 </button>
               </div>
@@ -931,17 +979,17 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
 
           {/* Exchange Rate (Swap) — was declared as a prop but never rendered (fix #8) */}
           {type === 'swap' && rate && (
-            <div className={`flex items-center justify-between text-slate-400 ${isInline ? 'text-[11px] font-medium pt-1 border-t border-slate-800/60' : 'text-xs sm:text-[13px] pt-1.5 border-t border-white/[0.04]'}`}>
+            <div className={detailRowClass}>
               <span>Exchange Rate:</span>
-              <span className={`text-slate-200 font-mono ${isInline ? 'text-[11px] font-semibold' : 'text-xs sm:text-[13px]'}`}>{rate}</span>
+              <span className={detailValueClass}>{rate}</span>
             </div>
           )}
 
           {type === 'swap' && swapProvider && (
-            <div className={`flex items-center justify-between text-slate-400 ${isInline ? 'text-[11px] font-medium pt-1 border-t border-slate-800/60' : 'text-xs sm:text-[13px] pt-1.5 border-t border-white/[0.04]'}`}>
+            <div className={detailRowClass}>
               <span>Route Provider:</span>
-              <span className={`inline-flex items-center gap-1.5 text-slate-200 font-mono font-semibold ${isInline ? 'text-[11px]' : 'text-xs sm:text-[13px]'}`}>
-                <RouterIcon name={swapProvider} compact />
+              <span className={`inline-flex items-center gap-1.5 ${detailValueClass}`}>
+                <RouterIcon name={swapProvider} compact surface={surface} />
                 <span>{swapProvider}</span>
               </span>
             </div>
@@ -949,24 +997,24 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
 
           {/* Slippage Tolerance (Swap) */}
           {slippage && (
-            <div className={`flex items-center justify-between text-slate-400 ${isInline ? 'text-[11px] font-medium pt-1 border-t border-slate-800/60' : 'text-xs sm:text-[13px] pt-1.5 border-t border-white/[0.04]'}`}>
+            <div className={detailRowClass}>
               <span>Slippage Tolerance:</span>
-              <span className={`text-slate-200 font-mono ${isInline ? 'text-[11px] font-semibold' : 'text-xs sm:text-[13px]'}`}>{slippage}</span>
+              <span className={detailValueClass}>{slippage}</span>
             </div>
           )}
 
           {/* Protocol Fee (non-bridge receipts only) */}
           {type !== 'bridge' && feeDisplay && (
-            <div className={`flex items-center justify-between text-slate-400 ${isInline ? 'text-[11px] font-medium pt-1 border-t border-slate-800/60' : 'text-xs sm:text-[13px] pt-1.5 border-t border-white/[0.04]'}`}>
+            <div className={detailRowClass}>
               <span>Protocol Fee:</span>
-              <span className={`text-slate-200 font-mono ${isInline ? 'text-[11px] font-semibold' : 'text-xs sm:text-[13px]'}`}>
+              <span className={detailValueClass}>
                 {(() => {
                   const match = feeDisplay.match(/^(.*?)\s*(\([^)]+%\))$/)
                   if (match) {
                     return (
                       <>
                         <span>{match[1]}</span>{' '}
-                        <span className={`text-slate-200 font-mono ${isInline ? 'text-[11px]' : 'text-xs sm:text-[13px]'}`}>{match[2]}</span>
+                        <span>{match[2]}</span>
                       </>
                     )
                   }
@@ -978,11 +1026,9 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
 
           {/* Fallback displayGasFee if showSourceFeeRow is not active */}
           {!showSourceFeeRow && displayGasFee && (
-            <div className={`flex items-center justify-between text-slate-400 ${isInline ? 'text-[11px] font-medium pt-1 border-t border-slate-800/60' : 'text-xs sm:text-[13px] pt-1.5 border-t border-white/[0.04]'}`}>
+            <div className={detailRowClass}>
               <span>Network Fee:</span>
-              <span
-                className={`text-slate-200 font-mono ${isInline ? 'text-[11px] font-semibold' : 'text-xs sm:text-[13px]'}`}
-              >
+              <span className={detailValueClass}>
                 {displayGasFee}
               </span>
             </div>
@@ -990,66 +1036,50 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
 
           {/* Priority Tier (Swap) — the speed tier the user paid for. */}
           {speedTier && (
-            <div className={`flex items-center justify-between text-slate-400 ${isInline ? 'text-[11px] font-medium pt-1 border-t border-slate-800/60' : 'text-xs sm:text-[13px] pt-1.5 border-t border-white/[0.04]'}`}>
+            <div className={detailRowClass}>
               <span>Priority Tier:</span>
-              <span className={`text-slate-200 capitalize font-medium ${isInline ? 'text-[11px]' : 'text-xs sm:text-[13px]'}`}>{speedTier}</span>
+              <span className={`${detailValueClass} capitalize`}>{speedTier}</span>
             </div>
           )}
 
           {/* Platform fee, its own stacked row, matching every other receipt.*/}
           {platformFee && !isGatewayBridge && (
-            <div className={`flex items-center justify-between text-slate-400 ${isInline ? 'text-[11px] font-medium pt-1 border-t border-slate-800/60' : 'text-xs sm:text-[13px] pt-1.5 border-t border-white/[0.04]'}`}>
+            <div className={detailRowClass}>
               <span>Platform Fee:</span>
-              <span className={`text-slate-200 font-mono ${isInline ? 'text-[11px] font-semibold' : 'text-xs sm:text-[13px]'}`}>{platformFee}</span>
+              <span className={detailValueClass}>{platformFee}</span>
             </div>
           )}
 
           {/* Actual on-chain network fee (Copilot receipts) */}
           {actualGasUsdc != null && (
-            <div
-              className={`text-slate-400 ${isInline ? 'text-[11px] font-medium pt-1 border-t border-slate-800/60 space-y-0.5' : 'text-xs sm:text-[13px] pt-1.5 border-t border-white/[0.04] space-y-1'}`}
-            >
-              <div className="flex items-center justify-between">
-                <span>Network Fee:</span>
-                <span className={`text-slate-200 font-mono ${isInline ? 'text-[11px] font-semibold' : 'text-xs sm:text-[13px]'}`}>{formattedActualGasUsdc} USDC</span>
-              </div>
+            <div className={detailRowClass}>
+              <span>Network Fee:</span>
+              <span className={detailValueClass}>{formattedActualGasUsdc} USDC</span>
             </div>
           )}
 
           {/* Network fee, exact fee for receipt-verified sends; bridge receipts
               carry the real gas paid on the source transaction, never an estimate. */}
           {showSourceFeeRow ? (
-            <div
-              className={`text-slate-400 ${isInline ? 'text-[11px] font-medium pt-1 border-t border-slate-800/60' : 'text-xs sm:text-[13px] pt-1.5 border-t border-white/[0.04]'}`}
-            >
-              <div className="flex items-center justify-between">
-                <span>{sourceFeeLabel}</span>
-                <span
-                  className={`text-slate-200 font-mono ${isInline ? 'text-[11px] font-semibold' : 'text-xs sm:text-[13px]'}`}
-                >
-                  {sourceFeeValue}
-                </span>
-              </div>
+            <div className={detailRowClass}>
+              <span>{sourceFeeLabel}</span>
+              <span className={detailValueClass}>
+                {sourceFeeValue}
+              </span>
             </div>
           ) : feeSponsored ? (
-            <div
-              className={`flex items-center justify-between text-slate-400 ${isInline ? 'text-[11px] font-medium pt-1 border-t border-slate-800/60' : 'text-xs sm:text-[13px] pt-1.5 border-t border-white/[0.04]'}`}
-            >
+            <div className={detailRowClass}>
               <span>Network Fee:</span>
-              <span className={`text-emerald-300 font-medium ${isInline ? 'text-[11px]' : 'text-xs sm:text-[13px]'}`}>Sponsored</span>
+              <span className="text-[var(--v2-mainnet-text)] font-medium text-xs">Sponsored</span>
             </div>
           ) : null}
 
           {/* Gateway Fee: Circle's burn/routing fee paid from the user's unified Gateway balance
               (never deducted from Net Received). Replaces the always-zero Source Network Fee on Gateway bridges. */}
           {isGatewayBridge && formattedGatewayFee && (
-            <div
-              className={`flex items-center justify-between text-slate-400 ${isInline ? 'text-[11px] font-medium pt-1 border-t border-slate-800/60' : 'text-xs sm:text-[13px] pt-1.5 border-t border-white/[0.04]'}`}
-            >
+            <div className={detailRowClass}>
               <span>Gateway Fee:</span>
-              <span
-                className={`text-slate-200 font-mono ${isInline ? 'text-[11px] font-semibold' : 'text-xs sm:text-[13px]'}`}
-              >
+              <span className={detailValueClass}>
                 {formattedGatewayFee}
               </span>
             </div>
@@ -1060,13 +1090,9 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
               mined mint receipt exactly like the source Network Fee. Shown only
               once the mint is verified; never an estimate. */}
           {destinationFee && (
-            <div
-              className={`flex items-center justify-between text-slate-400 ${isInline ? 'text-[11px] font-medium pt-1 border-t border-slate-800/60' : 'text-xs sm:text-[13px] pt-1.5 border-t border-white/[0.04]'}`}
-            >
+            <div className={detailRowClass}>
               <span>Destination Network Fee:</span>
-              <span
-                className={`text-slate-200 font-mono ${isInline ? 'text-[11px] font-semibold' : 'text-xs sm:text-[13px]'}`}
-              >
+              <span className={detailValueClass}>
                 {formattedDestinationFee}
               </span>
             </div>
@@ -1074,13 +1100,9 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
 
           {/* Real network fee paid by the separate ERC-20 approval transaction */}
           {approvalFee && (
-            <div
-              className={`flex items-center justify-between text-slate-400 ${isInline ? 'text-[11px] font-medium pt-1 border-t border-slate-800/60' : 'text-xs sm:text-[13px] pt-1.5 border-t border-white/[0.04]'}`}
-            >
+            <div className={detailRowClass}>
               <span>Approval Fee:</span>
-              <span
-                className={`text-slate-200 font-mono ${isInline ? 'text-[11px] font-semibold' : 'text-xs sm:text-[13px]'}`}
-              >
+              <span className={detailValueClass}>
                 {formattedApprovalFee}
               </span>
             </div>
@@ -1088,11 +1110,9 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
 
           {/* Memo (Send) */}
           {memoText && (
-            <div className={`flex items-center justify-between text-slate-400 ${isInline ? 'text-[11px] font-medium pt-1 border-t border-slate-800/60' : 'text-xs sm:text-[13px] pt-1.5 border-t border-white/[0.04]'}`}>
+            <div className={detailRowClass}>
               <span>Memo:</span>
-              <span
-                className={`text-indigo-300 font-medium truncate max-w-[220px] ${isInline ? 'text-[11px]' : 'text-xs sm:text-[13px]'}`}
-              >
+              <span className={`${detailValueClass} truncate max-w-[220px]`}>
                 {memoText}
               </span>
             </div>
@@ -1101,13 +1121,13 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
           {/* Gateway Bridge: Off-chain Source Burn + Destination Mint Transaction */}
           {isGatewayBridge ? (
             <>
-              <div className={`flex items-center justify-between text-slate-400 ${isInline ? 'text-[11px] font-medium pt-1 border-t border-slate-800/60' : 'text-xs sm:text-[13px] pt-1.5 border-t border-white/[0.04]'}`}>
+              <div className={detailRowClass}>
                 <span>Source Burn:</span>
-                <span className={`font-mono text-slate-300 ${isInline ? 'text-[11px]' : 'text-xs sm:text-[13px]'}`}>
+                <span className={detailValueClass}>
                   Off-chain (Circle Gateway)
                 </span>
               </div>
-              <div className={`flex items-center justify-between text-slate-400 ${isInline ? 'text-[11px] font-medium pt-1 border-t border-slate-800/60' : 'text-xs sm:text-[13px] pt-1.5 border-t border-white/[0.04]'}`}>
+              <div className={detailRowClass}>
                 <span>Destination Mint Tx:</span>
                 {primaryTxHash && primaryTxHash.startsWith('0x') ? (
                   <div className="flex items-center gap-1.5">
@@ -1123,18 +1143,18 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
                       }
                       target="_blank"
                       rel="noreferrer"
-                      className="group flex items-center gap-1 text-slate-200 hover:text-white transition-colors cursor-pointer ml-0.5"
+                      className="group flex items-center gap-1 text-[var(--v2-accent)] hover:text-[var(--v2-accent-hover)] transition-colors cursor-pointer v2-focus-ring rounded-sm"
                     >
-                      <span className={`font-medium ${isInline ? 'text-[11px]' : 'text-xs sm:text-[13px]'} text-slate-200 group-hover:text-indigo-400 transition-colors font-mono`}>
+                      <span className="text-xs font-medium v2-tabular">
                         {destExplorerName}
                       </span>
-                      <ArrowUpRightFromSquare className={`${isInline ? 'w-3 h-3' : 'w-3.5 h-3.5'} text-slate-400 group-hover:text-indigo-400 transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5`} />
+                      <ArrowUpRightFromSquare className="w-3.5 h-3.5 transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5" />
                     </a>
                   </div>
                 ) : (
                   <div className="flex items-center gap-2">
-                    <span className={`inline-flex items-center gap-1.5 ${isInline ? 'text-[10px]' : 'text-xs'} text-indigo-400 bg-indigo-950/40 px-2 py-0.5 rounded border border-indigo-500/20 font-mono`}>
-                      <Loader2 className={`${isInline ? 'w-3 h-3' : 'w-3.5 h-3.5'} animate-spin text-indigo-400`} />
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-mono text-[var(--v2-accent)] bg-[var(--v2-accent-soft)] px-2 py-0.5 rounded-full border border-[var(--v2-accent)]/25">
+                      <Loader2 className={`${isInline ? 'w-3 h-3' : 'w-3.5 h-3.5'} animate-spin text-[var(--v2-accent)]`} />
                       Pending...
                     </span>
                   </div>
@@ -1145,28 +1165,28 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
             <>
               {/* Primary Transaction Hash Link (Source / Single Chain) */}
               {primaryTxHash && primaryTxHash.startsWith('0x') ? (
-                <div className={`flex items-center justify-between text-slate-400 ${isInline ? 'text-[11px] font-medium pt-1 border-t border-slate-800/60' : 'text-xs sm:text-[13px] pt-1.5 border-t border-white/[0.04]'}`}>
+                <div className={detailRowClass}>
                   <span>{isMultiChain ? (type === 'bridge' ? 'Source Burn Tx:' : 'Source Transaction:') : 'Transaction:'}</span>
                   <div className="flex items-center gap-1.5">
                     <a
                       href={effectiveSourceExplorerUrl}
                       target="_blank"
                       rel="noreferrer"
-                      className="group flex items-center gap-1 text-slate-200 hover:text-white transition-colors cursor-pointer ml-0.5"
+                      className="group flex items-center gap-1 text-[var(--v2-accent)] hover:text-[var(--v2-accent-hover)] transition-colors cursor-pointer v2-focus-ring rounded-sm"
                     >
-                      <span className={`font-medium ${isInline ? 'text-[11px]' : 'text-xs sm:text-[13px]'} text-slate-200 group-hover:text-indigo-400 transition-colors font-mono`}>
+                      <span className="text-xs font-medium v2-tabular">
                         {sourceExplorerName}
                       </span>
-                      <ArrowUpRightFromSquare className={`${isInline ? 'w-3 h-3' : 'w-3.5 h-3.5'} text-slate-400 group-hover:text-indigo-400 transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5`} />
+                      <ArrowUpRightFromSquare className="w-3.5 h-3.5 transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5" />
                     </a>
                   </div>
                 </div>
               ) : type === 'bridge' ? (
-                <div className={`flex items-center justify-between text-slate-400 ${isInline ? 'text-[11px] font-medium pt-1 border-t border-slate-800/60' : 'text-xs sm:text-[13px] pt-1.5 border-t border-white/[0.04]'}`}>
+                <div className={detailRowClass}>
                   <span>Source Burn Tx:</span>
                   <div className="flex items-center gap-2">
-                    <span className={`inline-flex items-center gap-1.5 ${isInline ? 'text-[10px]' : 'text-xs'} text-indigo-400 bg-indigo-950/40 px-2 py-0.5 rounded border border-indigo-500/20 font-mono`}>
-                      <Loader2 className={`${isInline ? 'w-3 h-3' : 'w-3.5 h-3.5'} animate-spin text-indigo-400`} />
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-mono text-[var(--v2-accent)] bg-[var(--v2-accent-soft)] px-2 py-0.5 rounded-full border border-[var(--v2-accent)]/25">
+                      <Loader2 className={`${isInline ? 'w-3 h-3' : 'w-3.5 h-3.5'} animate-spin text-[var(--v2-accent)]`} />
                       Pending...
                     </span>
                   </div>
@@ -1175,7 +1195,7 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
 
               {/* Secondary / Destination Transaction Hash Link */}
               {isMultiChain && destExplorerName && (
-                <div className={`flex items-center justify-between text-slate-400 ${isInline ? 'text-[11px] font-medium pt-1 border-t border-slate-800/60' : 'text-xs sm:text-[13px] pt-1.5 border-t border-white/[0.04]'}`}>
+                <div className={detailRowClass}>
                   <span>{type === 'bridge' ? 'Destination Mint Tx:' : 'Destination Transaction:'}</span>
                   {secondaryTxHash && secondaryTxHash.startsWith('0x') ? (
                     <div className="flex items-center gap-1.5">
@@ -1183,18 +1203,18 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
                         href={effectiveDestExplorerUrl}
                         target="_blank"
                         rel="noreferrer"
-                        className="group flex items-center gap-1 text-slate-200 hover:text-white transition-colors cursor-pointer ml-0.5"
+                        className="group flex items-center gap-1 text-[var(--v2-accent)] hover:text-[var(--v2-accent-hover)] transition-colors cursor-pointer v2-focus-ring rounded-sm"
                       >
-                        <span className={`font-medium ${isInline ? 'text-[11px]' : 'text-xs sm:text-[13px]'} text-slate-200 group-hover:text-indigo-400 transition-colors font-mono`}>
+                        <span className="text-xs font-medium v2-tabular">
                           {destExplorerName}
                         </span>
-                        <ArrowUpRightFromSquare className={`${isInline ? 'w-3 h-3' : 'w-3.5 h-3.5'} text-slate-400 group-hover:text-indigo-400 transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5`} />
+                        <ArrowUpRightFromSquare className="w-3.5 h-3.5 transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5" />
                       </a>
                     </div>
                   ) : (
                     <div className="flex items-center gap-2">
-                      <span className={`inline-flex items-center gap-1.5 ${isInline ? 'text-[10px]' : 'text-xs'} text-indigo-400 bg-indigo-950/40 px-2 py-0.5 rounded border border-indigo-500/20 font-mono`}>
-                        <Loader2 className={`${isInline ? 'w-3 h-3' : 'w-3.5 h-3.5'} animate-spin text-indigo-400`} />
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-mono text-[var(--v2-accent)] bg-[var(--v2-accent-soft)] px-2 py-0.5 rounded-full border border-[var(--v2-accent)]/25">
+                        <Loader2 className={`${isInline ? 'w-3 h-3' : 'w-3.5 h-3.5'} animate-spin text-[var(--v2-accent)]`} />
                         Pending...
                       </span>
                     </div>
@@ -1204,13 +1224,14 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
             </>
           )}
         </div>
+        </div>
       </div>
 
       {/* ── CARD FOOTER: ACTION BUTTONS ── */}
       {(status === 'pending' || Boolean(onActionAgain) || (!isInline && Boolean(onClose))) && (
         <div className={isInline ? 'mt-3 space-y-1.5' : 'mt-5 pt-1 space-y-2'}>
           {status === 'pending' ? (
-            <div className={`w-full ${isInline ? 'py-2.5 px-3' : 'py-3.5 px-4'} rounded-xl text-xs font-bold text-indigo-200 bg-indigo-500/10 border border-indigo-500/25 flex items-center justify-center gap-2`}>
+            <div className={`w-full ${isInline ? 'py-3 px-4' : 'py-3.5 px-5'} rounded-full text-xs font-semibold text-[var(--v2-accent)] bg-[var(--v2-accent-soft)] border border-[var(--v2-accent)]/25 flex items-center justify-center gap-2`}>
               <Loader2 className={`${isInline ? 'w-3.5 h-3.5' : 'w-4 h-4'} animate-spin`} />
               <span>{pendingStatusText || 'Awaiting Destination Confirmation'}</span>
             </div>
@@ -1218,16 +1239,10 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
             <button
               type="button"
               onClick={onActionAgain}
-              className={`w-full ${isInline ? 'py-2.5 px-3' : 'py-3.5 px-4'
-                } rounded-xl text-xs font-bold text-white transition-all duration-200 flex items-center justify-center gap-1.5 cursor-pointer shadow-lg hover:brightness-110 hover:scale-[1.01] active:scale-[0.98]`}
-              style={{
-                fontFamily: 'var(--font-app)',
-                background: 'linear-gradient(135deg, #9896ff 0%, #7c3aed 100%)',
-                boxShadow: '0 6px 24px rgba(152, 150, 255, 0.3)',
-              }}
+              className={`meridian-cta-btn w-full ${isInline ? 'py-3 px-5' : 'py-3.5 px-6'} rounded-full bg-[var(--v2-accent)] hover:bg-[var(--v2-accent-hover)] text-white text-sm font-semibold shadow-[0_12px_28px_-10px_rgba(11,83,191,0.48)] transition-[transform,background-color,box-shadow] duration-150 active:scale-[0.97] flex items-center justify-center gap-2 cursor-pointer v2-focus-ring`}
             >
-              <ActionIcon className="w-3.5 h-3.5" />
-              <span className="tracking-wide">{defaultBtnText}</span>
+              <ActionIcon className="w-4 h-4" />
+              <span>{defaultBtnText}</span>
             </button>
           ) : null}
 
@@ -1235,7 +1250,7 @@ export const UnifiedSuccessReceipt: React.FC<UnifiedSuccessReceiptProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="w-full text-center text-xs text-slate-400 hover:text-white py-1 transition-colors cursor-pointer"
+              className="w-full text-center text-xs font-medium text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] py-1.5 transition-colors cursor-pointer v2-focus-ring rounded-full"
             >
               Close
             </button>

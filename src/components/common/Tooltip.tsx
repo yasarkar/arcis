@@ -18,6 +18,7 @@ export interface TooltipProps {
   hoverDelayMs?: number
   className?: string
   contentClassName?: string
+  surface?: 'light' | 'dark'
 }
 
 export const Tooltip: React.FC<TooltipProps> = ({
@@ -32,6 +33,7 @@ export const Tooltip: React.FC<TooltipProps> = ({
   hoverDelayMs = 0,
   className = '',
   contentClassName = '',
+  surface = 'light',
 }) => {
   const triggerRef = useRef<HTMLDivElement>(null)
   const portalEnabled = portal && !disabled && Boolean(content)
@@ -130,32 +132,35 @@ export const Tooltip: React.FC<TooltipProps> = ({
   if (position === 'top') {
     if (align === 'start') {
       positionClasses = 'bottom-full mb-2 left-0'
-      arrowClasses = 'top-full left-3 border-t-[#0c0f1e]'
+      arrowClasses = 'top-full left-3 border-t-white'
     } else if (align === 'end') {
       positionClasses = 'bottom-full mb-2 right-0'
-      arrowClasses = 'top-full right-3 border-t-[#0c0f1e]'
+      arrowClasses = 'top-full right-3 border-t-white'
     } else {
       positionClasses = 'bottom-full mb-2 left-1/2 -translate-x-1/2'
-      arrowClasses = 'top-full left-1/2 -translate-x-1/2 border-t-[#0c0f1e]'
+      arrowClasses = 'top-full left-1/2 -translate-x-1/2 border-t-white'
     }
   } else if (position === 'bottom') {
     if (align === 'start') {
       positionClasses = 'top-full mt-2 left-0'
-      arrowClasses = 'bottom-full left-3 border-b-[#0c0f1e]'
+      arrowClasses = 'bottom-full left-3 border-b-white'
     } else if (align === 'end') {
       positionClasses = 'top-full mt-2 right-0'
-      arrowClasses = 'bottom-full right-3 border-b-[#0c0f1e]'
+      arrowClasses = 'bottom-full right-3 border-b-white'
     } else {
       positionClasses = 'top-full mt-2 left-1/2 -translate-x-1/2'
-      arrowClasses = 'bottom-full left-1/2 -translate-x-1/2 border-b-[#0c0f1e]'
+      arrowClasses = 'bottom-full left-1/2 -translate-x-1/2 border-b-white'
     }
   } else if (position === 'left') {
     positionClasses = 'right-full mr-2 top-1/2 -translate-y-1/2'
-    arrowClasses = 'left-full top-1/2 -translate-y-1/2 border-l-[#0c0f1e]'
+    arrowClasses = 'left-full top-1/2 -translate-y-1/2 border-l-white'
   } else if (position === 'right') {
     positionClasses = 'left-full ml-2 top-1/2 -translate-y-1/2'
-    arrowClasses = 'right-full top-1/2 -translate-y-1/2 border-r-[#0c0f1e]'
+    arrowClasses = 'right-full top-1/2 -translate-y-1/2 border-r-white'
   }
+
+  const tooltipSurfaceClass =
+    'text-[var(--v2-ink)] bg-[var(--v2-surface-solid)] border border-[var(--v2-border)] shadow-[0_14px_32px_-12px_rgba(11,26,51,0.2)]'
 
   const maxWidthStyle = typeof maxWidth === 'number' ? `${maxWidth}px` : maxWidth
 
@@ -180,8 +185,9 @@ export const Tooltip: React.FC<TooltipProps> = ({
           createPortal(
             <div
               role="tooltip"
+              data-arcis-surface="light"
               style={{ ...portalStyle, maxWidth: maxWidthStyle }}
-              className={`pointer-events-none flex flex-col px-3 py-2 rounded-xl text-[12px] font-normal text-slate-100 bg-[#0c0f1e]/95 backdrop-blur-md border border-white/10 shadow-[0_8px_32px_rgba(0,0,0,0.6)] w-max leading-snug select-none animate-fade-in ${contentClassName}`}
+              className={`pointer-events-none flex flex-col px-3 py-2 rounded-xl text-[12px] font-normal ${tooltipSurfaceClass} w-max leading-snug select-none animate-fade-in ${contentClassName}`}
             >
               {content}
               {showArrow && (
@@ -208,7 +214,7 @@ export const Tooltip: React.FC<TooltipProps> = ({
       <div
         role="tooltip"
         style={{ maxWidth: maxWidthStyle, zIndex: 9999999 }}
-        className={`absolute z-[9999999] pointer-events-none hidden group-hover/tooltip:flex flex-col px-3 py-2 rounded-xl text-[12px] font-normal text-slate-100 bg-[#0c0f1e]/95 backdrop-blur-md border border-white/10 shadow-[0_8px_32px_rgba(0,0,0,0.6)] w-max leading-snug select-none animate-fade-in ${positionClasses} ${contentClassName}`}
+        className={`absolute z-[9999999] pointer-events-none hidden group-hover/tooltip:flex flex-col px-3 py-2 rounded-xl text-[12px] font-normal ${tooltipSurfaceClass} w-max leading-snug select-none animate-fade-in ${positionClasses} ${contentClassName}`}
       >
         {content}
 
@@ -232,6 +238,7 @@ export interface InfoTooltipProps {
   portal?: boolean
   className?: string
   iconClassName?: string
+  surface?: 'light' | 'dark'
 }
 
 export const InfoTooltip: React.FC<InfoTooltipProps> = ({
@@ -251,13 +258,14 @@ export const InfoTooltip: React.FC<InfoTooltipProps> = ({
       align={align}
       maxWidth={maxWidth}
       portal={portal}
+      surface="light"
       className={`shrink-0 ${className}`}
     >
       <Info
         size={size}
         className={
           iconClassName ||
-          'w-3.5 h-3.5 text-slate-400 hover:text-indigo-300 cursor-help transition-colors'
+          'w-3.5 h-3.5 text-[var(--v2-ink-muted)] hover:text-[var(--v2-accent)] cursor-help transition-colors'
         }
       />
     </Tooltip>

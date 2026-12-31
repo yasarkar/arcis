@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react'
 import { createPortal } from 'react-dom'
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock'
 import { usePrivacy } from '../hooks/usePrivacy'
+import { PRIVACY_LOCK_LABEL } from '../types/privacy'
 import {
   X,
   Check,
@@ -124,9 +125,30 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ isOpen, onClose, ite
 
   const formatReceiptAddress = (addr?: string) => formatAddress(addr, 8, 8)
 
+  const statusPillStyle =
+    item.status === 'failed'
+      ? {
+          background: 'var(--v2-danger-soft)',
+          color: 'var(--v2-danger)',
+          borderColor: 'rgba(200, 30, 30, 0.24)',
+        }
+      : item.status === 'pending'
+      ? {
+          background: 'var(--v2-testnet-soft)',
+          color: 'var(--v2-testnet)',
+          borderColor: 'rgba(163, 81, 10, 0.26)',
+        }
+      : {
+          background: 'var(--v2-mainnet-soft)',
+          color: 'var(--v2-mainnet-text)',
+          borderColor: 'rgba(8, 115, 81, 0.24)',
+        }
+
   return createPortal(
     <div
-      className="fixed inset-0 z-[200] flex items-center justify-center p-4 bg-black/75 backdrop-blur-md animate-fade-in overscroll-contain touch-none"
+      data-arcis-surface="light"
+      className="fixed inset-0 z-[200] flex items-center justify-center p-4 backdrop-blur-md animate-fade-in overscroll-contain touch-none"
+      style={{ backgroundColor: 'var(--v2-scrim)' }}
       onClick={onClose}
       role="dialog"
       aria-modal="true"
@@ -135,113 +157,71 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ isOpen, onClose, ite
       <div
         ref={modalCardRef}
         tabIndex={-1}
-        className="w-full max-w-lg rounded-3xl overflow-hidden shadow-2xl relative border flex flex-col max-h-[88vh] m-auto focus:outline-none"
-        style={{
-          background: 'linear-gradient(180deg, rgba(17, 21, 38, 0.98) 0%, rgba(11, 13, 24, 0.99) 100%)',
-          borderColor: 'rgba(152, 150, 255, 0.3)',
-          boxShadow: '0 24px 64px -12px rgba(0, 0, 0, 0.9), 0 0 32px rgba(152, 150, 255, 0.15)',
-          fontFamily: 'var(--font-app)',
-        }}
+        className="w-full max-w-lg modal-unzoom-100 rounded-2xl overflow-hidden relative flex flex-col max-h-[88vh] m-auto focus:outline-none bg-[var(--v2-surface-solid)] border border-[var(--v2-border)] shadow-[0_28px_64px_-16px_rgba(11,26,51,0.24)]"
+        style={{ fontFamily: 'var(--v2-font-sans)' }}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-5 border-b border-white/[0.08] bg-white/[0.02]">
-          <div className="flex items-center gap-3">
-            <div
-              className="w-9 h-9 rounded-xl flex items-center justify-center border shadow-sm"
-              style={{
-                background: 'rgba(152, 150, 255, 0.12)',
-                borderColor: 'rgba(152, 150, 255, 0.3)',
-                color: 'var(--purple-1, #9896ff)',
-              }}
-            >
-              <FileText className="w-4 h-4" />
+        <div className="flex items-center justify-between gap-3 px-5 sm:px-6 py-4 border-b border-[var(--v2-border)] bg-[var(--v2-surface-subtle)]/35">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-xl flex items-center justify-center bg-[var(--v2-accent-soft)] text-[var(--v2-accent)] shrink-0">
+              <FileText className="w-4 h-4" aria-hidden="true" />
             </div>
-            <div>
+            <div className="min-w-0">
               <h2
                 id="receipt-modal-title"
-                className="text-sm font-bold text-white tracking-wider uppercase"
-                style={{ fontFamily: 'var(--font-display, Outfit, sans-serif)' }}
+                className="text-base font-semibold text-[var(--v2-ink)] tracking-[-0.015em] truncate"
               >
-                DIGITAL TRANSACTION RECEIPT
+                Digital transaction receipt
               </h2>
-              <span className="text-[11px] text-[var(--secondary-colors--sky-sync)] font-medium">
-                Arcis On-Chain Verified Invoice
+              <span className="text-xs text-[var(--v2-ink-muted)] font-medium block truncate">
+                Arcis on-chain verified invoice
               </span>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => setShowQrCode(true)}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer border shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--purple-1)]"
-              style={{
-                background: 'rgba(152, 150, 255, 0.12)',
-                borderColor: 'rgba(152, 150, 255, 0.3)',
-                color: 'var(--purple-1, #9896ff)',
-              }}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold text-[var(--v2-accent-hover)] hover:text-white bg-[var(--v2-accent-soft)] hover:bg-[var(--v2-accent)] border border-[var(--v2-accent)]/25 transition-[background-color,color,border-color] duration-150 cursor-pointer v2-focus-ring"
               title="Show Explorer Verification QR Code"
               aria-label="Show Explorer Verification QR Code"
             >
-              <QrCode className="w-3.5 h-3.5" />
-              <span>Show QR</span>
+              <QrCode className="w-3.5 h-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">Show QR</span>
             </button>
 
             <button
               type="button"
               onClick={onClose}
-              className="w-8 h-8 rounded-full flex items-center justify-center text-white/60 hover:text-white bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--purple-1)]"
+              className="w-8 h-8 rounded-full flex items-center justify-center text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] bg-[var(--v2-surface-subtle)] hover:bg-[var(--v2-accent-soft)] border border-[var(--v2-border)] transition-colors cursor-pointer v2-focus-ring"
               aria-label="Close receipt"
             >
-              <X className="w-4 h-4" />
+              <X className="w-4 h-4" aria-hidden="true" />
             </button>
           </div>
         </div>
 
         {/* Receipt Body */}
-        <div className="overflow-y-auto px-6 py-5 space-y-4 scrollbar-thin">
+        <div className="overflow-y-auto px-5 sm:px-6 py-5 space-y-4">
           {/* Status & Hero Amount Card */}
-          <div
-            className="p-4 rounded-2xl text-center space-y-2 relative overflow-hidden"
-            style={{
-              background: 'rgba(152, 150, 255, 0.05)',
-              border: '1px solid rgba(152, 150, 255, 0.18)',
-            }}
-          >
+          <div className="p-5 rounded-2xl text-center space-y-2.5 bg-[var(--v2-surface-subtle)]/65 border border-[var(--v2-border)]">
             {/* Status Pill */}
             <div
-              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-semibold border"
+              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-mono font-semibold border"
               style={{
-                fontFamily: 'var(--fonts--space-mono)',
-                background:
-                  item.status === 'failed'
-                    ? 'rgba(244, 63, 94, 0.1)'
-                    : item.status === 'pending'
-                    ? 'rgba(245, 158, 11, 0.1)'
-                    : 'rgba(1, 208, 98, 0.1)',
-                color:
-                  item.status === 'failed'
-                    ? '#f43f5e'
-                    : item.status === 'pending'
-                    ? '#f59e0b'
-                    : 'var(--earned-green, #01d062)',
-                borderColor:
-                  item.status === 'failed'
-                    ? 'rgba(244, 63, 94, 0.25)'
-                    : item.status === 'pending'
-                    ? 'rgba(245, 158, 11, 0.25)'
-                    : 'rgba(1, 208, 98, 0.25)',
-                letterSpacing: '0.04em',
+                fontFamily: 'var(--v2-font-mono)',
+                ...statusPillStyle,
               }}
             >
-              <StatusIcon className="w-3.5 h-3.5" />
+              <StatusIcon className="w-3.5 h-3.5" aria-hidden="true" />
               <span>
                 {item.status === 'failed'
-                  ? 'TRANSACTION FAILED'
+                  ? 'Transaction failed'
                   : item.status === 'pending'
-                  ? 'TRANSACTION PENDING'
-                  : 'TRANSACTION SUCCESSFUL'}
+                  ? 'Transaction pending'
+                  : 'Transaction confirmed'}
               </span>
             </div>
 
@@ -249,105 +229,82 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ isOpen, onClose, ite
             <div className="pt-1">
               {isMasked ? (
                 <div
-                  className="flex items-center justify-center gap-2 text-2xl font-bold text-white tracking-wider font-mono"
-                  aria-label="Encrypted transaction amount"
+                  className="flex items-center justify-center gap-2 text-2xl font-semibold text-[var(--v2-ink)] tracking-wider font-mono"
+                  aria-label="Hidden transaction amount"
                 >
                   <span>{settings.maskSymbol}</span>
                 </div>
               ) : item.type === 'swap' && item.amountIn && item.amountOut ? (
-                <div
-                  className="flex items-center justify-center gap-2 text-2xl font-bold text-white tabular-nums"
-                  style={{ fontFamily: 'var(--fonts--space-grotesk)' }}
-                >
+                <div className="flex flex-wrap items-center justify-center gap-2 text-2xl font-semibold text-[var(--v2-ink)] v2-tabular">
                   <div className="flex items-center gap-1.5">
                     {/* The receipt is the detail view: exact digits, never the rounded table value. */}
                     <span>{formatAmountExact(item.amountIn)}</span>
                     {renderTokenIcon(item.tokenIn)}
                   </div>
-                  <span className="text-white/40 text-sm">→</span>
-                  <div className="flex items-center gap-1.5 text-white">
+                  <span className="text-[var(--v2-accent)] text-base" aria-hidden="true">→</span>
+                  <div className="flex items-center gap-1.5">
                     <span>{formatAmountExact(item.amountOut)}</span>
                     {renderTokenIcon(item.tokenOut)}
                   </div>
                 </div>
               ) : item.type === 'add_liquidity' && item.amountB && item.tokenB ? (
-                <div
-                  className="flex items-center justify-center gap-2 text-2xl font-bold text-white tabular-nums"
-                  style={{ fontFamily: 'var(--fonts--space-grotesk)' }}
-                >
+                <div className="flex flex-wrap items-center justify-center gap-2 text-2xl font-semibold text-[var(--v2-ink)] v2-tabular">
                   <div className="flex items-center gap-1.5">
                     <span>+{formatAmountExact(item.amount)}</span>
                     {renderTokenIcon(item.tokenSymbol)}
                   </div>
-                  <span className="text-white/40 text-sm">+</span>
+                  <span className="text-[var(--v2-ink-muted)] text-base">+</span>
                   <div className="flex items-center gap-1.5">
                     <span>{formatAmountExact(item.amountB)}</span>
                     {renderTokenIcon(item.tokenB)}
                   </div>
                 </div>
-              ) : item.type === 'harvest' && item.claimedRewards?.length ? (
-                <div
-                  className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 text-2xl font-bold text-white tabular-nums"
-                  style={{ fontFamily: 'var(--fonts--space-grotesk)' }}
-                >
+              ) : (item.type === 'harvest' || item.poolAction?.action === 'claim_rewards') && item.claimedRewards?.length ? (
+                <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 text-2xl font-semibold text-[var(--v2-ink)] v2-tabular">
                   {item.claimedRewards.map((reward, idx) => (
                     <div key={`${reward.symbol}-${idx}`} className="flex items-center gap-1.5">
                       <span>+{formatAmountExact(reward.amount)}</span>
                       {renderTokenIcon(reward.symbol)}
-                      <span className="text-sm font-semibold text-white/70" style={{ fontFamily: 'var(--font-app)' }}>
+                      <span className="text-sm font-semibold text-[var(--v2-ink-muted)]">
                         {reward.symbol}
                       </span>
                     </div>
                   ))}
                 </div>
               ) : (
-                <div
-                  className="flex items-center justify-center gap-2 text-3xl font-bold text-white tabular-nums"
-                  style={{ fontFamily: 'var(--fonts--space-grotesk)' }}
-                >
+                <div className="flex flex-wrap items-center justify-center gap-2 text-3xl font-semibold text-[var(--v2-ink)] tracking-[-0.025em] v2-tabular">
                   <span>
-                    {item.type === 'add_liquidity' || item.type === 'harvest'
+                    {item.poolAction ? `${item.poolAction.direction === 'out' || mainnetAction === 'close_loan' ? '−' : '+'}${formatAmountExact(item.amount)}`
+                      : item.type === 'add_liquidity' || item.type === 'harvest'
                       ? `+${formatAmountExact(item.amount)}`
                       : item.type === 'remove_liquidity'
                       ? `-${formatAmountExact(item.amount)}`
                       : formatAmountExact(item.amount)}
                   </span>
                   {renderTokenIcon(item.tokenSymbol)}
-                  <span className="text-base font-semibold text-white/70" style={{ fontFamily: 'var(--font-app)' }}>{item.tokenSymbol}</span>
+                  <span className="text-base font-semibold text-[var(--v2-ink-muted)]">{item.tokenSymbol}</span>
                 </div>
               )}
             </div>
 
-            <div className="text-[11px] text-[var(--secondary-colors--sky-sync)] flex items-center justify-center gap-1.5 font-medium">
-              <Clock className="w-3.5 h-3.5 text-[var(--purple-1)] opacity-80" />
+            <div className="text-xs text-[var(--v2-ink-muted)] flex items-center justify-center gap-1.5 font-medium v2-tabular">
+              <Clock className="w-3.5 h-3.5 text-[var(--v2-accent)]" aria-hidden="true" />
               <span>{formatUtcTime(item.timestamp)} UTC</span>
             </div>
           </div>
 
           {/* On-Chain Transaction Memo Card */}
           {item.memo && !isMasked && (
-            <div
-              className="p-4 rounded-2xl space-y-2.5 animate-fade-in relative overflow-hidden"
-              style={{
-                background: 'linear-gradient(135deg, rgba(152, 150, 255, 0.1) 0%, rgba(99, 102, 241, 0.05) 100%)',
-                border: '1px solid rgba(152, 150, 255, 0.28)',
-                boxShadow: '0 8px 24px -6px rgba(152, 150, 255, 0.12)',
-              }}
-            >
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-1.5 text-xs font-semibold text-white">
-                  <FileText className="w-3.5 h-3.5 text-[var(--purple-1)]" />
-                  <span style={{ fontFamily: 'var(--fonts--space-mono)', letterSpacing: '0.04em' }}>ON-CHAIN MEMO & INVOICE</span>
+            <div className="p-4 rounded-2xl space-y-2.5 animate-fade-in bg-[var(--v2-accent-soft)]/60 border border-[var(--v2-accent)]/22">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--v2-ink)]">
+                  <FileText className="w-3.5 h-3.5 text-[var(--v2-accent)]" aria-hidden="true" />
+                  <span>On-chain memo &amp; invoice</span>
                 </div>
                 {item.memoIndex !== undefined && (
                   <span
-                    className="text-[10px] px-2 py-0.5 rounded font-bold border"
-                    style={{
-                      fontFamily: 'var(--fonts--space-mono)',
-                      background: 'rgba(152, 150, 255, 0.15)',
-                      color: 'var(--purple-1, #9896ff)',
-                      borderColor: 'rgba(152, 150, 255, 0.3)',
-                    }}
+                    className="text-[10px] px-2 py-0.5 rounded-full font-mono font-semibold bg-[var(--v2-surface-solid)] text-[var(--v2-accent-hover)] border border-[var(--v2-accent)]/25 v2-tabular"
+                    style={{ fontFamily: 'var(--v2-font-mono)' }}
                   >
                     Memo #{item.memoIndex}
                   </span>
@@ -355,41 +312,30 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ isOpen, onClose, ite
               </div>
 
               {/* Memo Note Body */}
-              <div
-                className="p-3 rounded-xl text-white text-xs font-medium leading-relaxed"
-                style={{
-                  background: 'rgba(11, 13, 24, 0.85)',
-                  border: '1px solid rgba(152, 150, 255, 0.2)',
-                }}
-              >
+              <div className="p-3 rounded-xl text-[var(--v2-ink)] text-xs font-medium leading-relaxed bg-[var(--v2-surface-solid)] border border-[var(--v2-border)]">
                 {item.memo}
               </div>
 
               {/* Memo ID with Copy */}
               {item.memoId && (
                 <div
-                  className="flex items-center justify-between text-[11px] p-2.5 rounded-xl border"
-                  style={{
-                    fontFamily: 'var(--fonts--space-mono)',
-                    background: 'rgba(255, 255, 255, 0.03)',
-                    borderColor: 'rgba(255, 255, 255, 0.06)',
-                    color: 'rgba(255, 255, 255, 0.75)',
-                  }}
+                  className="flex items-center justify-between text-[11px] p-2.5 rounded-xl bg-[var(--v2-surface-solid)]/85 border border-[var(--v2-border)] text-[var(--v2-ink-muted)]"
+                  style={{ fontFamily: 'var(--v2-font-mono)' }}
                 >
-                  <span className="truncate max-w-[240px] sm:max-w-[320px] tabular-nums">
+                  <span className="truncate max-w-[240px] sm:max-w-[320px] v2-tabular">
                     Memo ID: {item.memoId}
                   </span>
                   <button
                     type="button"
                     onClick={() => handleCopyText(item.memoId!, 'memoId')}
-                    className="text-[var(--secondary-colors--sky-sync)] hover:text-white flex items-center gap-1 ml-2 shrink-0 cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--purple-1)] rounded px-1"
+                    className="text-[var(--v2-accent)] hover:text-[var(--v2-accent-hover)] flex items-center gap-1 ml-2 shrink-0 cursor-pointer transition-colors v2-focus-ring rounded-sm px-1"
                   >
                     {copiedField === 'memoId' ? (
-                      <Check className="w-3 h-3 text-[var(--earned-green)]" />
+                      <Check className="w-3 h-3 text-[var(--v2-mainnet-text)]" aria-hidden="true" />
                     ) : (
-                      <Copy className="w-3 h-3" />
+                      <Copy className="w-3 h-3" aria-hidden="true" />
                     )}
-                    <span className="text-[10px]">{copiedField === 'memoId' ? 'Copied' : 'Copy'}</span>
+                    <span className="text-[10px] font-semibold">{copiedField === 'memoId' ? 'Copied' : 'Copy'}</span>
                   </button>
                 </div>
               )}
@@ -397,47 +343,75 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ isOpen, onClose, ite
           )}
 
           {/* Specifications Table */}
-          <div
-            className="p-4 rounded-2xl space-y-2 text-xs"
-            style={{
-              background: 'rgba(255, 255, 255, 0.02)',
-              border: '1px solid rgba(255, 255, 255, 0.07)',
-            }}
-          >
+          <div className="px-4 py-2 rounded-2xl text-xs bg-[var(--v2-surface-subtle)]/45 border border-[var(--v2-border)] divide-y divide-[var(--v2-border)]">
             {/* Operation Type */}
-            <div className="flex justify-between items-center py-1.5 border-b border-white/[0.06]">
-              <span className="text-[var(--secondary-colors--sky-sync)] opacity-80">Operation</span>
-              <span className="text-white font-medium capitalize">
+            <div className="flex justify-between items-center py-2.5 gap-3">
+              <span className="text-[var(--v2-ink-muted)]">Operation</span>
+              <span className="text-[var(--v2-ink)] font-semibold capitalize text-right">
                 {operationLabel}
               </span>
             </div>
 
+            {item.poolAction && (
+              <div className="py-2.5 space-y-1.5 text-xs text-[var(--v2-ink-muted)] v2-tabular break-all">
+                <div className="flex justify-between gap-3">
+                  <span>Protocol</span>
+                  <span className="font-medium text-[var(--v2-ink)] text-right">{item.poolAction.protocol} · {item.poolAction.productId}</span>
+                </div>
+                {item.poolAction.loanId && (
+                  <div className="flex justify-between gap-3">
+                    <span>Loan</span>
+                    <span className="font-mono text-[var(--v2-ink)] text-right">{item.poolAction.loanId}</span>
+                  </div>
+                )}
+                {item.poolAction.action !== 'claim_rewards' && (
+                  <>
+                    <div className="flex justify-between gap-3">
+                      <span>Gross</span>
+                      <span className="font-medium text-[var(--v2-ink)] text-right">{item.poolAction.gross} {item.tokenSymbol}</span>
+                    </div>
+                    <div className="flex justify-between gap-3">
+                      <span>Net</span>
+                      <span className="font-medium text-[var(--v2-ink)] text-right">{item.poolAction.net ?? '—'} {item.tokenSymbol}</span>
+                    </div>
+                    <div className="flex justify-between gap-3">
+                      <span>Protocol fee</span>
+                      <span className="font-medium text-[var(--v2-ink)] text-right">{item.poolAction.fee ?? '—'}</span>
+                    </div>
+                  </>
+                )}
+                {item.poolAction.collateral && (
+                  <div className="flex justify-between gap-3">
+                    <span>Collateral returned</span>
+                    <span className="font-medium text-[var(--v2-ink)] text-right">{item.poolAction.collateral.amount} {item.poolAction.collateral.symbol}</span>
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Pool / Vault Name if present */}
             {item.poolName && (
-              <div className="flex justify-between items-center py-1.5 border-b border-white/[0.06]">
-                <span className="text-[var(--secondary-colors--sky-sync)] opacity-80">Pool / Vault</span>
-                <span className="text-white font-medium">{item.poolName}</span>
+              <div className="flex justify-between items-center py-2.5 gap-3">
+                <span className="text-[var(--v2-ink-muted)]">Pool / Vault</span>
+                <span className="text-[var(--v2-ink)] font-medium text-right">{item.poolName}</span>
               </div>
             )}
 
             {/* AI Service Name if present */}
             {item.serviceName && (
-              <div className="flex justify-between items-center py-1.5 border-b border-white/[0.06]">
-                <span className="text-[var(--secondary-colors--sky-sync)] opacity-80">Service</span>
-                <span className="text-white font-medium">{item.serviceName}</span>
+              <div className="flex justify-between items-center py-2.5 gap-3">
+                <span className="text-[var(--v2-ink-muted)]">Service</span>
+                <span className="text-[var(--v2-ink)] font-medium text-right">{item.serviceName}</span>
               </div>
             )}
 
             {/* LP Shares Minted if present */}
             {item.lpMinted && (
-              <div className="flex justify-between items-center py-1.5 border-b border-white/[0.06]">
-                <span className="text-[var(--secondary-colors--sky-sync)] opacity-80">LP Tokens Minted</span>
+              <div className="flex justify-between items-center py-2.5 gap-3">
+                <span className="text-[var(--v2-ink-muted)]">LP tokens minted</span>
                 <span
-                  className="font-medium tabular-nums"
-                  style={{
-                    fontFamily: 'var(--fonts--space-mono)',
-                    color: 'var(--earned-green, #01d062)',
-                  }}
+                  className="font-mono font-semibold v2-tabular text-[var(--v2-mainnet-text)]"
+                  style={{ fontFamily: 'var(--v2-font-mono)' }}
                 >
                   {item.lpMinted}
                 </span>
@@ -446,11 +420,11 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ isOpen, onClose, ite
 
             {/* Pool Share if present */}
             {item.poolShare !== undefined && item.poolShare > 0 && (
-              <div className="flex justify-between items-center py-1.5 border-b border-white/[0.06]">
-                <span className="text-[var(--secondary-colors--sky-sync)] opacity-80">Pool Share</span>
+              <div className="flex justify-between items-center py-2.5 gap-3">
+                <span className="text-[var(--v2-ink-muted)]">Pool share</span>
                 <span
-                  className="font-medium tabular-nums text-[var(--purple-1)]"
-                  style={{ fontFamily: 'var(--fonts--space-mono)' }}
+                  className="font-mono font-semibold v2-tabular text-[var(--v2-accent-hover)]"
+                  style={{ fontFamily: 'var(--v2-font-mono)' }}
                 >
                   {item.poolShare}%
                 </span>
@@ -458,8 +432,8 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ isOpen, onClose, ite
             )}
 
             {/* Network */}
-            <div className="flex justify-between items-center py-1.5 border-b border-white/[0.06]">
-              <span className="text-[var(--secondary-colors--sky-sync)] opacity-80">Chain</span>
+            <div className="flex justify-between items-center py-2.5 gap-3">
+              <span className="text-[var(--v2-ink-muted)]">Chain</span>
               <div className="flex items-center gap-1.5 flex-wrap justify-end">
                 <div className="w-4 h-4 rounded-full overflow-hidden flex items-center justify-center shrink-0">
                   <ChainIcon
@@ -468,10 +442,10 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ isOpen, onClose, ite
                     className="rounded-full"
                   />
                 </div>
-                <span className="text-white font-medium">{getChainDisplayName(sourceChain)}</span>
+                <span className="text-[var(--v2-ink)] font-medium">{getChainDisplayName(sourceChain)}</span>
                 {destChain && destChain !== sourceChain && (
                   <>
-                    <span className="text-[var(--purple-1)] font-bold text-xs">→</span>
+                    <span className="text-[var(--v2-accent)] font-bold text-xs" aria-hidden="true">→</span>
                     <div className="w-4 h-4 rounded-full overflow-hidden flex items-center justify-center shrink-0">
                       <ChainIcon
                         chainKeyOrIconId={destChain}
@@ -479,7 +453,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ isOpen, onClose, ite
                         className="rounded-full"
                       />
                     </div>
-                    <span className="text-white font-medium">{getChainDisplayName(destChain)}</span>
+                    <span className="text-[var(--v2-ink)] font-medium">{getChainDisplayName(destChain)}</span>
                   </>
                 )}
               </div>
@@ -487,34 +461,34 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ isOpen, onClose, ite
 
             {/* Recipient */}
             {item.recipient && (
-              <div className="flex justify-between items-center py-1.5 border-b border-white/[0.06]">
-                <span className="text-[var(--secondary-colors--sky-sync)] opacity-80">Recipient</span>
+              <div className="flex justify-between items-center py-2.5 gap-3">
+                <span className="text-[var(--v2-ink-muted)]">Recipient</span>
                 {isMasked ? (
-                  <span className="font-mono text-white tracking-wider font-semibold">*****</span>
+                  <span className="font-mono text-[var(--v2-ink)] tracking-wider font-semibold">*****</span>
                 ) : (
                   <div className="flex items-center gap-1.5">
                     <a
                       href={recipientExplorerUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 text-white hover:text-[var(--purple-1)] transition-colors font-medium cursor-pointer group/recip select-none tabular-nums"
-                      style={{ fontFamily: 'var(--fonts--space-mono)' }}
+                      className="inline-flex items-center gap-1.5 text-[var(--v2-ink)] hover:text-[var(--v2-accent)] transition-colors font-medium cursor-pointer group/recip select-none v2-tabular rounded-sm v2-focus-ring"
+                      style={{ fontFamily: 'var(--v2-font-mono)' }}
                       title={recipientExplorerUrl}
                     >
                       <span>{formatReceiptAddress(item.recipient)}</span>
-                      <ExternalLink className="w-3 h-3 text-[var(--secondary-colors--sky-sync)] group-hover/recip:text-[var(--purple-1)] transition-colors opacity-70 group-hover/recip:opacity-100 shrink-0" />
+                      <ExternalLink className="w-3 h-3 text-[var(--v2-ink-muted)] group-hover/recip:text-[var(--v2-accent)] transition-colors shrink-0" aria-hidden="true" />
                     </a>
                     <button
                       type="button"
                       onClick={() => void handleCopyText(item.recipient!, 'recipient')}
-                      className="p-1 text-[var(--secondary-colors--sky-sync)] hover:text-white transition-colors cursor-pointer rounded focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--purple-1)]"
+                      className="p-1 text-[var(--v2-ink-muted)] hover:text-[var(--v2-accent)] hover:bg-[var(--v2-accent-soft)] transition-colors cursor-pointer rounded-md v2-focus-ring"
                       title="Copy Recipient"
                       aria-label="Copy recipient address"
                     >
                       {copiedField === 'recipient' ? (
-                        <Check className="w-3 h-3 text-[var(--earned-green)]" />
+                        <Check className="w-3 h-3 text-[var(--v2-mainnet-text)]" aria-hidden="true" />
                       ) : (
-                        <Copy className="w-3 h-3" />
+                        <Copy className="w-3 h-3" aria-hidden="true" />
                       )}
                     </button>
                   </div>
@@ -523,34 +497,34 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ isOpen, onClose, ite
             )}
 
             {/* Transaction Hash */}
-            <div className="flex justify-between items-center py-1.5 border-b border-white/[0.06] last:border-b-0">
-              <span className="text-[var(--secondary-colors--sky-sync)] opacity-80">
-                {item.type === 'bridge' && item.destTxHash ? 'Dest Mint Hash' : 'Tx Hash'}
+            <div className="flex justify-between items-center py-2.5 gap-3">
+              <span className="text-[var(--v2-ink-muted)]">
+                {item.type === 'bridge' && item.destTxHash ? 'Dest mint hash' : 'Tx hash'}
               </span>
               <div className="flex items-center gap-1.5">
                 <a
                   href={explorerUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 text-white hover:text-[var(--purple-1)] transition-colors font-medium cursor-pointer group/tx select-none tabular-nums"
-                  style={{ fontFamily: 'var(--fonts--space-mono)' }}
+                  className="inline-flex items-center gap-1.5 text-[var(--v2-ink)] hover:text-[var(--v2-accent)] transition-colors font-medium cursor-pointer group/tx select-none v2-tabular rounded-sm v2-focus-ring"
+                  style={{ fontFamily: 'var(--v2-font-mono)' }}
                   title={explorerUrl}
                 >
                   <span>{formatReceiptAddress(displayTxHash)}</span>
-                  <ExternalLink className="w-3 h-3 text-[var(--secondary-colors--sky-sync)] group-hover/tx:text-[var(--purple-1)] transition-colors opacity-70 group-hover/tx:opacity-100 shrink-0" />
+                  <ExternalLink className="w-3 h-3 text-[var(--v2-ink-muted)] group-hover/tx:text-[var(--v2-accent)] transition-colors shrink-0" aria-hidden="true" />
                 </a>
                 {!isMasked && (
                   <button
                     type="button"
                     onClick={() => void handleCopyText(displayTxHash, 'txHash')}
-                    className="p-1 text-[var(--secondary-colors--sky-sync)] hover:text-white transition-colors cursor-pointer rounded focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--purple-1)]"
+                    className="p-1 text-[var(--v2-ink-muted)] hover:text-[var(--v2-accent)] hover:bg-[var(--v2-accent-soft)] transition-colors cursor-pointer rounded-md v2-focus-ring"
                     title="Copy Tx Hash"
                     aria-label="Copy transaction hash"
                   >
                     {copiedField === 'txHash' ? (
-                      <Check className="w-3 h-3 text-[var(--earned-green)]" />
+                      <Check className="w-3 h-3 text-[var(--v2-mainnet-text)]" aria-hidden="true" />
                     ) : (
-                      <Copy className="w-3 h-3" />
+                      <Copy className="w-3 h-3" aria-hidden="true" />
                     )}
                   </button>
                 )}
@@ -558,32 +532,32 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ isOpen, onClose, ite
             </div>
 
             {item.type === 'bridge' && item.destTxHash && item.txHash && (
-              <div className="flex justify-between items-center py-1.5 border-b border-white/[0.06] last:border-b-0">
-                <span className="text-[var(--secondary-colors--sky-sync)] opacity-80">Source Burn Hash</span>
+              <div className="flex justify-between items-center py-2.5 gap-3">
+                <span className="text-[var(--v2-ink-muted)]">Source burn hash</span>
                 <div className="flex items-center gap-1.5">
                   <a
                     href={getExplorerTxUrl(sourceChain, item.txHash, itemMode)}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 text-white hover:text-[var(--purple-1)] transition-colors font-medium cursor-pointer group/tx select-none tabular-nums"
-                    style={{ fontFamily: 'var(--fonts--space-mono)' }}
+                    className="inline-flex items-center gap-1.5 text-[var(--v2-ink)] hover:text-[var(--v2-accent)] transition-colors font-medium cursor-pointer group/tx select-none v2-tabular rounded-sm v2-focus-ring"
+                    style={{ fontFamily: 'var(--v2-font-mono)' }}
                     title={getExplorerTxUrl(sourceChain, item.txHash, itemMode)}
                   >
                     <span>{formatReceiptAddress(item.txHash)}</span>
-                    <ExternalLink className="w-3 h-3 text-[var(--secondary-colors--sky-sync)] group-hover/tx:text-[var(--purple-1)] transition-colors opacity-70 group-hover/tx:opacity-100 shrink-0" />
+                    <ExternalLink className="w-3 h-3 text-[var(--v2-ink-muted)] group-hover/tx:text-[var(--v2-accent)] transition-colors shrink-0" aria-hidden="true" />
                   </a>
                   {!isMasked && (
                     <button
                       type="button"
                       onClick={() => void handleCopyText(item.txHash, 'sourceTxHash')}
-                      className="p-1 text-[var(--secondary-colors--sky-sync)] hover:text-white transition-colors cursor-pointer rounded focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--purple-1)]"
+                      className="p-1 text-[var(--v2-ink-muted)] hover:text-[var(--v2-accent)] hover:bg-[var(--v2-accent-soft)] transition-colors cursor-pointer rounded-md v2-focus-ring"
                       title="Copy Source Burn Hash"
                       aria-label="Copy source burn hash"
                     >
                       {copiedField === 'sourceTxHash' ? (
-                        <Check className="w-3 h-3 text-[var(--earned-green)]" />
+                        <Check className="w-3 h-3 text-[var(--v2-mainnet-text)]" aria-hidden="true" />
                       ) : (
-                        <Copy className="w-3 h-3" />
+                        <Copy className="w-3 h-3" aria-hidden="true" />
                       )}
                     </button>
                   )}
@@ -593,11 +567,11 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ isOpen, onClose, ite
 
             {/* Privacy Mode */}
             {isMasked && (
-              <div className="flex justify-between items-center py-1.5 border-b border-white/[0.06] last:border-b-0">
-                <span className="text-[var(--secondary-colors--sky-sync)] opacity-80">Privacy Protection</span>
-                <span className="text-[var(--purple-1)] font-semibold flex items-center gap-1.5">
-                  <ShieldCheck className="w-3.5 h-3.5 text-[var(--purple-1)]" />
-                  <span>APS Encrypted Send</span>
+              <div className="flex justify-between items-center py-2.5 gap-3">
+                <span className="text-[var(--v2-ink-muted)]">Privacy lock</span>
+                <span className="text-[var(--v2-accent-hover)] font-semibold flex items-center gap-1.5 text-right">
+                  <ShieldCheck className="w-3.5 h-3.5 text-[var(--v2-accent)] shrink-0" aria-hidden="true" />
+                  <span>{PRIVACY_LOCK_LABEL}</span>
                 </span>
               </div>
             )}
@@ -605,20 +579,15 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ isOpen, onClose, ite
         </div>
 
         {/* Action Footer */}
-        <div className="px-6 py-4 border-t border-white/[0.08] bg-white/[0.01]">
+        <div className="px-5 sm:px-6 py-4 border-t border-[var(--v2-border)] bg-[var(--v2-surface-subtle)]/30">
           <a
             href={explorerUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="w-full py-3 px-4 rounded-xl text-xs font-bold tracking-wider uppercase transition-all flex items-center justify-center gap-2 cursor-pointer text-white shadow-lg group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--purple-1)]"
-            style={{
-              fontFamily: 'var(--fonts--space-mono)',
-              background: 'linear-gradient(135deg, #6366f1 0%, #a855f7 50%, #7c3aed 100%)',
-              boxShadow: '0 4px 20px rgba(99, 102, 241, 0.35)',
-            }}
+            className="meridian-cta-btn w-full py-3 px-6 rounded-full text-sm font-semibold bg-[var(--v2-accent)] hover:bg-[var(--v2-accent-hover)] text-white shadow-[0_14px_32px_-10px_rgba(11,83,191,0.48)] transition-[transform,background-color,box-shadow] duration-150 active:scale-[0.98] flex items-center justify-center gap-2 cursor-pointer group v2-focus-ring"
           >
             <span>View on Explorer</span>
-            <ExternalLink className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+            <ExternalLink className="w-4 h-4 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" aria-hidden="true" />
           </a>
         </div>
       </div>
@@ -626,7 +595,9 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ isOpen, onClose, ite
       {/* Separate QR Code Modal Popup Window */}
       {showQrCode && (
         <div
-          className="fixed inset-0 z-[210] flex items-center justify-center p-4 bg-black/75 backdrop-blur-md animate-fade-in"
+          data-arcis-surface="light"
+          className="fixed inset-0 z-[210] flex items-center justify-center p-4 backdrop-blur-md animate-fade-in"
+          style={{ backgroundColor: 'var(--v2-scrim)' }}
           onClick={() => setShowQrCode(false)}
           role="dialog"
           aria-modal="true"
@@ -635,47 +606,38 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ isOpen, onClose, ite
           <div
             ref={qrCardRef}
             tabIndex={-1}
-            className="w-full max-w-sm rounded-3xl p-6 shadow-2xl relative border flex flex-col items-center text-center space-y-4 animate-scale-in focus:outline-none"
-            style={{
-              background: 'linear-gradient(180deg, rgba(17, 21, 38, 0.98) 0%, rgba(11, 13, 24, 0.99) 100%)',
-              borderColor: 'rgba(152, 150, 255, 0.35)',
-              boxShadow: '0 24px 64px -12px rgba(0, 0, 0, 0.9), 0 0 32px rgba(152, 150, 255, 0.2)',
-              fontFamily: 'var(--font-app)',
-            }}
+            className="w-full max-w-sm modal-unzoom-100 rounded-2xl p-6 relative flex flex-col items-center text-center space-y-4 animate-scale-in focus:outline-none bg-[var(--v2-surface-solid)] border border-[var(--v2-border)] shadow-[0_28px_64px_-16px_rgba(11,26,51,0.24)]"
+            style={{ fontFamily: 'var(--v2-font-sans)' }}
             onClick={(e) => e.stopPropagation()}
           >
             {/* Header with Close */}
-            <div className="w-full flex items-center justify-between pb-3 border-b border-white/[0.08]">
-              <div className="flex items-center gap-2 text-white font-bold text-sm" style={{ fontFamily: 'var(--font-display, Outfit, sans-serif)' }}>
-                <QrCode className="w-4 h-4 text-[var(--purple-1)]" />
-                <span id="qr-modal-title">Verification QR Code</span>
+            <div className="w-full flex items-center justify-between pb-3 border-b border-[var(--v2-border)]">
+              <div className="flex items-center gap-2 text-[var(--v2-ink)] font-semibold text-sm">
+                <QrCode className="w-4 h-4 text-[var(--v2-accent)]" aria-hidden="true" />
+                <span id="qr-modal-title">Verification QR code</span>
               </div>
               <button
                 type="button"
                 onClick={() => setShowQrCode(false)}
-                className="w-7 h-7 rounded-full flex items-center justify-center text-white/60 hover:text-white bg-white/[0.04] hover:bg-white/[0.1] border border-white/[0.08] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--purple-1)]"
+                className="w-7 h-7 rounded-full flex items-center justify-center text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] bg-[var(--v2-surface-subtle)] hover:bg-[var(--v2-accent-soft)] border border-[var(--v2-border)] transition-colors cursor-pointer v2-focus-ring"
                 aria-label="Close QR code"
               >
-                <X className="w-3.5 h-3.5" />
+                <X className="w-3.5 h-3.5" aria-hidden="true" />
               </button>
             </div>
 
-            {/* QR Code Graphic in Refined Luxury Card */}
-            <div
-              className="p-4 rounded-2xl shadow-xl border border-white/20"
-              style={{
-                background: '#f8fafc',
-                boxShadow: '0 8px 32px -4px rgba(152, 150, 255, 0.25)',
-              }}
-            >
+            {/* QR Code Graphic */}
+            <div className="p-4 rounded-2xl bg-[var(--v2-surface-solid)] border border-[var(--v2-border)] shadow-[0_12px_32px_-12px_rgba(11,83,191,0.18)]">
               <svg
                 viewBox={`0 0 ${qrMatrix.length} ${qrMatrix.length}`}
                 className="w-48 h-48"
                 shapeRendering="crispEdges"
+                role="img"
+                aria-label={`QR code linking to ${explorerUrl}`}
               >
                 {qrMatrix.map((row, r) =>
                   row.map((cell, c) =>
-                    cell ? <rect key={`${r}-${c}`} x={c} y={r} width={1} height={1} fill="#0b0d18" /> : null
+                    cell ? <rect key={`${r}-${c}`} x={c} y={r} width={1} height={1} fill="#0B1A33" /> : null
                   )
                 )}
               </svg>
@@ -683,12 +645,12 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ isOpen, onClose, ite
 
             {/* Information & Explorer details */}
             <div className="space-y-1">
-              <p className="text-xs font-semibold text-white">
+              <p className="text-xs font-semibold text-[var(--v2-ink)]">
                 Scan to verify on {getChainDisplayName(targetChain) || 'Arc Explorer'}
               </p>
               <p
-                className="text-[11px] text-[var(--secondary-colors--sky-sync)] truncate max-w-[280px] tabular-nums"
-                style={{ fontFamily: 'var(--fonts--space-mono)' }}
+                className="text-[11px] text-[var(--v2-ink-muted)] truncate max-w-[280px] v2-tabular"
+                style={{ fontFamily: 'var(--v2-font-mono)' }}
               >
                 {formatReceiptAddress(displayTxHash)}
               </p>
@@ -699,14 +661,9 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ isOpen, onClose, ite
                 href={explorerUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="w-full py-2.5 px-4 rounded-xl text-xs font-semibold tracking-wide transition-all flex items-center justify-center gap-1.5 cursor-pointer text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--purple-1)]"
-                style={{
-                  fontFamily: 'var(--fonts--space-mono)',
-                  background: 'linear-gradient(135deg, #6366f1 0%, #a855f7 100%)',
-                  boxShadow: '0 4px 16px rgba(152, 150, 255, 0.3)',
-                }}
+                className="meridian-cta-btn w-full py-2.5 px-5 rounded-full text-xs font-semibold transition-[transform,background-color,box-shadow] duration-150 active:scale-[0.98] flex items-center justify-center gap-1.5 cursor-pointer text-white bg-[var(--v2-accent)] hover:bg-[var(--v2-accent-hover)] shadow-[0_10px_24px_-8px_rgba(11,83,191,0.45)] v2-focus-ring"
               >
-                <ExternalLink className="w-3.5 h-3.5" />
+                <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>Open in Block Explorer</span>
               </a>
             </div>

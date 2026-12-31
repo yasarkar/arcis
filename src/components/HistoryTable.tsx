@@ -1054,7 +1054,7 @@ export default function HistoryTable({ walletAddress }: HistoryTableProps = {}) 
             aiSpentUsdc += val
           }
         }
-      } else if (item.type === 'harvest' && item.claimedRewards?.length) {
+      } else if ((item.type === 'harvest' || item.poolAction?.action === 'claim_rewards') && item.claimedRewards?.length) {
         for (const reward of item.claimedRewards) {
           if (isUsdcSymbol(reward.symbol)) {
             const val = parseFloat(reward.amount)
@@ -1103,6 +1103,10 @@ export default function HistoryTable({ walletAddress }: HistoryTableProps = {}) 
 
   const chainCount = kpiStats.activeChains.length
   const maxVisibleChains = 10
+  const overflowChainCount = Math.max(0, chainCount - maxVisibleChains)
+  const totalVisibleChainSlots = Math.min(chainCount, maxVisibleChains) + (overflowChainCount > 0 ? 1 : 0)
+  const chainSpreadPx =
+    chainCount <= 6 ? 12 : chainCount <= 7 ? 10 : chainCount <= 8 ? 6 : 4
 
   // Available network options for filtering (mode defaults + any additional chains present in user history)
   const availableNetworks = useMemo(() => {
@@ -1192,316 +1196,267 @@ export default function HistoryTable({ walletAddress }: HistoryTableProps = {}) 
   )
 
   return (
-    <div
-      className="w-full max-w-[1248px] mx-auto ub-asset-card arc-animate-reveal relative p-4 sm:p-6 lg:px-7 lg:py-6"
-      style={{
-        borderRadius: '28px',
-        boxShadow: '0 0 0 1px rgba(255, 255, 255, 0.08), 0 24px 64px -12px rgba(0, 0, 0, 0.6)',
-      }}
-    >
-      {/* Header */}
-      <div className="relative z-50 flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5 pb-4 border-b border-white/[0.08]">
-        <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-xl flex items-center justify-center bg-white/[0.04] border border-white/[0.08] text-[var(--purple-1)] shadow-inner shrink-0">
-            <Clock className="w-5 h-5" aria-hidden="true" />
+    <div className="w-full max-w-[1248px] mx-auto flex flex-col gap-5 pt-2 pb-16 arc-animate-reveal">
+      {/* Header & Horizon KPI Strip */}
+      <section className="meridian-glass rounded-2xl relative z-30">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 px-5 sm:px-7 py-5">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-xl flex items-center justify-center bg-[var(--v2-accent-soft)] text-[var(--v2-accent)] shrink-0">
+              <Clock className="w-5 h-5" aria-hidden="true" />
+            </div>
+            <div className="min-w-0">
+              <h1 className="text-2xl sm:text-[1.75rem] font-semibold tracking-[-0.025em] leading-[1.1] text-[var(--v2-ink)]">
+                Transaction history
+              </h1>
+            </div>
           </div>
-          <div>
-            <span className="arc-eyebrow" style={{ fontSize: 16, color: '#ffffff', fontWeight: 600, letterSpacing: '2px' }}>
-              TRANSACTION HISTORY
-            </span>
-          </div>
-        </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {lastSyncedAt !== null && (
-            <span
-              className="hidden md:inline text-[10px] font-mono uppercase tracking-[1.5px] text-slate-500 mr-1"
-              style={{ fontFamily: 'var(--fonts--space-mono, monospace)' }}
-            >
-              Updated {getRelativeTime(lastSyncedAt)}
-            </span>
-          )}
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {lastSyncedAt !== null && (
+              <span
+                className="hidden md:inline text-xs font-mono v2-tabular text-[var(--v2-ink-muted)] mr-1"
+                style={{ fontFamily: 'var(--v2-font-mono)' }}
+              >
+                Updated {getRelativeTime(lastSyncedAt)}
+              </span>
+            )}
 
-          <button
-            type="button"
-            onClick={handleRefresh}
-            disabled={!activeWalletAddress}
-            aria-label="Refresh transaction history"
-            className="ub-action-btn inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-semibold disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
-            <span className="hidden sm:inline">Refresh</span>
-          </button>
-
-          {/* Export Dropdown */}
-          <div className="relative inline-block" ref={exportMenuRef}>
             <button
               type="button"
-              onClick={() => setIsExportOpen((prev) => !prev)}
-              disabled={sortedHistory.length === 0}
-              aria-label="Export transaction history"
-              aria-haspopup="menu"
-              aria-expanded={isExportOpen}
-              className="ub-action-btn inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[10px] font-mono uppercase tracking-[1px] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+              onClick={handleRefresh}
+              disabled={!activeWalletAddress}
+              aria-label="Refresh transaction history"
+              className="meridian-glass-quiet meridian-glass-btn inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-semibold text-[var(--v2-ink)] transition-[transform,background-color,border-color,box-shadow] duration-150 active:scale-[0.97] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer v2-focus-ring"
             >
-              <Download className="w-3.5 h-3.5 text-slate-400" />
-              <span>Export</span>
-              <ChevronDown
-                className={`w-3 h-3 text-slate-400 transition-transform duration-200 ${
-                  isExportOpen ? 'rotate-180 text-[var(--purple-1)]' : ''
-                }`}
-              />
+              <RefreshCw className={`w-3.5 h-3.5 text-[var(--v2-ink-muted)] ${isRefreshing ? 'animate-spin' : ''}`} aria-hidden="true" />
+              <span className="hidden sm:inline">Refresh</span>
             </button>
 
-            {isExportOpen && (
-              <div
-                role="menu"
-                aria-label="Export options"
-                className="absolute right-0 top-full mt-1.5 z-50 min-w-[120px] rounded-xl p-1.5 shadow-2xl backdrop-blur-2xl border border-white/10 animate-fade-in"
-                style={{
-                  background: 'rgba(12, 15, 26, 0.96)',
-                  boxShadow: '0 12px 32px -4px rgba(0, 0, 0, 0.7), 0 0 0 1px rgba(255, 255, 255, 0.08)',
-                }}
+            {/* Export Dropdown */}
+            <div className="relative inline-block" ref={exportMenuRef}>
+              <button
+                type="button"
+                onClick={() => setIsExportOpen((prev) => !prev)}
+                disabled={sortedHistory.length === 0}
+                aria-label="Export transaction history"
+                aria-haspopup="menu"
+                aria-expanded={isExportOpen}
+                className="meridian-glass-quiet meridian-glass-btn inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-semibold text-[var(--v2-ink)] transition-[transform,background-color,border-color,box-shadow] duration-150 active:scale-[0.97] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer v2-focus-ring"
               >
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    handleExport('csv')
-                    setIsExportOpen(false)
-                  }}
-                  className="w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-lg text-left text-white/80 hover:text-white hover:bg-white/[0.08] transition-colors cursor-pointer group"
+                <Download className="w-3.5 h-3.5 text-[var(--v2-ink-muted)]" aria-hidden="true" />
+                <span>Export</span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 text-[var(--v2-ink-muted)] transition-transform duration-150 ${
+                    isExportOpen ? 'rotate-180 text-[var(--v2-accent)]' : ''
+                  }`}
+                  aria-hidden="true"
+                />
+              </button>
+
+              {isExportOpen && (
+                <div
+                  role="menu"
+                  aria-label="Export options"
+                  className="absolute right-0 top-full mt-2 z-50 min-w-[136px] rounded-xl p-1.5 bg-[var(--v2-surface-solid)] border border-[var(--v2-border)] shadow-[0_20px_44px_-12px_rgba(11,26,51,0.18)] animate-fade-in"
                 >
-                  <div className="flex items-center gap-2">
-                    <FileSpreadsheet className="w-4 h-4 text-emerald-400 group-hover:scale-110 transition-transform" />
-                    <span className="font-mono text-[11px] font-medium tracking-wide">CSV</span>
-                  </div>
-                </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      handleExport('csv')
+                      setIsExportOpen(false)
+                    }}
+                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-left text-[var(--v2-ink)] hover:bg-[var(--v2-surface-subtle)] transition-colors cursor-pointer group v2-focus-ring"
+                  >
+                    <FileSpreadsheet className="w-4 h-4 text-[var(--v2-mainnet-text)] group-hover:scale-105 transition-transform shrink-0" aria-hidden="true" />
+                    <span
+                      className="font-mono text-xs font-semibold"
+                      style={{ fontFamily: 'var(--v2-font-mono)' }}
+                    >
+                      CSV
+                    </span>
+                  </button>
 
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    handleExport('json')
-                    setIsExportOpen(false)
-                  }}
-                  className="w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-lg text-left text-white/80 hover:text-white hover:bg-white/[0.08] transition-colors cursor-pointer group"
-                >
-                  <div className="flex items-center gap-2">
-                    <FileJson className="w-4 h-4 text-amber-400 group-hover:scale-110 transition-transform" />
-                    <span className="font-mono text-[11px] font-medium tracking-wide">JSON</span>
-                  </div>
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* 4-Card Mini KPI Summary Bar */}
-      <div className="grid grid-cols-2 history-kpi-grid gap-3 mb-5">
-        {/* Card 1: Total Activity */}
-        <div
-          className="relative overflow-hidden p-4 rounded-2xl border border-white/[0.08] hover:border-white/20 transition-all duration-300 group"
-          style={{
-            background: 'linear-gradient(135deg, rgba(255, 255, 255, 0.03) 0%, rgba(15, 17, 26, 0.75) 100%)',
-            boxShadow: '0 4px 20px -2px rgba(0, 0, 0, 0.35)',
-          }}
-        >
-          <div className="absolute top-0 left-0 right-0 h-[1px] rounded-t-2xl bg-gradient-to-r from-transparent via-white/10 to-transparent group-hover:via-[var(--purple-1)]/40 transition-all duration-500" />
-          <div className="flex items-center justify-between">
-            <span
-              className="text-[10px] font-mono uppercase tracking-[1.5px] text-white/50 block truncate group-hover:text-white/70 transition-colors"
-              style={{ fontFamily: 'var(--fonts--space-mono, monospace)' }}
-            >
-              TOTAL ACTIVITY
-            </span>
-            <Activity className="w-4 h-4 text-indigo-300 shrink-0 opacity-80 group-hover:opacity-100 transition-opacity" />
-          </div>
-          <div
-            className="text-xl sm:text-2xl font-bold text-white tabular-nums tracking-tight truncate mt-1.5 flex items-baseline gap-1"
-            style={{ fontFamily: 'var(--fonts--space-grotesk, sans-serif)' }}
-          >
-            <span>{kpiStats.totalTx}</span>
-            <span className="text-xs font-normal text-slate-400">Tx</span>
-          </div>
-          <div className="text-[11px] text-slate-400 mt-1 truncate">
-            Settled on-chain transactions
-          </div>
-        </div>
-
-        {/* Card 2: Cumulative Volume */}
-        <div
-          className="relative p-4 rounded-2xl border border-white/[0.08] hover:border-white/20 transition-all duration-300 group overflow-hidden"
-          style={{
-            background: 'linear-gradient(135deg, rgba(255, 255, 255, 0.03) 0%, rgba(15, 17, 26, 0.75) 100%)',
-            boxShadow: '0 4px 20px -2px rgba(0, 0, 0, 0.35)',
-          }}
-        >
-          <div className="absolute top-0 left-0 right-0 h-[1px] bg-gradient-to-r from-transparent via-white/10 to-transparent group-hover:via-[var(--purple-1)]/40 transition-all duration-500" />
-          <div className="flex items-center justify-between">
-            <span
-              className="text-[10px] font-mono uppercase tracking-[1.5px] text-white/50 block truncate group-hover:text-white/70 transition-colors"
-              style={{ fontFamily: 'var(--fonts--space-mono, monospace)' }}
-            >
-              USDC VOLUME
-            </span>
-            <ArrowRightLeft className="w-4 h-4 text-indigo-300 shrink-0 opacity-80 group-hover:opacity-100 transition-opacity" />
-          </div>
-          <div
-            className="text-xl sm:text-2xl font-bold text-white tabular-nums tracking-tight truncate mt-1.5 flex items-baseline gap-1"
-            style={{ fontFamily: 'var(--fonts--space-grotesk, sans-serif)' }}
-          >
-            <span>
-              {kpiStats.volumeUsdc.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-            </span>
-            <span className="text-xs font-normal text-slate-400">USDC</span>
-          </div>
-          <div className="text-[11px] text-slate-400 mt-1 truncate">
-            {isMainnet ? 'Transfers, bridge, swap, earn & borrow' : 'Transfers, bridge, swap & pool'}
-          </div>
-        </div>
-
-        {/* Card 3: Active Networks */}
-        <div
-          className="relative p-4 rounded-2xl border border-white/[0.08] hover:border-white/20 transition-all duration-300 group overflow-hidden"
-          style={{
-            background: 'linear-gradient(135deg, rgba(255, 255, 255, 0.03) 0%, rgba(15, 17, 26, 0.75) 100%)',
-            boxShadow: '0 4px 20px -2px rgba(0, 0, 0, 0.35)',
-          }}
-        >
-          <div className="absolute top-0 left-0 right-0 h-[1px] bg-gradient-to-r from-transparent via-white/10 to-transparent group-hover:via-[var(--purple-1)]/40 transition-all duration-500" />
-          <div className="flex items-center justify-between">
-            <span
-              className="text-[10px] font-mono uppercase tracking-[1.5px] text-white/50 block truncate group-hover:text-white/70 transition-colors"
-              style={{ fontFamily: 'var(--fonts--space-mono, monospace)' }}
-            >
-              ACTIVE NETWORKS
-            </span>
-            <Globe className="w-4 h-4 text-indigo-300 shrink-0 opacity-80 group-hover:opacity-100 transition-opacity" />
-          </div>
-          <div className="mt-1.5 flex items-center justify-between gap-2 min-h-[32px]">
-            <div
-              className="text-xl sm:text-2xl font-bold text-white tabular-nums tracking-tight flex items-baseline gap-1 shrink-0"
-              style={{ fontFamily: 'var(--fonts--space-grotesk, sans-serif)' }}
-            >
-              <span>{kpiStats.uniqueChainsCount}</span>
-              <span className="text-xs font-normal text-slate-400">
-                {kpiStats.uniqueChainsCount === 1 ? 'Chain' : 'Chains'}
-              </span>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      handleExport('json')
+                      setIsExportOpen(false)
+                    }}
+                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-left text-[var(--v2-ink)] hover:bg-[var(--v2-surface-subtle)] transition-colors cursor-pointer group v2-focus-ring"
+                  >
+                    <FileJson className="w-4 h-4 text-[var(--v2-testnet)] group-hover:scale-105 transition-transform shrink-0" aria-hidden="true" />
+                    <span
+                      className="font-mono text-xs font-semibold"
+                      style={{ fontFamily: 'var(--v2-font-mono)' }}
+                    >
+                      JSON
+                    </span>
+                  </button>
+                </div>
+              )}
             </div>
+          </div>
+        </div>
 
-            {/* Dynamic Overlapping Chain Icons */}
-            {kpiStats.activeChains.length > 0 && (
-              <div
-                className={`flex items-center -space-x-3 transition-all duration-500 ease-out ${
-                  chainCount <= 6
-                    ? 'group-hover:space-x-1'
-                    : chainCount <= 7
-                      ? 'group-hover:space-x-0'
-                      : chainCount <= 8
-                        ? 'group-hover:-space-x-1'
-                        : 'group-hover:-space-x-1.5'
-                }`}
-              >
-                {kpiStats.activeChains.slice(0, maxVisibleChains).map((chain, index) => (
-                  <div
-                    key={chain.id}
-                    className="relative transition-all duration-300 ease-out rounded-full ring-2 ring-[#0c0e18] shadow-[0_4px_12px_rgba(0,0,0,0.45)] hover:scale-125 hover:z-30 cursor-pointer shrink-0"
-                    style={{ zIndex: 12 - index }}
-                  >
-                    <div className="w-6 h-6 rounded-full flex items-center justify-center backdrop-blur-md transition-colors overflow-hidden">
-                      <ChainIcon
-                        chainKeyOrIconId={chain.rawKey || chain.id}
-                        size={24}
-                        className="w-6 h-6 rounded-full object-contain block"
-                      />
+        {/* 4-Column Horizon KPI Strip */}
+        <div className="meridian-glass-bar border-t border-[var(--v2-border)] rounded-b-2xl grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4">
+          {/* Metric 1: Total activity */}
+          <div className="p-5 sm:px-6 border-b sm:border-r lg:border-b-0 border-[var(--v2-border)] group">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-medium text-[var(--v2-ink-muted)] truncate">
+                Total activity
+              </span>
+              <Activity className="w-4 h-4 text-[var(--v2-accent)] shrink-0" aria-hidden="true" />
+            </div>
+            <div className="text-2xl font-semibold text-[var(--v2-ink)] v2-tabular tracking-tight truncate mt-2 flex items-baseline gap-1.5">
+              <span>{kpiStats.totalTx}</span>
+              <span className="text-xs font-medium text-[var(--v2-ink-muted)]">Tx</span>
+            </div>
+            <div className="text-xs text-[var(--v2-ink-muted)] mt-1 truncate">
+              Settled on-chain transactions
+            </div>
+          </div>
+
+          {/* Metric 2: USDC volume */}
+          <div className="p-5 sm:px-6 border-b lg:border-b-0 lg:border-r border-[var(--v2-border)] group">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-medium text-[var(--v2-ink-muted)] truncate">
+                USDC volume
+              </span>
+              <ArrowRightLeft className="w-4 h-4 text-[var(--v2-accent)] shrink-0" aria-hidden="true" />
+            </div>
+            <div className="text-2xl font-semibold text-[var(--v2-ink)] v2-tabular tracking-tight truncate mt-2 flex items-baseline gap-1.5">
+              <span>
+                {kpiStats.volumeUsdc.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              </span>
+              <span className="text-xs font-medium text-[var(--v2-ink-muted)]">USDC</span>
+            </div>
+            <div className="text-xs text-[var(--v2-ink-muted)] mt-1 truncate">
+              {isMainnet ? 'Transfers, bridge, swap, earn & borrow' : 'Transfers, bridge, swap & pool'}
+            </div>
+          </div>
+
+          {/* Metric 3: Active networks */}
+          <div className="p-5 sm:px-6 border-b sm:border-b-0 sm:border-r border-[var(--v2-border)] meridian-chain-group">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-medium text-[var(--v2-ink-muted)] truncate">
+                Active networks
+              </span>
+              <Globe className="w-4 h-4 text-[var(--v2-accent)] shrink-0" aria-hidden="true" />
+            </div>
+            <div className="mt-2 flex items-center justify-between gap-2 min-h-[32px]">
+              <div className="text-2xl font-semibold text-[var(--v2-ink)] v2-tabular tracking-tight flex items-baseline gap-1.5 shrink-0">
+                <span>{kpiStats.uniqueChainsCount}</span>
+                <span className="text-xs font-medium text-[var(--v2-ink-muted)]">
+                  {kpiStats.uniqueChainsCount === 1 ? 'Chain' : 'Chains'}
+                </span>
+              </div>
+
+              {/* Dynamic Overlapping Chain Icons */}
+              {chainCount > 0 && (
+                <div
+                  className="meridian-chain-stack flex items-center -space-x-2.5"
+                  style={{ '--chain-spread': `${chainSpreadPx}px` } as React.CSSProperties}
+                >
+                  {kpiStats.activeChains.slice(0, maxVisibleChains).map((chain, index) => (
+                    <div
+                      key={chain.id}
+                      className="meridian-chain-icon relative rounded-full ring-2 ring-[var(--v2-surface-solid)] shadow-[0_2px_8px_-2px_rgba(11,26,51,0.18)] hover:scale-115 hover:z-30 shrink-0"
+                      style={
+                        {
+                          zIndex: 12 - index,
+                          '--chain-offset': totalVisibleChainSlots - 1 - index,
+                        } as React.CSSProperties
+                      }
+                    >
+                      <div className="w-6 h-6 rounded-full flex items-center justify-center overflow-hidden bg-[var(--v2-surface-solid)]">
+                        <ChainIcon
+                          chainKeyOrIconId={chain.rawKey || chain.id}
+                          size={24}
+                          className="w-6 h-6 rounded-full object-contain block"
+                        />
+                      </div>
                     </div>
-                  </div>
-                ))}
-                {kpiStats.activeChains.length > maxVisibleChains && (
-                  <div
-                    className="w-6 h-6 rounded-full bg-[#161a2e] border border-indigo-400/30 text-[9px] font-mono font-bold text-indigo-300 flex items-center justify-center shrink-0 ring-2 ring-[#0c0e18] shadow-[0_4px_12px_rgba(0,0,0,0.45)] transition-all duration-300 hover:scale-115 cursor-pointer"
-                    style={{ zIndex: 4 }}
-                  >
-                    +{kpiStats.activeChains.length - maxVisibleChains}
-                  </div>
+                  ))}
+                  {overflowChainCount > 0 && (
+                    <div
+                      className="meridian-chain-icon w-6 h-6 rounded-full bg-[var(--v2-accent-soft)] border border-[var(--v2-accent)]/30 text-[9px] font-mono font-bold text-[var(--v2-accent-hover)] flex items-center justify-center shrink-0 ring-2 ring-[var(--v2-surface-solid)] v2-tabular"
+                      style={
+                        {
+                          zIndex: 4,
+                          fontFamily: 'var(--v2-font-mono)',
+                          '--chain-offset': 0,
+                        } as React.CSSProperties
+                      }
+                    >
+                      +{overflowChainCount}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+            <div className="text-xs text-[var(--v2-ink-muted)] mt-1 truncate">
+              {kpiStats.chainNames || defaultArcName}
+            </div>
+          </div>
+
+          {/* Metric 4: AI agent calls */}
+          <div className="p-5 sm:px-6 group">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className="text-xs font-medium text-[var(--v2-ink-muted)] truncate">
+                  AI agent calls
+                </span>
+                {isMainnet && (
+                  <span className="px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-[var(--v2-testnet-soft)] text-[var(--v2-testnet)] shrink-0">
+                    Testnet
+                  </span>
                 )}
               </div>
-            )}
-          </div>
-          <div
-            className="text-[11px] text-slate-400 mt-1 flex items-center gap-1.5 truncate">
-            <span className="truncate group-hover:text-slate-300 transition-colors">
-              {kpiStats.chainNames || defaultArcName}
-            </span>
-          </div>
-        </div>
-
-        {/* Card 4: AI Agent Calls */}
-        <div
-          className="relative p-4 rounded-2xl border border-white/[0.08] hover:border-white/20 transition-all duration-300 group overflow-hidden"
-          style={{
-            background: 'linear-gradient(135deg, rgba(255, 255, 255, 0.03) 0%, rgba(15, 17, 26, 0.75) 100%)',
-            boxShadow: '0 4px 20px -2px rgba(0, 0, 0, 0.35)',
-          }}
-        >
-          <div className="absolute top-0 left-0 right-0 h-[1px] bg-gradient-to-r from-transparent via-white/10 to-transparent group-hover:via-[var(--purple-1)]/40 transition-all duration-500" />
-          <div className="flex items-center justify-between">
-            <span
-              className="text-[10px] font-mono uppercase tracking-[1.5px] text-white/50 block truncate group-hover:text-white/70 transition-colors"
-              style={{ fontFamily: 'var(--fonts--space-mono, monospace)' }}
-            >
-              AI AGENT CALLS
-            </span>
-            <Bot className="w-4 h-4 text-indigo-300 shrink-0 opacity-80 group-hover:opacity-100 transition-opacity" />
-          </div>
-          <div
-            className="text-xl sm:text-2xl font-bold text-white tabular-nums tracking-tight truncate mt-1.5 flex items-baseline gap-1"
-            style={{ fontFamily: 'var(--fonts--space-grotesk, sans-serif)' }}
-          >
-            <span>{kpiStats.aiCallsCount}</span>
-            <span className="text-xs font-normal text-slate-400">
-              {kpiStats.aiCallsCount === 1 ? 'Call' : 'Calls'}
-            </span>
-          </div>
-          <div className="text-[11px] text-slate-400 mt-1 truncate">
-            {kpiStats.aiSpentUsdc > 0
-              ? `${kpiStats.aiSpentUsdc.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USDC · x402 settled`
-              : 'x402 pay-per-call settled'}
+              <Bot className="w-4 h-4 text-[var(--v2-accent)] shrink-0" aria-hidden="true" />
+            </div>
+            <div className="text-2xl font-semibold text-[var(--v2-ink)] v2-tabular tracking-tight truncate mt-2 flex items-baseline gap-1.5">
+              <span>{kpiStats.aiCallsCount}</span>
+              <span className="text-xs font-medium text-[var(--v2-ink-muted)]">
+                {kpiStats.aiCallsCount === 1 ? 'Call' : 'Calls'}
+              </span>
+            </div>
+            <div className="text-xs text-[var(--v2-ink-muted)] mt-1 truncate">
+              {kpiStats.aiSpentUsdc > 0
+                ? `${kpiStats.aiSpentUsdc.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USDC · x402 settled`
+                : isMainnet
+                  ? 'x402 pay-per-call is Testnet-only'
+                  : 'x402 pay-per-call settled'}
+            </div>
           </div>
         </div>
-      </div>
+      </section>
 
       {/* Server-read failure: an unreadable history is NOT an empty history */}
       {fetchError && (
         <div
           role="alert"
-          className="flex flex-wrap items-center justify-between gap-2 mb-3 px-3.5 py-2.5 rounded-xl border border-rose-500/25 bg-rose-500/10 text-xs text-rose-200 transition-colors"
+          className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-xl border border-[var(--v2-danger)]/25 bg-[var(--v2-danger-soft)] text-xs text-[var(--v2-danger)]"
         >
-          <span className="pr-2">
+          <span className="font-medium pr-2">
             Couldn't load your history from the server.
             {history.length > 0 ? ' Showing the last data loaded on this device.' : ''}
           </span>
           <button
             type="button"
             onClick={handleRetryFetch}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full font-mono text-xs text-rose-100 hover:text-white bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 hover:border-rose-500/50 transition-all cursor-pointer shrink-0"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full font-semibold text-[var(--v2-danger)] bg-[var(--v2-surface-solid)] hover:bg-[var(--v2-danger-soft)] border border-[var(--v2-danger)]/35 transition-[background-color,border-color,color] duration-150 cursor-pointer shrink-0 v2-focus-ring"
           >
-            <RotateCcw className="w-3 h-3" />
+            <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
             <span>Retry</span>
           </button>
         </div>
       )}
 
       {/* Table Content */}
-      <div
-        className="rounded-2xl min-h-[300px]"
-        style={{
-          background: 'rgba(11, 13, 24, 0.65)',
-          border: '1px solid rgba(255, 255, 255, 0.08)',
-        }}
-      >
+      <div className="meridian-glass rounded-2xl min-h-[320px] relative z-20">
         <HistoryFilterToolbar
           isMainnet={isMainnet}
           searchTerm={searchTerm}
@@ -1574,21 +1529,21 @@ export default function HistoryTable({ walletAddress }: HistoryTableProps = {}) 
           activeFilterCount={activeFilterCount}
           onClearAllFilters={handleClearAllFilters}
         />
-        {/* Mobile (<sm): the six-column fixed table is unreadable at phone widths. */}
-        <div className="sm:hidden p-2.5">
+        {/* Mobile (<sm): the fixed-column table is unreadable at phone widths. */}
+        <div className="sm:hidden p-3">
           {isLoading ? (
-            <div className="space-y-2.5 animate-pulse">
+            <div className="space-y-2.5" role="status" aria-label="Loading transaction history">
               {Array.from({ length: 3 }).map((_, idx) => (
                 <div
                   key={`history-card-skeleton-${idx}`}
-                  className="rounded-xl border border-white/[0.08] bg-white/[0.02] p-3.5 space-y-3"
+                  className="rounded-2xl border border-[var(--v2-border)] bg-[var(--v2-surface-solid)]/60 p-3.5 space-y-3"
                 >
                   <div className="flex items-center justify-between">
-                    <div className="h-4 w-24 bg-white/[0.08] rounded-md" />
-                    <div className="h-3 w-14 bg-white/[0.06] rounded-md" />
+                    <div className="ub-skeleton h-4 w-24 rounded-md" />
+                    <div className="ub-skeleton h-3 w-14 rounded-md" />
                   </div>
-                  <div className="h-5 w-28 bg-white/[0.08] rounded-md" />
-                  <div className="h-3 w-36 bg-white/[0.06] rounded-md" />
+                  <div className="ub-skeleton h-5 w-28 rounded-md" />
+                  <div className="ub-skeleton h-3 w-36 rounded-md" />
                 </div>
               ))}
             </div>
@@ -1629,7 +1584,7 @@ export default function HistoryTable({ walletAddress }: HistoryTableProps = {}) 
               {/* TX HASH sized to widest display: 13-char mono hash + copy + receipt + px-2.5 */}
               <col className="w-[172px]" />
               <col className="w-[132px]" />
-              {/* ACTION sized to widest label ("ADD COLLATERAL" / "PROVIDER CLAIM") + icon box + px-2 */}
+              {/* ACTION sized to widest label ("Add Collateral" / "Provider Claim") + icon box + px-2 */}
               <col className="w-[178px]" />
               <col />
               <col className="w-[134px]" />
@@ -1645,46 +1600,46 @@ export default function HistoryTable({ walletAddress }: HistoryTableProps = {}) 
               onToggleTimeFormat={handleToggleTimeFormat}
             />
 
-            <tbody className="divide-y divide-white/[0.05] text-xs">
+            <tbody className="divide-y divide-[var(--v2-border)] text-xs">
               {/* Skeleton Loading Rows during initial fetch / prefetch resolution */}
               {isLoading && (
                 <>
                   {Array.from({ length: 5 }).map((_, idx) => (
-                    <tr key={`history-skeleton-${idx}`} className="h-[50px] animate-pulse">
+                    <tr key={`history-skeleton-${idx}`} className="h-[52px]">
                       <td className="px-1.5 py-2 text-center">
-                        <div className="w-6 h-6 bg-white/[0.06] rounded-xl mx-auto" />
+                        <div className="ub-skeleton w-6 h-6 rounded-xl mx-auto" />
                       </td>
                       <td className="px-2.5 py-2 text-left">
                         <div className="flex items-center justify-start gap-1.5">
-                          <div className="h-4 w-24 bg-white/[0.08] rounded-md" />
-                          <div className="h-4 w-4 bg-white/[0.04] rounded-md" />
-                          <div className="h-4 w-4 bg-white/[0.04] rounded-md" />
+                          <div className="ub-skeleton h-4 w-24 rounded-md" />
+                          <div className="ub-skeleton h-4 w-4 rounded-md" />
+                          <div className="ub-skeleton h-4 w-4 rounded-md" />
                         </div>
                       </td>
                       {/* Network Skeleton */}
                       <td className="px-2 py-2 text-center">
-                        <div className="w-9 h-9 bg-white/[0.08] rounded-xl mx-auto" />
+                        <div className="ub-skeleton w-9 h-9 rounded-xl mx-auto" />
                       </td>
                       {/* Type Skeleton */}
                       <td className="px-2 py-2 text-left">
                         <div className="flex items-center justify-start gap-2">
-                          <div className="w-7 h-7 rounded-xl bg-white/[0.08]" />
-                          <div className="h-4 w-16 bg-white/[0.08] rounded-md" />
+                          <div className="ub-skeleton w-7 h-7 rounded-xl" />
+                          <div className="ub-skeleton h-4 w-16 rounded-md" />
                         </div>
                       </td>
                       <td className="px-2.5 py-2 text-left">
-                        <div className="h-4 w-20 bg-white/[0.08] rounded-md" />
+                        <div className="ub-skeleton h-4 w-20 rounded-md" />
                       </td>
                       <td className="px-2.5 py-2 text-left">
-                        <div className="h-4 w-14 bg-white/[0.08] rounded-md" />
+                        <div className="ub-skeleton h-4 w-14 rounded-md" />
                       </td>
                       <td className="px-2.5 py-2 text-left">
-                        <div className="h-4 w-24 bg-white/[0.08] rounded-md" />
+                        <div className="ub-skeleton h-4 w-24 rounded-md" />
                       </td>
                       <td className="px-2.5 py-2 text-left">
                         <div className="flex items-center justify-start gap-1.5">
-                          <div className="w-3.5 h-3.5 rounded-full bg-white/[0.06]" />
-                          <div className="h-4 w-14 bg-white/[0.08] rounded-md" />
+                          <div className="ub-skeleton w-3.5 h-3.5 rounded-full" />
+                          <div className="ub-skeleton h-4 w-14 rounded-md" />
                         </div>
                       </td>
                     </tr>
@@ -1714,7 +1669,7 @@ export default function HistoryTable({ walletAddress }: HistoryTableProps = {}) 
               {/* Empty State when no transactions exist and not loading */}
               {!isLoading && filteredHistory.length === 0 && (
                 <tr>
-                  <td colSpan={8} className="px-5 py-20 text-center">
+                  <td colSpan={8} className="px-5 py-16 text-center">
                     <HistoryEmptyState
                       activeWalletAddress={activeWalletAddress}
                       historyLength={settledHistoryCount}
@@ -1733,7 +1688,7 @@ export default function HistoryTable({ walletAddress }: HistoryTableProps = {}) 
                 paginatedHistory.length > 0 &&
                 paginatedHistory.length < 5 &&
                 Array.from({ length: 5 - paginatedHistory.length }).map((_, idx) => (
-                  <tr key={`filler-${idx}`} className="h-[50px]">
+                  <tr key={`filler-${idx}`} className="h-[52px]">
                     <td colSpan={8} className="px-4 py-2.5">
                       &nbsp;
                     </td>

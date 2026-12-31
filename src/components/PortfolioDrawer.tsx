@@ -35,7 +35,7 @@ export default function PortfolioDrawer({
   walletAddress,
   onNavigateToTab,
 }: PortfolioDrawerProps) {
-  const { mode: networkMode, isMainnet } = useNetworkMode()
+  const { mode: networkMode } = useNetworkMode()
   const [searchQuery, setSearchQuery] = useState<string>('')
   const [onlyNonZero, setOnlyNonZero] = useState<boolean>(false)
 
@@ -156,16 +156,19 @@ export default function PortfolioDrawer({
 
   return createPortal(
     <div
+      data-arcis-surface="light"
       className="fixed inset-0 z-[50000] flex justify-end overflow-hidden"
-      style={{ zIndex: 50000 }}
+      style={{ zIndex: 50000, fontFamily: 'var(--v2-font-sans)' }}
       aria-modal="true"
+      aria-labelledby="portfolio-drawer-title"
       role="dialog"
     >
-      {/* Dimmed Backdrop with Blur */}
+      {/* Dimmed Backdrop with Blur (matches settings modals) */}
       <div
-        className={`fixed inset-0 bg-black/60 backdrop-blur-sm transition-opacity duration-300 ease-out ${
+        className={`fixed inset-0 backdrop-blur-md transition-opacity duration-300 ease-out ${
           isVisible ? 'opacity-100' : 'opacity-0'
         }`}
+        style={{ backgroundColor: 'var(--v2-scrim)' }}
         onClick={onClose}
         aria-hidden="true"
       />
@@ -173,86 +176,57 @@ export default function PortfolioDrawer({
       {/* Slide-over Drawer Panel */}
       <div
         ref={drawerRef}
-        className={`relative w-full max-w-[550px] h-full flex flex-col bg-[#0c0f1d] border-l border-white/10 shadow-[-16px_0_48px_rgba(0,0,0,0.85)] z-10 transform transition-transform duration-350 ${
+        className={`relative w-full max-w-[550px] h-full flex flex-col bg-[var(--v2-canvas)] border-l border-[var(--v2-border)] shadow-[-16px_0_48px_rgba(11,26,51,0.14)] text-[var(--v2-ink)] z-10 transform transition-transform duration-300 ${
           isVisible ? 'translate-x-0' : 'translate-x-full'
         }`}
         style={{
-          background: 'linear-gradient(180deg, #0e1224 0%, #080a14 100%)',
           transitionTimingFunction: 'cubic-bezier(0.16, 1, 0.3, 1)',
           willChange: 'transform',
         }}
       >
-        {/* Subtle Ambient Radial Light */}
-        <div className="absolute top-0 right-0 w-80 h-80 bg-blue-600/10 rounded-full blur-3xl pointer-events-none" />
-        <div className="absolute bottom-10 left-0 w-80 h-80 bg-indigo-600/10 rounded-full blur-3xl pointer-events-none" />
-
         {/* ── Top Header ── */}
-        <div className="relative px-6 pt-5 pb-4 border-b border-white/[0.08] flex items-center justify-between shrink-0 bg-[#0e1224]/80 backdrop-blur-xl">
-          <div className="flex items-center gap-3">
-            <div className="relative w-12 h-12 rounded-xl flex items-center justify-center shadow-[0_0_15px_rgba(59,130,246,0.3)]">
-              <Wallet className="text-white w-8 h-8" />
+        <div className="relative px-6 pt-5 pb-4 border-b border-[var(--v2-border)] flex items-center justify-between shrink-0 bg-[var(--v2-surface-solid)]/92 backdrop-blur-xl">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-xl flex items-center justify-center bg-[var(--v2-accent-soft)] border border-[var(--v2-accent)]/20 text-[var(--v2-accent)] shrink-0">
+              <Wallet className="w-5 h-5" aria-hidden="true" />
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="arc-eyebrow" style={{ fontSize: 18, color: 'var(--base-colors--white)', fontWeight: 600 }}>
-                  Portfolio
-                </span>
-                <span
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 5,
-                    padding: '2px 8px',
-                    borderRadius: 999,
-                    fontSize: 10,
-                    fontFamily: 'var(--fonts--space-mono)',
-                    fontWeight: 600,
-                    letterSpacing: '0.6px',
-                    textTransform: 'uppercase',
-                    color: isMainnet ? 'var(--earned-green)' : 'var(--secondary-colors--blockstream-gold)',
-                    background: isMainnet ? 'rgba(1, 208, 98, 0.12)' : 'rgba(233, 161, 63, 0.12)',
-                    border: isMainnet ? '1px solid rgba(1, 208, 98, 0.35)' : '1px solid rgba(233, 161, 63, 0.35)',
-                  }}
-                >
-                  <span
-                    aria-hidden="true"
-                    style={{
-                      width: 5,
-                      height: 5,
-                      borderRadius: '50%',
-                      background: isMainnet ? 'var(--earned-green)' : 'var(--secondary-colors--blockstream-gold)',
-                    }}
-                  />
-                  {isMainnet ? 'Mainnet' : 'Testnet'}
-                </span>
-              </div>
-              <p className="text-[13px] text-slate-400">Multi-Chain Assets & Real-time Balances</p>
+            <div className="min-w-0">
+              <h2
+                id="portfolio-drawer-title"
+                className="text-base font-semibold text-[var(--v2-ink)] tracking-[-0.015em] truncate"
+              >
+                Portfolio
+              </h2>
+              <p className="text-xs text-[var(--v2-ink-muted)] truncate">
+                Multi-Chain Assets &amp; Real-time Balances
+              </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
               onClick={handleRefresh}
               disabled={isRefreshing}
               title="Bakiyeleri ve Fiyatları Yenile"
               aria-label="Bakiyeleri ve Fiyatları Yenile"
-              className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-white/[0.08] transition-all cursor-pointer disabled:opacity-50"
+              className="w-8 h-8 rounded-lg flex items-center justify-center border border-[var(--v2-border)] bg-[var(--v2-surface-solid)] text-[var(--v2-ink-muted)] hover:text-[var(--v2-accent)] hover:border-[var(--v2-border-strong)] hover:bg-[var(--v2-surface-subtle)] transition-[color,background-color,border-color] duration-150 cursor-pointer disabled:opacity-50 v2-focus-ring"
             >
-              <RotateCw size={16} className={isRefreshing ? 'animate-spin text-blue-400' : ''} />
+              <RotateCw size={15} className={isRefreshing ? 'animate-spin text-[var(--v2-accent)]' : ''} aria-hidden="true" />
             </button>
             <button
               type="button"
               onClick={onClose}
-              className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-white/[0.08] transition-all cursor-pointer"
+              aria-label="Close"
+              className="w-8 h-8 rounded-lg flex items-center justify-center border border-[var(--v2-border)] bg-[var(--v2-surface-solid)] text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] hover:border-[var(--v2-border-strong)] hover:bg-[var(--v2-surface-subtle)] transition-[color,background-color,border-color] duration-150 cursor-pointer v2-focus-ring"
             >
-              <X size={18} />
+              <X size={16} aria-hidden="true" />
             </button>
           </div>
         </div>
 
         {/* ── Scrollable Body ── */}
-        <div className="flex-1 overflow-y-auto custom-scrollbar px-8 py-4 space-y-5">
+        <div className="flex-1 overflow-y-auto custom-scrollbar px-6 sm:px-7 py-5 space-y-5">
           {/* ── Total Portfolio Value Card ── */}
           <PortfolioOverviewCard
             totalUsd={portfolioStats.totalUsd}
@@ -265,26 +239,27 @@ export default function PortfolioDrawer({
           {/* ── Search & Filter Controls ── */}
           <div className="flex items-center gap-2">
             <div className="relative flex-1">
-              <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
+              <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--v2-ink-subtle)] pointer-events-none" aria-hidden="true" />
               <input
                 type="text"
                 placeholder="Search Networks..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full pl-9 pr-3 py-3 bg-white/[0.04] border border-white/[0.08] rounded-xl text-xs text-white placeholder-slate-400 focus:outline-none focus:border-indigo-500/50 transition-colors"
+                className="w-full pl-9 pr-3 py-2.5 bg-[var(--v2-surface-solid)] border border-[var(--v2-border)] hover:border-[var(--v2-border-strong)] focus:border-[var(--v2-accent)] rounded-xl text-xs text-[var(--v2-ink)] placeholder:text-[var(--v2-ink-subtle)] transition-[border-color,box-shadow] duration-150 v2-focus-ring"
               />
             </div>
 
             <button
               type="button"
               onClick={() => setOnlyNonZero((prev) => !prev)}
-              className={`flex items-center gap-1.5 px-3 py-3 rounded-xl text-xs font-medium border transition-all cursor-pointer ${
+              aria-pressed={onlyNonZero}
+              className={`flex items-center gap-1.5 px-3 py-2.5 rounded-xl text-xs font-medium border transition-[background-color,border-color,color] duration-150 cursor-pointer shrink-0 v2-focus-ring v2-tabular ${
                 onlyNonZero
-                  ? 'bg-indigo-600/20 border-indigo-500/40 text-indigo-300'
-                  : 'bg-white/[0.04] border-white/[0.08] text-slate-400 hover:text-white'
+                  ? 'bg-[var(--v2-accent-soft)] border-[var(--v2-accent)]/35 text-[var(--v2-accent)]'
+                  : 'bg-[var(--v2-surface-solid)] border-[var(--v2-border)] text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] hover:border-[var(--v2-border-strong)]'
               }`}
             >
-              <Filter size={12} />
+              <Filter size={12} aria-hidden="true" />
               <span>Assets ({portfolioStats.chainsWithBalance})</span>
             </button>
           </div>
@@ -292,12 +267,12 @@ export default function PortfolioDrawer({
           {/* ── Supported Networks & Assets List ── */}
           <div className="space-y-3">
             {loading && Object.keys(walletBalances).length === 0 ? (
-              <div className="py-12 flex flex-col items-center justify-center gap-3 text-slate-400">
-                <RotateCw size={24} className="animate-spin text-indigo-400" />
+              <div className="py-12 flex flex-col items-center justify-center gap-3 text-[var(--v2-ink-muted)]">
+                <RotateCw size={22} className="animate-spin text-[var(--v2-accent)]" aria-hidden="true" />
                 <span className="text-xs font-medium">Scanning Networks</span>
               </div>
             ) : chainList.length === 0 ? (
-              <div className="py-8 text-center text-xs text-slate-500 bg-white/[0.02] border border-white/[0.05] rounded-2xl">
+              <div className="py-8 text-center text-xs text-[var(--v2-ink-muted)] bg-[var(--v2-surface-solid)] border border-[var(--v2-border)] rounded-2xl">
                 Cannot Found Networks
               </div>
             ) : (

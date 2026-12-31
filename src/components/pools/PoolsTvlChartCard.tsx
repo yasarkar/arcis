@@ -256,45 +256,21 @@ export const PoolsTvlChartCard: React.FC<PoolsTvlChartCardProps> = ({
 
   return (
     <div
-      className="relative flex flex-col justify-between p-5 sm:p-6 rounded-[28px] overflow-hidden transition-all duration-300 w-full h-full"
-      style={{
-        background: 'linear-gradient(145deg, rgba(20, 24, 40, 0.92) 0%, rgba(15, 18, 32, 0.95) 60%, rgba(10, 12, 22, 0.98) 100%)',
-        backdropFilter: 'blur(28px)',
-        WebkitBackdropFilter: 'blur(28px)',
-        border: '1px solid rgba(255, 255, 255, 0.08)',
-        boxShadow: '0 0 0 1px rgba(255, 255, 255, 0.04), 0 24px 50px -12px rgba(0, 0, 0, 0.6)',
-        fontFamily: 'var(--font-app)',
-      }}
+      className="meridian-glass relative flex flex-col justify-between p-5 sm:p-6 rounded-2xl overflow-hidden w-full h-full"
+      style={{ fontFamily: 'var(--v2-font-sans)' }}
     >
-      {/* Top Ambient Light Accent */}
-      <div
-        className="pointer-events-none absolute -top-24 -right-16 w-60 h-60 rounded-full blur-3xl opacity-20"
-        style={{
-          background: 'radial-gradient(circle, rgba(152, 150, 255, 0.35) 0%, rgba(124, 58, 237, 0.15) 60%, transparent 80%)',
-        }}
-      />
-
       {/* Top Header Row: Timeframe Switcher & Live TVL Badge */}
-      <div className="relative z-10 flex items-center justify-between pb-2 shrink-0">
+      <div className="relative z-10 flex items-center justify-between gap-3 flex-wrap pb-2 shrink-0">
         {/* Subtle Label / Breadcrumb + Live TVL Indicator */}
         <div className="flex items-center gap-2 sm:gap-2.5">
-          <span
-            className="w-2 h-2 rounded-full animate-pulse"
-            style={{
-              background: 'linear-gradient(135deg, #9896ff 0%, #7c3aed 100%)',
-              boxShadow: '0 0 8px rgba(152, 150, 255, 0.6)',
-            }}
-          />
-          <span className="text-xs font-medium text-[var(--fp-4)] tracking-wide">
+          <span className="w-2 h-2 rounded-full bg-[var(--v2-accent)] animate-pulse" aria-hidden="true" />
+          <span className="text-xs font-medium text-[var(--v2-ink-muted)] tracking-wide">
             Live Protocol Liquidity Stream
           </span>
         </div>
 
         {/* Timeframe Buttons: [24H] [7D] [30D] */}
-        <div
-          className="flex items-center p-1 rounded-full border border-white/[0.08]"
-          style={{ background: 'rgba(10, 12, 22, 0.7)' }}
-        >
+        <div className="flex items-center p-1 rounded-full bg-[var(--v2-surface-subtle)] border border-[var(--v2-border)]">
           {(['24H', '7D', '30D'] as const).map((tf) => {
             const isActive = timeframe === tf
             return (
@@ -302,10 +278,10 @@ export const PoolsTvlChartCard: React.FC<PoolsTvlChartCardProps> = ({
                 key={tf}
                 type="button"
                 onClick={() => handleSelectTimeframe(tf)}
-                className={`px-3.5 py-1 text-xs font-semibold rounded-full transition-all duration-200 cursor-pointer ${
+                className={`px-3.5 py-1 text-xs font-semibold rounded-full transition-[background-color,border-color,color,box-shadow] duration-150 cursor-pointer v2-focus-ring ${
                   isActive
-                    ? 'bg-white/[0.14] text-white border border-white/20 shadow-sm'
-                    : 'text-[var(--fp-4)] hover:text-white hover:bg-white/[0.04]'
+                    ? 'bg-[var(--v2-surface-solid)] text-[var(--v2-accent-hover)] border border-[var(--v2-accent)]/20 shadow-sm'
+                    : 'text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] border border-transparent'
                 }`}
               >
                 {tf}
@@ -326,22 +302,22 @@ export const PoolsTvlChartCard: React.FC<PoolsTvlChartCardProps> = ({
           onMouseLeave={handleMouseLeave}
         >
           <defs>
-            {/* Linear Gradient for Stroke Line (135deg: #9896ff -> #7c3aed) */}
-            <linearGradient id="tvlStrokeGradient" x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0%" stopColor="#9896ff" />
-              <stop offset="100%" stopColor="#7c3aed" />
+            {/* Linear Gradient for Stroke Line (Cobalt -> Sky) */}
+            <linearGradient id="tvlStrokeGradient" x1="0" y1="0" x2="1" y2="0">
+              <stop offset="0%" stopColor="#0B53BF" />
+              <stop offset="100%" stopColor="#0EA5E9" />
             </linearGradient>
 
-            {/* Gradient Area Fill in #9896ff -> #7c3aed Tones with Opacity Falloff */}
-            <linearGradient id="tvlAreaGradient" x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0%" stopColor="#9896ff" stopOpacity="0.36" />
-              <stop offset="50%" stopColor="#8b5cf6" stopOpacity="0.14" />
-              <stop offset="100%" stopColor="#7c3aed" stopOpacity="0.00" />
+            {/* Gradient Area Fill in Sapphire Tones */}
+            <linearGradient id="tvlAreaGradient" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#2775CA" stopOpacity="0.26" />
+              <stop offset="60%" stopColor="#2775CA" stopOpacity="0.08" />
+              <stop offset="100%" stopColor="#2775CA" stopOpacity="0.00" />
             </linearGradient>
 
-            {/* Crosshair Glow Filter in Accent Tones */}
-            <filter id="glowPurple" x="-20%" y="-20%" width="140%" height="140%">
-              <feDropShadow dx="0" dy="0" stdDeviation="3" floodColor="#9896ff" floodOpacity="0.85" />
+            {/* Soft Cobalt Glow Filter */}
+            <filter id="glowMeridian" x="-20%" y="-20%" width="140%" height="140%">
+              <feDropShadow dx="0" dy="0" stdDeviation="2.5" floodColor="#0B53BF" floodOpacity="0.45" />
             </filter>
           </defs>
 
@@ -353,7 +329,7 @@ export const PoolsTvlChartCard: React.FC<PoolsTvlChartCardProps> = ({
                 y1={tick.y}
                 x2={svgWidth - paddingRight}
                 y2={tick.y}
-                stroke="rgba(255, 255, 255, 0.05)"
+                stroke="rgba(11, 83, 191, 0.11)"
                 strokeDasharray="3 3"
               />
               <text
@@ -361,9 +337,9 @@ export const PoolsTvlChartCard: React.FC<PoolsTvlChartCardProps> = ({
                 y={tick.y + 4}
                 textAnchor="end"
                 fontSize="10"
-                fontFamily="var(--font-app)"
-                fill="var(--fp-4)"
-                style={{ fontWeight: 500 }}
+                fontFamily="var(--v2-font-sans)"
+                fill="#3A506E"
+                style={{ fontWeight: 500, fontVariantNumeric: 'tabular-nums' }}
               >
                 {tick.label}
               </text>
@@ -372,11 +348,7 @@ export const PoolsTvlChartCard: React.FC<PoolsTvlChartCardProps> = ({
 
           {/* Area Fill */}
           {areaPath && (
-            <path
-              d={areaPath}
-              fill="url(#tvlAreaGradient)"
-              className="transition-all duration-300"
-            />
+            <path d={areaPath} fill="url(#tvlAreaGradient)" />
           )}
 
           {/* Smooth Gradient Stroke Line */}
@@ -388,7 +360,6 @@ export const PoolsTvlChartCard: React.FC<PoolsTvlChartCardProps> = ({
               strokeWidth="2.5"
               strokeLinecap="round"
               strokeLinejoin="round"
-              className="transition-all duration-300"
             />
           )}
 
@@ -400,9 +371,9 @@ export const PoolsTvlChartCard: React.FC<PoolsTvlChartCardProps> = ({
               y={svgHeight - 10}
               textAnchor="middle"
               fontSize="10"
-              fontFamily="var(--font-app)"
-              fill="var(--fp-4)"
-              style={{ fontWeight: 400 }}
+              fontFamily="var(--v2-font-sans)"
+              fill="#3A506E"
+              style={{ fontWeight: 500 }}
             >
               {tick.label}
             </text>
@@ -415,10 +386,10 @@ export const PoolsTvlChartCard: React.FC<PoolsTvlChartCardProps> = ({
                 cx={latestPtCoord.x}
                 cy={latestPtCoord.y}
                 r="4.5"
-                fill="#9896ff"
-                stroke="#ffffff"
+                fill="#0B53BF"
+                stroke="#FFFFFF"
                 strokeWidth="2"
-                filter="url(#glowPurple)"
+                filter="url(#glowMeridian)"
                 className="animate-pulse"
               />
             </g>
@@ -426,14 +397,14 @@ export const PoolsTvlChartCard: React.FC<PoolsTvlChartCardProps> = ({
 
           {/* Vertical Dotted Crosshair & Active Point on Curve (When Hovering) */}
           {isHovering && activePtCoord && (
-            <g className="pointer-events-none transition-all duration-75">
+            <g className="pointer-events-none">
               {/* Dotted Vertical Guide Line */}
               <line
                 x1={activePtCoord.x}
                 y1={paddingTop}
                 x2={activePtCoord.x}
                 y2={paddingTop + plotHeight}
-                stroke="rgba(255, 255, 255, 0.4)"
+                stroke="rgba(11, 83, 191, 0.38)"
                 strokeDasharray="3 3"
                 strokeWidth="1.2"
               />
@@ -443,10 +414,10 @@ export const PoolsTvlChartCard: React.FC<PoolsTvlChartCardProps> = ({
                 cx={activePtCoord.x}
                 cy={activePtCoord.y}
                 r="5.5"
-                fill="#7c3aed"
-                stroke="#ffffff"
+                fill="#0B53BF"
+                stroke="#FFFFFF"
                 strokeWidth="2.5"
-                filter="url(#glowPurple)"
+                filter="url(#glowMeridian)"
               />
             </g>
           )}
@@ -455,11 +426,8 @@ export const PoolsTvlChartCard: React.FC<PoolsTvlChartCardProps> = ({
         {/* ── Hover Tooltip (Shown Only on Active Hover with Dynamic Bounds & Formatting) ── */}
         {isHovering && activePt && activePtCoord && (
           <div
-            className="pointer-events-none absolute z-20 flex flex-col p-2.5 rounded-xl border border-white/10 shadow-2xl transition-all duration-75"
+            className="pointer-events-none absolute z-20 flex flex-col p-2.5 rounded-xl bg-[var(--v2-surface-solid)] border border-[var(--v2-border)] shadow-lg"
             style={{
-              background: 'rgba(12, 15, 26, 0.96)',
-              backdropFilter: 'blur(16px)',
-              WebkitBackdropFilter: 'blur(16px)',
               left: `${Math.min(86, Math.max(14, (activePtCoord.x / svgWidth) * 100))}%`,
               top: `${Math.max(10, (activePtCoord.y / svgHeight) * 100 - 35)}%`,
               transform: 'translate(-50%, -100%)',
@@ -467,14 +435,14 @@ export const PoolsTvlChartCard: React.FC<PoolsTvlChartCardProps> = ({
             }}
           >
             {/* Timestamp */}
-            <span className="text-[11px] font-medium text-[var(--fp-3)] leading-tight">
+            <span className="text-[11px] font-medium text-[var(--v2-ink-muted)] leading-tight">
               {activePt.timestamp}
             </span>
 
             {/* TVL Value row */}
-            <div className="flex items-center justify-between gap-3 mt-1.5 pt-1 border-t border-white/[0.08]">
-              <span className="text-[11px] font-semibold text-[var(--fp-4)]">TVL</span>
-              <span className="text-xs font-bold text-white tabular-nums tracking-wide">
+            <div className="flex items-center justify-between gap-3 mt-1.5 pt-1 border-t border-[var(--v2-border)]">
+              <span className="text-[11px] font-semibold text-[var(--v2-ink-muted)]">TVL</span>
+              <span className="text-xs font-semibold text-[var(--v2-ink)] v2-tabular">
                 {formatCompactUsd(activePt.tvl)}
               </span>
             </div>

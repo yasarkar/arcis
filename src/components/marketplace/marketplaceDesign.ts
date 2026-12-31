@@ -1,6 +1,6 @@
 // src/components/marketplace/marketplaceDesign.ts
-// Centralized DESIGN.md semantic status palette, status classifiers, and token/chain
-// metadata extractors for Arcis AI Services (Aave Luxury + Arc Blockchain Obsidian).
+// Centralized USDC Liquid Meridian semantic status palette, status classifiers, and token/chain
+// metadata extractors for Arcis AI Services.
 
 import {
   classifyPriceImpact,
@@ -24,65 +24,64 @@ export interface StatusToneStyle {
 }
 
 /**
- * Institutional Obsidian + Indigo/Aave Purple monochromatic status palette.
- * Avoids eye-fatiguing neon green, bright orange, and stark red surface fills;
- * communicates status through subtle indigo/slate hierarchy and 6px muted dots.
+ * USDC Liquid Meridian daylight semantic status palette (`--v2-*` tokens).
+ * Every pair maintains WCAG AA contrast on glass/soft tints and pairs color with text or icon.
  */
 export const STATUS_TONES: Record<MarketplaceStatusTone, StatusToneStyle> = {
   success: {
     tone: 'success',
-    fg: '#c4c2ff',
-    accent: 'var(--purple-1, #9896ff)',
-    dot: '#818cf8',
-    bg: 'rgba(99, 102, 241, 0.08)',
-    border: 'rgba(152, 150, 255, 0.24)',
-    glow: 'rgba(99, 102, 241, 0.14)',
-    pillBg: 'rgba(99, 102, 241, 0.14)',
-    pillBorder: 'rgba(152, 150, 255, 0.30)',
+    fg: 'var(--v2-mainnet-text, #087351)',
+    accent: 'var(--v2-mainnet, #0C8A61)',
+    dot: '#0C8A61',
+    bg: 'var(--v2-mainnet-soft, #E5F6EF)',
+    border: 'rgba(12, 138, 97, 0.24)',
+    glow: 'rgba(12, 138, 97, 0.14)',
+    pillBg: '#E5F6EF',
+    pillBorder: 'rgba(12, 138, 97, 0.26)',
   },
   error: {
     tone: 'error',
-    fg: '#e8ced3',
-    accent: '#d898a2',
-    dot: '#e88c8c',
-    bg: 'rgba(22, 25, 38, 0.82)',
-    border: 'rgba(232, 140, 140, 0.24)',
-    glow: 'rgba(232, 140, 140, 0.08)',
-    pillBg: 'rgba(22, 25, 38, 0.94)',
-    pillBorder: 'rgba(232, 140, 140, 0.26)',
+    fg: 'var(--v2-danger, #C81E1E)',
+    accent: 'var(--v2-danger, #C81E1E)',
+    dot: '#C81E1E',
+    bg: 'var(--v2-danger-soft, #FDE8E8)',
+    border: 'rgba(200, 30, 30, 0.22)',
+    glow: 'rgba(200, 30, 30, 0.08)',
+    pillBg: '#FDE8E8',
+    pillBorder: 'rgba(200, 30, 30, 0.24)',
   },
   cancelled: {
     tone: 'cancelled',
-    fg: '#dcd9f8',
-    accent: '#b4b0e6',
-    dot: '#c9b896',
-    bg: 'rgba(22, 25, 38, 0.76)',
-    border: 'rgba(152, 150, 255, 0.22)',
-    glow: 'rgba(99, 102, 241, 0.10)',
-    pillBg: 'rgba(22, 25, 38, 0.92)',
-    pillBorder: 'rgba(152, 150, 255, 0.24)',
+    fg: 'var(--v2-testnet, #A3510A)',
+    accent: 'var(--v2-testnet, #A3510A)',
+    dot: '#A3510A',
+    bg: 'var(--v2-testnet-soft, #FEF3DC)',
+    border: 'rgba(163, 81, 10, 0.24)',
+    glow: 'rgba(163, 81, 10, 0.10)',
+    pillBg: '#FEF3DC',
+    pillBorder: 'rgba(163, 81, 10, 0.26)',
   },
   info: {
     tone: 'info',
-    fg: 'var(--secondary-colors--static-ether, #d5e0e7)',
-    accent: 'var(--secondary-colors--sky-sync, #acc6e9)',
-    dot: '#acc6e9',
-    bg: 'rgba(15, 17, 26, 0.72)',
-    border: 'rgba(152, 150, 255, 0.16)',
-    glow: 'rgba(47, 87, 140, 0.12)',
-    pillBg: 'rgba(22, 25, 38, 0.88)',
-    pillBorder: 'rgba(152, 150, 255, 0.20)',
+    fg: 'var(--v2-ink-muted, #3A506E)',
+    accent: 'var(--v2-accent-hover, #084196)',
+    dot: '#2775CA',
+    bg: 'rgba(232, 241, 253, 0.72)',
+    border: 'rgba(11, 83, 191, 0.16)',
+    glow: 'rgba(11, 83, 191, 0.10)',
+    pillBg: '#E8F1FD',
+    pillBorder: 'rgba(11, 83, 191, 0.20)',
   },
   pending: {
     tone: 'pending',
-    fg: 'var(--purple-8, #e5e5ff)',
-    accent: '#818cf8',
-    dot: '#6366f1',
-    bg: 'rgba(99, 102, 241, 0.10)',
-    border: 'rgba(152, 150, 255, 0.28)',
-    glow: 'rgba(99, 102, 241, 0.16)',
-    pillBg: 'rgba(99, 102, 241, 0.16)',
-    pillBorder: 'rgba(152, 150, 255, 0.34)',
+    fg: 'var(--v2-accent-hover, #084196)',
+    accent: 'var(--v2-accent, #0B53BF)',
+    dot: '#0B53BF',
+    bg: 'var(--v2-accent-soft, #E8F1FD)',
+    border: 'rgba(11, 83, 191, 0.22)',
+    glow: 'rgba(11, 83, 191, 0.12)',
+    pillBg: '#E8F1FD',
+    pillBorder: 'rgba(11, 83, 191, 0.26)',
   },
 }
 
@@ -197,7 +196,7 @@ export interface FailurePresentation {
 
 /**
  * Separates user cancellations and uncharged voided calls (Blockstream Gold / Cancelled)
- * from true technical/settlement errors (Obsidian Crimson / Error) and wallet scope notices (Sky Sync / Info).
+ * from true technical/settlement errors (Danger / Error) and wallet scope notices (Sky Sync / Info).
  */
 export function resolveFailurePresentation(
   diagnosis: X402FailureDiagnosis | null,

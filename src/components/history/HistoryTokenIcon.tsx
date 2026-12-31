@@ -30,7 +30,7 @@ export function RenderTokenIcon({
       className={`${sizeClass} rounded-full inline-block shrink-0`}
       size={size}
       fallback={
-        <span className={`${sizeClass} rounded-full bg-indigo-500/20 border border-indigo-400/30 inline-flex items-center justify-center text-[8px] font-bold text-indigo-300 select-none`}>
+        <span className={`${sizeClass} rounded-full bg-[var(--v2-accent-soft)] border border-[var(--v2-accent)]/25 inline-flex items-center justify-center text-[8px] font-bold text-[var(--v2-accent-hover)] select-none`}>
           {clean.slice(0, 2).toUpperCase()}
         </span>
       }

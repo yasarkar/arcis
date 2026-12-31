@@ -1,5 +1,7 @@
+import type { BorrowCollateralOption } from '../../../services/borrowService'
 import type { AaveUserBorrow } from '../../../services/aaveV4Service'
 import type { BorrowLoan, BorrowMarket } from '../../../services/borrowService'
+import { resolveUsdValue, withinUsdRange } from './earnTableConfig'
 import type { TokenPriceMap } from '../../../services/tokenPriceService'
 
 export type BorrowTableColumnId =
@@ -48,15 +50,15 @@ export const BORROW_TABLE_COLUMNS: readonly BorrowTableColumnDef[] = [
   { id: 'network', label: 'Network', width: 72, defaultVisible: true },
   { id: 'loan', label: 'Loan', width: 184, locked: true, sortField: 'loan', defaultVisible: true },
   { id: 'collateral', label: 'Collateral', width: 176, sortField: 'collateral', defaultVisible: true },
-  { id: 'lltv', label: 'LLTV', width: 92, sortField: 'lltv', defaultVisible: true },
+  { id: 'lltv', label: 'CF / LLTV', width: 155, sortField: 'lltv', defaultVisible: true },
   { id: 'trustedBy', label: 'Trusted by', width: 112, defaultVisible: true },
   { id: 'outstandingLoans', label: 'Outstanding Loans', width: 168, sortField: 'outstandingLoans', defaultVisible: true },
-  { id: 'totalLiquidity', label: 'Total Liquidity', width: 156, sortField: 'totalLiquidity', defaultVisible: true },
+  { id: 'totalLiquidity', label: 'Hub / Total Liquidity', width: 156, sortField: 'totalLiquidity', defaultVisible: true },
   { id: 'borrowRate6h', label: 'Borrow Rate (6h)', width: 150, sortField: 'borrowRate6h', defaultVisible: true },
   { id: 'lendRate6h', label: 'Lend Rate (6h)', width: 140, sortField: 'lendRate6h', defaultVisible: true },
   { id: 'utilization', label: 'Utilization', width: 108, sortField: 'utilization', defaultVisible: true },
-  { id: 'marketLiquidity', label: 'Market Liquidity', width: 164, sortField: 'marketLiquidity', defaultVisible: true },
-  { id: 'totalCollateral', label: 'Total Collateral', width: 164, sortField: 'totalCollateral', defaultVisible: true },
+  { id: 'marketLiquidity', label: 'Borrowable / Liquidity', width: 164, sortField: 'marketLiquidity', defaultVisible: true },
+  { id: 'totalCollateral', label: 'Supply / Collateral', width: 164, sortField: 'totalCollateral', defaultVisible: true },
   { id: 'instantRate', label: 'Instant Rate', width: 132, sortField: 'instantRate', defaultVisible: true },
   { id: 'borrowRate7d', label: '7D Rate', width: 120, sortField: 'borrowRate7d', defaultVisible: true },
 ] as const
@@ -142,15 +144,43 @@ export function resolveLoanAssetUsdValue(
   marketPriceUsd?: number | null,
   prices?: TokenPriceMap | null
 ): number | null {
-  if (amount === null || amount === undefined || !Number.isFinite(amount) || amount <= 0) return null
-  if (typeof marketPriceUsd === 'number' && Number.isFinite(marketPriceUsd) && marketPriceUsd > 0) {
-    return amount * marketPriceUsd
+  return amount == null ? null : resolveUsdValue(amount, symbol, prices, marketPriceUsd)
+}
+
+export function marketUsd(market: BorrowMarket, prices?: TokenPriceMap | null) {
+  const loan = (amount?: number | null) =>
+    resolveLoanAssetUsdValue(amount, market.loanAsset.symbol, market.loanAsset.priceUsd, prices)
+  return {
+    outstandingLoans: loan(market.totalBorrowedAmount),
+    totalLiquidity: loan(market.totalLiquidityAmount),
+    marketLiquidity: loan(market.liquidityAmount),
+    totalCollateral: market.protocol === 'AAVE'
+      ? market.reserveSupplyUsd ?? loan(market.reserveSupplyAmount)
+      : market.totalCollateralUsd ?? resolveLoanAssetUsdValue(market.totalCollateralAmount,
+        market.collateralAsset.symbol, market.collateralAsset.priceUsd, prices),
   }
-  const upper = symbol.trim().toUpperCase()
-  if (upper === 'USDC') return amount
-  const price = prices?.[symbol] ?? prices?.[upper] ?? (upper === 'EURC' ? prices?.EUR : undefined)
-  if (typeof price !== 'number' || !Number.isFinite(price) || price <= 0) return null
-  return amount * price
+}
+
+export function stableLiquidity(markets: readonly BorrowMarket[], prices?: TokenPriceMap | null) {
+  const hubs = new Set<string>()
+  let total = 0
+  let missing = 0
+  let priced = 0
+  for (const market of markets) {
+    if (!['USDC', 'EURC'].includes(market.loanAsset.symbol.toUpperCase())) continue
+    const shared = market.protocol === 'AAVE'
+    if (shared && !market.hubAddress) { missing++; continue }
+    if (shared) {
+      const key = [market.chain, market.hubAddress, market.loanAsset.address].join(':').toLowerCase()
+      if (hubs.has(key)) continue
+      hubs.add(key)
+    }
+    const usd = marketUsd(market, prices)
+    const value = shared ? usd.totalLiquidity : usd.marketLiquidity
+    if (value === null) missing++
+    else { total += value; priced++ }
+  }
+  return { total: priced ? total : null, missing }
 }
 
 export function countActiveBorrowFilters(filters: BorrowTableFilters): number {
@@ -205,7 +235,7 @@ export function countActiveBorrowAdvancedFilters(filters: BorrowTableFilters): n
   return count
 }
 
-function getSortValue(market: BorrowMarket, field: BorrowSortField): string | number | null {
+function getSortValue(market: BorrowMarket, field: BorrowSortField, prices?: TokenPriceMap | null): string | number | null {
   switch (field) {
     case 'loan':
       return market.loanAsset.symbol.toLowerCase()
@@ -214,11 +244,10 @@ function getSortValue(market: BorrowMarket, field: BorrowSortField): string | nu
     case 'lltv':
       return Number.isFinite(market.lltv) ? market.lltv : null
     case 'outstandingLoans':
-      return Number.isFinite(market.totalBorrowedAmount) ? market.totalBorrowedAmount : null
     case 'totalLiquidity':
-      return typeof market.totalLiquidityAmount === 'number' && Number.isFinite(market.totalLiquidityAmount)
-        ? market.totalLiquidityAmount
-        : null
+    case 'marketLiquidity':
+    case 'totalCollateral':
+      return marketUsd(market, prices)[field]
     case 'borrowRate6h':
       return typeof market.borrowRate6h === 'number' && Number.isFinite(market.borrowRate6h)
         ? market.borrowRate6h
@@ -229,14 +258,6 @@ function getSortValue(market: BorrowMarket, field: BorrowSortField): string | nu
         : null
     case 'utilization':
       return Number.isFinite(market.utilization) ? market.utilization : null
-    case 'marketLiquidity':
-      return Number.isFinite(market.liquidityAmount) ? market.liquidityAmount : null
-    case 'totalCollateral':
-      return typeof market.totalCollateralUsd === 'number' && Number.isFinite(market.totalCollateralUsd)
-        ? market.totalCollateralUsd
-        : typeof market.totalCollateralAmount === 'number' && Number.isFinite(market.totalCollateralAmount)
-          ? market.totalCollateralAmount
-          : null
     case 'instantRate':
       return Number.isFinite(market.borrowApy) ? market.borrowApy : null
     case 'borrowRate7d':
@@ -244,6 +265,11 @@ function getSortValue(market: BorrowMarket, field: BorrowSortField): string | nu
         ? market.borrowRate7d
         : null
   }
+}
+
+export function eligibleCollateral(market: BorrowMarket): BorrowCollateralOption[] {
+  if (market.protocol.toUpperCase() !== 'AAVE') return [market.collateralAsset]
+  return (market.collateralAssets ?? []).filter(asset => asset.canSupply !== false && asset.reserveId)
 }
 
 export function filterAndSortBorrowMarkets(
@@ -279,46 +305,19 @@ export function filterAndSortBorrowMarkets(
   const filtered = markets.filter((m) => {
     const protocolKey = m.protocol.toUpperCase()
     const loanKey = m.loanAsset.symbol.toUpperCase()
-    const collateralSymbols = new Set([
-      m.collateralAsset.symbol.toLowerCase(),
-      ...(m.collateralAssets ?? []).map((c) => c.symbol.toLowerCase()),
-    ])
-
+    const collateral = eligibleCollateral(m)
+    const collateralSymbols = new Set(collateral.map(asset => asset.symbol.toLowerCase()))
     if (protocolSet.size > 0 && !protocolSet.has(protocolKey)) return false
     if (loanAssetSet.size > 0 && !loanAssetSet.has(loanKey)) return false
     if (collateralSet.size > 0 && ![...collateralSet].some((c) => collateralSymbols.has(c))) return false
     if (excludedCollateralSet.size > 0 && [...excludedCollateralSet].some((c) => collateralSymbols.has(c))) return false
     if (filters.hasLiquidityOnly && m.liquidityAmount <= 0) return false
 
-    const outMetric =
-      resolveLoanAssetUsdValue(m.totalBorrowedAmount, m.loanAsset.symbol, m.loanAsset.priceUsd, tokenPrices) ??
-      m.totalBorrowedAmount
-    if (minOut !== null && outMetric < minOut) return false
-    if (maxOut !== null && outMetric > maxOut) return false
-
-    if (minTotLiq !== null || maxTotLiq !== null) {
-      if (m.totalLiquidityAmount == null) return false
-      const totLiqMetric =
-        resolveLoanAssetUsdValue(m.totalLiquidityAmount, m.loanAsset.symbol, m.loanAsset.priceUsd, tokenPrices) ??
-        m.totalLiquidityAmount
-      if (minTotLiq !== null && totLiqMetric < minTotLiq) return false
-      if (maxTotLiq !== null && totLiqMetric > maxTotLiq) return false
-    }
-
-    const mktLiqMetric =
-      resolveLoanAssetUsdValue(m.liquidityAmount, m.loanAsset.symbol, m.loanAsset.priceUsd, tokenPrices) ??
-      m.liquidityAmount
-    if (minMktLiq !== null && mktLiqMetric < minMktLiq) return false
-    if (maxMktLiq !== null && mktLiqMetric > maxMktLiq) return false
-
-    if (minTotCol !== null || maxTotCol !== null) {
-      const colUsd =
-        m.totalCollateralUsd ??
-        resolveLoanAssetUsdValue(m.totalCollateralAmount, m.collateralAsset.symbol, m.collateralAsset.priceUsd, tokenPrices)
-      if (colUsd === null) return false
-      if (minTotCol !== null && colUsd < minTotCol) return false
-      if (maxTotCol !== null && colUsd > maxTotCol) return false
-    }
+    const usd = marketUsd(m, tokenPrices)
+    if (!withinUsdRange(usd.outstandingLoans, minOut, maxOut) ||
+        !withinUsdRange(usd.totalLiquidity, minTotLiq, maxTotLiq) ||
+        !withinUsdRange(usd.marketLiquidity, minMktLiq, maxMktLiq) ||
+        !withinUsdRange(usd.totalCollateral, minTotCol, maxTotCol)) return false
 
     if (minB6 !== null || maxB6 !== null) {
       if (m.borrowRate6h == null) return false
@@ -334,7 +333,8 @@ export function filterAndSortBorrowMarkets(
       if (maxL6 !== null && pct > maxL6) return false
     }
 
-    const lltvPct = m.lltv * 100
+    if (m.lltv === null && (minLltv !== null || maxLltv !== null)) return false
+    const lltvPct = (m.lltv ?? 0) * 100
     if (minLltv !== null && lltvPct < minLltv) return false
     if (maxLltv !== null && lltvPct > maxLltv) return false
 
@@ -342,10 +342,10 @@ export function filterAndSortBorrowMarkets(
     if (minUtil !== null && utilPct < minUtil) return false
     if (maxUtil !== null && utilPct > maxUtil) return false
 
-    if (filters.inWalletOnly) {
-      const bal = walletAssetBalances[m.collateralAsset.symbol.toUpperCase()] ?? 0
-      if (bal <= 0) return false
-    }
+    if (filters.inWalletOnly && (m.chain !== 'Arc' || !collateral.some(asset =>
+      walletAssetBalances[asset.address.toLowerCase()] > 0 &&
+      (!collateralSet.size || collateralSet.has(asset.symbol.toLowerCase()))
+    ))) return false
 
     if (q) {
       const curatorText = (m.trustedBy ?? []).map((c) => c.name).join(' ')
@@ -359,8 +359,8 @@ export function filterAndSortBorrowMarkets(
 
   const dir = sort.direction === 'asc' ? 1 : -1
   return [...filtered].sort((a, b) => {
-    const valA = getSortValue(a, sort.field)
-    const valB = getSortValue(b, sort.field)
+    const valA = getSortValue(a, sort.field, tokenPrices)
+    const valB = getSortValue(b, sort.field, tokenPrices)
 
     // Missing/null values always sort last regardless of direction.
     if (valA === null && valB === null) return 0
@@ -462,10 +462,10 @@ export interface BorrowPositionRow {
   market?: BorrowMarket
   loan?: BorrowLoan
   aaveBorrow?: AaveUserBorrow
-  spokeCollateralItems?: Array<{ symbol: string; amount: number; usd: number | null }>
+  spokeCollateralItems?: Array<{ reserveId?: string; symbol: string; amount: number; usd: number | null }>
   loanSymbol: string
   loanLogoUri?: string | null
-  loanAmount: number
+  loanAmount: number | null
   loanFormatted: string
   loanUsd: number | null
   collateralSymbol: string | null
@@ -494,9 +494,9 @@ function getBorrowPositionSortValue(
     case 'network':
       return row.chain.toLowerCase()
     case 'loan':
-      return row.loanUsd ?? row.loanAmount
+      return row.loanUsd
     case 'collateral':
-      return row.collateralUsd ?? row.collateralAmount
+      return row.collateralUsd
     case 'rate':
       return row.rateApy
     case 'health':
@@ -504,7 +504,82 @@ function getBorrowPositionSortValue(
     case 'utilization':
       return row.utilization
     case 'accruedInterest':
-      return row.accruedInterestUsd ?? row.accruedInterestAmount
+      return row.accruedInterestUsd
+  }
+}
+
+export interface BorrowPositionsSummary {
+  totalDebtUsd: number | null
+  missingDebtCount: number
+  totalCollateralUsd: number | null
+  missingCollateralCount: number
+  lowestHealthFactor: number | null
+  sharedSpokeCounts: Record<string, number>
+}
+
+export function getBorrowSpokeKey(row: BorrowPositionRow): string {
+  return (row.aaveBorrow?.spokeAddress ?? row.market?.spokeAddress ?? row.rowKey).toLowerCase()
+}
+
+export function summarizeBorrowPositions(rows: readonly BorrowPositionRow[]): BorrowPositionsSummary {
+  let debtSum = 0
+  let pricedDebtCount = 0
+  let missingDebtCount = 0
+
+  let collateralSum = 0
+  let pricedCollateralCount = 0
+  let missingCollateralCount = 0
+
+  let lowestHealthFactor: number | null = null
+  const sharedSpokeCounts: Record<string, number> = {}
+  const spokeCollateral = new Map<string, number | null>()
+
+  for (const row of rows) {
+    if (row.loanUsd !== null && Number.isFinite(row.loanUsd)) {
+      debtSum += row.loanUsd
+      pricedDebtCount += 1
+    } else {
+      missingDebtCount += 1
+    }
+
+    if (row.isSpokeCollateral) {
+      const spokeKey = getBorrowSpokeKey(row)
+      sharedSpokeCounts[spokeKey] = (sharedSpokeCounts[spokeKey] ?? 0) + 1
+      const current = spokeCollateral.get(spokeKey)
+      const candidate =
+        row.collateralUsd !== null && Number.isFinite(row.collateralUsd) ? row.collateralUsd : null
+      if (current == null) {
+        spokeCollateral.set(spokeKey, candidate)
+      }
+    } else if (row.collateralUsd !== null && Number.isFinite(row.collateralUsd)) {
+      collateralSum += row.collateralUsd
+      pricedCollateralCount += 1
+    } else {
+      missingCollateralCount += 1
+    }
+
+    if (row.healthFactor !== null && Number.isFinite(row.healthFactor)) {
+      lowestHealthFactor =
+        lowestHealthFactor === null ? row.healthFactor : Math.min(lowestHealthFactor, row.healthFactor)
+    }
+  }
+
+  for (const value of spokeCollateral.values()) {
+    if (value !== null) {
+      collateralSum += value
+      pricedCollateralCount += 1
+    } else {
+      missingCollateralCount += 1
+    }
+  }
+
+  return {
+    totalDebtUsd: pricedDebtCount > 0 ? debtSum : null,
+    missingDebtCount,
+    totalCollateralUsd: pricedCollateralCount > 0 ? collateralSum : null,
+    missingCollateralCount,
+    lowestHealthFactor,
+    sharedSpokeCounts,
   }
 }
 

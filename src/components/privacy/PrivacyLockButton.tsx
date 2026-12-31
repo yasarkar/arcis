@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Lock, Unlock, ShieldCheck } from 'lucide-react';
+import { PRIVACY_LOCK_LABEL } from '../../types/privacy';
 
 interface PrivacyLockButtonProps {
   isPrivate: boolean;
@@ -8,6 +9,7 @@ interface PrivacyLockButtonProps {
   size?: 'sm' | 'md' | 'lg';
   className?: string;
   tooltipPosition?: 'top' | 'bottom' | 'left' | 'right';
+  surface?: 'light' | 'dark';
 }
 
 export const PrivacyLockButton: React.FC<PrivacyLockButtonProps> = ({
@@ -40,10 +42,10 @@ export const PrivacyLockButton: React.FC<PrivacyLockButtonProps> = ({
   };
 
   const tooltipArrowClasses = {
-    top: 'top-full left-1/2 -translate-x-1/2 border-t-[#0c0f1e]',
-    bottom: 'bottom-full right-3 border-b-[#0c0f1e]',
-    left: 'left-full top-1/2 -translate-y-1/2 border-l-[#0c0f1e]',
-    right: 'right-full top-1/2 -translate-y-1/2 border-r-[#0c0f1e]',
+    top: 'top-full left-1/2 -translate-x-1/2 border-t-white',
+    bottom: 'bottom-full right-3 border-b-white',
+    left: 'left-full top-1/2 -translate-y-1/2 border-l-white',
+    right: 'right-full top-1/2 -translate-y-1/2 border-r-white',
   };
 
   return (
@@ -55,60 +57,57 @@ export const PrivacyLockButton: React.FC<PrivacyLockButtonProps> = ({
       <button
         type="button"
         disabled={disabled}
+        aria-pressed={isPrivate}
         onClick={onToggle}
         aria-label={isPrivate ? 'Privacy Masking Active (Click to disable)' : 'Privacy Masking Off (Click to enable)'}
-        className={`group relative flex items-center justify-center transition-all duration-200 cursor-pointer outline-none ${
+        className={`group relative flex items-center justify-center cursor-pointer ${
           sizeClasses[size]
-        } ${
-          disabled ? 'opacity-40 cursor-not-allowed' : 'active:scale-95 hover:scale-105'
+        } transition-[transform,background-color,border-color,color] duration-150 v2-focus-ring ${
+          disabled ? 'opacity-45 cursor-not-allowed' : 'active:scale-95'
         } ${
           isPrivate
-            ? 'text-white bg-[rgba(152,150,255,0.2)] border border-[rgba(152,150,255,0.45)] shadow-[0_0_14px_rgba(152,150,255,0.3)]'
-            : 'text-slate-400 hover:text-white bg-white/[0.04] hover:bg-white/[0.1] border border-white/[0.06] hover:border-white/[0.15]'
+            ? 'bg-[var(--v2-accent-soft)] border border-[var(--v2-accent)]/35 text-[var(--v2-accent)]'
+            : 'bg-[var(--v2-surface-solid)] hover:bg-[var(--v2-surface-subtle)] border border-[var(--v2-border)] hover:border-[var(--v2-border-strong)] text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)]'
         }`}
       >
-        {/* Subtle glow orb behind icon when active */}
-        {isPrivate && (
-          <span className="absolute inset-0 rounded-full bg-[#8656ef]/20 blur-md pointer-events-none animate-pulse" />
-        )}
-
         {/* Lock / Unlock Icon with micro-transition */}
         <div className="relative z-10 transition-transform duration-200 group-hover:scale-110">
           {isPrivate ? (
-            <Lock
-              size={iconSizes[size]}
-              className="text-[#c4b5fd] transition-colors"
-              strokeWidth={2.2}
-            />
+            <>
+              <Lock
+                size={iconSizes[size]}
+                className="text-[var(--v2-accent)] transition-colors"
+                strokeWidth={2.2}
+              />
+              <span className="sr-only">{PRIVACY_LOCK_LABEL}</span>
+            </>
           ) : (
             <Unlock
               size={iconSizes[size]}
-              className="text-slate-400 group-hover:text-slate-200 transition-colors"
+              className="text-[var(--v2-ink-muted)] group-hover:text-[var(--v2-ink)] transition-colors"
               strokeWidth={2}
             />
           )}
         </div>
       </button>
 
-      {/* Floating Micro Tooltip matching Swap/Bridge Breakdown */}
+      {/* Floating Micro Tooltip */}
       {showTooltip && (
         <div
           role="tooltip"
           style={{ zIndex: 9999999 }}
-          className={`absolute z-[9999999] pointer-events-none px-3 py-2 rounded-xl text-[12px] font-normal text-slate-100 bg-[#0c0f1e]/95 backdrop-blur-md border border-white/10 shadow-[0_8px_32px_rgba(0,0,0,0.6)] leading-snug whitespace-nowrap select-none animate-fade-in ${
-            tooltipPosClasses[tooltipPosition]
-          }`}
+          className={`absolute z-[9999999] pointer-events-none px-3 py-2 rounded-xl text-[12px] font-normal leading-snug whitespace-nowrap select-none animate-fade-in text-[var(--v2-ink)] bg-[var(--v2-surface-solid)] border border-[var(--v2-border)] shadow-[0_14px_32px_-12px_rgba(11,26,51,0.2)] ${tooltipPosClasses[tooltipPosition]}`}
         >
           <div className="flex items-center gap-1.5 font-medium">
             {isPrivate ? (
               <>
-                <ShieldCheck className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
-                <span className="text-slate-200">APS Encrypted Transfer</span>
+                <ShieldCheck className="w-3.5 h-3.5 shrink-0 text-[var(--v2-accent)]" />
+                <span className="text-[var(--v2-ink)]">{PRIVACY_LOCK_LABEL}</span>
               </>
             ) : (
               <>
-                <Unlock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                <span className="text-slate-300">Public Transfer</span>
+                <Unlock className="w-3.5 h-3.5 shrink-0 text-[var(--v2-ink-muted)]" />
+                <span className="text-[var(--v2-ink-muted)]">Public Transfer</span>
               </>
             )}
           </div>

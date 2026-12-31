@@ -60,9 +60,9 @@ describe('BroadcastNotification Session Template & Address Formatting', () => {
     // User address link with shortened format and explorer url
     expect(html).toContain('0xabcd...abcd')
     expect(html).toContain('https://testnet.arcscan.app/address/0xabcdefabcdefabcdefabcdefabcdefabcdefabcd')
-    // Clickable text-white style with hover to text-indigo-400 & top-right arrow translation
-    expect(html).toContain('text-white')
-    expect(html).toContain('group-hover/addr:text-indigo-400')
+    // Clickable cobalt Meridian address link with hover & top-right arrow translation
+    expect(html).toContain('text-[var(--v2-accent)]')
+    expect(html).toContain('group-hover/addr:text-[var(--v2-accent-hover)]')
     expect(html).toContain('group-hover/addr:translate-x-0.5')
     expect(html).toContain('group-hover/addr:-translate-y-0.5')
     expect(html).toContain('lucide-square-arrow-out-up-right')
@@ -772,5 +772,36 @@ describe('BroadcastNotification Session Template & Address Formatting', () => {
       { id: 'p5', title: 'P5', status: 'pending' },
     ])
     expect(allPending.map((b) => b.id)).toEqual(['head', 'p1', 'p2', 'p3', 'p4'])
+  })
+
+  it('renders light USDC Liquid Meridian surface tokens without dark slate classes or transition-all', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(BroadcastCard, {
+        broadcast: {
+          id: 'meridian-deposit',
+          type: 'deposit',
+          title: 'Deposit Completed Successfully',
+          status: 'success',
+          badgeText: 'Confirmed',
+          details: {
+            amount: '50',
+            tokenSymbol: 'USDC',
+            sourceChain: 'Arc_Testnet',
+            network: 'Arc_Testnet',
+            networkMode: 'testnet',
+            txHash: '0x' + 'a'.repeat(64),
+          },
+        },
+        onRemove: () => {},
+      })
+    )
+    expect(html).toContain('data-arcis-surface="light"')
+    expect(html).toContain('meridian-glass')
+    expect(html).toContain('var(--v2-mainnet-soft)')
+    expect(html).not.toMatch(/mt-3 pt-2\.5 border-t border-\[var\(--v2-border\)\][^>]*>[\s\S]{0,120}Transaction:/)
+    expect(html).toContain('<span class="text-xs font-medium v2-tabular">ArcScan</span>')
+    expect(html).not.toContain('bg-slate-900')
+    expect(html).not.toContain('text-emerald-400')
+    expect(html).not.toContain('transition-all')
   })
 })

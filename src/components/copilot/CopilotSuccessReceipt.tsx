@@ -9,6 +9,7 @@
 import React, { useState, useEffect, useLayoutEffect, useRef } from 'react'
 import { UnifiedSuccessReceipt } from '../fintech/UnifiedSuccessReceipt'
 import type { InlineExecutionReceipt } from '../../types/sessionKey'
+import { getActiveArcKey, type NetworkMode } from '../../config/networks/networkRegistry'
 import { getExplorerTxUrl } from '../../config/sendConfig'
 import { resolveArcActualFeeUsdc } from '../../services/arcGasService'
 import { getModularPublicClient } from '../../services/modularWalletService'
@@ -20,6 +21,8 @@ const log = logger.createScope('CopilotSuccessReceipt')
 interface CopilotSuccessReceiptProps {
   receipt: InlineExecutionReceipt
   onActionAgain?: () => void
+  networkMode?: NetworkMode
+  surface?: 'light' | 'dark'
 }
 
 /** Pre-formats a verified USDC fee the same way the template prints amounts. */
@@ -48,9 +51,11 @@ interface ReceiptTemplateProps {
     actualGasUsdc?: string
   }
   onActionAgain?: () => void
+  networkMode?: NetworkMode
+  surface?: 'light' | 'dark'
 }
 
-export default function CopilotSuccessReceipt({ receipt, onActionAgain }: CopilotSuccessReceiptProps) {
+export default function CopilotSuccessReceipt({ receipt, onActionAgain, networkMode, surface = 'light' }: CopilotSuccessReceiptProps) {
   // ── Verified on-chain fee (kept from the old inline card): resolved asynchronously
   // from the Arc receipt when the execution service could not verify it in time.
   const [asyncActualGasUsdc, setAsyncActualGasUsdc] = useState<number | null>(null)
@@ -176,18 +181,18 @@ export default function CopilotSuccessReceipt({ receipt, onActionAgain }: Copilo
       <div
         className={`w-full ${
           isDynamicReceipt ? 'min-w-[min(100%,360px)] max-w-[620px]' : 'max-w-[390px]'
-        } mx-auto p-3.5 rounded-2xl bg-[#0f111a]/95 border border-emerald-500/35 space-y-3 shadow-xl shadow-emerald-500/5 select-text`}
+        } mx-auto p-3.5 rounded-2xl border space-y-3 select-text bg-[var(--v2-surface-solid)] border-[var(--v2-mainnet)]/25 shadow-[0_14px_34px_-22px_rgba(12,138,97,0.22)]`}
       >
         {/* Hidden one-line copy of the heading that drives the card width (see the effect above). */}
         <span
           ref={measurerRef}
           aria-hidden="true"
           className="pointer-events-none absolute invisible whitespace-nowrap text-xs font-bold tracking-wide"
-          style={{ top: 0, left: 0, fontFamily: 'var(--font-app)' }}
+          style={{ top: 0, left: 0, fontFamily: 'var(--v2-font-sans)' }}
         >
           {receipt.title}
         </span>
-        <ReceiptTemplate receipt={receipt} feeProps={feeProps} onActionAgain={onActionAgain} />
+        <ReceiptTemplate receipt={receipt} feeProps={feeProps} onActionAgain={onActionAgain} networkMode={networkMode} surface={surface} />
       </div>
     </div>
   )
@@ -197,22 +202,20 @@ export default function CopilotSuccessReceipt({ receipt, onActionAgain }: Copilo
  * Per-action-type corporate template (the switch formerly inlined in the adapter):
  * swap | send | bridge | deposit | faucet | ai_service.
  */
-function ReceiptTemplate({ receipt, feeProps, onActionAgain }: ReceiptTemplateProps) {
-  // ── Explorer resolution (same chain heuristic the inline card used) ──
+function ReceiptTemplate({ receipt, feeProps, onActionAgain, networkMode, surface = 'light' }: ReceiptTemplateProps) {
+  const effectiveMode: NetworkMode = networkMode ?? receipt.networkMode ?? 'testnet'
+  const defaultArcKey = getActiveArcKey(effectiveMode)
+
+  // ── Explorer resolution driven by active networkMode + receipt chains ──
   const targetChain =
     receipt.actionType === 'bridge'
       ? receipt.toChain?.toLowerCase().includes('arc')
-        ? 'Arc_Testnet'
-        : receipt.fromChain || 'Arc_Testnet'
-      : 'Arc_Testnet'
-  const explorerLabel = targetChain.toLowerCase().includes('arc')
-    ? 'ArcScan'
-    : targetChain.toLowerCase().includes('sepolia')
-      ? 'Etherscan'
-      : 'Explorer'
+        ? defaultArcKey
+        : receipt.fromChain || defaultArcKey
+      : receipt.fromChain || defaultArcKey
   const explorerUrl =
     receipt.explorerUrl ||
-    (receipt.txHash && receipt.txHash.startsWith('0x') ? getExplorerTxUrl(targetChain, receipt.txHash) : '#')
+    (receipt.txHash && receipt.txHash.startsWith('0x') ? getExplorerTxUrl(targetChain, receipt.txHash, effectiveMode) : '#')
 
   const amountIn = receipt.amountIn != null ? String(receipt.amountIn) : undefined
   const amountOut = receipt.amountOut != null ? String(receipt.amountOut) : undefined
@@ -221,13 +224,15 @@ function ReceiptTemplate({ receipt, feeProps, onActionAgain }: ReceiptTemplatePr
     case 'swap':
       return (
         <UnifiedSuccessReceipt
+          surface={surface}
           type="swap"
           title={receipt.title}
+          subtitle={receipt.sessionCustody ? receipt.subtitle : undefined}
           amountIn={amountIn}
           amountOut={amountOut}
           tokenIn={receipt.fromToken || 'USDC'}
           tokenOut={receipt.toToken || 'USDC'}
-          sourceChain={receipt.fromChain || 'Arc_Testnet'}
+          sourceChain={receipt.fromChain || defaultArcKey}
           destChain={receipt.toChain}
           txHash={receipt.txHash || undefined}
           explorerUrl={explorerUrl}
@@ -242,13 +247,14 @@ function ReceiptTemplate({ receipt, feeProps, onActionAgain }: ReceiptTemplatePr
     case 'bridge':
       return (
         <UnifiedSuccessReceipt
+          surface={surface}
           type="bridge"
           title={receipt.title}
           subtitle={receipt.subtitle}
           amount={amountIn}
           netReceived={receipt.amountOut != null ? String(receipt.amountOut) : undefined}
           tokenSymbol="USDC"
-          sourceChain={receipt.fromChain || 'Arc_Testnet'}
+          sourceChain={receipt.fromChain || defaultArcKey}
           destChain={receipt.toChain}
           isCrossChain
           mode="direct"
@@ -257,8 +263,8 @@ function ReceiptTemplate({ receipt, feeProps, onActionAgain }: ReceiptTemplatePr
           connectedAddress={receipt.userAddress || receipt.sender}
           sourceTxHash={receipt.sourceTxHash || receipt.txHash || undefined}
           destTxHash={receipt.destTxHash}
-          sourceExplorerUrl={receipt.sourceTxHash ? getExplorerTxUrl(receipt.fromChain || 'Arc_Testnet', receipt.sourceTxHash) : explorerUrl}
-          destExplorerUrl={receipt.destTxHash ? getExplorerTxUrl(receipt.toChain || 'Arc_Testnet', receipt.destTxHash) : undefined}
+          sourceExplorerUrl={receipt.sourceTxHash ? getExplorerTxUrl(receipt.fromChain || defaultArcKey, receipt.sourceTxHash, effectiveMode) : explorerUrl}
+          destExplorerUrl={receipt.destTxHash ? getExplorerTxUrl(receipt.toChain || defaultArcKey, receipt.destTxHash, effectiveMode) : undefined}
           onActionAgain={onActionAgain || (() => {})}
           isInline
           {...feeProps}
@@ -268,6 +274,7 @@ function ReceiptTemplate({ receipt, feeProps, onActionAgain }: ReceiptTemplatePr
     case 'deposit':
       return (
         <UnifiedSuccessReceipt
+          surface={surface}
           type="deposit"
           title={receipt.title}
           subtitle={receipt.subtitle}
@@ -292,6 +299,7 @@ function ReceiptTemplate({ receipt, feeProps, onActionAgain }: ReceiptTemplatePr
     case 'withdraw':
       return (
         <UnifiedSuccessReceipt
+          surface={surface}
           type="withdraw"
           title={receipt.title}
           subtitle={receipt.subtitle}
@@ -307,7 +315,7 @@ function ReceiptTemplate({ receipt, feeProps, onActionAgain }: ReceiptTemplatePr
           explorerUrl={explorerUrl}
           connectedAddress={receipt.userAddress || receipt.sender}
           onActionAgain={onActionAgain || (() => {})}
-          actionButtonText="Remove LP Again"
+          actionButtonText={receipt.poolId === 'usdc-yield-vault' ? 'Withdraw Again' : 'Remove LP Again'}
           isInline
           {...feeProps}
         />
@@ -317,6 +325,7 @@ function ReceiptTemplate({ receipt, feeProps, onActionAgain }: ReceiptTemplatePr
       const hasFailedPools = Array.isArray(receipt.failedPools) && receipt.failedPools.length > 0
       return (
         <UnifiedSuccessReceipt
+          surface={surface}
           type="claim"
           title={receipt.title}
           subtitle={receipt.subtitle}
@@ -339,6 +348,7 @@ function ReceiptTemplate({ receipt, feeProps, onActionAgain }: ReceiptTemplatePr
     case 'ai_service':
       return (
         <UnifiedSuccessReceipt
+          surface={surface}
           type="ai_service"
           title={receipt.title}
           method="x402 AI Service Settlement"
@@ -357,6 +367,7 @@ function ReceiptTemplate({ receipt, feeProps, onActionAgain }: ReceiptTemplatePr
     case 'faucet':
       return (
         <UnifiedSuccessReceipt
+          surface={surface}
           type="faucet"
           title={receipt.title}
           amount={amountOut}
@@ -375,6 +386,7 @@ function ReceiptTemplate({ receipt, feeProps, onActionAgain }: ReceiptTemplatePr
     default:
       return (
         <UnifiedSuccessReceipt
+          surface={surface}
           type="send"
           title={receipt.title}
           amount={amountIn}
@@ -382,7 +394,7 @@ function ReceiptTemplate({ receipt, feeProps, onActionAgain }: ReceiptTemplatePr
           recipient={receipt.recipient}
           connectedAddress={receipt.userAddress || receipt.sender}
           memoText={receipt.memo}
-          network="Arc_Testnet"
+          network={receipt.fromChain || defaultArcKey}
           txHash={receipt.txHash || undefined}
           explorerUrl={explorerUrl}
           onActionAgain={onActionAgain || (() => {})}

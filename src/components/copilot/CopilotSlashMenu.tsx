@@ -1,5 +1,5 @@
 // src/components/copilot/CopilotSlashMenu.tsx
-// Obsidian Glassmorphic Slash Command Palette for Ask Arco Copilot (Aligned with DESIGN.md)
+// Slash Command Palette for Ask Arco Copilot (USDC Liquid Meridian)
 
 import React, { useEffect, useRef } from 'react'
 import { Terminal, CornerDownLeft } from 'lucide-react'
@@ -11,6 +11,7 @@ interface CopilotSlashMenuProps {
   selectedIndex: number
   onSelectCommand: (command: SlashCommandItem) => void
   onHoverIndex: (index: number) => void
+  surface?: 'light' | 'dark'
 }
 
 export const CopilotSlashMenu: React.FC<CopilotSlashMenuProps> = ({
@@ -35,11 +36,12 @@ export const CopilotSlashMenu: React.FC<CopilotSlashMenuProps> = ({
 
   return (
     <div className="absolute bottom-full left-0 right-0 mb-2 z-40 animate-in fade-in slide-in-from-bottom-2 duration-200">
-      <div className="mx-2 rounded-2xl bg-[#090a0f]/95 border border-white/[0.08] backdrop-blur-xl shadow-2xl overflow-hidden flex flex-col max-h-[300px]">
+      <div className="mx-2 rounded-2xl border overflow-hidden flex flex-col max-h-[300px] bg-[var(--v2-surface-solid)] border-[var(--v2-border)] shadow-[0_20px_48px_-16px_rgba(11,26,51,0.22)]">
         {/* Header bar */}
-        <div className="px-3.5 py-2 border-b border-white/[0.06] bg-[#0f111a]/80 flex items-center justify-between">
-          <div className="flex items-center gap-1.5 text-[11px] font-bold text-indigo-300 font-mono uppercase tracking-wider">
-            <Terminal className="w-3.5 h-3.5 text-indigo-400" />
+        <div className="px-3.5 py-2 border-b flex items-center justify-between border-[var(--v2-border)] bg-[var(--v2-surface-subtle)]/70">
+          <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--v2-accent)]">
+            <Terminal className="w-3.5 h-3.5 text-[var(--v2-accent)]" />
+            <span>Quick commands</span>
           </div>
         </div>
 
@@ -57,18 +59,18 @@ export const CopilotSlashMenu: React.FC<CopilotSlashMenuProps> = ({
                 type="button"
                 onMouseEnter={() => onHoverIndex(idx)}
                 onClick={() => onSelectCommand(cmd)}
-                className={`w-full text-left p-2 rounded-xl transition-all duration-150 flex items-center justify-between cursor-pointer group select-none ${
+                className={`w-full text-left p-2 rounded-xl flex items-center justify-between cursor-pointer group select-none transition-[background-color,border-color,box-shadow] duration-150 v2-focus-ring ${
                   isSelected
-                    ? 'bg-indigo-950/70 border border-indigo-500/40 shadow-[0_0_12px_rgba(99,102,241,0.2)]'
-                    : 'bg-transparent border border-transparent hover:bg-[#161926]/80'
+                    ? 'bg-[var(--v2-accent-soft)] border border-[var(--v2-accent)]/25 shadow-[0_2px_10px_-6px_rgba(11,83,191,0.28)]'
+                    : 'bg-transparent border border-transparent hover:bg-[var(--v2-surface-subtle)]/75'
                 }`}
               >
                 <div className="flex items-center gap-2.5 min-w-0 pr-2">
                   <div
                     className={`w-7 h-7 rounded-lg flex items-center justify-center text-sm flex-shrink-0 transition-transform ${
                       isSelected
-                        ? 'bg-indigo-500/20 scale-110 shadow-sm'
-                        : 'bg-[#161926] text-slate-300 group-hover:scale-105'
+                        ? 'bg-[var(--v2-surface-solid)] border border-[var(--v2-accent)]/20 scale-105 shadow-xs'
+                        : 'bg-[var(--v2-surface-subtle)] text-[var(--v2-ink-muted)]'
                     }`}
                   >
                     <span>{cmd.icon}</span>
@@ -78,27 +80,27 @@ export const CopilotSlashMenu: React.FC<CopilotSlashMenuProps> = ({
                     <div className="flex items-center gap-2">
                       <span
                         className={`text-xs font-bold font-mono tracking-tight ${
-                          isSelected ? 'text-indigo-200' : 'text-white'
+                          isSelected ? 'text-[var(--v2-accent)]' : 'text-[var(--v2-ink)]'
                         }`}
                       >
                         {cmd.command}
                       </span>
-                      <span className="text-xs font-medium text-slate-300 truncate">
+                      <span className="text-xs font-medium truncate text-[var(--v2-ink)]">
                         {cmd.title}
                       </span>
                     </div>
-                    <p className="text-[10px] text-slate-400 truncate mt-0.5">
+                    <p className="text-[11px] truncate mt-0.5 text-[var(--v2-ink-muted)]">
                       {cmd.description}
                     </p>
                   </div>
                 </div>
 
                 <div className="flex items-center gap-2 flex-shrink-0 pl-2">
-                  <span className="text-[10px] font-mono text-slate-400 opacity-60 group-hover:opacity-100 hidden sm:inline-block">
+                  <span className="text-[10px] font-mono hidden sm:inline-block text-[var(--v2-ink-muted)]">
                     {cmd.syntax}
                   </span>
                   {isSelected && (
-                    <div className="px-1.5 py-0.5 rounded-md bg-indigo-500/20 border border-indigo-400/40 text-[9px] font-mono text-indigo-300 flex items-center gap-1">
+                    <div className="px-1.5 py-0.5 rounded-md border text-[10px] font-mono flex items-center gap-1 bg-[var(--v2-surface-solid)] border-[var(--v2-accent)]/25 text-[var(--v2-accent)]">
                       <span>Enter</span>
                       <CornerDownLeft className="w-2.5 h-2.5" />
                     </div>
@@ -110,7 +112,7 @@ export const CopilotSlashMenu: React.FC<CopilotSlashMenuProps> = ({
         </div>
 
         {/* Footer shortcuts bar */}
-        <div className="px-3 py-1.5 bg-[#0f111a]/90 border-t border-white/[0.06] flex items-center justify-between text-[11px] text-slate-400 font-mono">
+        <div className="px-3 py-1.5 border-t flex items-center justify-between text-[11px] font-mono bg-[var(--v2-surface-subtle)]/70 border-[var(--v2-border)] text-[var(--v2-ink-muted)]">
           <div className="flex items-center gap-2">
             <span>↑↓ Go</span>
             <span>•</span>

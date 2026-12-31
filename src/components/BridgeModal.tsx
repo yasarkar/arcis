@@ -60,6 +60,8 @@ import {
   sumBridgeSourceGasFee,
   getBridgeEtaBaseline,
 } from '../utils/bridgeAmountUtils'
+import { bridgePrefillProblem } from '../utils/copilotBridgeCard'
+import type { BridgePrefill } from '../types/marketplace'
 import { saveRecipient } from '../utils/recentRecipients'
 import { getExplorerTxUrl } from '../config/sendConfig'
 import { PrivacyLockButton } from './privacy/PrivacyLockButton'
@@ -144,6 +146,9 @@ interface BridgeModalProps {
   authSource?: 'passkey' | 'ucw' | 'evm' | null
   initialSourceChain?: string
   initialChainNonce?: number
+  /** An EURC, WETH or cirBTC bridge asked for in Ask Arco: fills the form in once. The user still presses Bridge and signs. */
+  bridgePrefill?: BridgePrefill | null
+  onBridgePrefillConsumed?: () => void
   executeUcwContract?: (params: {
     contractAddress: string
     abiFunctionSignature?: string
@@ -164,6 +169,7 @@ interface BridgeModalProps {
    */
   resolveUcwChallengeTx?: (challengeId?: string, blockchain?: string) => Promise<string | undefined>
   onSuccess: (amount?: string, txHash?: string) => void
+  surface?: 'light' | 'dark'
 }
 
 export default function BridgeModal({
@@ -176,10 +182,13 @@ export default function BridgeModal({
   authSource,
   initialSourceChain,
   initialChainNonce,
+  bridgePrefill,
+  onBridgePrefillConsumed,
   executeUcwContract,
   signTypedData,
   resolveUcwChallengeTx,
   onSuccess,
+  surface = 'light',
 }: BridgeModalProps) {
   const { mode: networkMode, isTestnet } = useNetworkMode()
   const defaultArcKey = getActiveArcKey(networkMode)
@@ -774,6 +783,32 @@ export default function BridgeModal({
       resetFormInputs()
     }
   }, [connectedAddress, resetFormInputs])
+
+  useEffect(() => {
+    // Without a wallet the form is cleared, so the card waits for one.
+    if (!bridgePrefill || !connectedAddress) return
+    onBridgePrefillConsumed?.()
+    if (inFlightTransferRef.current || bridgePhase !== null) return
+    const problem = bridgePrefillProblem(bridgePrefill, { networkMode, authSource })
+    // Same as "Bridge again": a delivery that is still being followed keeps its tracker.
+    setSuccessReceipt(null)
+    setIsBridgePending(false)
+    setPendingStageLabel(null)
+    setIsCanceledError(false)
+    setError(problem ?? null)
+    if (problem) {
+      setAmount('')
+      setRecipient('')
+      return
+    }
+    setBridgeMode('direct')
+    setSourceChain(bridgePrefill.sourceChain)
+    setDestChain(bridgePrefill.destChain)
+    setSelectedToken(bridgePrefill.token)
+    setAmount(bridgePrefill.amount ?? '')
+    // A passkey account may not exist on the other network, so its owner writes the recipient.
+    setRecipient(bridgePrefill.recipient ?? (authSource === 'passkey' ? '' : connectedAddress))
+  }, [bridgePrefill, onBridgePrefillConsumed, connectedAddress, bridgePhase, networkMode, authSource])
 
   useEffect(() => {
     if (!isOpen) stopTrackedDeliveries()
@@ -2149,10 +2184,10 @@ export default function BridgeModal({
         label: 'Transfer Route',
         tooltip: 'The path connecting your origin blockchain to the destination network.',
         value: (
-          <div className="flex items-center gap-1.5 font-sans font-medium text-xs text-slate-200">
+          <div className="flex items-center gap-1.5 font-sans font-medium text-xs text-[var(--v2-ink)]">
             <div className="flex items-center gap-1.5 min-w-0">
               <div
-                className="w-4.5 h-4.5 rounded-full overflow-hidden flex items-center justify-center shrink-0 border border-white/10 shadow-sm"
+                className="w-4.5 h-4.5 rounded-full overflow-hidden flex items-center justify-center shrink-0 border border-[var(--v2-border)]"
                 title={sourceName}
               >
                 <ChainIcon
@@ -2162,12 +2197,12 @@ export default function BridgeModal({
                   className="rounded-full"
                 />
               </div>
-              <span className="text-slate-200 font-medium whitespace-nowrap">{sourceName}</span>
+              <span className="text-[var(--v2-ink)] font-medium whitespace-nowrap">{sourceName}</span>
             </div>
-            <span className="text-indigo-400 font-bold px-0.5 shrink-0">→</span>
+            <span className="text-[var(--v2-accent)] font-bold px-0.5 shrink-0">→</span>
             <div className="flex items-center gap-1.5 min-w-0">
               <div
-                className="w-4.5 h-4.5 rounded-full overflow-hidden flex items-center justify-center shrink-0 border border-white/10 shadow-sm"
+                className="w-4.5 h-4.5 rounded-full overflow-hidden flex items-center justify-center shrink-0 border border-[var(--v2-border)]"
                 title={destName}
               >
                 <ChainIcon
@@ -2177,7 +2212,7 @@ export default function BridgeModal({
                   className="rounded-full"
                 />
               </div>
-              <span className="text-slate-200 font-medium whitespace-nowrap">{destName}</span>
+              <span className="text-[var(--v2-ink)] font-medium whitespace-nowrap">{destName}</span>
             </div>
           </div>
         ),
@@ -2287,6 +2322,7 @@ export default function BridgeModal({
   const headerActions = (
     <>
       <PrivacyLockButton
+        surface={surface}
         isPrivate={isPrivateBridge}
         onToggle={() => setIsPrivateBridge((prev) => !prev)}
         disabled={isTransferring || !!successReceipt}
@@ -2294,15 +2330,16 @@ export default function BridgeModal({
       />
 
       {bridgeMode !== 'gateway' && (
-        <Tooltip content="Bridge speed & fee settings" position="bottom" align="end">
+        <Tooltip surface="light" content="Bridge speed & fee settings" position="bottom" align="end">
           <button
             type="button"
             aria-label="Bridge speed and fee settings"
+            aria-pressed={showSettings}
             onClick={() => setShowSettings(!showSettings)}
-            className={`w-8 h-8 rounded-full flex items-center justify-center transition-all cursor-pointer ${
+            className={`w-8 h-8 rounded-full flex items-center justify-center cursor-pointer transition-[background-color,border-color,color] duration-150 v2-focus-ring ${
               showSettings
-                ? 'text-white bg-indigo-500/25 border border-indigo-500/40 shadow-sm'
-                : 'text-slate-400 hover:text-white bg-white/[0.04] hover:bg-white/[0.1] border border-white/[0.06]'
+                ? 'text-[var(--v2-accent)] bg-[var(--v2-accent-soft)] border border-[var(--v2-accent)]/35'
+                : 'text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] bg-[var(--v2-surface-solid)] hover:bg-[var(--v2-surface-subtle)] border border-[var(--v2-border)] hover:border-[var(--v2-border-strong)]'
             }`}
           >
             <Settings className="w-4 h-4" />
@@ -2315,13 +2352,16 @@ export default function BridgeModal({
           type="button"
           aria-label="Close bridge modal"
           onClick={onClose}
-          className="w-8 h-8 rounded-full flex items-center justify-center text-slate-400 hover:text-white bg-white/[0.04] hover:bg-white/[0.1] border border-white/[0.06] transition-all cursor-pointer"
+          className="w-8 h-8 rounded-full flex items-center justify-center text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] bg-[var(--v2-surface-solid)] hover:bg-[var(--v2-surface-subtle)] border border-[var(--v2-border)] hover:border-[var(--v2-border-strong)] transition-colors cursor-pointer v2-focus-ring"
         >
           <X className="w-4 h-4" />
         </button>
       )}
     </>
   )
+
+  const recipientBadgeClass =
+    'text-[11px] font-medium text-[var(--v2-accent)] bg-[var(--v2-accent-soft)] hover:bg-[var(--v2-accent)]/15 border border-[var(--v2-accent)]/25 px-2.5 py-0.5 rounded-full flex items-center gap-1 cursor-pointer transition-colors select-none v2-focus-ring'
 
   const recipientBadge = (
     <div className="flex items-center gap-1.5">
@@ -2332,7 +2372,7 @@ export default function BridgeModal({
             setRecipient(connectedAddress)
             setError(null)
           }}
-          className="text-[10px] text-indigo-300 bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/30 px-2 py-0.5 rounded-full flex items-center gap-1 cursor-pointer transition select-none"
+          className={recipientBadgeClass}
         >
           <span>Use Connected Wallet</span>
         </button>
@@ -2343,27 +2383,35 @@ export default function BridgeModal({
   const modeOptions = [
     {
       id: 'direct',
-      label: 'DIRECT CCTP',
+      label: 'Direct CCTP',
       icon: <Wallet className="w-3.5 h-3.5" />,
     },
     {
       id: 'gateway',
-      label: 'GATEWAY FAST',
-      icon: <Zap className="w-3.5 h-3.5 text-indigo-400" />,
+      label: 'Gateway fast',
+      icon: (
+        <Zap
+          className={`w-3.5 h-3.5 ${
+            bridgeMode === 'gateway' ? 'text-[var(--v2-accent)]' : 'text-[var(--v2-ink-muted)]'
+          }`}
+        />
+      ),
     },
   ]
 
   const content = (
     <FintechCard
-      title="BRIDGE"
-      icon={<Globe className="w-5 h-5" />}
+      surface="light"
+      title="Bridge"
+      icon={<Globe className="w-4 h-4" />}
       isInline={isInline}
       maxWidth={isInline ? 640 : 540}
-      minHeight={isInline ? (successReceipt ? 'auto' : 680) : undefined}
+      minHeight={isInline ? 'auto' : undefined}
       headerActions={headerActions}
     >
       {successReceipt ? (
         <BridgeSuccessReceipt
+          surface={surface}
           amount={successReceipt.amount}
           tokenSymbol={successReceipt.tokenSymbol || deliveredTokenSymbol}
           tokenIcon={successReceipt.tokenIcon || deliveredTokenIcon}
@@ -2410,6 +2458,7 @@ export default function BridgeModal({
       ) : (
         <form onSubmit={handleTransfer} className="flex flex-col gap-4 flex-1 justify-between">
           <SegmentedModeSwitch
+            surface={surface}
             options={modeOptions}
             activeId={bridgeMode}
             onChange={(mode) => {
@@ -2422,6 +2471,7 @@ export default function BridgeModal({
 
           {isTestnet && (
             <BridgeLegacyWethBanner
+              surface={surface}
               sourceChain={sourceChain}
               legacyWethBalance={walletBalances['Ethereum_Sepolia']?.legacyWeth}
               isUnwrapping={isUnwrappingLegacy}
@@ -2432,22 +2482,24 @@ export default function BridgeModal({
 
           {error && (
             <div
-              className={`p-3 rounded-2xl border text-xs flex items-center gap-2.5 animate-fade-in ${
+              role={isCanceledError ? 'status' : 'alert'}
+              className={`p-3 border text-xs flex items-center gap-2.5 animate-fade-in rounded-xl ${
                 isCanceledError
-                  ? 'bg-amber-500/10 border-amber-500/25 text-amber-300/90'
-                  : 'bg-rose-500/10 border-rose-500/25 text-rose-400'
+                  ? 'bg-[var(--v2-testnet-soft)] border-[var(--v2-testnet)]/25 text-[var(--v2-testnet)]'
+                  : 'bg-[var(--v2-danger-soft)] border-[var(--v2-danger)]/25 text-[var(--v2-danger)]'
               }`}
             >
               {isCanceledError ? (
-                <Ban className="w-4 h-4 shrink-0 text-amber-400" />
+                <Ban className="w-4 h-4 shrink-0 text-[var(--v2-testnet)]" />
               ) : (
-                <AlertTriangle className="w-4 h-4 shrink-0 text-rose-400" />
+                <AlertTriangle className="w-4 h-4 shrink-0 text-[var(--v2-danger)]" />
               )}
               <span className="flex-1 leading-relaxed">{error}</span>
             </div>
           )}
 
           <BridgeRouteSelector
+            surface={surface}
             sourceChain={sourceChain}
             destChain={destChain}
             onOpenSourceModal={() => setShowSourceChainModal(true)}
@@ -2457,7 +2509,8 @@ export default function BridgeModal({
           />
 
           <AssetInputPanel
-            label={bridgeMode === 'gateway' ? 'GATEWAY BRIDGE AMOUNT' : 'AMOUNT TO BRIDGE'}
+            surface={surface}
+            label={bridgeMode === 'gateway' ? 'Gateway bridge amount' : 'Amount to bridge'}
             amount={amount}
             onAmountChange={(val) => {
               setMaxReserveNotice(null)
@@ -2588,15 +2641,18 @@ export default function BridgeModal({
           />
 
           {isGatewayQuoteUnavailable && (
-            <div className="text-[11px] text-amber-400/90 flex items-center justify-between gap-2 px-3 py-2 bg-amber-500/10 border border-amber-500/20 rounded-xl animate-fade-in">
+            <div
+              role="status"
+              className="flex items-center justify-between gap-2 border rounded-xl animate-fade-in text-xs text-[var(--v2-testnet)] px-3.5 py-2.5 bg-[var(--v2-testnet-soft)] border-[var(--v2-testnet)]/25"
+            >
               <div className="flex items-center gap-1.5">
-                <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-amber-400" />
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-[var(--v2-testnet)]" />
                 <span>Circle Gateway fee quote is currently unavailable.</span>
               </div>
               <button
                 type="button"
                 onClick={() => setGatewayQuoteRetryNonce((n) => n + 1)}
-                className="text-[11px] font-semibold text-amber-200 hover:text-white underline cursor-pointer shrink-0"
+                className="text-xs font-semibold text-[var(--v2-testnet)] hover:text-[var(--v2-ink)] underline cursor-pointer shrink-0 v2-focus-ring rounded-sm"
               >
                 Retry
               </button>
@@ -2604,8 +2660,11 @@ export default function BridgeModal({
           )}
 
           {bridgeMode === 'gateway' && parsedAmount > 0 && isInsufficient && liveGatewayQuote && (
-            <div className="text-[11px] text-amber-400/90 flex items-center gap-1.5 px-3 py-2 bg-amber-500/10 border border-amber-500/20 rounded-xl animate-fade-in">
-              <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-amber-400" />
+            <div
+              role="alert"
+              className="flex items-center gap-1.5 border rounded-xl animate-fade-in text-xs text-[var(--v2-testnet)] px-3.5 py-2.5 bg-[var(--v2-testnet-soft)] border-[var(--v2-testnet)]/25"
+            >
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-[var(--v2-testnet)]" />
               <span>
                 {isGatewayBalanceBelowFee
                   ? `Balance (${activeBalance} USDC) is below the estimated Gateway fee (~${formatFeeDecimals(liveGatewayQuote.minRequiredFeeUsdc)} USDC).`
@@ -2615,20 +2674,24 @@ export default function BridgeModal({
           )}
 
           {isAmountBelowEstimatedFee && (
-            <div className="text-[11px] text-amber-400/90 flex items-center gap-1.5 px-3 py-2 bg-amber-500/10 border border-amber-500/20 rounded-xl animate-fade-in">
-              <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-amber-400" />
+            <div
+              role="alert"
+              className="flex items-center gap-1.5 border rounded-xl animate-fade-in text-xs text-[var(--v2-testnet)] px-3.5 py-2.5 bg-[var(--v2-testnet-soft)] border-[var(--v2-testnet)]/25"
+            >
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-[var(--v2-testnet)]" />
               <span>Transfer amount must exceed the estimated CCTP &amp; forwarder fee ({formatFeeDecimals(liveDeductedFee)} {deliveredTokenSymbol}).</span>
             </div>
           )}
 
           <RecipientAddressField
+            surface="light"
             value={recipient}
             onChange={(val) => {
               setRecipient(val)
               setError(null)
               setIsCanceledError(false)
             }}
-            label="RECIPIENT ADDRESS"
+            label="Recipient address"
             placeholder="0x...."
             isValid={recipientIsValid}
             disabled={isTransferring}
@@ -2639,6 +2702,7 @@ export default function BridgeModal({
 
           {breakdownItems.length > 0 && (
             <TransactionBreakdown
+              surface={surface}
               summaryTitle="Bridge Breakdown"
               items={breakdownItems}
               defaultOpen={false}
@@ -2650,6 +2714,7 @@ export default function BridgeModal({
 
           <div className="pt-2">
             <FintechActionButton
+              surface={surface}
               disabled={actionButtonState.disabled}
               loading={actionButtonState.loading}
               loadingText={actionButtonState.text}
@@ -2662,6 +2727,7 @@ export default function BridgeModal({
       )}
 
       <ChainSelectorModal
+        surface={surface}
         isOpen={showSourceChainModal}
         onClose={() => setShowSourceChainModal(false)}
         chains={sourceChainsList}
@@ -2680,6 +2746,7 @@ export default function BridgeModal({
       />
 
       <ChainSelectorModal
+        surface={surface}
         isOpen={showDestChainModal}
         onClose={() => setShowDestChainModal(false)}
         chains={destChainsList}
@@ -2699,6 +2766,7 @@ export default function BridgeModal({
       />
 
       <TokenSelectorModal
+        surface={surface}
         isOpen={showTokenModal}
         onClose={() => setShowTokenModal(false)}
         tokens={availableBridgeTokens}
@@ -2715,8 +2783,15 @@ export default function BridgeModal({
     </FintechCard>
   )
 
+  const bridgeSettingsGasLabel = estimatedSourceGas
+    ? isCctpxRoute && cctpxRelayerFee
+      ? `${estimatedSourceGas} + ~${formatFeeDecimals(cctpxRelayerFee)} ${CHAIN_NATIVE_MAP[sourceChain]?.symbol || 'ETH'}`
+      : estimatedSourceGas
+    : undefined
+
   const settingsModalWindow = (
     <BridgeSettingsModal
+      surface={surface}
       isOpen={showSettings && bridgeMode !== 'gateway'}
       onClose={() => setShowSettings(false)}
       speedTier={speedTier}
@@ -2728,6 +2803,7 @@ export default function BridgeModal({
       sourceChain={sourceChain}
       authSource={authSource}
       isCctpxRoute={isCctpxRoute}
+      estimatedGasLabel={bridgeSettingsGasLabel}
       disabled={isTransferring}
     />
   )
@@ -2743,7 +2819,11 @@ export default function BridgeModal({
 
   return (
     <>
-      <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/75 backdrop-blur-md overscroll-contain touch-none">
+      <div
+        data-arcis-surface="light"
+        className="fixed inset-0 z-[100] flex items-center justify-center p-4 backdrop-blur-md overscroll-contain touch-none"
+        style={{ backgroundColor: 'var(--v2-scrim)' }}
+      >
         {content}
       </div>
       {settingsModalWindow}

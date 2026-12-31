@@ -40,7 +40,7 @@ import SessionKeyModal from './SessionKeyModal'
 import CopilotSettingsModal from './CopilotSettingsModal'
 import InlineActionCard from './InlineActionCard'
 import { CopilotSlashMenu } from './CopilotSlashMenu'
-import { COPILOT_SLASH_COMMANDS, type SlashCommandItem } from '../../config/copilotSlashCommands'
+import { getCopilotSlashCommands, resolveSlashCommand, type SlashCommandItem } from '../../config/copilotSlashCommands'
 import { walletSettingsService, WALLET_SETTINGS_CHANGED_EVENT } from '../../services/walletSettingsService'
 import type { SlippagePreset } from '../../types/walletSettings'
 import type { SpeedTier } from '../../config/feeTiers'
@@ -78,8 +78,9 @@ interface ArcCopilotDrawerProps {
   /** Whether this session can actually be charged for a paid call (address + a signing payer). */
   canPayForCalls?: boolean
   networkMode?: 'testnet' | 'mainnet'
-  onSwitchToTestnet?: () => void
-  onNavigateToTab?: (tab: string) => void
+  onSwitchNetwork?: (mode: 'testnet' | 'mainnet') => void
+  onNavigateToTab?: (tab: string, options?: import('../../types/marketplace').TabNavigationOptions) => void
+  surface?: 'light' | 'dark'
 }
 
 const DEFAULT_WIDTH = 880
@@ -108,8 +109,9 @@ export default function ArcCopilotDrawer({
   onExecuteInline,
   canPayForCalls,
   networkMode = 'testnet',
-  onSwitchToTestnet,
+  onSwitchNetwork,
   onNavigateToTab,
+  surface = 'light',
 }: ArcCopilotDrawerProps) {
   const isMainnet = networkMode === 'mainnet'
   const [inputText, setInputText] = useState<string>('')
@@ -211,8 +213,9 @@ export default function ArcCopilotDrawer({
   const [slashSelectedIdx, setSlashSelectedIdx] = useState<number>(0)
   const isSlashMode = inputText.startsWith('/')
   const slashQuery = isSlashMode ? inputText.slice(1).toLowerCase().trim() : ''
+  const activeSlashCommands = getCopilotSlashCommands(networkMode)
   const filteredSlashCommands = isSlashMode
-    ? COPILOT_SLASH_COMMANDS.filter((c) =>
+    ? activeSlashCommands.filter((c) =>
         c.command.slice(1).toLowerCase().startsWith(slashQuery)
       )
     : []
@@ -243,29 +246,29 @@ export default function ArcCopilotDrawer({
     }, 650)
   }, [isResetting, onClearChat])
 
+  /** The one way text leaves this drawer, so a slash command means the same from the menu and the Send button. */
+  const submitText = async (text: string) => {
+    const slash = resolveSlashCommand(text, networkMode)
+    if (slash && 'directActionKey' in slash) {
+      if (slash.directActionKey === 'clear') handleResetChat()
+      else setIsSessionKeyModalOpen(true)
+      return
+    }
+    // A command that only needs an explanation goes through as typed; the chat answers it.
+    await onSendMessage(slash && 'prompt' in slash ? slash.prompt : text)
+  }
+
   const handleSelectSlashCommand = async (cmd: SlashCommandItem) => {
     playSound('pop')
-    if (cmd.directActionKey === 'clear') {
-      handleResetChat()
-      setInputText('')
-      return
-    }
-    if (cmd.directActionKey === 'session') {
-      setIsSessionKeyModalOpen(true)
-      setInputText('')
-      return
-    }
-
-    const expectsParameters = ['/swap', '/vault', '/bridge', '/send'].includes(cmd.command) || cmd.syntax.includes('[')
+    const expectsParameters = cmd.syntax.includes('[')
     if (expectsParameters && !inputText.trim().includes(' ')) {
       setInputText(cmd.command + ' ')
       inputRef.current?.focus()
       return
     }
 
-    const promptToExecute = cmd.templatePrompt || cmd.command
     setInputText('')
-    await onSendMessage(promptToExecute)
+    await submitText(cmd.command)
   }
 
   // Message Copy and Inline Edit State
@@ -301,7 +304,7 @@ export default function ArcCopilotDrawer({
     const textToSend = editingText.trim()
     setEditingMsgId(null)
     setEditingText('')
-    await onSendMessage(textToSend)
+    await submitText(textToSend)
   }
 
 
@@ -439,7 +442,7 @@ export default function ArcCopilotDrawer({
     playSound('send')
     const text = inputText
     setInputText('')
-    await onSendMessage(text)
+    await submitText(text)
   }
 
   const handleQuickPromptClick = async (promptText: string) => {
@@ -455,13 +458,16 @@ export default function ArcCopilotDrawer({
     }))
   }
 
+  const headerIconBtnCls = 'px-2.5 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5 border bg-[var(--v2-surface-subtle)] hover:bg-[var(--v2-accent-soft)] text-[var(--v2-ink-muted)] hover:text-[var(--v2-accent)] border-[var(--v2-border)] hover:border-[var(--v2-border-strong)] v2-focus-ring'
+
   return createPortal(
     <div
+      data-arcis-surface="light"
       role="dialog"
       aria-label="Arco AI Copilot"
       aria-modal="false"
       tabIndex={-1}
-      className="fixed select-text flex flex-col rounded-3xl overflow-hidden border border-white/[0.08] shadow-2xl transition-shadow selection:bg-indigo-500/30 selection:text-white"
+      className="fixed select-text flex flex-col rounded-3xl overflow-hidden border transition-shadow border-[var(--v2-border)] selection:bg-[#0B53BF]/15 selection:text-[var(--v2-ink)]"
       style={{
         position: 'fixed',
         bottom: '84px',
@@ -469,11 +475,13 @@ export default function ArcCopilotDrawer({
         width: `${windowSize.width}px`,
         height: `${windowSize.height}px`,
         maxHeight: 'calc(100vh - 100px)',
-        maxWidth: 'calc(100vw - 32px)',
-        background: 'linear-gradient(180deg, rgba(15, 17, 26, 0.98) 0%, rgba(9, 10, 15, 0.99) 100%)',
-        backdropFilter: 'blur(28px)',
-        WebkitBackdropFilter: 'blur(28px)',
-        boxShadow: '0 24px 64px -12px rgba(0, 0, 0, 0.9), 0 0 32px rgba(99, 102, 241, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.08)',
+        // `body` is zoomed to 0.90 but `vw` is not, so the viewport is 100vw / 0.9 wide in here: 24px margin per side.
+        maxWidth: 'calc(100vw / 0.9 - 48px)',
+        background: 'linear-gradient(180deg, rgba(255, 255, 255, 0.95) 0%, rgba(244, 249, 255, 0.97) 100%)',
+        backdropFilter: 'blur(26px) saturate(1.4)',
+        WebkitBackdropFilter: 'blur(26px) saturate(1.4)',
+        boxShadow: '0 28px 64px -18px rgba(11, 26, 51, 0.22), 0 12px 32px -16px rgba(11, 83, 191, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.92)',
+        fontFamily: 'var(--v2-font-sans)',
         zIndex: 9990,
       }}
     >
@@ -483,102 +491,89 @@ export default function ArcCopilotDrawer({
         aria-label="Resize copilot window"
         role="separator"
         aria-orientation="vertical"
-        className="absolute top-0 left-0 w-8 h-8 z-40 flex items-center justify-center cursor-nwse-resize text-slate-500 hover:text-indigo-300 transition group select-none touch-none"
+        className="absolute top-0 left-0 w-8 h-8 z-40 flex max-sm:hidden items-center justify-center cursor-nwse-resize transition-colors group select-none touch-none text-[var(--v2-ink-muted)] hover:text-[var(--v2-accent)]"
       >
-        <div className="p-1 rounded-br-lg bg-[#0f111a]/80 group-hover:bg-indigo-950/60 border-r border-b border-white/[0.08] group-hover:border-indigo-500/40 select-none">
+        <div className="p-1 rounded-br-lg border-r border-b select-none bg-[var(--v2-surface-subtle)] group-hover:bg-[var(--v2-accent-soft)] border-[var(--v2-border)] group-hover:border-[var(--v2-accent)]/30">
           <MoveDiagonal2 className="w-3 h-3 rotate-90 transform" />
         </div>
       </div>
 
-      {/* ── HEADER (STABILIZER STYLE LUXURY TOP BAR) ── */}
-      <div
-        className="flex items-center justify-between px-5 py-3.5 border-b border-white/[0.08]"
-        style={{
-          background: 'linear-gradient(90deg, rgba(22, 25, 42, 0.95) 0%, rgba(15, 17, 26, 0.95) 100%)',
-        }}
-      >
-        <div className="flex items-center gap-3 pl-4">
-          <div className="relative">
-            <div className="w-9 h-9 rounded-full bg-gradient-to-br from-indigo-500 to-purple-600 p-0.5 shadow-md shadow-indigo-500/20">
-              <div className="w-full h-full bg-[#0f111a] rounded-full flex items-center justify-center">
-                <Bot className="w-6 h-6 text-indigo-300" />
-              </div>
+      {/* ── HEADER ── */}
+      <div className="flex items-center justify-between gap-2 px-5 max-sm:px-3 py-3.5 border-b border-[var(--v2-border)] bg-[var(--v2-surface-solid)]">
+        <div className="flex items-center gap-3 max-sm:gap-2 pl-4 max-sm:pl-0 min-w-0">
+          <div className="relative shrink-0 max-[359px]:hidden">
+            <div
+              className="w-9 h-9 rounded-full flex items-center justify-center"
+              style={{
+                background: 'linear-gradient(145deg, #084196 0%, #0B53BF 52%, #2775CA 100%)',
+                boxShadow: '0 6px 16px -6px rgba(11, 83, 191, 0.55), inset 0 1px 1px rgba(186, 230, 253, 0.65)',
+              }}
+            >
+              <Bot className="w-[18px] h-[18px] text-white" />
             </div>
           </div>
 
-          <div>
-            <div className="flex items-center gap-2">
-              <h3 className="text-[14px] font-display font-bold text-white tracking-wide">Ask Arco</h3>
-              {isMainnet && (
-                <span
-                  className="px-2 py-0.5 rounded-full text-[9px] font-mono font-bold uppercase tracking-wider"
-                  style={{
-                    background: 'rgba(1, 208, 98, 0.14)',
-                    border: '1px solid rgba(1, 208, 98, 0.35)',
-                    color: 'var(--earned-green, #01d062)',
-                  }}
-                >
-                  MAINNET ADVISORY
-                </span>
-              )}
-            </div>
-            <p className="text-[11px] font-mono tracking-wider text-slate-400 uppercase flex items-center gap-1.5">
-              <span>{isMainnet ? 'Mainnet DeFi Strategist · Read-Only' : 'Arcis Autonomous Intelligence'}</span>
+          <div className="min-w-0">
+            <h3 className="whitespace-nowrap text-[14px] font-semibold text-[var(--v2-ink)] tracking-[-0.015em]">
+              Ask Arco
+            </h3>
+            <p className="text-[11px] font-mono flex max-sm:hidden items-center gap-1.5 text-[var(--v2-ink-muted)]">
+              <span>{isMainnet ? 'DeFi strategist · You sign every transaction' : 'Arcis autonomous intelligence'}</span>
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 max-sm:gap-1 shrink-0">
           {/* Ask Arco Execution Settings (Slippage & Gas Fee) */}
           <button
             type="button"
             onClick={() => setIsSettingsModalOpen(true)}
             aria-label="Ask Arco transaction settings"
-            className="px-2.5 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1.5 border shadow-sm bg-[#161926]/80 hover:bg-[#1e2235] text-slate-300 hover:text-white border-white/[0.08] hover:border-indigo-500/40 hover:shadow-indigo-500/10"
+            className={headerIconBtnCls}
           >
-            <SlidersHorizontal className="w-4 h-4 text-slate-400" />
+            <SlidersHorizontal className="w-4 h-4" />
           </button>
 
           {/* Session Settings */}
           <button
             onClick={() => setIsSessionKeyModalOpen(true)}
             aria-label="Session settings"
-            className="px-2.5 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1.5 border shadow-sm bg-[#161926]/80 hover:bg-[#1e2235] text-slate-300 hover:text-white border-white/[0.08] hover:border-indigo-500/40 hover:shadow-indigo-500/10"
+            className={headerIconBtnCls}
           >
-            <Settings className="w-4 h-4 text-slate-400" />
+            <Settings className="w-4 h-4" />
           </button>
 
           {/* Sound FX Mute/Unmute Toggle */}
           <button
             onClick={handleToggleSound}
             aria-label={isSoundEnabled ? 'Disable sound effects' : 'Enable sound effects'}
-            className={`px-2 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1.5 border shadow-sm ${isSoundEnabled
-                ? 'bg-indigo-950/80 hover:bg-indigo-900/90 text-indigo-300 border-indigo-500/40 shadow-indigo-500/10'
-                : 'bg-[#161926]/80 hover:bg-[#1e2235] text-slate-400 border-white/[0.08]'
-              }`}
+            className={`px-2 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5 border v2-focus-ring ${
+              isSoundEnabled
+                ? 'bg-[var(--v2-accent-soft)] text-[var(--v2-accent)] border-[var(--v2-accent)]/25'
+                : 'bg-[var(--v2-surface-subtle)] hover:bg-[var(--v2-accent-soft)] text-[var(--v2-ink-muted)] border-[var(--v2-border)]'
+            }`}
           >
             {isSoundEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
           </button>
 
-          {/* Dynamic RotateCcw Reset / Clear Chat Button with Dynamic Visual Layer & Spin Effect */}
+          {/* Dynamic RotateCcw Reset / Clear Chat Button */}
           <button
             type="button"
             onClick={handleResetChat}
             disabled={isResetting}
             aria-label={isResetting ? 'Resetting chat...' : 'Clear chat history'}
-            className={`px-2 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1.5 border shadow-sm group relative ${isResetting
-                ? 'bg-indigo-950/90 border-indigo-400/80 text-indigo-300 shadow-[0_0_18px_rgba(99,102,241,0.45)] ring-2 ring-indigo-400/40'
-                : 'bg-[#161926]/85 hover:bg-[#1e2235] border-white/[0.08] hover:border-indigo-400/60 text-slate-300 hover:text-indigo-200 shadow-sm hover:shadow-[0_0_14px_rgba(99,102,241,0.25)]'
-              }`}
+            className={`px-2 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5 border group relative v2-focus-ring ${
+              isResetting
+                ? 'bg-[var(--v2-accent-soft)] border-[var(--v2-accent)]/40 text-[var(--v2-accent)] ring-2 ring-[var(--v2-accent)]/20'
+                : 'bg-[var(--v2-surface-subtle)] hover:bg-[var(--v2-accent-soft)] border-[var(--v2-border)] hover:border-[var(--v2-border-strong)] text-[var(--v2-ink-muted)] hover:text-[var(--v2-accent)]'
+            }`}
           >
-            {/* Dynamic visual aura layer */}
-            <span className="absolute inset-0 rounded-xl bg-gradient-to-r from-indigo-500/25 via-purple-500/20 to-indigo-500/25 opacity-0 group-hover:opacity-100 blur-xs transition-opacity duration-300 pointer-events-none" />
             {isResetting && (
-              <span className="absolute inset-0 rounded-xl bg-indigo-400/20 animate-pulse pointer-events-none" />
+              <span className="absolute inset-0 rounded-xl animate-pulse pointer-events-none bg-[var(--v2-accent)]/10" />
             )}
             <RotateCcw
               className={`w-4 h-4 relative z-10 transition-transform duration-300 ${
-                isResetting ? 'animate-spin-ccw text-indigo-300' : 'group-hover:-rotate-45'
+                isResetting ? 'animate-spin-ccw text-[var(--v2-accent)]' : 'group-hover:-rotate-45'
               }`}
             />
           </button>
@@ -587,50 +582,25 @@ export default function ArcCopilotDrawer({
           <button
             onClick={onClose}
             aria-label="Close copilot"
-            className="px-2.5 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1.5 border shadow-sm bg-[#161926]/80 hover:bg-[#1e2235] text-slate-300 hover:text-white border-white/[0.08] hover:border-indigo-500/40 hover:shadow-indigo-500/10"
+            className={headerIconBtnCls}
           >
-            <X className="w-4 h-4 text-slate-400" />
+            <X className="w-4 h-4" />
           </button>
         </div>
       </div>
 
-      {/* ── MAINNET ADVISORY BAR (Read-only mode on Mainnet) ── */}
-      {isMainnet && (
-        <div
-          className="px-5 py-2 border-b flex items-center justify-between gap-3 text-[11px]"
-          style={{
-            background: 'rgba(1, 208, 98, 0.06)',
-            borderColor: 'rgba(1, 208, 98, 0.2)',
-          }}
-        >
-          <span className="text-slate-200 leading-snug">
-            Mainnet Copilot is <strong className="text-white">advisory-only</strong>. Execute live swaps, bridges, and Earn/Borrow directly in the Mainnet tabs.
-          </span>
-          {onSwitchToTestnet && (
-            <button
-              type="button"
-              onClick={onSwitchToTestnet}
-              className="shrink-0 px-2.5 py-1 rounded-full text-[10px] font-mono font-semibold text-black cursor-pointer hover:brightness-110 transition"
-              style={{ background: 'var(--secondary-colors--blockstream-gold, #e9a13f)' }}
-            >
-              Testnet Mode
-            </button>
-          )}
-        </div>
-      )}
-
       {/* ── SESSION BUDGET BAR (Only shown in Testnet when an active session is configured) ── */}
       {!isMainnet && sessionConfig.isActive && Date.now() <= sessionConfig.expiresAt && (
-        <div className="px-5 py-2 bg-[#090a0f]/90 border-b border-white/[0.06] flex items-center justify-between text-xs">
-          <div className="flex items-center gap-2 text-slate-300">
-            <div className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+        <div className="px-5 py-2 border-b flex items-center justify-between text-xs bg-[var(--v2-surface-subtle)] border-[var(--v2-border)]">
+          <div className="flex items-center gap-2 text-[var(--v2-ink-muted)]">
+            <div className="w-1.5 h-1.5 rounded-full animate-pulse bg-[var(--v2-mainnet)]" />
             <span className="font-medium flex items-center gap-1.5">
               <span>Session Budget:</span>
             </span>
-            <span className="font-mono text-indigo-300 font-bold tabular-nums">
+            <span className="font-mono font-bold tabular-nums v2-tabular text-[var(--v2-accent)]">
               {displayRemaining.toFixed(2)} USDC
             </span>
-            <span className="text-[12px] text-slate-400 font-mono hidden sm:inline">
+            <span className="text-[12px] font-mono hidden sm:inline v2-tabular text-[var(--v2-ink-muted)]">
               ({getSessionTimeRemaining(sessionConfig.expiresAt).formatted})
             </span>
           </div>
@@ -638,7 +608,7 @@ export default function ArcCopilotDrawer({
       )}
 
       {/* ── CHAT MESSAGES STREAM ── */}
-      <div className="flex-1 overflow-y-auto p-4 space-y-4 font-sans text-xs select-text selection:bg-indigo-500/30 selection:text-white">
+      <div className="flex-1 overflow-y-auto p-4 space-y-4 font-sans text-xs select-text selection:bg-[#0B53BF]/15 selection:text-[var(--v2-ink)]">
         {/* Message List */}
         {messages.map((msg, index) => (
           <div key={msg.id} className="space-y-1.5 select-text">
@@ -647,15 +617,15 @@ export default function ArcCopilotDrawer({
             >
               {/* Assistant Avatar on left */}
               {msg.role === 'assistant' && (
-                <div className="w-7 h-7 rounded-full bg-[#161926] border border-indigo-400/40 flex-shrink-0 flex items-center justify-center mt-1 shadow-sm shadow-indigo-500/10 select-none">
-                  <Bot className="w-4 h-4 text-indigo-300" />
+                <div className="w-7 h-7 rounded-full flex-shrink-0 flex items-center justify-center mt-1 select-none bg-[var(--v2-accent-soft)] border border-[var(--v2-accent)]/20 text-[var(--v2-accent)]">
+                  <Bot className="w-4 h-4 text-[var(--v2-accent)]" />
                 </div>
               )}
 
               {/* Message Bubble & Controls */}
               {msg.role === 'user' ? (
                 editingMsgId === msg.id ? (
-                  <div className="w-full max-w-[85%] p-3 rounded-2xl bg-[#0f111a] border border-indigo-500/50 shadow-xl space-y-2 animate-fade-in">
+                  <div className="w-full max-w-[85%] p-3 rounded-2xl border space-y-2 animate-fade-in bg-[var(--v2-surface-solid)] border-[var(--v2-accent)]/35 shadow-[0_14px_34px_-18px_rgba(11,83,191,0.22)]">
                     <textarea
                       value={editingText}
                       onChange={(e) => setEditingText(e.target.value)}
@@ -669,14 +639,14 @@ export default function ArcCopilotDrawer({
                       }}
                       autoFocus
                       rows={Math.min(5, Math.max(2, editingText.split('\n').length))}
-                      className="w-full p-2.5 rounded-xl bg-[#090a0f] border border-white/[0.08] text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-400 font-sans resize-none"
+                      className="w-full p-2.5 rounded-xl border font-sans resize-none focus:outline-none bg-[var(--v2-surface-solid)] border-[var(--v2-control-border)] text-base sm:text-[13px] text-[var(--v2-ink)] placeholder:text-[var(--v2-ink-subtle)] focus:border-[var(--v2-accent)] focus:ring-2 focus:ring-[var(--v2-accent)]/15"
                       placeholder="Edit your message..."
                     />
                     <div className="flex items-center justify-end gap-2">
                       <button
                         type="button"
                         onClick={handleCancelEdit}
-                        className="px-2.5 py-1 rounded-lg bg-[#161926] hover:bg-[#1e2235] text-slate-300 border border-white/[0.06] text-[11px] font-semibold transition cursor-pointer"
+                        className="px-3 py-1 rounded-full bg-[var(--v2-surface-subtle)] hover:bg-[var(--v2-accent-soft)] text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] border border-[var(--v2-border)] text-xs font-semibold transition-colors cursor-pointer v2-focus-ring"
                       >
                         Cancel
                       </button>
@@ -684,11 +654,7 @@ export default function ArcCopilotDrawer({
                         type="button"
                         onClick={handleSubmitEdit}
                         disabled={!editingText.trim() || isAnalyzing}
-                        className="px-3 py-1 rounded-lg hover:brightness-110 disabled:opacity-50 text-white text-[11px] font-bold transition cursor-pointer flex items-center gap-1 shadow-md shadow-purple-500/20 active:scale-95 disabled:hover:brightness-100"
-                        style={{
-                          background: 'linear-gradient(135deg, #9896ff 0%, #7c3aed 100%)',
-                          boxShadow: '0 4px 16px rgba(152, 150, 255, 0.25)',
-                        }}
+                        className="meridian-cta-btn px-3.5 py-1 rounded-full bg-[var(--v2-accent)] hover:bg-[var(--v2-accent-hover)] disabled:opacity-50 text-white text-xs font-semibold transition-[transform,background-color] cursor-pointer flex items-center gap-1 active:scale-95 v2-focus-ring"
                       >
                         <span>Send</span>
                       </button>
@@ -697,29 +663,26 @@ export default function ArcCopilotDrawer({
                 ) : (
                   <div className="flex flex-col items-end max-w-[85%] space-y-1 group">
                     <div
-                      className="rounded-2xl p-3.5 leading-relaxed text-white rounded-br-none shadow-md shadow-purple-500/10 select-text cursor-text"
-                      style={{
-                        background: 'linear-gradient(135deg, #9896ff 0%, #7c3aed 100%)',
-                        boxShadow: '0 4px 16px rgba(152, 150, 255, 0.2)',
-                      }}
+                      className="rounded-2xl p-3.5 leading-relaxed text-white rounded-br-none select-text cursor-text shadow-[0_10px_24px_-12px_rgba(11,83,191,0.45)]"
+                      style={{ background: 'linear-gradient(135deg, #084196 0%, #0B53BF 100%)' }}
                     >
                       <div
-                        className="whitespace-pre-wrap leading-relaxed text-[12.5px] select-text cursor-text selection:bg-indigo-400/30 selection:text-white"
+                        className="whitespace-pre-wrap leading-relaxed text-[12.5px] select-text cursor-text selection:bg-white/25 selection:text-white"
                         dangerouslySetInnerHTML={{ __html: sanitizeCopilotHtml(msg.content) }}
                       />
                     </div>
 
                     {/* Action buttons (Copy & Edit) right underneath user bubble, aligned to the right on hover */}
-                    <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity duration-200 pr-1 select-none">
+                    <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity duration-200 pr-1 select-none">
                       {/* 1. Copy icon */}
                       <button
                         type="button"
                         onClick={() => handleCopyMessage(msg.id, msg.content)}
                         aria-label={copiedMsgId === msg.id ? 'Message copied to clipboard' : 'Copy message'}
-                        className="p-1 rounded-md text-slate-400 hover:text-indigo-300 hover:bg-[#161926] transition cursor-pointer"
+                        className="p-1 rounded-md text-[var(--v2-ink-muted)] hover:text-[var(--v2-accent)] hover:bg-[var(--v2-surface-subtle)] transition-colors cursor-pointer v2-focus-ring"
                       >
                         {copiedMsgId === msg.id ? (
-                          <Check className="w-3.5 h-3.5 text-emerald-400" />
+                          <Check className="w-3.5 h-3.5 text-[var(--v2-mainnet-text)]" />
                         ) : (
                           <Copy className="w-3.5 h-3.5" />
                         )}
@@ -730,7 +693,7 @@ export default function ArcCopilotDrawer({
                         type="button"
                         onClick={() => handleStartEdit(msg.id, msg.content)}
                         aria-label="Edit message"
-                        className="p-1 rounded-md text-slate-400 hover:text-indigo-300 hover:bg-[#161926] transition cursor-pointer"
+                        className="p-1 rounded-md text-[var(--v2-ink-muted)] hover:text-[var(--v2-accent)] hover:bg-[var(--v2-surface-subtle)] transition-colors cursor-pointer v2-focus-ring"
                       >
                         <Pencil className="w-3.5 h-3.5" />
                       </button>
@@ -754,35 +717,36 @@ export default function ArcCopilotDrawer({
 
                   return (
                     <div
-                      className={`rounded-2xl leading-relaxed ${
+                      className={`min-w-0 rounded-2xl leading-relaxed ${
                         isDynamicWidthAction
                           ? 'w-min min-w-[min(100%,425px)] max-w-[min(660px,calc(100%-2.5rem))]'
                           : msg.receipt || msg.actionPayload
                             ? 'max-w-[425px]'
                             : 'max-w-[60%]'
-                      } shadow-md select-text cursor-text bg-[#0f111a]/95 text-slate-200 border border-white/[0.08] rounded-tl-none ${msg.receipt ? 'p-2 sm:p-2.5' : 'p-3.5'}`}
+                      } select-text cursor-text rounded-tl-none border meridian-glass-quiet text-[var(--v2-ink)] border-[var(--v2-border)] ${msg.receipt ? 'p-2 sm:p-2.5' : 'p-3.5'}`}
                     >
                   {/* Fişlerin üstündeki hazırlık mesajı işlem sonuçlandığında (başarılı/başarısız fiş durumunda) gösterilmez */}
                   {!msg.receipt && (
                     <div className="relative">
                       <CopilotMessageContent
                         content={msg.content}
-                        className="whitespace-pre-wrap leading-relaxed text-[12.5px] select-text cursor-text selection:bg-indigo-400/30 selection:text-white"
+                        surface={surface}
+                        className="whitespace-pre-wrap leading-relaxed text-[12.5px] select-text cursor-text selection:bg-[#0B53BF]/15 selection:text-[var(--v2-ink)]"
                       />
                       {msg.isStreaming && (
-                        <span className="inline-block w-2 h-3.5 ml-1 bg-indigo-400 animate-pulse align-middle rounded-sm shadow-[0_0_8px_rgba(99,102,241,0.8)]" />
+                        <span className="inline-block w-2 h-3.5 ml-1 animate-pulse align-middle rounded-sm bg-[var(--v2-accent)]" />
                       )}
                     </div>
                   )}
 
                   {/* Step Logs Accordion */}
                   {msg.steps && msg.steps.length > 0 && (
-                    <div className="mt-3 pt-2.5 border-t border-white/[0.06] select-text">
+                    <div className="mt-3 pt-2.5 border-t select-text border-[var(--v2-border)]">
                       <button
                         onClick={() => toggleSteps(msg.id)}
                         aria-expanded={expandedStepsMap[msg.id] ?? false}
                         aria-label={`Toggle execution steps (${msg.steps.length} steps)`}
-                        className="flex items-center justify-between w-full text-[11px] font-semibold text-indigo-400 hover:text-indigo-300 cursor-pointer"
+                        className="flex items-center justify-between w-full text-[11px] font-semibold cursor-pointer text-[var(--v2-accent)] hover:text-[var(--v2-accent-hover)] rounded-md v2-focus-ring"
                       >
                         <span className="flex items-center gap-1.5">
                           <Activity className="w-3.5 h-3.5" />
@@ -800,14 +764,14 @@ export default function ArcCopilotDrawer({
                           {msg.steps.map((step) => (
                             <div
                               key={step.stepNumber}
-                              className="p-2 rounded-lg bg-[#090a0f]/80 border border-white/[0.06] text-[10px] space-y-0.5 select-text cursor-text"
+                              className="p-2 rounded-lg border text-[10px] space-y-0.5 select-text cursor-text bg-[var(--v2-surface-solid)] border-[var(--v2-border)]"
                             >
                               <div className="flex items-center justify-between font-mono select-text">
-                                <span className="text-slate-300 font-semibold select-text">{step.serviceName}</span>
-                                <span className="text-emerald-400 select-text tabular-nums">${step.costUsdc} USDC • {step.durationMs}ms</span>
+                                <span className="font-semibold select-text text-[var(--v2-ink)]">{step.serviceName}</span>
+                                <span className="select-text tabular-nums v2-tabular text-[var(--v2-mainnet-text)]">${step.costUsdc} USDC • {step.durationMs}ms</span>
                               </div>
                               {step.resultSummary && (
-                                <p className="text-slate-400 select-text">{step.resultSummary}</p>
+                                <p className="select-text text-[var(--v2-ink-muted)]">{step.resultSummary}</p>
                               )}
                             </div>
                           ))}
@@ -818,9 +782,9 @@ export default function ArcCopilotDrawer({
 
                   {/* Protocol fee tag */}
                   {msg.totalCostUsdc && (
-                    <div className="mt-2 text-[10px] font-mono text-emerald-400/90 flex items-center justify-between select-text cursor-text">
+                    <div className="mt-2 text-[10px] font-mono flex items-center justify-between select-text cursor-text text-[var(--v2-mainnet-text)]">
                       <span className="select-text">⚡ Nanopayment Fee:</span>
-                      <span className="select-text tabular-nums">${msg.totalCostUsdc.toFixed(4)} USDC</span>
+                      <span className="select-text tabular-nums v2-tabular">${msg.totalCostUsdc.toFixed(4)} USDC</span>
                     </div>
                   )}
 
@@ -829,8 +793,12 @@ export default function ArcCopilotDrawer({
                     <InlineActionCard
                       message={msg}
                       walletAddress={walletAddress}
+                      networkMode={networkMode}
+                      authSource={authSource}
+                      surface={surface}
                       onExecuteInline={onExecuteInline}
                       onNavigateToTab={onNavigateToTab}
+                      onSwitchNetwork={onSwitchNetwork}
                       onOpenSessionSettings={() => setIsSessionKeyModalOpen(true)}
                       onOpenExecutionSettings={() => setIsSettingsModalOpen(true)}
                       onCloseDrawer={onClose}
@@ -846,8 +814,8 @@ export default function ArcCopilotDrawer({
             {/* Explore Topics Chips placed directly below the welcome bubble */}
             {index === 0 && msg.role === 'assistant' && (
               <div className="pl-9.5 space-y-3 select-text w-full max-w-[96%]">
-                <div className="arc-eyebrow text-[10px] text-slate-400 tracking-wider select-text ml-3 mt-3">
-                  <span>EXPLORE TOPICS</span>
+                <div className="text-xs font-medium text-[var(--v2-ink-muted)] select-text ml-1 mt-3">
+                  <span>Explore topics</span>
                 </div>
 
                 {/* Topic Pills */}
@@ -860,18 +828,11 @@ export default function ArcCopilotDrawer({
                         onClick={() =>
                           setSelectedTopicId((prev) => (prev === topic.id ? null : topic.id))
                         }
-                        className={`px-3 py-1 rounded-full text-[11px] font-medium transition cursor-pointer shadow-sm active:scale-95 border flex items-center gap-1 ${isSelected
-                            ? 'text-white font-semibold border-white/20 shadow-md shadow-purple-500/25'
-                            : 'bg-[#161926]/90 text-slate-300 hover:text-white border-white/[0.08] hover:border-indigo-500/40'
-                          }`}
-                        style={
+                        className={`px-3 py-1 rounded-full text-[11px] font-medium cursor-pointer active:scale-95 border flex items-center gap-1 transition-[background-color,border-color,color,box-shadow] duration-150 v2-focus-ring ${
                           isSelected
-                            ? {
-                                background: 'linear-gradient(135deg, #9896ff 0%, #7c3aed 100%)',
-                                boxShadow: '0 4px 16px rgba(152, 150, 255, 0.25)',
-                              }
-                            : undefined
-                        }
+                            ? 'bg-[var(--v2-accent)] text-white font-semibold border-[var(--v2-accent)] shadow-[0_6px_16px_-6px_rgba(11,83,191,0.45)]'
+                            : 'bg-[var(--v2-surface-solid)] text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] border-[var(--v2-border)] hover:border-[var(--v2-border-strong)] hover:bg-[var(--v2-accent-soft)]/50'
+                        }`}
                       >
                         {topic.icon && <span className="select-none text-xs">{topic.icon}</span>}
                         <span>{topic.label}</span>
@@ -883,16 +844,16 @@ export default function ArcCopilotDrawer({
                 {/* 5 Questions for the Selected Topic (only shown when a topic is selected) */}
                 {selectedTopicId && (
                   <div className="space-y-1.5 pt-1 animate-fade-in">
-                    {exploreTopicQuestions(selectedTopicId, canPayForCalls ?? Boolean(walletAddress)).map(
+                    {exploreTopicQuestions(selectedTopicId, canPayForCalls ?? Boolean(walletAddress), networkMode).map(
                       (q) => (
                         <button
                           key={q.id}
                           onClick={() => handleQuickPromptClick(q.prompt)}
                           disabled={isAnalyzing}
-                          className="w-full text-left px-4 py-2.5 rounded-2xl bg-[#0f111a]/80 hover:bg-[#161926] border border-white/[0.06] hover:border-indigo-500/40 text-slate-200 hover:text-white text-xs font-normal transition flex items-center justify-between group cursor-pointer active:scale-[0.99] disabled:opacity-50"
+                          className="w-full text-left px-4 py-2.5 rounded-2xl border text-xs font-normal flex items-center justify-between group cursor-pointer active:scale-[0.99] disabled:opacity-50 bg-[var(--v2-surface-solid)] hover:bg-[var(--v2-surface-subtle)]/70 border-[var(--v2-border)] hover:border-[var(--v2-border-strong)] text-[var(--v2-ink)] transition-[background-color,border-color,color] duration-150 v2-focus-ring"
                         >
                           <span className="truncate pr-2">{q.title}</span>
-                          <span className="text-slate-500 group-hover:text-indigo-300 text-xs transition">
+                          <span className="text-xs transition-colors text-[var(--v2-ink-muted)] group-hover:text-[var(--v2-accent)]">
                             ›
                           </span>
                         </button>
@@ -909,35 +870,35 @@ export default function ArcCopilotDrawer({
         {isAnalyzing && (
           <div className="flex items-start gap-2.5 justify-start animate-fade-in">
             {/* Assistant Avatar with glowing pulse */}
-            <div className="w-7 h-7 rounded-full bg-[#161926] border border-indigo-400/60 flex-shrink-0 flex items-center justify-center mt-1 shadow-sm shadow-indigo-500/20 relative">
-              <Bot className="w-4 h-4 text-indigo-300 animate-pulse" />
-              <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-indigo-400 animate-ping" />
+            <div className="w-7 h-7 rounded-full flex-shrink-0 flex items-center justify-center mt-1 relative bg-[var(--v2-accent-soft)] border border-[var(--v2-accent)]/25">
+              <Bot className="w-4 h-4 animate-pulse text-[var(--v2-accent)]" />
+              <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full meridian-live-ping bg-[#0EA5E9]" />
             </div>
 
-            {/* Speech Bubble with 4 Glowing Bouncing Wave Dots & Progress */}
-            <div className="rounded-2xl p-3.5 bg-[#0f111a]/95 text-slate-200 border border-indigo-500/30 rounded-tl-none shadow-lg shadow-indigo-500/10 max-w-[85%] space-y-2">
+            {/* Speech Bubble with 4 Bouncing Wave Dots & Progress */}
+            <div className="rounded-2xl p-3.5 border rounded-tl-none max-w-[85%] space-y-2 bg-[var(--v2-surface-solid)] text-[var(--v2-ink)] border-[var(--v2-accent)]/20 shadow-[0_12px_28px_-18px_rgba(11,83,191,0.22)]">
               <div className="flex items-center gap-2.5">
-                <div className="flex items-center gap-1.5 py-1 px-2 bg-[#090a0f]/90 rounded-full border border-indigo-500/30 shadow-inner shadow-indigo-500/10">
-                  <span className="w-2 h-2 rounded-full bg-indigo-400 typing-dot-1" />
-                  <span className="w-2 h-2 rounded-full bg-indigo-400 typing-dot-2" />
-                  <span className="w-2 h-2 rounded-full bg-indigo-400 typing-dot-3" />
-                  <span className="w-2 h-2 rounded-full bg-purple-400 typing-dot-4" />
+                <div className="flex items-center gap-1.5 py-1 px-2 rounded-full border bg-[var(--v2-surface-subtle)] border-[var(--v2-border)]">
+                  <span className="w-2 h-2 rounded-full typing-dot-1 bg-[var(--v2-accent)]" />
+                  <span className="w-2 h-2 rounded-full typing-dot-2 bg-[var(--v2-accent-mid)]" />
+                  <span className="w-2 h-2 rounded-full typing-dot-3 bg-[#0EA5E9]" />
+                  <span className="w-2 h-2 rounded-full typing-dot-4 bg-[var(--v2-accent)]" />
                 </div>
-                <span className="text-indigo-200 text-xs font-semibold tracking-wide">
+                <span className="text-xs font-semibold text-[var(--v2-ink)]">
                   Arcis is preparing the answer...
                 </span>
               </div>
 
               {/* Realtime step progress logs */}
               {currentSteps.length > 0 && (
-                <div className="pt-2 border-t border-white/[0.06] space-y-1.5">
+                <div className="pt-2 border-t space-y-1.5 border-[var(--v2-border)]">
                   {currentSteps.map((step) => (
                     <div
                       key={step.stepNumber}
-                      className="p-1.5 px-2.5 rounded-xl bg-[#090a0f]/80 border border-white/[0.06] text-[10px] flex items-center justify-between font-mono"
+                      className="p-1.5 px-2.5 rounded-xl border text-[10px] flex items-center justify-between font-mono bg-[var(--v2-surface-subtle)] border-[var(--v2-border)]"
                     >
-                      <span className="text-slate-300 truncate max-w-[65%]">{step.serviceName}</span>
-                      <span className="text-indigo-300 flex-shrink-0">
+                      <span className="truncate max-w-[65%] text-[var(--v2-ink)]">{step.serviceName}</span>
+                      <span className="flex-shrink-0 v2-tabular text-[var(--v2-accent)]">
                         {step.status === 'completed' ? `✓ ${step.durationMs}ms` : '⚡ Executing...'}
                       </span>
                     </div>
@@ -951,8 +912,8 @@ export default function ArcCopilotDrawer({
         <div ref={messagesEndRef} />
       </div>
 
-      {/* ── INPUT BOX (STABILIZER STYLE FOOTER) ── */}
-      <div className="relative p-3 border-t border-white/[0.08] bg-[#090a0f]/90 backdrop-blur-xl">
+      {/* ── INPUT BOX ── */}
+      <div className="relative p-3 border-t border-[var(--v2-border)] bg-[var(--v2-surface-solid)]">
         {/* Slash Commands Dropdown Menu */}
         <CopilotSlashMenu
           isOpen={isSlashMenuOpen}
@@ -960,11 +921,12 @@ export default function ArcCopilotDrawer({
           selectedIndex={slashSelectedIdx}
           onSelectCommand={handleSelectSlashCommand}
           onHoverIndex={setSlashSelectedIdx}
+          surface={surface}
         />
 
         <form onSubmit={handleSend} className="relative flex items-center gap-2">
           <div className="relative flex-1 flex items-center">
-            <Sparkles className="w-4 h-4 text-indigo-400/70 absolute left-3.5 pointer-events-none" />
+            <Sparkles className="w-4 h-4 absolute left-3.5 pointer-events-none text-[var(--v2-accent)]" />
             <input
               ref={inputRef}
               type="text"
@@ -1007,7 +969,7 @@ export default function ArcCopilotDrawer({
                 }
               }}
               placeholder="Type a command or open the quick menu with /"
-              className="w-full pl-10 pr-3 py-2.5 rounded-2xl bg-[#0f111a]/90 border border-white/[0.08] text-xs text-white placeholder-slate-400 focus:outline-none focus:border-indigo-500/60 focus:ring-1 focus:ring-indigo-500/30 transition disabled:opacity-50"
+              className="w-full pl-10 pr-3 py-2.5 rounded-full bg-[var(--v2-surface-solid)] border border-[var(--v2-control-border)] hover:border-[var(--v2-ink-muted)] text-base sm:text-[13px] text-[var(--v2-ink)] placeholder:text-[var(--v2-ink-subtle)] focus:outline-none focus:border-[var(--v2-accent)] focus:ring-2 focus:ring-[var(--v2-accent)]/15 transition-[border-color,box-shadow] duration-150 disabled:opacity-50"
             />
           </div>
 
@@ -1015,15 +977,7 @@ export default function ArcCopilotDrawer({
             type="submit"
             aria-label="Send message"
             disabled={!canSendInput}
-            className="w-9 h-9 rounded-2xl disabled:bg-[#161926] disabled:text-slate-600 text-white flex items-center justify-center transition cursor-pointer disabled:cursor-not-allowed shadow-md shadow-purple-500/25 flex-shrink-0 hover:brightness-110 active:scale-95 disabled:hover:brightness-100 disabled:shadow-none"
-            style={
-              canSendInput
-                ? {
-                    background: 'linear-gradient(135deg, #9896ff 0%, #7c3aed 100%)',
-                    boxShadow: '0 4px 16px rgba(152, 150, 255, 0.3)',
-                  }
-                : undefined
-            }
+            className="meridian-cta-btn w-10 h-10 rounded-full bg-[var(--v2-accent)] hover:bg-[var(--v2-accent-hover)] disabled:bg-[var(--v2-surface-subtle)] disabled:text-[var(--v2-ink-subtle)] text-white flex items-center justify-center transition-[transform,background-color,box-shadow] cursor-pointer disabled:cursor-not-allowed shadow-[0_8px_20px_-8px_rgba(11,83,191,0.48)] flex-shrink-0 active:scale-95 disabled:shadow-none v2-focus-ring"
           >
             <Send className="w-3.5 h-3.5" />
           </button>
@@ -1032,6 +986,7 @@ export default function ArcCopilotDrawer({
 
       {/* ── ASK ARCO EXECUTION (SLIPPAGE & GAS FEE) SETTINGS MODAL ── */}
       <CopilotSettingsModal
+        surface={surface}
         isOpen={isSettingsModalOpen}
         onClose={() => setIsSettingsModalOpen(false)}
         slippage={copilotSlippage}
@@ -1054,6 +1009,7 @@ export default function ArcCopilotDrawer({
 
       {/* ── AUTONOMOUS SESSION KEY SETTINGS MODAL ── */}
       <SessionKeyModal
+        surface={surface}
         isOpen={isSessionKeyModalOpen}
         onClose={() => setIsSessionKeyModalOpen(false)}
         sessionConfig={sessionConfig}

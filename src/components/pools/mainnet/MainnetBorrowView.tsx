@@ -1,20 +1,29 @@
+import { usePoolIndexing, useTransactionBlock } from '../../../hooks/usePoolIndexing'
+import { aaveDebtMarket } from './aavePositions'
 // src/components/pools/mainnet/MainnetBorrowView.tsx
 // Institutional Arc Mainnet Borrow markets & active loans powered by Circle App Kit (Morpho).
 
-import { useMemo, useState } from 'react'
+import { isCircleLoanId } from '../../../services/loanIdentity'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { sameToken } from '../../../utils/copilotLending'
+import type { PoolsPrefillIntent } from '../../../types/marketplace'
+import { positionState } from "./PositionStatus"
 import { useQuery } from '@tanstack/react-query'
 import { AlertTriangle, RefreshCw } from 'lucide-react'
 import { useBorrowMarkets } from '../../../hooks/useBorrowMarkets'
 import { useLiveTokenPrices } from '../../../hooks/useLiveTokenPrices'
-import { useWalletTestnetBalances } from '../../../hooks/useWalletTestnetBalances'
+import { useCatalogBalances } from '../../../hooks/useCatalogBalances'
+import { eligibleCollateral } from './borrowTableConfig'
 import { fetchAaveUserPositions, type AaveUserBorrow } from '../../../services/aaveV4Service'
 import type { BorrowMarket } from '../../../services/borrowService'
 import BorrowActionModal, { type BorrowModalTarget } from './BorrowActionModal'
 import BorrowMarketsTable from './BorrowMarketsTable'
 import BorrowPositionsTable, { type BorrowRowAction } from './BorrowPositionsTable'
-import { resolveLoanAssetUsdValue, type BorrowPositionRow } from './borrowTableConfig'
+import { stableLiquidity, resolveLoanAssetUsdValue, type BorrowPositionRow } from './borrowTableConfig'
 
 export interface MainnetBorrowViewProps {
+  onManageCollateral?: (id: string) => void
+  initialPrefill?: (PoolsPrefillIntent & { nonce: number }) | null
   walletAddress: string
   walletConnected: boolean
   provider?: unknown
@@ -34,32 +43,85 @@ function formatApyPct(decimalApy: number | null): string {
   return `${(decimalApy * 100).toFixed(2)}%`
 }
 
+function BorrowIndexWatcher({
+  walletAddress,
+  marketId,
+  txHash,
+  lastIndexedBlock,
+  onIndexed,
+}: {
+  walletAddress: string
+  marketId: string
+  txHash: `0x${string}`
+  lastIndexedBlock?: string | null
+  onIndexed: () => void
+}) {
+  const txBlock = useTransactionBlock(txHash)
+  const isMorphoMarketId = /^0x[a-f0-9]{64}$/i.test(marketId)
+  const fallbackBlock = useQuery({
+    queryKey: ['morphoIndexBlock', walletAddress.toLowerCase(), marketId.toLowerCase()],
+    queryFn: async () => {
+      const qs = new URLSearchParams({ action: 'morpho-index', chain: 'Arc', wallet: walletAddress, marketId })
+      const res = await fetch(`/api/borrow?${qs}`, { cache: 'no-store', signal: AbortSignal.timeout(8_000) })
+      if (!res.ok) return null
+      const json = (await res.json()) as { lastIndexedBlock?: string | null }
+      return json.lastIndexedBlock ?? null
+    },
+    enabled: Boolean(txBlock.data) && !lastIndexedBlock && isMorphoMarketId,
+    refetchInterval: 15_000,
+    refetchIntervalInBackground: false,
+  })
+  const indexedBlock = lastIndexedBlock ?? fallbackBlock.data ?? null
+  useEffect(() => {
+    if (txBlock.data && indexedBlock && /^\d+$/.test(indexedBlock) && BigInt(indexedBlock) >= BigInt(txBlock.data)) {
+      onIndexed()
+    }
+  }, [txBlock.data, indexedBlock, onIndexed])
+  return null
+}
+
 export default function MainnetBorrowView({
+  onManageCollateral,
+  initialPrefill,
   walletAddress,
   walletConnected,
   provider,
   authSource,
 }: MainnetBorrowViewProps) {
-  const { markets, activeLoans, isLoadingMarkets, isFetchingMarkets, lastUpdatedAt, error, refresh } = useBorrowMarkets(
+  const indexing = usePoolIndexing(walletAddress, 'borrow')
+  const pendingMarketIds = useMemo(() => Object.keys(indexing.pending), [indexing.pending])
+  const isIndexing = pendingMarketIds.length > 0
+  const {
+    personal,
+    markets,
+    activeLoans,
+    pendingVerification,
+    isLoadingMarkets,
+    isFetchingMarkets,
+    lastUpdatedAt,
+    error,
+    refresh,
+  } = useBorrowMarkets(
     walletAddress,
-    true
+    true,
+    isIndexing
   )
-  const { data: tokenPrices } = useLiveTokenPrices()
-  const { walletBalances } = useWalletTestnetBalances(walletAddress, {
-    tokens: ['USDC', 'EURC', 'cirBTC', 'WETH'],
-    chainKeys: ['Arc'],
-    enabled: walletConnected && Boolean(walletAddress),
-    networkMode: 'mainnet',
-  })
+  const prices = useLiveTokenPrices('Arc')
+  const tokenPrices = prices.data
+  const balances = useCatalogBalances(walletAddress, walletConnected,
+    markets.filter(m => m.chain === 'Arc').flatMap(eligibleCollateral))
 
-  const [modalTarget, setModalTarget] = useState<BorrowModalTarget | null>(null)
+  const [selection, setSelection] = useState<BorrowModalTarget | null>(null)
+  const [prefillAmount, setPrefillAmount] = useState<string | undefined>(undefined)
+  const appliedPrefillNonceRef = useRef<number | null>(null)
+  useLayoutEffect(() => setSelection(null), [walletAddress, walletConnected, provider, authSource])
 
   const aavePosQuery = useQuery({
     queryKey: ['aaveUserPositions', 'mainnet', 'Arc', walletAddress.toLowerCase()],
     queryFn: () => fetchAaveUserPositions(walletAddress),
     enabled: walletConnected && Boolean(walletAddress),
     staleTime: 15_000,
-    refetchInterval: 60_000,
+    refetchInterval: isIndexing ? 15_000 : 60_000,
     refetchIntervalInBackground: false,
   })
 
@@ -73,21 +135,59 @@ export default function MainnetBorrowView({
   }, [aaveBorrows])
 
   const handleSelectMarket = (market: BorrowMarket) => {
-    setModalTarget({ kind: 'market', market })
+    setPrefillAmount(undefined)
+    setSelection({ kind: 'market', market })
   }
+
+  useEffect(() => {
+    if (!initialPrefill || initialPrefill.subTab !== 'borrow') return
+    if (appliedPrefillNonceRef.current === initialPrefill.nonce) return
+    if (markets.length === 0) return
+
+    const targetLower = initialPrefill.targetId?.trim().toLowerCase()
+    const assetLower = initialPrefill.asset?.trim().toLowerCase()
+    const match =
+      (targetLower
+        ? markets.find(
+            (m) =>
+              m.marketId.toLowerCase() === targetLower ||
+              m.aaveReserveId?.toLowerCase() === targetLower
+          )
+        : undefined) ??
+      (assetLower
+        ? [...markets]
+            .filter((m) => m.loanAsset.symbol.toLowerCase() === assetLower && m.canBorrow !== false)
+            .sort((a, b) => (a.borrowApy || 0) - (b.borrowApy || 0))[0]
+        : undefined)
+
+    if (!match) return
+    appliedPrefillNonceRef.current = initialPrefill.nonce
+    const isRepay = initialPrefill.mode === 'repay'
+    // With `borrow` the window's amount is collateral, so it is filled in only for a token this market takes.
+    const collateral = !isRepay && eligibleCollateral(match).some((option) => sameToken(option.symbol, initialPrefill.collateral))
+      ? initialPrefill.collateral
+      : undefined
+    setPrefillAmount(isRepay || collateral ? initialPrefill.amount : undefined)
+    setSelection({
+      kind: 'market',
+      market: match,
+      initialAction: isRepay ? 'repay' : 'borrow',
+      ...(collateral ? { initialCollateral: collateral } : {}),
+    })
+  }, [initialPrefill, markets])
 
   const handleSelectBorrowRow = (row: BorrowPositionRow, action: BorrowRowAction) => {
     if (row.protocol.toUpperCase() === 'AAVE') {
-      if (!row.market) return
-      setModalTarget({
+      if (!row.market || row.aaveBorrow?.canRepay === false || aaveState !== 'ready') return
+      setSelection({
         kind: 'market',
         market: row.market,
         initialAction: action === 'borrow' ? 'borrow' : 'repay',
       })
       return
     }
-    if (!row.loan) return
-    setModalTarget({
+    if (!row.loan || !isCircleLoanId(row.loan.loanId) || row.loan.borrowedNumber == null || personalState !== 'ready') return
+    setSelection({
       kind: 'loan',
       loan: row.loan,
       market: row.market,
@@ -95,23 +195,17 @@ export default function MainnetBorrowView({
     })
   }
 
-  const refreshAll = async () => {
-    await Promise.allSettled([
+  const refreshAll = async (throwOnAaveError = false) => {
+    const [, , , aaveRes] = await Promise.allSettled([
       refresh(),
-      walletConnected && walletAddress ? aavePosQuery.refetch() : Promise.resolve(),
+      prices.refresh(),
+      balances.refetch(),
+      walletConnected && walletAddress ? aavePosQuery.refetch() : Promise.resolve(null),
     ])
-  }
-
-  const walletAssetBalances = useMemo<Record<string, number>>(() => {
-    const arc = walletBalances.Arc
-    if (!arc) return {} as Record<string, number>
-    return {
-      USDC: Number.parseFloat(String(arc.usdc ?? '0')) || 0,
-      EURC: Number.parseFloat(String(arc.eurc ?? '0')) || 0,
-      CIRBTC: Number.parseFloat(String(arc.cirbtc ?? '0')) || 0,
-      WETH: Number.parseFloat(String(arc.weth ?? '0')) || 0,
+    if (throwOnAaveError && (aaveRes.status === 'rejected' || aaveRes.value?.isError)) {
+      throw new Error('Could not refresh Aave positions. Please try again.')
     }
-  }, [walletBalances.Arc])
+  }
 
   const marketById = useMemo(() => {
     const map = new Map<string, BorrowMarket>()
@@ -124,6 +218,16 @@ export default function MainnetBorrowView({
     [activeLoans, aaveBorrows]
   )
 
+  const lastIndexedBlockByMarket = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const loan of activeLoans) {
+      if (loan.marketId && loan.lastIndexedBlock && /^\d+$/.test(loan.lastIndexedBlock)) {
+        map.set(loan.marketId.toLowerCase(), loan.lastIndexedBlock)
+      }
+    }
+    return map
+  }, [activeLoans])
+
   const positionRows = useMemo<BorrowPositionRow[]>(() => {
     if (!walletConnected) return []
     const out: BorrowPositionRow[] = []
@@ -131,11 +235,12 @@ export default function MainnetBorrowView({
     const spokePositions = aavePosQuery.data?.spokePositions ?? {}
 
     for (const b of aaveBorrows) {
-      const linkedMarket = marketById.get(b.marketId)
+      const linkedMarket = aaveDebtMarket(b, marketById)
       const spokePos = spokePositions[b.spokeAddress.toLowerCase()]
       const spokeCollateralItems = supplies
         .filter((s) => s.isCollateral && s.spokeAddress.toLowerCase() === b.spokeAddress.toLowerCase() && s.balance > 0)
         .map((s) => ({
+          reserveId: s.reserveId,
           symbol: s.symbol,
           amount: s.balance,
           usd:
@@ -162,7 +267,7 @@ export default function MainnetBorrowView({
           : null
 
       out.push({
-        rowKey: b.id,
+        rowKey: `${b.marketId}:${b.spokeAddress.toLowerCase()}`,
         protocol: 'AAVE',
         chain: linkedMarket?.chain ?? 'Arc',
         marketId: b.marketId,
@@ -183,48 +288,30 @@ export default function MainnetBorrowView({
         rateApy: b.borrowApy ?? linkedMarket?.borrowApy ?? null,
         healthFactor: spokePos?.healthFactor ?? null,
         ltv,
-        lltv: linkedMarket?.lltv ?? null,
+        lltv: spokePos?.averageCollateralFactor ?? null,
         liquidationPrice: null,
         liquidationPriceSymbol: null,
         utilization: linkedMarket?.utilization ?? null,
         accruedInterestAmount,
-        accruedInterestFormatted:
-          accruedInterestAmount !== null ? accruedInterestAmount.toFixed(Math.min(b.decimals, 6)) : null,
+        accruedInterestFormatted: accruedInterestAmount !== null ? String(b.interest) : null,
         accruedInterestUsd,
       })
     }
 
     for (const loan of activeLoans) {
       const linkedMarket = marketById.get(loan.marketId)
-      const loanUsd = resolveLoanAssetUsdValue(
-        loan.borrowedNumber,
-        loan.borrowedSymbol,
-        linkedMarket?.loanAsset.priceUsd,
-        tokenPrices
-      )
-      const collateralUsd = resolveLoanAssetUsdValue(
-        loan.collateralNumber,
-        loan.collateralSymbol,
-        linkedMarket?.collateralAsset.priceUsd,
-        tokenPrices
-      )
-      const rawInterest = loan.accruedInterestAmount
+      const loanUsd = loan.borrowedNumber != null && loan.loanPriceUsd != null
+        ? loan.borrowedNumber * loan.loanPriceUsd : null
+      const collateralUsd = loan.collateralNumber != null && loan.collateralPriceUsd != null
+        ? loan.collateralNumber * loan.collateralPriceUsd : null
+      const rawInterest = loan.netBorrowCost ?? null
       const parsedInterest = rawInterest !== null ? Number.parseFloat(rawInterest) : Number.NaN
       const accruedInterestAmount = Number.isFinite(parsedInterest) ? parsedInterest : null
-      const accruedInterestUsd =
-        accruedInterestAmount !== null
-          ? accruedInterestAmount === 0
-            ? 0
-            : resolveLoanAssetUsdValue(
-                accruedInterestAmount,
-                loan.borrowedSymbol,
-                linkedMarket?.loanAsset.priceUsd,
-                tokenPrices
-              )
-          : null
+      const accruedInterestUsd = accruedInterestAmount != null && loan.loanPriceUsd != null
+        ? accruedInterestAmount * loan.loanPriceUsd : null
 
       out.push({
-        rowKey: loan.loanId,
+        rowKey: loan.positionKey ?? loan.loanId,
         protocol: 'MORPHO',
         chain: loan.chain || 'Arc',
         marketId: loan.marketId,
@@ -244,7 +331,7 @@ export default function MainnetBorrowView({
         rateApy: loan.borrowApy ?? linkedMarket?.borrowApy ?? null,
         healthFactor: loan.healthFactor,
         ltv: loan.ltv,
-        lltv: linkedMarket?.lltv ?? null,
+        lltv: loan.lltv ?? null,
         liquidationPrice: loan.liquidationPrice,
         liquidationPriceSymbol: loan.liquidationPriceSymbol,
         utilization: linkedMarket?.utilization ?? null,
@@ -257,14 +344,27 @@ export default function MainnetBorrowView({
     return out
   }, [walletConnected, aaveBorrows, activeLoans, aavePosQuery.data, marketById, tokenPrices])
 
+  const personalState = positionState(personal)
+  const aaveState = positionState(aavePosQuery)
+  const personalReady = personalState === 'ready' && aaveState === 'ready'
+  const modalTarget = useMemo(() => {
+    if (!selection || !walletConnected) return null
+    if (selection.kind === 'market') {
+      const id = selection.market.marketId
+      const market = positionRows.find(row => row.marketId === id)?.market ?? marketById.get(id)
+      if (!market || (selection.initialAction === 'repay' && !aaveBorrowByMarketId.has(id)) ||
+          (market.protocol === 'AAVE' && aaveState !== 'ready')) return null
+      return { ...selection, market }
+    }
+    const loan = activeLoans.find(item => item.loanId === selection.loan.loanId && item.marketId === selection.loan.marketId)
+    return loan && personalState === 'ready' ? { ...selection, loan, market: marketById.get(loan.marketId) } : null
+  }, [selection, walletConnected, marketById, positionRows, activeLoans, aaveBorrowByMarketId, aaveState, personalState,
+    aavePosQuery.dataUpdatedAt, personal.dataUpdatedAt])
+
   const summary = useMemo(() => {
-    let usdcEurcLiquidity = 0
+    const usdcEurcLiquidity = stableLiquidity(markets, tokenPrices)
     let lowestApy = Number.POSITIVE_INFINITY
     for (const m of markets) {
-      const sym = m.loanAsset.symbol.toUpperCase()
-      if (sym === 'USDC' || sym === 'EURC') {
-        usdcEurcLiquidity += m.liquidityAmount
-      }
       if (m.liquidityAmount >= 1 && m.borrowApy < lowestApy) {
         lowestApy = m.borrowApy
       }
@@ -275,80 +375,80 @@ export default function MainnetBorrowView({
       marketCount: markets.length,
       activeLoansCount: activeLoans.length + aaveBorrows.length,
     }
-  }, [markets, activeLoans, aaveBorrows])
+  }, [markets, activeLoans, aaveBorrows, tokenPrices])
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6" style={{ fontFamily: 'var(--v2-font-sans)' }}>
       {/* Flagship Borrow Overview Hero Card */}
-      <div className="ub-hero-card">
-        <div className="relative z-10">
-          <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4 mb-5">
-            <div>
-              <span className="arc-eyebrow" style={{ color: 'var(--secondary-colors--sky-sync)' }}>
-                ARC MAINNET · EARN &amp; BORROW
-              </span>
-              <h2 className="text-2xl sm:text-3xl font-semibold text-white mt-1 tracking-tight" style={{ fontFamily: 'var(--font-display)' }}>
-                Borrow Markets
-              </h2>
+      <div className="meridian-glass rounded-2xl p-6 sm:p-8">
+        <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4 mb-6">
+          <div>
+            <div className="inline-flex items-center gap-2 text-xs font-medium text-[var(--v2-mainnet-text)]" style={{ fontFamily: 'var(--v2-font-mono)' }}>
+              <span className="w-2 h-2 rounded-full bg-[var(--v2-mainnet)] shrink-0" aria-hidden="true" />
+              <span>Arc Mainnet · Earn &amp; Borrow</span>
             </div>
+            <h2 className="text-2xl sm:text-[2rem] font-semibold text-[var(--v2-ink)] mt-1.5 tracking-[-0.03em] leading-[1.08]">
+              Borrow Markets
+            </h2>
+          </div>
 
-            <div className="flex items-center gap-2.5 sm:ml-auto shrink-0">
-              <span
-                className="text-[11px] tabular-nums"
-                style={{ fontFamily: 'var(--fonts--space-mono)', color: 'var(--fp-4)' }}
-                title={lastUpdatedAt ? `Last synced ${new Date(lastUpdatedAt).toLocaleTimeString()}` : 'Auto-refreshes every 60s while this tab is active'}
-              >
-                Auto · 60s
-              </span>
-              <button
-                type="button"
-                onClick={() => void refreshAll()}
-                disabled={isFetchingMarkets || aavePosQuery.isFetching}
-                className="ub-action-btn inline-flex items-center gap-1.5 text-xs cursor-pointer"
-                aria-label="Refresh Borrow markets"
-                title="Refresh now (bypasses server cache at most once every 15s)"
-              >
-                <RefreshCw size={13} className={isFetchingMarkets || aavePosQuery.isFetching ? 'arcis-spin' : ''} />
-                <span>Sync Markets</span>
-              </button>
+          <div className="flex items-center gap-2.5 sm:ml-auto shrink-0">
+            <span
+              className="text-xs text-[var(--v2-ink-muted)] v2-tabular"
+              style={{ fontFamily: 'var(--v2-font-mono)' }}
+              title={lastUpdatedAt ? `Last synced ${new Date(lastUpdatedAt).toLocaleTimeString()}` : 'Auto-refreshes every 60s while this tab is active'}
+            >
+              Auto · 60s
+            </span>
+            <button
+              type="button"
+              onClick={() => void refreshAll()}
+              disabled={isFetchingMarkets || aavePosQuery.isFetching}
+              className="meridian-glass-quiet meridian-glass-interactive inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold text-[var(--v2-ink)] transition-[transform,background-color,border-color,color,opacity] duration-150 active:scale-[0.97] cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed v2-focus-ring"
+              aria-label="Refresh Borrow markets"
+              title="Refresh now (bypasses server cache at most once every 15s)"
+            >
+              <RefreshCw size={13} aria-hidden="true" className={isFetchingMarkets || aavePosQuery.isFetching ? 'arcis-spin' : ''} />
+              <span>Sync Markets</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="meridian-glass-bar rounded-xl border border-[var(--v2-border)] grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-[var(--v2-border)] overflow-hidden">
+          <div className="p-4 sm:p-5">
+            <div className="text-xs font-medium text-[var(--v2-ink-muted)]">
+              Stablecoin liquidity · Hub / market
+            </div>
+            <div className="text-2xl sm:text-[1.75rem] font-semibold text-[var(--v2-ink)] mt-1 tracking-[-0.025em] v2-tabular">
+              {isLoadingMarkets ? '…' : summary.usdcEurcLiquidity.total === null ? '—' : formatCompactUsd(summary.usdcEurcLiquidity.total)}
+            </div>
+            {summary.usdcEurcLiquidity.missing > 0 && <small className="text-[11px] text-[var(--v2-ink-muted)] block mt-0.5">Partial · {summary.usdcEurcLiquidity.missing} unavailable</small>}
+          </div>
+
+          <div className="p-4 sm:p-5 max-lg:border-l max-lg:border-[var(--v2-border)]">
+            <div className="text-xs font-medium text-[var(--v2-ink-muted)]">
+              Your Active Loans
+            </div>
+            <div className="text-2xl sm:text-[1.75rem] font-semibold text-[var(--v2-ink)] mt-1 tracking-[-0.025em] v2-tabular">
+              {walletConnected && personalReady ? summary.activeLoansCount : '—'}
             </div>
           </div>
 
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="rounded-2xl p-4" style={{ background: 'rgba(255, 255, 255, 0.03)', border: '1px solid rgba(255, 255, 255, 0.06)' }}>
-              <div className="text-[11px] uppercase tracking-wider" style={{ fontFamily: 'var(--fonts--space-mono)', color: 'var(--fp-4)' }}>
-                Stablecoin Liquidity
-              </div>
-              <div className="text-2xl sm:text-3xl font-medium text-white mt-1 tabular-nums" style={{ fontFamily: 'var(--fonts--space-grotesk)' }}>
-                {isLoadingMarkets ? '…' : formatCompactUsd(summary.usdcEurcLiquidity)}
-              </div>
+          <div className="p-4 sm:p-5">
+            <div className="text-xs font-medium text-[var(--v2-ink-muted)]">
+              Lowest Borrow APY
             </div>
-
-            <div className="rounded-2xl p-4" style={{ background: 'rgba(255, 255, 255, 0.03)', border: '1px solid rgba(255, 255, 255, 0.06)' }}>
-              <div className="text-[11px] uppercase tracking-wider" style={{ fontFamily: 'var(--fonts--space-mono)', color: 'var(--fp-4)' }}>
-                Your Active Loans
-              </div>
-              <div className="text-2xl sm:text-3xl font-medium text-white mt-1 tabular-nums" style={{ fontFamily: 'var(--fonts--space-grotesk)' }}>
-                {walletConnected ? summary.activeLoansCount : '—'}
-              </div>
+            <div className="text-2xl sm:text-[1.75rem] font-semibold text-[var(--v2-mainnet-text)] mt-1 tracking-[-0.025em] v2-tabular">
+              {isLoadingMarkets ? '…' : formatApyPct(summary.lowestApy)}
             </div>
+          </div>
 
-            <div className="rounded-2xl p-4" style={{ background: 'rgba(255, 255, 255, 0.03)', border: '1px solid rgba(255, 255, 255, 0.06)' }}>
-              <div className="text-[11px] uppercase tracking-wider" style={{ fontFamily: 'var(--fonts--space-mono)', color: 'var(--fp-4)' }}>
-                Lowest Borrow APY
-              </div>
-              <div className="text-2xl sm:text-3xl font-medium mt-1 tabular-nums" style={{ fontFamily: 'var(--fonts--space-grotesk)', color: 'var(--earned-green)' }}>
-                {isLoadingMarkets ? '…' : formatApyPct(summary.lowestApy)}
-              </div>
+          <div className="p-4 sm:p-5 max-lg:border-l max-lg:border-[var(--v2-border)]">
+            <div className="text-xs font-medium text-[var(--v2-ink-muted)]">
+              Live Markets
             </div>
-
-            <div className="rounded-2xl p-4" style={{ background: 'rgba(255, 255, 255, 0.03)', border: '1px solid rgba(255, 255, 255, 0.06)' }}>
-              <div className="text-[11px] uppercase tracking-wider" style={{ fontFamily: 'var(--fonts--space-mono)', color: 'var(--fp-4)' }}>
-                Live Markets
-              </div>
-              <div className="text-2xl sm:text-3xl font-medium text-white mt-1 tabular-nums" style={{ fontFamily: 'var(--fonts--space-grotesk)' }}>
-                {isLoadingMarkets ? '…' : summary.marketCount}
-              </div>
+            <div className="text-2xl sm:text-[1.75rem] font-semibold text-[var(--v2-ink)] mt-1 tracking-[-0.025em] v2-tabular">
+              {isLoadingMarkets ? '…' : summary.marketCount}
             </div>
           </div>
         </div>
@@ -358,14 +458,17 @@ export default function MainnetBorrowView({
       {error && (
         <div
           role="alert"
-          className="flex items-center justify-between gap-3 p-4 rounded-2xl text-xs"
-          style={{ background: 'rgba(239, 68, 68, 0.1)', border: '1px solid rgba(239, 68, 68, 0.3)', color: '#f87171' }}
+          className="flex items-center justify-between gap-3 p-4 rounded-xl text-xs bg-[var(--v2-danger-soft)] border border-[var(--v2-danger)]/25 text-[var(--v2-danger)]"
         >
           <div className="flex items-center gap-2">
-            <AlertTriangle size={15} />
-            <span>Could not load Arc Mainnet Borrow markets: {error}</span>
+            <AlertTriangle size={15} className="shrink-0" aria-hidden="true" />
+            <span>Could not load Borrow markets: {error}</span>
           </div>
-          <button type="button" onClick={() => void refresh()} className="ub-action-btn text-xs cursor-pointer">
+          <button
+            type="button"
+            onClick={() => void refresh()}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--v2-surface-solid)] border border-[var(--v2-danger)]/30 text-[var(--v2-danger)] hover:bg-[var(--v2-danger-soft)] text-xs font-semibold transition-colors cursor-pointer shrink-0 v2-focus-ring"
+          >
             Retry
           </button>
         </div>
@@ -375,8 +478,16 @@ export default function MainnetBorrowView({
       <BorrowPositionsTable
         rows={positionRows}
         walletConnected={walletConnected}
-        isLoadingAccrued={aavePosQuery.isLoading}
+        isLoadingAccrued={aavePosQuery.isLoading || personal.isLoading}
+        pendingMarketIds={pendingMarketIds}
+        pendingVerification={pendingVerification}
+        status={{
+          morpho: personalState,
+          aave: aaveState,
+          onRetry: () => void refreshAll(),
+        }}
         onSelectRow={handleSelectBorrowRow}
+        onManageCollateral={onManageCollateral}
       />
 
       {/* Interactive Morpho-style Borrow Markets Table */}
@@ -384,14 +495,23 @@ export default function MainnetBorrowView({
         markets={markets}
         activeLoanMarketIds={activeLoanMarketIds}
         walletConnected={walletConnected}
-        walletAssetBalances={walletAssetBalances}
+        walletAssetBalances={balances.data}
+        walletStatus={balances.status}
+        onRetryBalances={() => void balances.refetch()}
+        catalogError={Boolean(error)}
+        onRefresh={() => void refreshAll()}
         tokenPrices={tokenPrices}
         isLoading={isLoadingMarkets}
         onSelectMarket={handleSelectMarket}
       />
 
       <BorrowActionModal
+        key={`${walletAddress}:${authSource}:${modalTarget?.market?.marketId}:${modalTarget?.kind === "loan" ? modalTarget.loan.loanId : ""}`}
+        aaveReserveStates={aavePosQuery.data?.userReserveStates}
+        aaveCollateralBalances={Object.fromEntries((aavePosQuery.data?.supplies ?? [])
+          .filter(s => s.isCollateral).map(s => [s.reserveId, s.balance]))}
         target={modalTarget}
+        initialAmount={prefillAmount}
         aaveBorrowPosition={
           modalTarget?.kind === 'market' ? aaveBorrowByMarketId.get(modalTarget.market.marketId) : undefined
         }
@@ -409,9 +529,30 @@ export default function MainnetBorrowView({
         walletConnected={walletConnected}
         provider={provider}
         authSource={authSource}
-        onClose={() => setModalTarget(null)}
-        onSuccess={() => void refreshAll()}
+        onClose={() => setSelection(null)}
+        onSuccess={hash => {
+          const morphoMarketId =
+            modalTarget?.kind === 'loan'
+              ? modalTarget.loan.marketId
+              : modalTarget?.market?.protocol.toUpperCase() === 'MORPHO'
+                ? modalTarget.market.marketId
+                : undefined
+          indexing.confirmed(morphoMarketId, hash)
+          void refreshAll()
+        }}
+        onRefresh={() => refreshAll(true)}
+        onManageCollateral={onManageCollateral}
       />
+      {Object.entries(indexing.pending).map(([marketId, txHash]) => (
+        <BorrowIndexWatcher
+          key={`${marketId}:${txHash}`}
+          walletAddress={walletAddress}
+          marketId={marketId}
+          txHash={txHash}
+          lastIndexedBlock={lastIndexedBlockByMarket.get(marketId.toLowerCase()) ?? null}
+          onIndexed={() => indexing.indexed(marketId, txHash)}
+        />
+      ))}
     </div>
   )
 }

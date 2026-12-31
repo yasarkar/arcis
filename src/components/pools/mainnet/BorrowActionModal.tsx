@@ -1,3 +1,6 @@
+import { usePoolDialog, usePoolTabs } from './poolAccessibility'
+import { resolveLoanAssetUsdValue as resolveUsdAmount } from './borrowTableConfig'
+import { poolWallet } from '../../../services/poolWallet'
 // src/components/pools/mainnet/BorrowActionModal.tsx
 // Minimal 2-column Morpho-inspired Borrow / Repay / Add Collateral / Close Loan modal for Arc Mainnet.
 
@@ -6,50 +9,54 @@ import {
   Check,
   Copy,
   ExternalLink,
+  RefreshCw,
   ShieldAlert,
   X,
 } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { formatUnits } from 'viem'
 import EurcIcon from '../../../assets/Token-Icon/EURC Token.svg'
 import UsdcIcon from '../../../assets/Token-Icon/USDC Token.svg'
 import CirBtcIcon from '../../../assets/Token-Icon/cirBTC Token.svg'
-import { getExplorerAddressUrl } from '../../../config/networks/networkRegistry'
+import { checkCollateral, collateralIndexed, collateralKey, readCollateral, type CollateralStep } from '../../../services/aaveCollateral'
+import { getExplorerTxUrl, getExplorerAddressUrl } from '../../../config/networks/networkRegistry'
 import { getTokenIcon } from '../../../config/tokenIcons'
 import { useBodyScrollLock } from '../../../hooks/useBodyScrollLock'
 import { useLiveTokenPrices } from '../../../hooks/useLiveTokenPrices'
 import {
   executeAaveAction,
+  PreviousTransaction, PendingTransaction,
   type AaveSpokePosition,
   type AaveUserBorrow,
   type AaveUserReserveState,
 } from '../../../services/aaveV4Service'
 import {
+  reviewBorrow,
+  currentReview,
+  isConfirmedBorrow,
+  checkBatch,
   classifyHealthFactor,
   executeAddCollateral,
   executeBorrow,
-  executeCloseLoan,
+  executeCloseLoan, closeQuoteLimit,
   executeRepay,
-  fetchArcTokenBalance,
   previewMaxBorrow,
   type BorrowLoan,
   type BorrowMarket,
   type BorrowMaxQuote,
   type BorrowWriteResult,
 } from '../../../services/borrowService'
-import {
-  GAS_RESERVE_POLICIES,
-  applyReserveMargin,
-  computeGasReserveBarrier,
-  estimateNativeGasReserveWei,
-  formatBarrierUnits,
-  formatGasReserveNotice,
-  parseFlooredUnits,
-} from '../../../services/gasReserve'
+import { sameToken } from '../../../utils/copilotLending'
+import { useMorphoConsent } from './MorphoConsent'
+import { hasMorphoConsent } from '../../../utils/morphoConsent'
+import { usePoolBalance } from '../../../hooks/usePoolBalance'
+import { assertPoolBalance, decimalText, limitAmount } from '../../../services/poolAmounts'
+import { formatGasReserveNotice, parseFlooredUnits } from '../../../services/gasReserve'
 import type { TokenPriceMap } from '../../../services/tokenPriceService'
 import { formatBroadcastErrorMessage, normalizeAppError } from '../../../utils/errorNormalizer'
-import { addTransaction } from '../../../utils/history'
+import { recordPoolAction, type PoolReceipt } from '../../../services/poolReceipt'
+import { poolActionLabels } from '../../../utils/poolAction'
 import { useBroadcast } from '../../BroadcastNotification'
 import { ChainIcon } from '../../common/ChainIcon'
 import { AssetInputPanel } from '../../fintech/AssetInputPanel'
@@ -58,20 +65,25 @@ import { UnifiedSuccessReceipt } from '../../fintech/UnifiedSuccessReceipt'
 import { PoweredByProtocolBadge } from './EarnActionModal'
 
 export type BorrowModalTarget =
-  | { kind: 'market'; market: BorrowMarket; initialAction?: 'borrow' | 'repay' }
+  | { kind: 'market'; market: BorrowMarket; initialAction?: 'borrow' | 'repay'; initialCollateral?: string }
   | { kind: 'loan'; loan: BorrowLoan; market?: BorrowMarket; initialAction?: 'repay' | 'collateral' | 'close' }
 
 export interface BorrowActionModalProps {
   target: BorrowModalTarget | null
+  initialAmount?: string
   aaveBorrowPosition?: AaveUserBorrow
   aaveUserReserveState?: AaveUserReserveState
+  aaveReserveStates?: Record<string, AaveUserReserveState>
+  onManageCollateral?: (id: string) => void
+  aaveCollateralBalances?: Record<string, number>
   aaveSpokePosition?: AaveSpokePosition
   walletAddress: string
   walletConnected: boolean
   provider?: unknown
   authSource?: 'passkey' | 'ucw' | 'evm' | null
   onClose: () => void
-  onSuccess: () => void
+  onSuccess: (txHash?: string) => void
+  onRefresh?: () => Promise<void>
 }
 
 export interface AaveBorrowQuote {
@@ -94,6 +106,8 @@ export function computeAaveBorrowQuote(params: {
   existingBorrowableTokens: number
   marketLiquidityTokens: number
   targetHf: number
+  debtUsd: number
+  weightedUsd: number
 }): AaveBorrowQuote {
   const colAmt = Number.isFinite(params.collateralAmount) && params.collateralAmount > 0 ? params.collateralAmount : 0
   const existing = Number.isFinite(params.existingBorrowableTokens) && params.existingBorrowableTokens > 0
@@ -117,16 +131,18 @@ export function computeAaveBorrowQuote(params: {
   const newBorrowPowerUsd = colAmt > 0 && !missingPrice ? colAmt * colPrice * cf : 0
   const newMaxBorrowTokens = newBorrowPowerUsd > 0 && loanPrice > 0 ? newBorrowPowerUsd / loanPrice : 0
   const totalMaxBorrowTokens = existing + newMaxBorrowTokens
-  const scaledBorrow = totalMaxBorrowTokens / hf
+  const healthLimit = loanPrice > 0
+    ? Math.max(0, (params.weightedUsd + newBorrowPowerUsd) / hf - params.debtUsd) / loanPrice
+    : 0
+  const scaledBorrow = Math.min(totalMaxBorrowTokens, healthLimit)
   const cappedByLiquidity = liquidity > 0 ? scaledBorrow > liquidity : scaledBorrow > 0
   const rawBorrow = liquidity > 0 ? Math.min(scaledBorrow, liquidity) : 0
-  const decimals = Math.min(6, Math.max(2, params.loanDecimals))
-  const factor = 10 ** decimals
-  const borrowNum = Math.floor(rawBorrow * factor) / factor
+  const borrowStr = formatUnits(parseFlooredUnits(decimalText(rawBorrow), params.loanDecimals), params.loanDecimals)
+  const borrowNum = Number(borrowStr)
 
   return {
     borrowNum,
-    borrowStr: borrowNum > 0 ? borrowNum.toFixed(decimals).replace(/\.?0+$/, '') : '',
+    borrowStr: borrowNum > 0 ? borrowStr : '',
     newBorrowPowerUsd,
     totalMaxBorrowTokens,
     cappedByLiquidity,
@@ -137,8 +153,6 @@ export function computeAaveBorrowQuote(params: {
 
 type InfoTab = 'overview' | 'rates' | 'risk'
 
-const ARC_BORROW_FALLBACK_GAS_RESERVE_USDC = '0.05'
-const ARC_BORROW_ACTION_GAS_LIMIT = 260_000n
 
 const HEALTH_PRESETS = [
   { label: 'Safe 2.0x', hf: 2.0 },
@@ -168,24 +182,22 @@ function TokenCircle({
 }) {
   const icon = resolveAssetIcon(symbol, logoUri)
   const sizeClass = size === 34 ? 'w-[34px] h-[34px]' : 'w-5 h-5'
-  const ringClass = ring ? 'ring-2 ring-[#0b0d18]' : ''
+  const ringClass = ring ? 'ring-2 ring-[var(--v2-surface-solid)]' : ''
   if (icon) {
     return (
       <img
         src={icon}
         alt={symbol}
-        className={`${sizeClass} rounded-full bg-[#141727] object-contain shrink-0 ${ringClass}`}
+        className={`${sizeClass} rounded-full bg-[var(--v2-surface-subtle)] object-contain shrink-0 ${ringClass}`}
       />
     )
   }
   return (
     <span
-      className={`inline-flex items-center justify-center ${sizeClass} rounded-full font-semibold shrink-0 ${ringClass}`}
+      className={`inline-flex items-center justify-center ${sizeClass} rounded-full font-semibold shrink-0 bg-[var(--v2-accent-soft)] text-[var(--v2-accent-hover)] ${ringClass}`}
       style={{
         fontSize: size === 34 ? 11 : 8,
-        fontFamily: 'var(--fonts--space-mono)',
-        background: 'rgba(152, 150, 255, 0.2)',
-        color: 'var(--purple-1)',
+        fontFamily: 'var(--v2-font-mono)',
       }}
     >
       {symbol.slice(0, 2).toUpperCase()}
@@ -201,12 +213,13 @@ function formatHealthFactor(hf: number | null | undefined): string {
 
 function formatCompactAmount(value: number | null | undefined): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return '—'
-  if (value <= 0) return '0'
+  if (value === 0) return '0'
+  if (value < 0) return `-${formatCompactAmount(-value)}`
   if (value >= 1_000_000_000) return `${(value / 1_000_000_000).toFixed(2)}B`
   if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(2)}M`
   if (value >= 1_000) return `${(value / 1_000).toFixed(2)}K`
   if (value >= 1) return value.toLocaleString('en-US', { maximumFractionDigits: 2 })
-  if (value >= 0.0001) return value.toFixed(4)
+  if (value >= 0.0001) return value.toLocaleString("en-US", { maximumSignificantDigits: 6 })
   return '< 0.0001'
 }
 
@@ -245,23 +258,6 @@ function shortAddress(value: string): string {
   return `${value.slice(0, 6)}…${value.slice(-4)}`
 }
 
-function resolveUsdAmount(
-  amount: number | null | undefined,
-  symbol: string,
-  marketPriceUsd?: number | null,
-  prices?: TokenPriceMap | null
-): number | null {
-  if (amount === null || amount === undefined || !Number.isFinite(amount) || amount <= 0) return null
-  if (typeof marketPriceUsd === 'number' && Number.isFinite(marketPriceUsd) && marketPriceUsd > 0) {
-    return amount * marketPriceUsd
-  }
-  const upper = symbol.trim().toUpperCase()
-  if (upper === 'USDC') return amount
-  const p = prices?.[symbol] ?? prices?.[upper] ?? (upper === 'EURC' ? prices?.EUR : undefined)
-  if (typeof p !== 'number' || !Number.isFinite(p) || p <= 0) return null
-  return amount * p
-}
-
 export function buildBorrowBroadcastDetails(params: {
   collateralSymbol: string
   loanSymbol: string
@@ -287,8 +283,12 @@ export function buildBorrowBroadcastDetails(params: {
 
 export default function BorrowActionModal({
   target,
+  initialAmount,
   aaveBorrowPosition,
   aaveUserReserveState,
+  aaveReserveStates,
+  onManageCollateral,
+  aaveCollateralBalances,
   aaveSpokePosition,
   walletAddress,
   walletConnected,
@@ -296,12 +296,14 @@ export default function BorrowActionModal({
   authSource,
   onClose,
   onSuccess,
+  onRefresh,
 }: BorrowActionModalProps) {
+  const consent = useMorphoConsent(walletAddress, Boolean(target && target.market?.protocol !== 'AAVE'))
   const isOpen = Boolean(target)
   useBodyScrollLock(isOpen)
 
   const { addBroadcast, updateBroadcast } = useBroadcast()
-  const { data: tokenPrices } = useLiveTokenPrices()
+  const { data: tokenPrices } = useLiveTokenPrices('Arc')
   const [infoTab, setInfoTab] = useState<InfoTab>('overview')
   const [loanAction, setLoanAction] = useState<'repay' | 'collateral' | 'close'>('repay')
   const [aaveAction, setAaveAction] = useState<'borrow' | 'repay'>(() =>
@@ -309,71 +311,59 @@ export default function BorrowActionModal({
   )
   const [aaveUseMax, setAaveUseMax] = useState(false)
   const [aaveCollateralIdx, setAaveCollateralIdx] = useState(0)
-  const [aaveSuppliedStep, setAaveSuppliedStep] = useState<{
-    reserveId: string
-    symbol: string
-    amount: string
-    txHash: string
-  } | null>(null)
+  const [savedStep, setAaveSuppliedStep] = useState<CollateralStep | null>(null)
+  const aaveSuppliedStep = aaveAction === 'borrow' ? savedStep : null
   const [amount, setAmount] = useState('')
   const [targetHf, setTargetHf] = useState<number>(1.5)
-  const [maxBorrowQuote, setMaxBorrowQuote] = useState<BorrowMaxQuote | null>(null)
+  const [sizing, setMaxBorrowQuote] = useState<{ key: string; quote: BorrowMaxQuote } | null>(null)
+  const [review, setReview] = useState<{ key: string; until: number; data: Awaited<ReturnType<typeof reviewBorrow>> } | null>(null)
+  const [quoteVersion, setQuoteVersion] = useState(0)
+  const [reviewError, setReviewError] = useState('')
+  const borrowIntentKeyRef = useRef<{ signature: string; key: string } | null>(null)
+  const [batchId, setBatchId] = useState('')
+  const batchKey = 'arcis:borrow:5042:' + walletAddress.toLowerCase() + ':' +
+    (target?.kind === 'market' ? target.market.marketId : target?.loan.marketId)
+  useEffect(() => {
+    setBatchId(localStorage.getItem(batchKey) || '')
+  }, [batchKey])
+  const intent = JSON.stringify([5042, walletAddress, walletConnected, target?.kind, target?.market?.marketId,
+    target?.market?.liquidityAmount, target?.market?.lltv, target?.market?.loanAsset.address,
+    target?.market?.collateralAsset.address, amount, targetHf, quoteVersion])
+  const maxBorrowQuote = sizing?.key === intent ? sizing.quote : null
   const [isLoadingPreview, setIsLoadingPreview] = useState(false)
-  const [collateralBalance, setCollateralBalance] = useState<number | null>(null)
-  const [aaveLoanBalance, setAaveLoanBalance] = useState<number | null>(null)
-  const [isLoadingBalance, setIsLoadingBalance] = useState(false)
+  const [isRefreshingCollateral, setIsRefreshingCollateral] = useState(false)
+  const [balanceRefreshTick, setBalanceRefreshTick] = useState(0)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [stepText, setStepText] = useState<string | null>(null)
   const [copiedId, setCopiedId] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [receipt, setReceipt] = useState<{ label: string; symbol: string; result: BorrowWriteResult } | null>(null)
-  const [gasReserveState, setGasReserveState] = useState<{
-    status: 'idle' | 'ready' | 'fallback'
-    reserveUnits: bigint
-    nativeDecimals: number
-  }>({ status: 'idle', reserveUnits: 0n, nativeDecimals: 18 })
-  const [isResolvingMax, setIsResolvingMax] = useState(false)
-  const [maxReserveNotice, setMaxReserveNotice] = useState<string | null>(null)
-
+  const [receipt, setReceipt] = useState<PoolReceipt | null>(null)
   const targetKey = target ? (target.kind === 'market' ? target.market.marketId : target.loan.loanId) : ''
+  const recoveryKey = collateralKey(walletAddress, targetKey)
   const targetIsAave = Boolean(target?.market && target.market.protocol.trim().toUpperCase() === 'AAVE')
   const targetInitialLoanAction = target?.kind === 'loan' ? (target.initialAction ?? 'repay') : 'repay'
   const targetInitialAaveAction = target?.kind === 'market' ? (target.initialAction ?? 'borrow') : 'borrow'
   const aaveCollateralList = targetIsAave ? (target?.market?.collateralAssets ?? []) : []
-  const defaultAaveCollateralIdx = Math.max(
-    0,
-    aaveCollateralList.findIndex((c) => Boolean(c.reserveId) && c.canSupply !== false)
-  )
+  const canSupplyCollateral = (c: (typeof aaveCollateralList)[number]) => Boolean(c.reserveId) && c.canSupply !== false
+  const requestedCollateral = target?.kind === 'market' ? target.initialCollateral : undefined
+  const requestedCollateralIdx = requestedCollateral
+    ? aaveCollateralList.findIndex((c) => sameToken(c.symbol, requestedCollateral) && canSupplyCollateral(c))
+    : -1
+  const defaultAaveCollateralIdx =
+    requestedCollateralIdx >= 0 ? requestedCollateralIdx : Math.max(0, aaveCollateralList.findIndex(canSupplyCollateral))
   const activeAaveCollateral =
     targetIsAave && aaveCollateralList.length > 0
       ? (aaveCollateralList[aaveCollateralIdx] ?? aaveCollateralList[defaultAaveCollateralIdx] ?? aaveCollateralList[0])
       : null
-  const collateralAddressForBalance = targetIsAave
-    ? (aaveAction === 'borrow' ? (activeAaveCollateral?.address ?? '') : '')
-    : (target?.market?.collateralAsset.address ?? '')
-  const collateralDecimalsForBalance = targetIsAave
-    ? (activeAaveCollateral?.decimals ?? 18)
-    : (target?.market?.collateralAsset.decimals ?? 18)
-  const aaveLoanAddressForBalance = targetIsAave && aaveAction === 'repay' ? (target?.market?.loanAsset.address ?? '') : ''
-  const aaveLoanDecimalsForBalance = target?.market?.loanAsset.decimals ?? 6
-  const targetCollateralSymbolUpper = (
-    targetIsAave
-      ? (activeAaveCollateral?.symbol ?? '')
-      : target
-        ? (target.kind === 'market' ? target.market.collateralAsset.symbol : target.loan.collateralSymbol)
-        : ''
-  ).toUpperCase()
-  const targetLoanSymbolUpper = (
-    target ? (target.kind === 'market' ? target.market.loanAsset.symbol : target.loan.borrowedSymbol) : ''
-  ).toUpperCase()
-  const needsBorrowGasReserve = Boolean(
-    isOpen &&
-      target &&
-      (targetIsAave
-        ? (aaveAction === 'repay' && targetLoanSymbolUpper === 'USDC') ||
-          (aaveAction === 'borrow' && targetCollateralSymbolUpper === 'USDC')
-        : (target.kind === 'market' || loanAction === 'collateral') && targetCollateralSymbolUpper === 'USDC')
-  )
+  const spendingLoan = targetIsAave ? aaveAction === 'repay' : target?.kind === 'loan' && loanAction !== 'collateral'
+  const spendingAsset = spendingLoan ? target?.market?.loanAsset :
+    targetIsAave ? activeAaveCollateral : target?.market?.collateralAsset
+  const spending = usePoolBalance(walletAddress, spendingAsset?.address ?? '', spendingAsset?.decimals ?? 0,
+    'borrowAction', balanceRefreshTick)
+  const inputDecimals = Math.max(0, spendingAsset?.decimals ?? 0)
+  const maxReserveNotice = spending.data ? formatGasReserveNotice({
+    reserveUnits: spending.data.reserve, nativeDecimals: 18, nativeSymbol: 'USDC', chainLabel: 'Arc',
+  }) : null
 
   useEffect(() => {
     setInfoTab('overview')
@@ -382,92 +372,53 @@ export default function BorrowActionModal({
     setAaveUseMax(false)
     setAaveCollateralIdx(defaultAaveCollateralIdx)
     setAaveSuppliedStep(null)
-    setAmount('')
+    // An amount of one collateral token must never be shown for another.
+    const lostCollateral = targetIsAave && Boolean(requestedCollateral) && requestedCollateralIdx < 0
+    setAmount(!lostCollateral && initialAmount && /^\d+(\.\d+)?$/.test(initialAmount.trim()) ? initialAmount.trim() : '')
     setTargetHf(1.5)
     setMaxBorrowQuote(null)
-    setCollateralBalance(null)
-    setAaveLoanBalance(null)
     setStepText(null)
     setCopiedId(false)
     setError(null)
     setReceipt(null)
-    setMaxReserveNotice(null)
-    setIsResolvingMax(false)
-  }, [targetKey, targetInitialLoanAction, targetInitialAaveAction, defaultAaveCollateralIdx])
 
-  // Prefetch live Arc Mainnet gas reserve when the user spends native USDC (centralized gasReserve barrier).
+  }, [targetKey, targetInitialLoanAction, targetInitialAaveAction, walletAddress, provider])
+
   useEffect(() => {
-    if (!needsBorrowGasReserve) {
-      setMaxReserveNotice(null)
-      return
+    if (!targetIsAave || !walletAddress) return
+    try {
+      setAaveSuppliedStep(readCollateral(recoveryKey))
+    } catch {
+      setError('Saved collateral unavailable. Check your position before continuing.')
     }
-    let cancelled = false
-    void estimateNativeGasReserveWei({
-      chainKey: 'Arc',
-      speedTier: 'standard',
-      gasLimit: ARC_BORROW_ACTION_GAS_LIMIT,
-    }).then((est) => {
-      if (cancelled) return
-      if (est) {
-        setGasReserveState({
-          status: 'ready',
-          reserveUnits: applyReserveMargin(est.reserveWei, GAS_RESERVE_POLICIES.borrowAction.marginBps),
-          nativeDecimals: est.nativeDecimals,
-        })
+  }, [recoveryKey, targetIsAave, walletAddress])
+
+  useEffect(() => {
+    if (!savedStep || savedStep.confirmed) return
+    let active = true
+    const check = async () => {
+      const status = await checkCollateral(savedStep).catch(() => null)
+      if (!active || !status) return
+      if (status === 'reverted') {
+        localStorage.removeItem(recoveryKey)
+        setAaveSuppliedStep(null)
+        setError('Collateral transaction reverted.')
       } else {
-        setGasReserveState({
-          status: 'fallback',
-          reserveUnits: parseFlooredUnits(ARC_BORROW_FALLBACK_GAS_RESERVE_USDC, 18),
-          nativeDecimals: 18,
-        })
+        const confirmed = { ...savedStep, confirmed: true }
+        localStorage.setItem(recoveryKey, JSON.stringify(confirmed))
+        setAaveSuppliedStep(confirmed)
       }
-    })
-    return () => {
-      cancelled = true
+      onSuccess()
     }
-  }, [needsBorrowGasReserve, targetKey])
-
-  // Read live Arc Mainnet wallet balance for collateral token (Morpho / Aave borrow) or Aave repay loan token.
-  useEffect(() => {
-    const isRepayAave = targetIsAave && aaveAction === 'repay'
-    const tokenAddr = isRepayAave ? aaveLoanAddressForBalance : collateralAddressForBalance
-    const tokenDec = isRepayAave ? aaveLoanDecimalsForBalance : collateralDecimalsForBalance
-    if (!isOpen || !walletConnected || !walletAddress || !tokenAddr) {
-      setCollateralBalance(null)
-      setAaveLoanBalance(null)
-      return
-    }
-    let cancelled = false
-    setIsLoadingBalance(true)
-    void fetchArcTokenBalance(walletAddress, tokenAddr, tokenDec)
-      .then((bal) => {
-        if (cancelled) return
-        if (isRepayAave) {
-          setAaveLoanBalance(bal)
-        } else {
-          setCollateralBalance(bal)
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setIsLoadingBalance(false)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [
-    isOpen,
-    walletConnected,
-    walletAddress,
-    targetIsAave,
-    aaveAction,
-    collateralAddressForBalance,
-    collateralDecimalsForBalance,
-    aaveLoanAddressForBalance,
-    aaveLoanDecimalsForBalance,
-  ])
+    const timer = setInterval(check, 5000)
+    void check()
+    return () => { active = false; clearInterval(timer) }
+  }, [savedStep, recoveryKey])
 
   // Debounced max-borrow preview driven by entered collateral amount (Morpho market mode).
   useEffect(() => {
+    setMaxBorrowQuote(null)
+    setIsLoadingPreview(false)
     if (!target || target.kind !== 'market' || targetIsAave) return
     const num = Number.parseFloat(amount)
     if (!Number.isFinite(num) || num <= 0) {
@@ -484,7 +435,8 @@ export default function BorrowActionModal({
           collateralAmount: amount.trim(),
           chain: 'Arc',
         })
-        if (!cancelled) setMaxBorrowQuote(quote)
+        if (!cancelled && quote) setMaxBorrowQuote({ key: intent, quote })
+        if (!cancelled && !quote) setReviewError('Sizing unavailable. Refresh to retry.')
       } finally {
         if (!cancelled) setIsLoadingPreview(false)
       }
@@ -494,75 +446,91 @@ export default function BorrowActionModal({
       cancelled = true
       window.clearTimeout(timer)
     }
-  }, [target, amount])
+  }, [target, amount, intent])
 
-  useEffect(() => {
-    if (!isOpen) return
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !isSubmitting) onClose()
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [isOpen, isSubmitting, onClose])
+  const dialog = usePoolDialog(isOpen, () => { if (!isSubmitting) onClose() })
+  const tabs = usePoolTabs(infoTab)
 
   const marketIdForCopy = target ? (target.kind === 'market' ? target.market.marketId : target.loan.marketId) : ''
 
   // Scale Circle's maxBorrow (returned at its own default HF) to the user's chosen Target HF,
   // never exceeding Circle's safe maxBorrow HF or available market liquidity.
   const borrowEstimate = useMemo(() => {
-    if (!target || target.kind !== 'market' || !maxBorrowQuote) return null
+    if (!target || target.kind !== 'market' || !maxBorrowQuote || target.market.loanAsset.decimals < 0) return null
     const baseHf = maxBorrowQuote.resultingHealthFactor && maxBorrowQuote.resultingHealthFactor > 0
       ? maxBorrowQuote.resultingHealthFactor
       : 1.25
     const effectiveTargetHf = Math.max(targetHf, baseHf)
-    const scaledBorrow = maxBorrowQuote.maxBorrowNumber * (baseHf / effectiveTargetHf)
-    const cappedByLiquidity = scaledBorrow > target.market.liquidityAmount
-    const borrowNum = Math.min(scaledBorrow, target.market.liquidityAmount)
-    const decimals = Math.min(6, Math.max(2, target.market.loanAsset.decimals))
-    const factor = 10 ** decimals
-    const floored = Math.floor(borrowNum * factor) / factor
-    const resultingHf =
-      borrowNum > 0 ? maxBorrowQuote.maxBorrowNumber * baseHf / borrowNum : null
-    const estLiqPrice =
-      maxBorrowQuote.liquidationPrice && maxBorrowQuote.maxBorrowNumber > 0 && borrowNum > 0
-        ? maxBorrowQuote.liquidationPrice * (borrowNum / maxBorrowQuote.maxBorrowNumber)
-        : null
+    const decimals = target.market.loanAsset.decimals
+    const max = parseFlooredUnits(maxBorrowQuote.maxBorrowAmount, decimals)
+    const scaled = max * parseFlooredUnits(decimalText(baseHf), 18) / parseFlooredUnits(decimalText(effectiveTargetHf), 18)
+    const liquidity = parseFlooredUnits(target.market.liquidityFormatted, decimals)
+    const cappedByLiquidity = scaled > liquidity
+    const borrowStr = formatUnits(cappedByLiquidity ? liquidity : scaled, decimals)
     return {
-      borrowNum: floored,
-      borrowStr: floored > 0 ? String(floored) : '',
+      borrowNum: Number(borrowStr),
+      borrowStr: Number(borrowStr) > 0 ? borrowStr : '',
       cappedByLiquidity,
-      resultingHf,
-      estLiqPrice,
     }
   }, [target, maxBorrowQuote, targetHf])
 
+  const sized = borrowEstimate?.borrowStr
+  const reviewKey = JSON.stringify([intent, sized])
+  const activeReviewKey = useRef<string | null>(null)
+  useLayoutEffect(() => {
+    activeReviewKey.current = reviewKey
+    return () => { activeReviewKey.current = null }
+  }, [reviewKey])
+  const current = currentReview(review, reviewKey)
+  useEffect(() => {
+    setReview(null)
+    setReviewError('')
+    if (!sized || !walletConnected || !walletAddress || target?.kind !== 'market' || targetIsAave) return
+    let active = true
+    let timer: number | undefined
+    void reviewBorrow(walletAddress, target.market, sized, amount, targetHf).then(data => {
+      if (!active) return
+      setReview({ key: reviewKey, data, until: Date.now() + 30000 })
+      timer = window.setTimeout(() => {
+        setReview(null)
+        setReviewError('Quote expired. Refresh to continue.')
+      }, 30000)
+    }).catch(() => {
+      if (active) setReviewError('Cannot verify this quote. Change the amount to retry.')
+    })
+    return () => { active = false; window.clearTimeout(timer) }
+  }, [sized, target, targetIsAave, walletConnected, walletAddress, amount, targetHf, reviewKey])
+
   const aaveCollateralSymbol = activeAaveCollateral?.symbol ?? ''
-  const aaveCollateralDecimals = activeAaveCollateral?.decimals ?? 18
   const aaveCollateralLogo = activeAaveCollateral?.logoUri ?? null
   const aaveCollateralFactor = activeAaveCollateral?.collateralFactor ?? null
   const aaveExistingBorrowable = aaveUserReserveState?.borrowable ?? 0
+  const aaveSuppliedDecimals = aaveSuppliedStep
+    ? (aaveCollateralList.find((c) => c.reserveId === aaveSuppliedStep.reserveId)?.decimals ?? activeAaveCollateral?.decimals)
+    : undefined
+  const awaitingCollateral = Boolean(aaveSuppliedStep &&
+    !collateralIndexed(aaveSuppliedStep, aaveCollateralBalances?.[aaveSuppliedStep.reserveId], aaveSuppliedDecimals))
+  const supplyLimit = aaveReserveStates?.[`aave:5042:${activeAaveCollateral?.reserveId}`]?.suppliable
 
   const aaveBorrowQuote = useMemo(() => {
-    if (!target || !targetIsAave || !target.market) return null
+    if (!target || !targetIsAave || !target.market || awaitingCollateral || target.market.loanAsset.decimals < 0) return null
     const colPrice = resolveUsdAmount(1, aaveCollateralSymbol, activeAaveCollateral?.priceUsd, tokenPrices)
     const loanPrice = resolveUsdAmount(1, target.market.loanAsset.symbol, target.market.loanAsset.priceUsd, tokenPrices)
     const enteredCol = aaveSuppliedStep ? Number.parseFloat(aaveSuppliedStep.amount) || 0 : Number.parseFloat(amount) || 0
-    // If Step 1 supply already landed, userState.borrowable may still lag until refetch; compute from supplied amount.
+    if (target.market.canBorrow === false || !aaveUserReserveState || !loanPrice || !target.market.loanAsset.priceUsd ||
+        (!aaveSuppliedStep && enteredCol > 0 && !activeAaveCollateral?.priceUsd)) return null
+    if (aaveBorrowPosition && !aaveSpokePosition) return null
+    const debtUsd = aaveSpokePosition?.totalDebtUsd ?? 0
+    if (debtUsd && !aaveSpokePosition?.healthFactor) return null
     return computeAaveBorrowQuote({
+      debtUsd,
+      weightedUsd: debtUsd > 0 ? debtUsd * aaveSpokePosition!.healthFactor! : (aaveSpokePosition?.maxBorrowingPowerUsd ?? 0),
       collateralAmount: aaveSuppliedStep ? 0 : enteredCol,
       collateralPriceUsd: colPrice,
       collateralFactor: aaveCollateralFactor,
       loanPriceUsd: loanPrice,
       loanDecimals: target.market.loanAsset.decimals,
-      existingBorrowableTokens:
-        aaveSuppliedStep
-          ? Math.max(
-              aaveExistingBorrowable,
-              colPrice && loanPrice && aaveCollateralFactor
-                ? (enteredCol * colPrice * aaveCollateralFactor) / loanPrice
-                : 0
-            )
-          : aaveExistingBorrowable,
+      existingBorrowableTokens: aaveExistingBorrowable,
       marketLiquidityTokens: target.market.liquidityAmount,
       targetHf,
     })
@@ -573,6 +541,10 @@ export default function BorrowActionModal({
     activeAaveCollateral?.priceUsd,
     aaveCollateralFactor,
     aaveExistingBorrowable,
+    aaveSpokePosition,
+    aaveUserReserveState,
+    aaveBorrowPosition,
+    awaitingCollateral,
     aaveSuppliedStep,
     amount,
     targetHf,
@@ -585,24 +557,17 @@ export default function BorrowActionModal({
       return target.loan.ltv !== null && Number.isFinite(target.loan.ltv) ? target.loan.ltv * 100 : null
     }
     if (targetIsAave) {
-      const colNum = Number.parseFloat(aaveSuppliedStep?.amount || amount)
+      const colNum = aaveSuppliedStep ? 0 : Number.parseFloat(amount) || 0
       const borrowNum = aaveBorrowQuote?.borrowNum ?? 0
-      if (!Number.isFinite(colNum) || colNum <= 0 || borrowNum <= 0) return null
+      if (borrowNum <= 0) return null
       const loanUsd = resolveUsdAmount(borrowNum, target.market.loanAsset.symbol, target.market.loanAsset.priceUsd, tokenPrices)
       const colUsd = resolveUsdAmount(colNum, aaveCollateralSymbol, activeAaveCollateral?.priceUsd, tokenPrices)
-      if (!loanUsd || !colUsd || colUsd <= 0) return null
-      return (loanUsd / colUsd) * 100
+      const total = (aaveSpokePosition?.totalCollateralUsd ?? 0) + (colUsd ?? 0)
+      if (!loanUsd || total <= 0) return null
+      return ((loanUsd + (aaveSpokePosition?.totalDebtUsd ?? 0)) / total) * 100
     }
-    const colNum = Number.parseFloat(amount)
-    const borrowNum = borrowEstimate?.borrowNum ?? 0
-    if (!Number.isFinite(colNum) || colNum <= 0 || borrowNum <= 0) {
-      return null
-    }
-    const loanUsd = resolveUsdAmount(borrowNum, target.market.loanAsset.symbol, target.market.loanAsset.priceUsd, tokenPrices)
-    const colUsd = resolveUsdAmount(colNum, target.market.collateralAsset.symbol, target.market.collateralAsset.priceUsd, tokenPrices)
-    if (!loanUsd || !colUsd || colUsd <= 0) return null
-    return (loanUsd / colUsd) * 100
-  }, [target, targetIsAave, amount, aaveSuppliedStep, aaveBorrowQuote, aaveCollateralSymbol, activeAaveCollateral?.priceUsd, borrowEstimate, tokenPrices])
+    return current?.data.ltv != null ? current.data.ltv * 100 : null
+  }, [target, current, aaveSpokePosition, targetIsAave, amount, aaveSuppliedStep, aaveBorrowQuote, aaveCollateralSymbol, activeAaveCollateral?.priceUsd, borrowEstimate, tokenPrices])
 
   if (!target) return null
 
@@ -616,48 +581,12 @@ export default function BorrowActionModal({
   const aaveReserveId = isAave ? (activeMarket?.aaveReserveId ?? aaveBorrowPosition?.reserveId ?? null) : null
   const aaveCollaterals = isAave ? (activeMarket?.collateralAssets ?? []) : []
   const aaveDebt = isAave ? (aaveBorrowPosition?.debt ?? 0) : 0
-  const aaveWalletBal = aaveLoanBalance ?? 0
-  const effectiveReserveNativeUnits = needsBorrowGasReserve
-    ? gasReserveState.status === 'ready'
-      ? gasReserveState.reserveUnits
-      : parseFlooredUnits(ARC_BORROW_FALLBACK_GAS_RESERVE_USDC, gasReserveState.nativeDecimals)
-    : 0n
-  const resolveWalletSpendable = (
-    walletBal: number,
-    assetDecimals: number,
-    reserveUnits: bigint = effectiveReserveNativeUnits,
-    nativeDec: number = gasReserveState.nativeDecimals
-  ) => {
-    if (!needsBorrowGasReserve) return { spendable: walletBal, effectiveReserveUnits: 0n, maxSpendableUnits: 0n, dec: Math.min(Math.max(assetDecimals, 6), 18) }
-    const dec = Math.min(Math.max(assetDecimals, 6), 18)
-    const balStr = walletBal > 0 ? walletBal.toFixed(dec) : '0'
-    const barrier = computeGasReserveBarrier({
-      balanceUnits: parseFlooredUnits(balStr, dec),
-      decimals: dec,
-      paysGasFromAsset: true,
-      nativeBalanceUnits: parseFlooredUnits(balStr, nativeDec),
-      nativeDecimals: nativeDec,
-      gasReserveUnits: reserveUnits,
-      marginBps: 0, // margin already applied on gasReserveState.reserveUnits (or fallback)
-    })
-    return {
-      spendable: Number(formatUnits(barrier.maxSpendableUnits, dec)),
-      effectiveReserveUnits: barrier.effectiveReserveUnits,
-      maxSpendableUnits: barrier.maxSpendableUnits,
-      dec,
-    }
-  }
-  const aaveSpendableInfo =
-    isAave && aaveAction === 'repay'
-      ? resolveWalletSpendable(aaveWalletBal, activeMarket?.loanAsset.decimals ?? 6)
-      : { spendable: aaveWalletBal, effectiveReserveUnits: 0n, maxSpendableUnits: 0n, dec: Math.min(Math.max(activeMarket?.loanAsset.decimals ?? 6, 6), 18) }
-  const aaveMaxRepay = Math.min(aaveSpendableInfo.spendable, aaveDebt)
-  const collateralAssetDecimals = isAave ? aaveCollateralDecimals : (activeMarket?.collateralAsset.decimals ?? 6)
-  const collateralSpendableInfo =
-    (!isAave || aaveAction === 'borrow') && collateralBalance !== null
-      ? resolveWalletSpendable(collateralBalance, collateralAssetDecimals)
-      : null
-  const maxCollateralSpendable = collateralSpendableInfo?.spendable ?? collateralBalance
+  const aaveWalletBal = spending.data ? Number(formatUnits(spending.data.balance, inputDecimals)) : null
+  const debtLimit = isAave ? aaveBorrowPosition?.debtFormatted : activeLoan?.borrowedAmount
+  const cap = limitAmount(inputDecimals, spending.data?.spendable,
+    ...(spendingLoan ? [debtLimit] : isAave ? [decimalText(supplyLimit ?? NaN)] : []))
+  const isAaveMaxRepay = aaveUseMax && amount === cap.max && cap.accepts(amount) &&
+    cap.cap === limitAmount(inputDecimals, debtLimit).cap
   const displayCopyId =
     isAave && activeMarket?.spokeAddress && /^0x[a-fA-F0-9]{40}$/.test(activeMarket.spokeAddress)
       ? activeMarket.spokeAddress
@@ -698,31 +627,26 @@ export default function BorrowActionModal({
   const aaveCanBorrowExistingOnly =
     isAaveBorrowMode && numericAmount <= 0 && !aaveSuppliedStep && aaveExistingBorrowable > 0 && aaveComputedBorrowNum > 0
   const needsAmount = isAave ? !aaveCanBorrowExistingOnly && !aaveSuppliedStep : isMarketMode || loanAction !== 'close'
-  const needsCollateralBalanceCheck =
-    (isAaveBorrowMode && !aaveSuppliedStep) || (!isAave && (isMarketMode || loanAction === 'collateral'))
-  const exceedsCollateralBalance =
-    needsCollateralBalanceCheck &&
-    walletConnected &&
-    maxCollateralSpendable !== null &&
-    numericAmount > maxCollateralSpendable + 1e-8
-  const aaveExceedsLimit = isAave
-    ? aaveAction === 'borrow'
-      ? exceedsCollateralBalance
-      : !aaveUseMax && numericAmount > aaveSpendableInfo.spendable + 1e-8
-    : false
+  const exceedsCollateralBalance = needsAmount && !spendingLoan && amount !== '' && !cap.accepts(amount)
+  const aaveExceedsLimit = isAave && needsAmount && amount !== '' && !cap.accepts(amount)
+  const isAaveBorrowStep2 = isAaveBorrowMode && Boolean(aaveSuppliedStep)
+  const validSpend = isAaveBorrowStep2
+    ? !spending.data?.gasShort
+    : Boolean(spendingAsset && spendingAsset.decimals >= 0 && spending.data && !spending.data.gasShort &&
+        (needsAmount ? cap.accepts(amount) : !spendingLoan || cap.accepts(debtLimit ?? '')))
   const computedBorrowNum = isAaveBorrowMode ? aaveComputedBorrowNum : !isAave && isMarketMode ? (borrowEstimate?.borrowNum ?? 0) : 0
   const computedBorrowStr = isAaveBorrowMode ? aaveComputedBorrowStr : !isAave && isMarketMode ? (borrowEstimate?.borrowStr ?? '') : ''
 
-  const hfValue = isMarketMode ? (borrowEstimate?.resultingHf ?? targetHf) : activeLoan?.healthFactor ?? null
+  const hfValue = isMarketMode ? (isAave ? aaveSpokePosition?.healthFactor ?? null : current?.data.health ?? null) : activeLoan?.healthFactor ?? null
   const hfTier = classifyHealthFactor(hfValue)
   const hfColor =
     hfTier === 'safe'
-      ? 'var(--earned-green)'
+      ? 'var(--v2-mainnet-text)'
       : hfTier === 'caution'
-        ? 'var(--secondary-colors--blockstream-gold)'
+        ? 'var(--v2-testnet)'
         : hfTier === 'danger'
-          ? '#f87171'
-          : 'var(--fp-3)'
+          ? 'var(--v2-danger)'
+          : 'var(--v2-ink-muted)'
 
   const trustedBy = activeMarket?.trustedBy ?? []
   const outstandingUsd = resolveUsdAmount(
@@ -744,8 +668,9 @@ export default function BorrowActionModal({
     tokenPrices
   )
   const totalCollateralUsd =
-    activeMarket?.totalCollateralUsd ??
-    resolveUsdAmount(activeMarket?.totalCollateralAmount, collateralSymbol, activeMarket?.collateralAsset.priceUsd, tokenPrices)
+    activeMarket?.reserveSupplyUsd ?? activeMarket?.totalCollateralUsd ??
+    (isAave ? resolveUsdAmount(activeMarket?.reserveSupplyAmount, loanSymbol, activeMarket?.loanAsset.priceUsd, tokenPrices)
+      : resolveUsdAmount(activeMarket?.totalCollateralAmount, collateralSymbol, activeMarket?.collateralAsset.priceUsd, tokenPrices))
 
   const inputUsd = resolveUsdAmount(
     numericAmount,
@@ -777,132 +702,18 @@ export default function BorrowActionModal({
 
   const handleAmountChange = (raw: string) => {
     const cleaned = raw.replace(',', '.')
-    if (cleaned === '' || /^\d*(\.\d{0,8})?$/.test(cleaned)) {
+    if (cleaned === '' || new RegExp(`^\\d*(\\.\\d{0,${inputDecimals}})?$`).test(cleaned)) {
       setAaveUseMax(false)
-      setMaxReserveNotice(null)
+
       setAmount(cleaned)
       setError(null)
     }
   }
 
-  const ensureLiveReserve = async () => {
-    let reserveUnits = effectiveReserveNativeUnits
-    let nativeDec = gasReserveState.nativeDecimals
-    if (needsBorrowGasReserve && gasReserveState.status === 'idle') {
-      setIsResolvingMax(true)
-      try {
-        const est = await estimateNativeGasReserveWei({
-          chainKey: 'Arc',
-          speedTier: 'standard',
-          gasLimit: ARC_BORROW_ACTION_GAS_LIMIT,
-        })
-        if (est) {
-          reserveUnits = applyReserveMargin(est.reserveWei, GAS_RESERVE_POLICIES.borrowAction.marginBps)
-          nativeDec = est.nativeDecimals
-          setGasReserveState({ status: 'ready', reserveUnits, nativeDecimals: nativeDec })
-        } else {
-          reserveUnits = parseFlooredUnits(ARC_BORROW_FALLBACK_GAS_RESERVE_USDC, 18)
-          nativeDec = 18
-          setGasReserveState({ status: 'fallback', reserveUnits, nativeDecimals: nativeDec })
-        }
-      } finally {
-        setIsResolvingMax(false)
-      }
-    }
-    return { reserveUnits, nativeDec }
-  }
-
-  const handleSetMax = async () => {
-    if (isAave && aaveAction === 'repay') {
-      const { reserveUnits, nativeDec } = await ensureLiveReserve()
-      const freshWallet = resolveWalletSpendable(
-        aaveWalletBal,
-        activeMarket?.loanAsset.decimals ?? 6,
-        reserveUnits,
-        nativeDec
-      )
-      const freshMaxRepay = Math.min(freshWallet.spendable, aaveDebt)
-      const walletConstrained = aaveDebt > freshWallet.spendable
-      const fullDebtAffordable = aaveDebt > 0 && freshWallet.spendable >= aaveDebt
-      setAaveUseMax(fullDebtAffordable)
-      setMaxReserveNotice(
-        needsBorrowGasReserve && walletConstrained && freshWallet.effectiveReserveUnits > 0n && aaveWalletBal > 0
-          ? formatGasReserveNotice({
-              reserveUnits: freshWallet.effectiveReserveUnits,
-              nativeDecimals: nativeDec,
-              nativeSymbol: 'USDC',
-              chainLabel: 'Arc Mainnet',
-            })
-          : null
-      )
-      const places = Math.min(activeMarket?.loanAsset.decimals ?? 6, 6)
-      setAmount(freshMaxRepay > 0 ? freshMaxRepay.toFixed(places).replace(/\.?0+$/, '') : '')
-      setError(null)
-      return
-    }
-    if (isAaveBorrowMode || isMarketMode || loanAction === 'collateral') {
-      if (collateralBalance === null || collateralBalance <= 0) return
-      const { reserveUnits, nativeDec } = await ensureLiveReserve()
-      const places = Math.min(8, collateralAssetDecimals)
-      if (needsBorrowGasReserve) {
-        const freshCol = resolveWalletSpendable(
-          collateralBalance,
-          collateralAssetDecimals,
-          reserveUnits,
-          nativeDec
-        )
-        setMaxReserveNotice(
-          freshCol.effectiveReserveUnits > 0n
-            ? formatGasReserveNotice({
-                reserveUnits: freshCol.effectiveReserveUnits,
-                nativeDecimals: nativeDec,
-                nativeSymbol: 'USDC',
-                chainLabel: 'Arc Mainnet',
-              })
-            : null
-        )
-        setAmount(
-          freshCol.maxSpendableUnits > 0n
-            ? formatBarrierUnits(freshCol.maxSpendableUnits, freshCol.dec, places)
-            : ''
-        )
-      } else {
-        setMaxReserveNotice(null)
-        const factor = 10 ** places
-        const floored = Math.floor(collateralBalance * factor) / factor
-        setAmount(floored > 0 ? String(floored) : '')
-      }
-    } else if (loanAction === 'repay' && activeLoan) {
-      setMaxReserveNotice(null)
-      setAmount(activeLoan.borrowedAmount)
-    }
-    setError(null)
-  }
-
   const handleQuickPercentage = (pct: number) => {
-    if (pct === 100) {
-      void handleSetMax()
-      return
-    }
-    let cap = 0
-    let maxDec = 6
-    if (isAave && aaveAction === 'repay') {
-      cap = aaveMaxRepay
-      maxDec = Math.min(activeMarket?.loanAsset.decimals ?? 6, 6)
-    } else if (isAaveBorrowMode || isMarketMode || loanAction === 'collateral') {
-      if (maxCollateralSpendable === null || maxCollateralSpendable <= 0) return
-      cap = maxCollateralSpendable
-      maxDec = Math.min(8, collateralAssetDecimals)
-    } else if (loanAction === 'repay' && activeLoan) {
-      cap = activeLoan.borrowedNumber
-      maxDec = 6
-    }
-    if (!Number.isFinite(cap) || cap <= 0) return
-    const factor = 10 ** maxDec
-    const floored = Math.floor(cap * (pct / 100) * factor) / factor
-    setAaveUseMax(false)
-    setMaxReserveNotice(null)
-    setAmount(floored > 0 ? floored.toFixed(maxDec).replace(/\.?0+$/, '') : '')
+    if (!walletConnected || cap.cap <= 0n) return
+    setAaveUseMax(pct === 100 && isAave && aaveAction === 'repay')
+    setAmount(cap.percent(pct))
     setError(null)
   }
 
@@ -912,22 +723,24 @@ export default function BorrowActionModal({
     setError(null)
 
     if (!isEvmSignerReady) {
-      setError('Connect an EVM browser wallet (MetaMask, Rabby, or Coinbase) to sign Arc Mainnet Borrow transactions.')
+      setError('Connect an EVM browser wallet (MetaMask, Rabby, or Coinbase) to sign Borrow transactions.')
       return
     }
+    if (!consent.ready || !validSpend || !spendingAsset) return
     if (isAave) {
       if (!aaveReserveId) {
         setError('This Aave V4 market is missing its Spoke reserve identifier.')
         return
       }
       if (aaveAction === 'borrow') {
+        if (activeMarket?.canBorrow === false || awaitingCollateral) return
         const needsSupplyStep = numericAmount > 0 && !aaveSuppliedStep
         if (needsSupplyStep) {
           if (!activeAaveCollateral?.reserveId || activeAaveCollateral.canSupply === false) {
             setError(`Selected collateral (${collateralSymbol}) is not currently suppliable on this Spoke.`)
             return
           }
-          if (exceedsCollateralBalance) {
+          if (!cap.accepts(amount)) {
             setError(`Entered amount exceeds your ${collateralSymbol} wallet balance.`)
             return
           }
@@ -963,6 +776,13 @@ export default function BorrowActionModal({
         setStepText(needsSupplyStep ? `Step 1/2: Supplying ${collateralSymbol} collateral…` : 'Preparing borrow transaction…')
         try {
           if (needsSupplyStep) {
+            await assertPoolBalance(walletAddress, spendingAsset.address, inputDecimals, 'borrowAction', amount)
+            const step = {
+              previousBalance: aaveCollateralBalances?.[activeAaveCollateral!.reserveId!] ?? 0,
+              reserveId: activeAaveCollateral!.reserveId!,
+              symbol: collateralSymbol,
+              amount: amount.trim(),
+            }
             const supplyRes = await executeAaveAction({
               provider,
               sender: walletAddress,
@@ -970,32 +790,41 @@ export default function BorrowActionModal({
               reserveId: activeAaveCollateral!.reserveId!,
               amount: amount.trim(),
               useAsCollateral: true,
+              assetAddress: activeAaveCollateral!.address,
+              spokeAddress: activeMarket?.spokeAddress ?? undefined,
+              symbol: collateralSymbol,
+              onBroadcast: txHash => {
+                const pending = { ...step, txHash, confirmed: false }
+                localStorage.setItem(recoveryKey, JSON.stringify(pending))
+                setAaveSuppliedStep(pending)
+              },
               onStep: (label) => setStepText(`Collateral · ${label}`),
             })
-            setAaveSuppliedStep({
-              reserveId: activeAaveCollateral!.reserveId!,
-              symbol: collateralSymbol,
-              amount: amount.trim(),
-              txHash: supplyRes.txHash,
+            const confirmed = { ...step, txHash: supplyRes.txHash as `0x${string}`, confirmed: true }
+            localStorage.setItem(recoveryKey, JSON.stringify(confirmed))
+            setAaveSuppliedStep(confirmed)
+            setBalanceRefreshTick(t => t + 1)
+            await recordPoolAction({
+              action: 'add_collateral', protocol: 'AAVE', productId: step.reserveId,
+              name: activeMarket?.spokeName ?? 'Aave V4', wallet: walletAddress, symbol: collateralSymbol, result: supplyRes,
             })
-            addTransaction({
-              type: 'deposit',
-              txHash: supplyRes.txHash,
-              amount: supplyRes.amount,
-              tokenSymbol: collateralSymbol,
-              sourceChain: 'Arc',
-              poolName: `${collateralSymbol} Collateral · ${activeMarket?.spokeName || 'Main'} (AAVE V4)`,
-              userAddress: walletAddress,
-              status: 'success',
+            updateBroadcast(broadcastId, {
+              status: 'info', badgeText: 'Step 1 complete', title: 'Collateral supplied', message: 'Review the refreshed borrowing limit and confirm the loan separately.',
             })
+            onSuccess(supplyRes.txHash)
+            return
           }
 
-          setStepText(needsSupplyStep ? `Step 2/2: Borrowing ${aaveComputedBorrowStr} ${loanSymbol}…` : 'Preparing borrow transaction…')
+          setStepText('Preparing borrow transaction…')
           const res = await executeAaveAction({
             provider,
             sender: walletAddress,
             action: 'borrow',
+            targetHf,
             reserveId: aaveReserveId,
+            assetAddress: activeMarket?.loanAsset.address,
+            spokeAddress: activeMarket?.spokeAddress ?? undefined,
+            symbol: loanSymbol,
             amount: aaveComputedBorrowStr,
             onStep: (label) => setStepText(needsSupplyStep ? `Borrow · ${label}` : label),
           })
@@ -1020,21 +849,28 @@ export default function BorrowActionModal({
               explorerUrl: result.explorerUrl,
             }),
           })
-          addTransaction({
-            type: 'deposit',
-            txHash: result.txHash,
-            amount: result.amount,
-            tokenSymbol: loanSymbol,
-            sourceChain: 'Arc',
-            poolName: `${loanSymbol} · ${activeMarket?.spokeName || 'Main'} (AAVE V4)`,
-            userAddress: walletAddress,
-            status: 'success',
-          })
-          setReceipt({ label: actionTitle, symbol: loanSymbol, result })
+          setReceipt(await recordPoolAction({
+            action: 'borrow', protocol: 'AAVE', productId: aaveReserveId,
+            name: activeMarket?.spokeName ?? 'Aave V4', wallet: walletAddress, symbol: loanSymbol, result,
+          }))
           setAmount('')
+          localStorage.removeItem(recoveryKey)
           setAaveSuppliedStep(null)
-          onSuccess()
+          onSuccess(result.txHash)
         } catch (err: any) {
+          if (err instanceof PreviousTransaction) {
+            setBalanceRefreshTick(t => t + 1)
+            setAmount('')
+            setError(err.message)
+            updateBroadcast(broadcastId, { status: 'info', title: 'Previous transaction checked', message: err.message })
+            onSuccess()
+            return
+          }
+          if (err instanceof PendingTransaction) {
+            setError(err.message)
+            updateBroadcast(broadcastId, { status: 'pending', title: 'Confirmation pending', message: err.message })
+            return
+          }
           const normalized = normalizeAppError(err)
           setError(normalized.message)
           updateBroadcast(broadcastId, {
@@ -1058,7 +894,7 @@ export default function BorrowActionModal({
         return
       }
 
-      const isAaveMaxRepay = aaveUseMax && aaveDebt > 0
+      if (!aaveDebt || aaveBorrowPosition?.canRepay === false) return
       if (!isAaveMaxRepay && numericAmount <= 0) {
         setError('Enter an amount greater than 0.')
         return
@@ -1085,11 +921,15 @@ export default function BorrowActionModal({
       setIsSubmitting(true)
       setStepText('Preparing transaction…')
       try {
+        await assertPoolBalance(walletAddress, spendingAsset.address, inputDecimals, 'borrowAction', amount)
         const res = await executeAaveAction({
           provider,
           sender: walletAddress,
           action: 'repay',
           reserveId: aaveReserveId,
+            assetAddress: activeMarket?.loanAsset.address,
+            spokeAddress: activeMarket?.spokeAddress ?? undefined,
+            symbol: loanSymbol,
           amount: amount.trim(),
           max: isAaveMaxRepay,
           onStep: (label) => setStepText(label),
@@ -1115,21 +955,28 @@ export default function BorrowActionModal({
             explorerUrl: result.explorerUrl,
           }),
         })
-        addTransaction({
-          type: 'remove_liquidity',
-          txHash: result.txHash,
-          amount: result.amount,
-          tokenSymbol: loanSymbol,
-          sourceChain: 'Arc',
-          poolName: `${loanSymbol} · ${activeMarket?.spokeName || 'Main'} (AAVE V4)`,
-          userAddress: walletAddress,
-          status: 'success',
-        })
-        setReceipt({ label: actionTitle, symbol: loanSymbol, result })
+        setReceipt(await recordPoolAction({
+          action: 'repay', protocol: 'AAVE', productId: aaveReserveId,
+          name: activeMarket?.spokeName ?? 'Aave V4', wallet: walletAddress, symbol: loanSymbol, result,
+        }))
         setAmount('')
         setAaveUseMax(false)
-        onSuccess()
+        setBalanceRefreshTick(t => t + 1)
+        onSuccess(result.txHash)
       } catch (err: any) {
+        if (err instanceof PreviousTransaction) {
+          setBalanceRefreshTick(t => t + 1)
+          setAmount('')
+          setError(err.message)
+          updateBroadcast(broadcastId, { status: 'info', title: 'Previous transaction checked', message: err.message })
+          onSuccess()
+          return
+        }
+        if (err instanceof PendingTransaction) {
+          setError(err.message)
+          updateBroadcast(broadcastId, { status: 'pending', title: 'Confirmation pending', message: err.message })
+          return
+        }
         const normalized = normalizeAppError(err)
         setError(normalized.message)
         updateBroadcast(broadcastId, {
@@ -1158,6 +1005,14 @@ export default function BorrowActionModal({
     }
     if (exceedsCollateralBalance) {
       setError(`Entered amount exceeds your ${collateralSymbol} wallet balance.`)
+      return
+    }
+    if (localStorage.getItem(batchKey)) {
+      setBatchId(localStorage.getItem(batchKey)!)
+      return
+    }
+    if (isMarketMode && (!current?.data.allowed || current.until <= Date.now())) {
+      setError('Wait for a current quote within your collateral and health limits.')
       return
     }
     if (isMarketMode && (!computedBorrowStr || computedBorrowNum <= 0)) {
@@ -1197,35 +1052,87 @@ export default function BorrowActionModal({
 
     setIsSubmitting(true)
     try {
+      await assertPoolBalance(walletAddress, spendingAsset.address, inputDecimals, 'borrowAction',
+        needsAmount ? amount : debtLimit ?? '')
       let result: BorrowWriteResult
       if (isMarketMode) {
+        if (!hasMorphoConsent(walletAddress)) {
+          throw new Error('Accept the Morpho terms before signing.')
+        }
+        if (Number.isFinite(target.market.liquidityAmount) && computedBorrowNum > target.market.liquidityAmount) {
+          throw new Error(`Requested borrow exceeds available ${loanSymbol} market liquidity.`)
+        }
+        const preChainId = await (provider as any).request({ method: 'eth_chainId' })
+        if (Number(preChainId) !== 5042) {
+          throw new Error('Switch to Arc Mainnet (chain 5042) before borrowing.')
+        }
+        const fresh = await reviewBorrow(walletAddress, target.market, computedBorrowStr, amount, targetHf)
+        const [accounts, chainId] = await Promise.all([
+          (provider as any).request({ method: 'eth_accounts' }) as Promise<string[]>,
+          (provider as any).request({ method: 'eth_chainId' }) as Promise<string>,
+        ])
+        if (accounts?.[0]?.toLowerCase() !== walletAddress.toLowerCase() || Number(chainId) !== 5042 ||
+            activeReviewKey.current !== reviewKey || !current || !fresh.allowed || current.until <= Date.now() || JSON.stringify(fresh) !== JSON.stringify(current.data)) {
+          setReview(null)
+          setQuoteVersion(v => v + 1)
+          throw new Error('Account, network, or quote changed. Review the amount again.')
+        }
+        const intentSig = JSON.stringify([walletAddress.toLowerCase(), target.market.marketId, amount.trim(), computedBorrowStr, targetHf])
+        if (borrowIntentKeyRef.current?.signature !== intentSig) {
+          borrowIntentKeyRef.current = { signature: intentSig, key: crypto.randomUUID() }
+        }
         result = await executeBorrow({
-          provider,
+          slippageBps: 0,
+          provider: poolWallet(provider, walletAddress, 'MORPHO'),
           marketId: target.market.marketId,
           borrowAmount: computedBorrowStr,
+          idempotencyKey: borrowIntentKeyRef.current.key,
           chain: 'Arc',
         })
       } else if (loanAction === 'repay') {
         result = await executeRepay({
-          provider,
+          provider: poolWallet(provider, walletAddress, 'MORPHO'),
           loanId: activeLoan!.loanId,
           repayAmount: amount.trim(),
           chain: 'Arc',
         })
       } else if (loanAction === 'collateral') {
         result = await executeAddCollateral({
-          provider,
+          provider: poolWallet(provider, walletAddress, 'MORPHO'),
           loanId: activeLoan!.loanId,
           collateralAmount: amount.trim(),
           chain: 'Arc',
         })
       } else {
+        if (!activeMarket) throw new Error('Loan asset unavailable.')
+        const maxPayment = await closeQuoteLimit(activeLoan!.loanId, activeMarket)
+        await assertPoolBalance(walletAddress, spendingAsset.address, inputDecimals, 'borrowAction', maxPayment)
         result = await executeCloseLoan({
-          provider,
+          provider: poolWallet(provider, walletAddress, 'MORPHO'),
           loanId: activeLoan!.loanId,
           chain: 'Arc',
         })
       }
+
+      const isCloseLoan = !isMarketMode && loanAction === 'close'
+      if (!isConfirmedBorrow(result, isCloseLoan)) {
+        const pending = result.status === 'submitted'
+        if (pending && result.batchId) {
+          localStorage.setItem(batchKey, result.batchId)
+          setBatchId(result.batchId)
+        }
+        const message = pending ? 'Check your wallet before retrying. Batch ' + result.batchId
+          : result.residual && result.closed === false ? 'Loan still open. Remaining: ' + result.residual
+          : 'Receipt details unavailable. Do not retry. Check your position. ' + result.txHash
+        updateBroadcast(broadcastId, { title: pending ? 'Confirmation pending' : 'Review position', badgeText: pending ? 'Pending' : 'Review',
+          status: pending ? 'pending' : 'info', message })
+        setError(message)
+        setAmount('')
+        onSuccess()
+        return
+      }
+
+      const confirmedResult = result
 
       updateBroadcast(broadcastId, {
         type: 'pool',
@@ -1236,32 +1143,31 @@ export default function BorrowActionModal({
           collateralSymbol,
           loanSymbol,
           tokenSymbol: broadcastTokenSymbol,
-          amount: result.amount,
+          amount: confirmedResult.amount,
           protocol: marketProtocol,
-          txHash: result.txHash,
-          explorerUrl: result.explorerUrl,
+          txHash: confirmedResult.txHash,
+          explorerUrl: confirmedResult.explorerUrl,
         }),
       })
 
-      addTransaction({
-        type: isMarketMode || loanAction === 'collateral' ? 'deposit' : 'remove_liquidity',
-        txHash: result.txHash,
-        amount: result.amount,
-        tokenSymbol: broadcastTokenSymbol,
-        sourceChain: 'Arc',
-        poolName: `${collateralSymbol} / ${loanSymbol} Borrow (Morpho)`,
-        userAddress: walletAddress,
-        status: 'success',
-      })
-
-      setReceipt({
-        label: actionTitle,
-        symbol: broadcastTokenSymbol,
-        result,
-      })
+      setBalanceRefreshTick(t => t + 1)
+      setReceipt(await recordPoolAction({
+        action: isMarketMode ? 'borrow' : loanAction === 'collateral' ? 'add_collateral' :
+          loanAction === 'close' ? 'close_loan' : 'repay',
+        protocol: 'MORPHO', productId: activeMarket?.marketId ?? activeLoan!.marketId,
+        loanId: confirmedResult.loanId ?? activeLoan?.loanId,
+        name: `${collateralSymbol} / ${loanSymbol}`, wallet: walletAddress,
+        symbol: broadcastTokenSymbol, result: confirmedResult,
+      }))
+      borrowIntentKeyRef.current = null
       setAmount('')
-      onSuccess()
+      onSuccess(confirmedResult.txHash)
     } catch (err: any) {
+      if (err instanceof PendingTransaction) {
+        setError(err.message)
+        updateBroadcast(broadcastId, { status: 'pending', title: 'Confirmation pending', message: err.message })
+        return
+      }
       const normalized = normalizeAppError(err)
       setError(normalized.message)
       const failedTitle = isMarketMode
@@ -1292,34 +1198,27 @@ export default function BorrowActionModal({
 
   return createPortal(
     <div
+      data-arcis-surface="light"
       className="fixed inset-0 z-[50050] flex items-center justify-center p-4 overflow-y-auto"
+      {...dialog}
       role="dialog"
       aria-modal="true"
       aria-label={`${loanSymbol} backed by ${collateralSymbol} Borrow actions`}
     >
       <div
-        className="fixed inset-0 bg-black/72 backdrop-blur-md"
+        className="fixed inset-0 backdrop-blur-md"
+        style={{ backgroundColor: 'var(--v2-scrim)' }}
         onClick={() => {
           if (!isSubmitting) onClose()
         }}
         aria-hidden="true"
       />
 
-      <div
-        className="modal-unzoom-100 relative w-full max-w-[820px] my-auto max-h-[calc(100vh-2rem)] overflow-y-auto rounded-[24px] p-5 sm:p-6 z-10"
-        style={{
-          background: 'linear-gradient(180deg, rgba(22, 25, 42, 0.98) 0%, rgba(11, 13, 24, 1) 100%)',
-          border: '1px solid rgba(255, 255, 255, 0.1)',
-          boxShadow: '0 24px 64px rgba(0, 0, 0, 0.8), 0 0 36px rgba(152, 150, 255, 0.12)',
-        }}
-      >
+      <div className="pool-dialog modal-unzoom-100 relative w-full max-w-[820px] my-auto max-h-[calc(100vh-2rem)] overflow-y-auto rounded-2xl p-5 sm:p-6 z-10">
         {/* ── Header (Unified Market Hero - Minimal) ── */}
-        <div className="flex items-start justify-between gap-3 pb-4 border-b border-white/[0.07]">
+        <div className="flex items-start justify-between gap-3 pb-4 border-b border-[var(--v2-border)]">
           <div className="min-w-0 space-y-2">
-            <h3
-              className="flex items-center gap-2.5 flex-wrap text-xl sm:text-2xl font-medium text-white tracking-tight leading-none"
-              style={{ fontFamily: 'var(--font-display)' }}
-            >
+            <h3 className="flex items-center gap-2.5 flex-wrap text-xl sm:text-2xl font-semibold text-[var(--v2-ink)] tracking-[-0.02em] leading-none">
               <span className="inline-flex items-center gap-2 min-w-0">
                 <TokenCircle symbol={loanSymbol} logoUri={loanLogo} size={34} />
                 <span>{loanSymbol}</span>
@@ -1329,8 +1228,7 @@ export default function BorrowActionModal({
                   <>
                     <span
                       aria-hidden="true"
-                      className="inline-block w-px h-5 sm:h-6 shrink-0"
-                      style={{ background: 'rgba(255, 255, 255, 0.28)' }}
+                      className="inline-block w-px h-5 sm:h-6 shrink-0 bg-[var(--v2-border-strong)]"
                     />
                     <span className="inline-flex items-center gap-2 min-w-0">
                       <span className="inline-flex items-center -space-x-2">
@@ -1348,8 +1246,7 @@ export default function BorrowActionModal({
                 <>
                   <span
                     aria-hidden="true"
-                    className="inline-block w-px h-5 sm:h-6 shrink-0"
-                    style={{ background: 'rgba(255, 255, 255, 0.28)' }}
+                    className="inline-block w-px h-5 sm:h-6 shrink-0 bg-[var(--v2-border-strong)]"
                   />
                   <span className="inline-flex items-center gap-2 min-w-0">
                     <TokenCircle symbol={collateralSymbol} logoUri={collateralLogo} size={34} />
@@ -1359,33 +1256,28 @@ export default function BorrowActionModal({
               )}
             </h3>
 
-            <div className="flex items-center gap-x-4 gap-y-1.5 flex-wrap text-[11px]" style={{ color: 'var(--fp-3)' }}>
+            <div className="flex items-center gap-x-4 gap-y-1.5 flex-wrap text-[11px] text-[var(--v2-ink-muted)]">
               {displayCopyId && (
                 <button
                   type="button"
                   onClick={() => void handleCopyMarketId()}
-                  className="inline-flex items-center gap-1.5 font-medium hover:text-white transition-colors cursor-pointer"
-                  style={{ fontFamily: 'var(--fonts--space-mono)', color: 'var(--fp-2)' }}
+                  className="inline-flex items-center gap-1.5 font-medium text-[var(--v2-ink)] hover:text-[var(--v2-accent-hover)] transition-colors cursor-pointer rounded-sm v2-focus-ring"
+                  style={{ fontFamily: 'var(--v2-font-mono)' }}
                 >
                   <span>{shortAddress(displayCopyId)}</span>
-                  {copiedId ? <Check size={12} style={{ color: 'var(--earned-green)' }} /> : <Copy size={12} />}
+                  {copiedId ? <Check size={12} className="text-[var(--v2-mainnet-text)]" /> : <Copy size={12} />}
                 </button>
               )}
 
-              <span className="inline-flex items-center gap-1.5 font-medium" style={{ fontFamily: 'var(--fonts--space-grotesk)', color: 'var(--fp-2)' }}>
+              <span className="inline-flex items-center gap-1.5 font-medium text-[var(--v2-ink)]">
                 <ChainIcon chainKeyOrIconId={networkName} name={networkName} size={15} />
                 <span>{networkName}</span>
               </span>
 
               {isAave && activeMarket?.spokeName && (
                 <span
-                  className="px-2 py-0.5 rounded-full text-[10px] font-medium"
-                  style={{
-                    fontFamily: 'var(--fonts--space-mono)',
-                    color: 'var(--secondary-colors--sky-sync)',
-                    background: 'rgba(172, 198, 233, 0.1)',
-                    border: '1px solid rgba(172, 198, 233, 0.22)',
-                  }}
+                  className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[var(--v2-accent-soft)] text-[var(--v2-accent-hover)] border border-[var(--v2-accent)]/20"
+                  style={{ fontFamily: 'var(--v2-font-mono)' }}
                 >
                   {activeMarket.spokeName} Spoke
                 </span>
@@ -1402,25 +1294,27 @@ export default function BorrowActionModal({
             onClick={onClose}
             disabled={isSubmitting}
             aria-label="Close modal"
-            className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-white/[0.08] transition-colors cursor-pointer shrink-0"
+            className="w-8 h-8 rounded-full flex items-center justify-center text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] bg-[var(--v2-surface-subtle)] hover:bg-[var(--v2-accent-soft)] border border-[var(--v2-border)] transition-colors cursor-pointer shrink-0 v2-focus-ring"
           >
-            <X size={18} />
+            <X size={16} />
           </button>
         </div>
 
         {receipt ? (
           <div className="pt-5 max-w-[460px] mx-auto">
             <UnifiedSuccessReceipt
-              type="deposit"
-              subtitle={`${receipt.label} on Arc Mainnet ${protocolLabel}`}
-              method={isAave ? `Aave V4 (${activeMarket?.spokeName || 'Main'} Spoke)` : 'Circle App Kit Borrow (Morpho)'}
-              amount={receipt.result.amount}
-              tokenSymbol={receipt.symbol}
-              tokenIcon={resolveAssetIcon(receipt.symbol, loanLogo) ?? UsdcIcon}
+              surface="light"
+              type="pool_action"
+              poolReceipt={receipt}
+              title={poolActionLabels[receipt.action.action]}
+              subtitle={`${protocolLabel} · Arc · Confirmed`}
+              method={receipt.action.protocol}
+              networkFee={receipt.networkFee}
+              actionButtonText="Back to market"
               network="Arc"
               networkIconId="arc"
-              txHash={receipt.result.txHash || undefined}
-              explorerUrl={receipt.result.explorerUrl || undefined}
+              txHash={receipt.txHash || undefined}
+              explorerUrl={receipt.explorerUrl || undefined}
               isInline
               onActionAgain={() => setReceipt(null)}
               onClose={onClose}
@@ -1432,66 +1326,63 @@ export default function BorrowActionModal({
             <div className="space-y-3.5 min-w-0">
               {/* 2×2 KPI Grid */}
               <div className="grid grid-cols-2 gap-2.5">
-                <div className="rounded-2xl p-3.5" style={{ background: 'rgba(255, 255, 255, 0.03)', border: '1px solid rgba(255, 255, 255, 0.07)' }}>
-                  <div className="text-[9px] uppercase tracking-widest" style={{ fontFamily: 'var(--fonts--space-mono)', color: 'var(--fp-4)' }}>
+                <div className="rounded-xl p-3.5 bg-[var(--v2-surface-subtle)]/75 border border-[var(--v2-border)]">
+                  <div className="text-[11px] font-medium text-[var(--v2-ink-muted)]">
                     {isMarketMode ? 'Outstanding Loans' : 'Your Debt'}
                   </div>
-                  <div className="text-xl font-medium text-white mt-1 tabular-nums" style={{ fontFamily: 'var(--fonts--space-grotesk)' }}>
+                  <div className="text-xl font-semibold text-[var(--v2-ink)] mt-1 v2-tabular">
                     {isMarketMode
                       ? outstandingUsd !== null
                         ? formatCompactUsd(outstandingUsd)
                         : formatCompactAmount(activeMarket?.totalBorrowedAmount)
                       : `${formatCompactAmount(activeLoan?.borrowedNumber)} ${loanSymbol}`}
                   </div>
-                  <div className="text-[11px] tabular-nums mt-0.5" style={{ fontFamily: 'var(--fonts--space-grotesk)', color: 'var(--fp-4)' }}>
+                  <div className="text-[11px] v2-tabular mt-0.5 text-[var(--v2-ink-muted)]">
                     {isMarketMode
                       ? `${formatCompactAmount(activeMarket?.totalBorrowedAmount)} ${loanSymbol}`
                       : `Col: ${formatCompactAmount(activeLoan?.collateralNumber)} ${collateralSymbol}`}
                   </div>
                 </div>
 
-                <div className="rounded-2xl p-3.5" style={{ background: 'rgba(255, 255, 255, 0.03)', border: '1px solid rgba(255, 255, 255, 0.07)' }}>
-                  <div className="text-[9px] uppercase tracking-widest" style={{ fontFamily: 'var(--fonts--space-mono)', color: 'var(--fp-4)' }}>
-                    Total Liquidity
+                <div className="rounded-xl p-3.5 bg-[var(--v2-surface-subtle)]/75 border border-[var(--v2-border)]">
+                  <div className="text-[11px] font-medium text-[var(--v2-ink-muted)]">
+                    {isAave ? 'Hub liquidity' : 'Total Liquidity'}
                   </div>
-                  <div className="text-xl font-medium text-white mt-1 tabular-nums" style={{ fontFamily: 'var(--fonts--space-grotesk)' }}>
+                  <div className="text-xl font-semibold text-[var(--v2-ink)] mt-1 v2-tabular">
                     {totalLiquidityUsd !== null
                       ? formatCompactUsd(totalLiquidityUsd)
                       : formatCompactAmount(activeMarket?.totalLiquidityAmount)}
                   </div>
-                  <div className="text-[11px] tabular-nums mt-0.5" style={{ fontFamily: 'var(--fonts--space-grotesk)', color: 'var(--fp-4)' }}>
+                  <div className="text-[11px] v2-tabular mt-0.5 text-[var(--v2-ink-muted)]">
                     {activeMarket?.totalLiquidityAmount != null
                       ? `${formatCompactAmount(activeMarket.totalLiquidityAmount)} ${loanSymbol}`
                       : '—'}
                   </div>
                 </div>
 
-                <div className="rounded-2xl p-3.5" style={{ background: 'rgba(255, 255, 255, 0.03)', border: '1px solid rgba(255, 255, 255, 0.07)' }}>
-                  <div className="text-[9px] uppercase tracking-widest" style={{ fontFamily: 'var(--fonts--space-mono)', color: 'var(--fp-4)' }}>
+                <div className="rounded-xl p-3.5 bg-[var(--v2-surface-subtle)]/75 border border-[var(--v2-border)]">
+                  <div className="text-[11px] font-medium text-[var(--v2-ink-muted)]">
                     Borrow Rate (6h)
                   </div>
-                  <div className="text-xl font-medium text-white mt-1 tabular-nums" style={{ fontFamily: 'var(--fonts--space-grotesk)' }}>
+                  <div className="text-xl font-semibold text-[var(--v2-ink)] mt-1 v2-tabular">
                     {formatPct(activeMarket?.borrowRate6h ?? activeMarket?.borrowApy ?? activeLoan?.borrowApy)}
                   </div>
-                  <div className="text-[11px] tabular-nums mt-0.5" style={{ fontFamily: 'var(--fonts--space-grotesk)', color: 'var(--fp-4)' }}>
+                  <div className="text-[11px] v2-tabular mt-0.5 text-[var(--v2-ink-muted)]">
                     Instant: {formatPct(activeMarket?.borrowApy ?? activeLoan?.borrowApy)}
                   </div>
                 </div>
 
-                <div className="rounded-2xl p-3.5" style={{ background: 'rgba(255, 255, 255, 0.03)', border: '1px solid rgba(255, 255, 255, 0.07)' }}>
-                  <div className="text-[9px] uppercase tracking-widest" style={{ fontFamily: 'var(--fonts--space-mono)', color: 'var(--fp-4)' }}>
+                <div className="rounded-xl p-3.5 bg-[var(--v2-surface-subtle)]/75 border border-[var(--v2-border)]">
+                  <div className="text-[11px] font-medium text-[var(--v2-ink-muted)]">
                     Lend Rate (6h)
                   </div>
                   <div
-                    className="text-xl font-medium mt-1 tabular-nums"
-                    style={{
-                      fontFamily: 'var(--fonts--space-grotesk)',
-                      color: activeMarket?.lendRate6h != null ? 'var(--earned-green)' : 'var(--fp-4)',
-                    }}
+                    className="text-xl font-semibold mt-1 v2-tabular"
+                    style={{ color: activeMarket?.lendRate6h != null ? 'var(--v2-mainnet-text)' : 'var(--v2-ink-muted)' }}
                   >
                     {formatPct(activeMarket?.lendRate6h)}
                   </div>
-                  <div className="text-[11px] mt-0.5" style={{ color: 'var(--fp-4)' }}>
+                  <div className="text-[11px] mt-0.5 text-[var(--v2-ink-muted)]">
                     Variable avg
                   </div>
                 </div>
@@ -1500,29 +1391,23 @@ export default function BorrowActionModal({
               {/* Compact Tabs: Overview | Rates | Risk */}
               <div
                 role="tablist"
+                onKeyDown={tabs.onKeyDown}
                 aria-label="Market details"
-                className="grid grid-cols-3 p-1 rounded-full"
-                style={{ background: 'rgba(255, 255, 255, 0.04)', border: '1px solid rgba(255, 255, 255, 0.07)' }}
+                className="grid grid-cols-3 p-1 rounded-full bg-[var(--v2-surface-subtle)] border border-[var(--v2-border)]"
               >
                 {([
                   { id: 'overview', label: 'Overview' },
                   { id: 'rates', label: 'Rates' },
                   { id: 'risk', label: 'Risk' },
                 ] as const).map((tab) => {
-                  const active = infoTab === tab.id
                   return (
                     <button
                       key={tab.id}
                       type="button"
                       role="tab"
-                      aria-selected={active}
+                      {...tabs.tab(tab.id)}
                       onClick={() => setInfoTab(tab.id)}
-                      className="py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer"
-                      style={{
-                        color: active ? '#ffffff' : 'var(--fp-3)',
-                        background: active ? 'rgba(152, 150, 255, 0.22)' : 'transparent',
-                        border: active ? '1px solid rgba(152, 150, 255, 0.38)' : '1px solid transparent',
-                      }}
+                      className="pool-tab py-1.5 rounded-full text-xs font-semibold transition-[background-color,border-color,color] duration-150 cursor-pointer v2-focus-ring"
                     >
                       {tab.label}
                     </button>
@@ -1530,28 +1415,30 @@ export default function BorrowActionModal({
                 })}
               </div>
 
+              {(['overview', 'rates', 'risk'] as const).map(id =>
+                id !== infoTab && <div key={id} {...tabs.panel(id)} />)}
               {/* Tab Content Card */}
               <div
-                className="rounded-2xl p-4 space-y-2.5 text-xs"
-                style={{ background: 'rgba(255, 255, 255, 0.025)', border: '1px solid rgba(255, 255, 255, 0.07)' }}
+                {...tabs.panel(infoTab)}
+                className="rounded-xl p-4 space-y-2.5 text-xs bg-[#F7FAFF] border border-[var(--v2-border)]"
               >
                 {infoTab === 'overview' && (
                   <>
                     <div className="flex items-center justify-between gap-2">
-                      <span style={{ color: 'var(--fp-3)' }}>{isAave ? 'Max CF' : 'LLTV'}</span>
-                      <span className="tabular-nums font-medium" style={{ fontFamily: 'var(--fonts--space-grotesk)', color: 'var(--secondary-colors--sky-sync)' }}>
-                        {isAave && aaveCollaterals.length === 0 ? '—' : formatLltv(activeMarket?.lltv)}
+                      <span className="text-[var(--v2-ink-muted)]">{isAave ? 'Weighted CF' : 'LLTV'}</span>
+                      <span className="v2-tabular font-semibold text-[var(--v2-accent-hover)]">
+                        {isAave ? formatPct(aaveSpokePosition?.averageCollateralFactor) : formatLltv(activeMarket?.lltv)}
                       </span>
                     </div>
                     <div className="flex items-center justify-between gap-2">
-                      <span style={{ color: 'var(--fp-3)' }}>Utilization</span>
-                      <span className="tabular-nums font-medium text-white" style={{ fontFamily: 'var(--fonts--space-grotesk)' }}>
+                      <span className="text-[var(--v2-ink-muted)]">Utilization</span>
+                      <span className="v2-tabular font-semibold text-[var(--v2-ink)]">
                         {formatPct(activeMarket?.utilization, 2)}
                       </span>
                     </div>
                     <div className="flex items-center justify-between gap-2">
-                      <span style={{ color: 'var(--fp-3)' }}>Market Liquidity</span>
-                      <span className="tabular-nums font-medium text-white" style={{ fontFamily: 'var(--fonts--space-grotesk)' }}>
+                      <span className="text-[var(--v2-ink-muted)]">{isAave ? 'Reserve borrowable' : 'Market Liquidity'}</span>
+                      <span className="v2-tabular font-semibold text-[var(--v2-ink)]">
                         {activeMarket
                           ? `${formatCompactAmount(activeMarket.liquidityAmount)} ${loanSymbol}${marketLiquidityUsd !== null ? ` (${formatCompactUsd(marketLiquidityUsd)})` : ''}`
                           : '—'}
@@ -1560,77 +1447,77 @@ export default function BorrowActionModal({
                     {isAave ? (
                       <>
                         <div className="flex items-center justify-between gap-2">
-                          <span style={{ color: 'var(--fp-3)' }}>Spoke</span>
-                          <span className="tabular-nums font-medium" style={{ fontFamily: 'var(--fonts--space-grotesk)', color: 'var(--secondary-colors--sky-sync)' }}>
+                          <span className="text-[var(--v2-ink-muted)]">Spoke</span>
+                          <span className="v2-tabular font-semibold text-[var(--v2-accent-hover)]">
                             {activeMarket?.spokeName || 'Main'}
                           </span>
                         </div>
                         <div className="flex items-center justify-between gap-2">
-                          <span style={{ color: 'var(--fp-3)' }}>Total Supplied</span>
-                          <span className="tabular-nums font-medium text-white" style={{ fontFamily: 'var(--fonts--space-grotesk)' }}>
-                            {activeMarket?.totalCollateralAmount != null
-                              ? `${formatCompactAmount(activeMarket.totalCollateralAmount)} ${loanSymbol}${activeMarket.totalCollateralUsd != null ? ` (${formatCompactUsd(activeMarket.totalCollateralUsd)})` : ''}`
+                          <span className="text-[var(--v2-ink-muted)]">Reserve supply</span>
+                          <span className="v2-tabular font-semibold text-[var(--v2-ink)]">
+                            {activeMarket?.reserveSupplyAmount != null
+                              ? `${formatCompactAmount(activeMarket.reserveSupplyAmount)} ${loanSymbol}${activeMarket.reserveSupplyUsd != null ? ` (${formatCompactUsd(activeMarket.reserveSupplyUsd)})` : ''}`
                               : '—'}
                           </span>
                         </div>
                         <div className="flex items-center justify-between gap-2">
-                          <span style={{ color: 'var(--fp-3)' }}>Spoke Contract</span>
+                          <span className="text-[var(--v2-ink-muted)]">Spoke Contract</span>
                           {activeMarket?.spokeAddress && /^0x[a-fA-F0-9]{40}$/.test(activeMarket.spokeAddress) ? (
                             <a
                               href={getExplorerAddressUrl('Arc', activeMarket.spokeAddress, 'mainnet')}
                               target="_blank"
                               rel="noreferrer"
-                              className="inline-flex items-center gap-1 hover:underline"
-                              style={{ fontFamily: 'var(--fonts--space-mono)', color: 'var(--secondary-colors--sky-sync)' }}
+                              className="inline-flex items-center gap-1 text-[var(--v2-accent-hover)] hover:underline rounded-sm v2-focus-ring"
+                              style={{ fontFamily: 'var(--v2-font-mono)' }}
                             >
                               <span>{shortAddress(activeMarket.spokeAddress)}</span>
                               <ExternalLink size={11} />
                             </a>
                           ) : (
-                            <span style={{ color: 'var(--fp-4)' }}>—</span>
+                            <span className="text-[var(--v2-ink-muted)]">—</span>
                           )}
                         </div>
                       </>
                     ) : (
                       <>
                         <div className="flex items-center justify-between gap-2">
-                          <span style={{ color: 'var(--fp-3)' }}>Reallocatable Liquidity</span>
-                          <span className="tabular-nums font-medium" style={{ fontFamily: 'var(--fonts--space-grotesk)', color: 'var(--secondary-colors--sky-sync)' }}>
+                          <span className="text-[var(--v2-ink-muted)]">Reallocatable Liquidity</span>
+                          <span className="v2-tabular font-semibold text-[var(--v2-accent-hover)]">
                             {activeMarket?.reallocatableLiquidityAmount != null
                               ? `${formatCompactAmount(activeMarket.reallocatableLiquidityAmount)} ${loanSymbol}`
                               : '—'}
                           </span>
                         </div>
                         <div className="flex items-center justify-between gap-2">
-                          <span style={{ color: 'var(--fp-3)' }}>Total Collateral</span>
-                          <span className="tabular-nums font-medium text-white" style={{ fontFamily: 'var(--fonts--space-grotesk)' }}>
-                            {activeMarket?.totalCollateralAmount != null
-                              ? `${formatCompactAmount(activeMarket.totalCollateralAmount)} ${collateralSymbol}${totalCollateralUsd !== null ? ` (${formatCompactUsd(totalCollateralUsd)})` : ''}`
+                          <span className="text-[var(--v2-ink-muted)]">Total Collateral</span>
+                          <span className="v2-tabular font-semibold text-[var(--v2-ink)]">
+                            {activeMarket?.reserveSupplyAmount != null
+                              ? `${formatCompactAmount(activeMarket.reserveSupplyAmount)} ${collateralSymbol}${totalCollateralUsd !== null ? ` (${formatCompactUsd(totalCollateralUsd)})` : ''}`
                               : '—'}
                           </span>
                         </div>
                         <div className="flex items-center justify-between gap-2">
-                          <span style={{ color: 'var(--fp-3)' }}>Oracle Contract</span>
+                          <span className="text-[var(--v2-ink-muted)]">Oracle Contract</span>
                           {activeMarket?.oracleAddress ? (
                             <a
                               href={getExplorerAddressUrl('Arc', activeMarket.oracleAddress, 'mainnet')}
                               target="_blank"
                               rel="noreferrer"
-                              className="inline-flex items-center gap-1 hover:underline"
-                              style={{ fontFamily: 'var(--fonts--space-mono)', color: 'var(--secondary-colors--sky-sync)' }}
+                              className="inline-flex items-center gap-1 text-[var(--v2-accent-hover)] hover:underline rounded-sm v2-focus-ring"
+                              style={{ fontFamily: 'var(--v2-font-mono)' }}
                             >
                               <span>{shortAddress(activeMarket.oracleAddress)}</span>
                               <ExternalLink size={11} />
                             </a>
                           ) : (
-                            <span style={{ color: 'var(--fp-4)' }}>—</span>
+                            <span className="text-[var(--v2-ink-muted)]">—</span>
                           )}
                         </div>
                       </>
                     )}
                     <div className="flex items-center justify-between gap-2">
-                      <span style={{ color: 'var(--fp-3)' }}>Created On</span>
-                      <span className="tabular-nums font-medium text-white" style={{ fontFamily: 'var(--fonts--space-grotesk)' }}>
+                      <span className="text-[var(--v2-ink-muted)]">Created On</span>
+                      <span className="v2-tabular font-semibold text-[var(--v2-ink)]">
                         {formatUtcDate(activeMarket?.creationTimestamp)}
                       </span>
                     </div>
@@ -1639,7 +1526,10 @@ export default function BorrowActionModal({
 
                 {infoTab === 'rates' && (
                   <div className="space-y-2.5">
-                    <div className="flex items-center justify-between text-[10px] uppercase tracking-wider pb-1 border-b border-white/[0.06]" style={{ fontFamily: 'var(--fonts--space-mono)', color: 'var(--fp-4)' }}>
+                    <div
+                      className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider pb-1.5 border-b border-[var(--v2-border)] text-[var(--v2-ink-muted)]"
+                      style={{ fontFamily: 'var(--v2-font-mono)' }}
+                    >
                       <span>Window</span>
                       <div className="grid grid-cols-2 gap-6 text-right w-32">
                         <span>Borrow</span>
@@ -1654,10 +1544,13 @@ export default function BorrowActionModal({
                       ['30D Avg', activeMarket?.borrowRate30d, activeMarket?.lendRate30d],
                     ] as const).map(([label, bRate, lRate]) => (
                       <div key={label} className="flex items-center justify-between">
-                        <span style={{ color: 'var(--fp-3)' }}>{label}</span>
-                        <div className="grid grid-cols-2 gap-6 text-right w-32 tabular-nums" style={{ fontFamily: 'var(--fonts--space-grotesk)' }}>
-                          <span className="font-medium text-white">{formatPct(bRate)}</span>
-                          <span className="font-medium" style={{ color: lRate != null ? 'var(--earned-green)' : 'var(--fp-4)' }}>
+                        <span className="text-[var(--v2-ink-muted)]">{label}</span>
+                        <div className="grid grid-cols-2 gap-6 text-right w-32 v2-tabular">
+                          <span className="font-semibold text-[var(--v2-ink)]">{formatPct(bRate)}</span>
+                          <span
+                            className="font-semibold"
+                            style={{ color: lRate != null ? 'var(--v2-mainnet-text)' : 'var(--v2-ink-muted)' }}
+                          >
                             {formatPct(lRate)}
                           </span>
                         </div>
@@ -1669,44 +1562,43 @@ export default function BorrowActionModal({
                 {infoTab === 'risk' && (
                   <div className="space-y-2.5">
                     <div className="flex items-center justify-between gap-2">
-                      <span style={{ color: 'var(--fp-3)' }}>{isAave ? 'Max Collateral Factor' : 'Liquidation LTV'}</span>
-                      <span className="tabular-nums font-medium" style={{ fontFamily: 'var(--fonts--space-grotesk)', color: 'var(--secondary-colors--sky-sync)' }}>
-                        {isAave && aaveCollaterals.length === 0 ? '—' : formatPct(activeMarket?.lltv, 2)}
+                      <span className="text-[var(--v2-ink-muted)]">{isAave ? 'Weighted Collateral Factor' : 'Liquidation LTV'}</span>
+                      <span className="v2-tabular font-semibold text-[var(--v2-accent-hover)]">
+                        {isAave ? formatPct(aaveSpokePosition?.averageCollateralFactor) : formatPct(activeMarket?.lltv, 2)}
                       </span>
                     </div>
                     {isAave ? (
                       <>
                         <div className="flex items-center justify-between gap-2">
-                          <span style={{ color: 'var(--fp-3)' }}>Spoke Contract</span>
+                          <span className="text-[var(--v2-ink-muted)]">Spoke Contract</span>
                           {activeMarket?.spokeAddress && /^0x[a-fA-F0-9]{40}$/.test(activeMarket.spokeAddress) ? (
                             <a
                               href={getExplorerAddressUrl('Arc', activeMarket.spokeAddress, 'mainnet')}
                               target="_blank"
                               rel="noreferrer"
-                              className="inline-flex items-center gap-1 hover:underline"
-                              style={{ fontFamily: 'var(--fonts--space-mono)', color: 'var(--secondary-colors--sky-sync)' }}
+                              className="inline-flex items-center gap-1 text-[var(--v2-accent-hover)] hover:underline rounded-sm v2-focus-ring"
+                              style={{ fontFamily: 'var(--v2-font-mono)' }}
                             >
                               <span>{shortAddress(activeMarket.spokeAddress)}</span>
                               <ExternalLink size={11} />
                             </a>
                           ) : (
-                            <span style={{ color: 'var(--fp-4)' }}>—</span>
+                            <span className="text-[var(--v2-ink-muted)]">—</span>
                           )}
                         </div>
                         <div className="flex items-start justify-between gap-2">
-                          <span style={{ color: 'var(--fp-3)' }}>Accepted Collateral</span>
+                          <span className="text-[var(--v2-ink-muted)]">Accepted Collateral</span>
                           {aaveCollaterals.length > 0 ? (
                             <div className="flex flex-wrap justify-end gap-1.5">
                               {aaveCollaterals.map((c) => (
                                 <span
                                   key={c.symbol}
-                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] text-white"
-                                  style={{ background: 'rgba(255, 255, 255, 0.05)', border: '1px solid rgba(255, 255, 255, 0.08)' }}
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium text-[var(--v2-ink)] bg-[var(--v2-surface-solid)] border border-[var(--v2-border)]"
                                 >
                                   <TokenCircle symbol={c.symbol} logoUri={c.logoUri} size={20} />
                                   <span>{c.symbol}</span>
                                   {c.collateralFactor != null && (
-                                    <span className="tabular-nums" style={{ color: 'var(--secondary-colors--sky-sync)' }}>
+                                    <span className="v2-tabular text-[var(--v2-accent-hover)]">
                                       {formatPct(c.collateralFactor, 0)}
                                     </span>
                                   )}
@@ -1714,51 +1606,48 @@ export default function BorrowActionModal({
                               ))}
                             </div>
                           ) : (
-                            <span style={{ color: 'var(--fp-4)' }}>None</span>
+                            <span className="text-[var(--v2-ink-muted)]">None</span>
                           )}
                         </div>
                       </>
                     ) : (
                       <>
                         <div className="flex items-center justify-between gap-2">
-                          <span style={{ color: 'var(--fp-3)' }}>Oracle Contract</span>
+                          <span className="text-[var(--v2-ink-muted)]">Oracle Contract</span>
                           {activeMarket?.oracleAddress ? (
                             <a
                               href={getExplorerAddressUrl('Arc', activeMarket.oracleAddress, 'mainnet')}
                               target="_blank"
                               rel="noreferrer"
-                              className="inline-flex items-center gap-1 hover:underline"
-                              style={{ fontFamily: 'var(--fonts--space-mono)', color: 'var(--secondary-colors--sky-sync)' }}
+                              className="inline-flex items-center gap-1 text-[var(--v2-accent-hover)] hover:underline rounded-sm v2-focus-ring"
+                              style={{ fontFamily: 'var(--v2-font-mono)' }}
                             >
                               <span>{shortAddress(activeMarket.oracleAddress)}</span>
                               <ExternalLink size={11} />
                             </a>
                           ) : (
-                            <span style={{ color: 'var(--fp-4)' }}>—</span>
+                            <span className="text-[var(--v2-ink-muted)]">—</span>
                           )}
                         </div>
                         <div className="flex items-center justify-between gap-2">
-                          <span style={{ color: 'var(--fp-3)' }}>Trusted Curators</span>
+                          <span className="text-[var(--v2-ink-muted)]">Trusted Curators</span>
                           {trustedBy.length > 0 ? (
-                            <span className="inline-flex items-center -space-x-1.5 hover:space-x-1.5 transition-all duration-500 ease-out">
+                            <span className="inline-flex items-center -space-x-1.5 hover:space-x-1 transition-[gap] duration-300 ease-out">
                               {trustedBy.map((c, index) => (
                                 <span
                                   key={c.name}
                                   title={c.name}
-                                  className="relative transition-all duration-300 ease-out rounded-full ring-2 ring-[#0b0d18] shadow-[0_4px_12px_rgba(0,0,0,0.45)] hover:scale-125 hover:z-30 cursor-pointer shrink-0"
+                                  className="relative transition-transform duration-200 ease-out rounded-full ring-2 ring-[var(--v2-surface-solid)] shadow-sm hover:scale-125 hover:z-30 cursor-pointer shrink-0"
                                   style={{ zIndex: trustedBy.length + 1 - index }}
                                 >
                                   {c.imageUrl ? (
                                     <img
                                       src={c.imageUrl}
                                       alt={c.name}
-                                      className="w-5 h-5 rounded-full object-cover bg-[#141727] block"
+                                      className="w-5 h-5 rounded-full object-cover bg-[var(--v2-surface-subtle)] block"
                                     />
                                   ) : (
-                                    <span
-                                      className="inline-flex items-center justify-center w-5 h-5 rounded-full text-[9px] font-semibold"
-                                      style={{ background: 'rgba(172, 198, 233, 0.16)', color: 'var(--secondary-colors--sky-sync)' }}
-                                    >
+                                    <span className="inline-flex items-center justify-center w-5 h-5 rounded-full text-[9px] font-semibold bg-[var(--v2-accent-soft)] text-[var(--v2-accent-hover)]">
                                       {(c.name[0] || '?').toUpperCase()}
                                     </span>
                                   )}
@@ -1766,7 +1655,7 @@ export default function BorrowActionModal({
                               ))}
                             </span>
                           ) : (
-                            <span className="tabular-nums font-medium text-white" style={{ fontFamily: 'var(--fonts--space-grotesk)' }}>
+                            <span className="v2-tabular font-semibold text-[var(--v2-ink)]">
                               None indexed
                             </span>
                           )}
@@ -1780,31 +1669,51 @@ export default function BorrowActionModal({
 
             {/* ── RIGHT COLUMN: Unified Action Panel ── */}
             <form onSubmit={handleSubmit} className="space-y-3 min-w-0">
+              {!isEvmSignerReady && (
+                <p
+                  className="text-xs px-3 py-2 rounded-lg border"
+                  role="status"
+                  style={{
+                    color: 'var(--v2-testnet)',
+                    background: 'var(--v2-testnet-soft)',
+                    borderColor: 'rgba(163, 81, 10, 0.22)',
+                  }}
+                >
+                  Connect an EVM browser wallet to sign on Arc. Passkey and Circle wallets cannot sign here.
+                </p>
+              )}
+              {isAave && activeMarket && (
+                <div className="text-xs v2-tabular text-[var(--v2-ink-muted)]">
+                  {activeMarket.spokeName} · {shortAddress(activeMarket.spokeAddress ?? '')} · {loanSymbol}
+                  {aaveAction === 'borrow' && aaveCollaterals.map(c => (
+                    <span key={c.reserveId ?? c.symbol}> · {c.symbol} {formatPct(c.collateralFactor, 0)}</span>
+                  ))}
+                </div>
+              )}
               {/* Aave V4 Borrow / Repay Switcher */}
               {isAave && (
-                <div
-                  className="grid grid-cols-2 p-1 rounded-full"
-                  style={{ background: 'rgba(255, 255, 255, 0.04)', border: '1px solid rgba(255, 255, 255, 0.07)' }}
-                >
+                <div className="grid grid-cols-2 p-1 rounded-full bg-[var(--v2-surface-subtle)] border border-[var(--v2-border)]">
                   {(['borrow', 'repay'] as const).map((tab) => {
                     const active = aaveAction === tab
                     return (
                       <button
                         key={tab}
                         type="button"
+                        disabled={tab === 'borrow' ? activeMarket?.canBorrow === false : !aaveDebt || aaveBorrowPosition?.canRepay === false}
                         onClick={() => {
+                          if (isSubmitting || (aaveSuppliedStep && tab === 'borrow')) return
                           setAaveAction(tab)
                           setAmount('')
                           setAaveUseMax(false)
-                          setAaveSuppliedStep(null)
-                          setMaxReserveNotice(null)
+
                           setError(null)
                         }}
-                        className="py-1.5 rounded-full text-xs font-semibold capitalize transition-all cursor-pointer"
+                        className="py-1.5 rounded-full text-xs font-semibold capitalize transition-[background-color,border-color,color] duration-150 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed v2-focus-ring"
                         style={{
-                          color: active ? '#ffffff' : 'var(--fp-3)',
-                          background: active ? 'rgba(152, 150, 255, 0.22)' : 'transparent',
-                          border: active ? '1px solid rgba(152, 150, 255, 0.38)' : '1px solid transparent',
+                          color: active ? 'var(--v2-accent-hover)' : 'var(--v2-ink-muted)',
+                          background: active ? 'var(--v2-surface-solid)' : 'transparent',
+                          border: active ? '1px solid rgba(11, 83, 191, 0.18)' : '1px solid transparent',
+                          boxShadow: active ? '0 2px 6px -2px rgba(11, 26, 51, 0.12)' : 'none',
                         }}
                       >
                         {tab}
@@ -1818,25 +1727,21 @@ export default function BorrowActionModal({
               {!isAave && !isMarketMode && (
                 <div className="space-y-2.5">
                   <div className="flex items-center justify-between text-[11px]">
-                    <span style={{ fontFamily: 'var(--fonts--space-mono)', color: 'var(--fp-3)' }}>
+                    <span className="text-[var(--v2-ink-muted)]" style={{ fontFamily: 'var(--v2-font-mono)' }}>
                       Loan #{activeLoan!.loanId.slice(0, 8)}
                     </span>
                     <span
-                      className="px-2 py-0.5 rounded-full text-[10px] font-semibold tabular-nums"
+                      className="px-2 py-0.5 rounded-full text-[10px] font-semibold v2-tabular bg-[var(--v2-surface-subtle)]"
                       style={{
-                        fontFamily: 'var(--fonts--space-mono)',
+                        fontFamily: 'var(--v2-font-mono)',
                         color: hfColor,
-                        background: 'rgba(255, 255, 255, 0.04)',
                         border: `1px solid ${hfColor}`,
                       }}
                     >
                       HF: {formatHealthFactor(activeLoan?.healthFactor)}x
                     </span>
                   </div>
-                  <div
-                    className="grid grid-cols-3 p-1 rounded-full"
-                    style={{ background: 'rgba(255, 255, 255, 0.04)', border: '1px solid rgba(255, 255, 255, 0.07)' }}
-                  >
+                  <div className="grid grid-cols-3 p-1 rounded-full bg-[var(--v2-surface-subtle)] border border-[var(--v2-border)]">
                     {([
                       { id: 'repay', label: 'Repay' },
                       { id: 'collateral', label: 'Add Collateral' },
@@ -1850,14 +1755,15 @@ export default function BorrowActionModal({
                           onClick={() => {
                             setLoanAction(tab.id)
                             setAmount('')
-                            setMaxReserveNotice(null)
+
                             setError(null)
                           }}
-                          className="py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer"
+                          className="py-1.5 rounded-full text-xs font-semibold transition-[background-color,border-color,color] duration-150 cursor-pointer v2-focus-ring"
                           style={{
-                            color: active ? '#ffffff' : 'var(--fp-3)',
-                            background: active ? 'rgba(152, 150, 255, 0.22)' : 'transparent',
-                            border: active ? '1px solid rgba(152, 150, 255, 0.38)' : '1px solid transparent',
+                            color: active ? 'var(--v2-accent-hover)' : 'var(--v2-ink-muted)',
+                            background: active ? 'var(--v2-surface-solid)' : 'transparent',
+                            border: active ? '1px solid rgba(11, 83, 191, 0.18)' : '1px solid transparent',
+                            boxShadow: active ? '0 2px 6px -2px rgba(11, 26, 51, 0.12)' : 'none',
                           }}
                         >
                           {tab.label}
@@ -1871,7 +1777,7 @@ export default function BorrowActionModal({
               {/* Aave V4 Spoke Collateral Selector (when multiple collaterals exist) */}
               {isAaveBorrowMode && aaveCollaterals.length > 1 && (
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px]" style={{ color: 'var(--fp-3)' }}>
+                  <span className="text-[11px] font-medium text-[var(--v2-ink-muted)]">
                     Collateral Asset
                   </span>
                   <div className="flex items-center gap-1.5 flex-wrap justify-end">
@@ -1885,14 +1791,14 @@ export default function BorrowActionModal({
                           onClick={() => {
                             setAaveCollateralIdx(idx)
                             setAmount('')
-                            setMaxReserveNotice(null)
+
                             setError(null)
                           }}
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium transition-all cursor-pointer disabled:opacity-50"
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold transition-[background-color,border-color,color] duration-150 cursor-pointer disabled:opacity-50 v2-focus-ring"
                           style={{
-                            color: active ? '#ffffff' : 'var(--fp-3)',
-                            background: active ? 'rgba(152, 150, 255, 0.22)' : 'rgba(255, 255, 255, 0.04)',
-                            border: active ? '1px solid rgba(152, 150, 255, 0.45)' : '1px solid rgba(255, 255, 255, 0.08)',
+                            color: active ? 'var(--v2-accent-hover)' : 'var(--v2-ink-muted)',
+                            background: active ? 'var(--v2-accent-soft)' : 'var(--v2-surface-solid)',
+                            border: active ? '1px solid rgba(11, 83, 191, 0.28)' : '1px solid var(--v2-border)',
                           }}
                         >
                           <TokenCircle symbol={c.symbol} logoUri={c.logoUri} size={20} />
@@ -1906,24 +1812,72 @@ export default function BorrowActionModal({
 
               {/* Step-1 Collateral Supplied Recovery Banner (Aave V4) */}
               {isAaveBorrowMode && aaveSuppliedStep && (
-                <div
-                  className="flex items-start gap-2.5 p-3 rounded-xl text-xs"
-                  style={{
-                    background: 'rgba(134, 239, 172, 0.08)',
-                    border: '1px solid rgba(134, 239, 172, 0.3)',
-                    color: 'var(--earned-green)',
-                  }}
-                >
+                <div className="flex items-start gap-2.5 p-3 rounded-xl text-xs bg-[var(--v2-mainnet-soft)] border border-[var(--v2-mainnet)]/25 text-[var(--v2-mainnet-text)]">
                   <Check size={14} className="shrink-0 mt-0.5" />
                   <span className="leading-relaxed">
-                    {aaveSuppliedStep.amount} {aaveSuppliedStep.symbol} supplied as collateral ({shortAddress(aaveSuppliedStep.txHash)}). Confirm below to finish borrowing.
+                    {aaveSuppliedStep.amount} {aaveSuppliedStep.symbol} ·{' '}
+                    <a
+                      href={getExplorerTxUrl('Arc', aaveSuppliedStep.txHash, 'mainnet')}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="underline font-mono"
+                    >
+                      {shortAddress(aaveSuppliedStep.txHash)}
+                    </a>
+                    {!aaveSuppliedStep.confirmed ? ' Waiting for confirmation.' : awaitingCollateral ? ' Waiting for Aave to index the collateral.' : ' Review the updated amount and confirm to finish borrowing.'}
                   </span>
                 </div>
               )}
 
+              {aaveSuppliedStep?.confirmed && (
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    className="inline-flex items-center px-3 py-1.5 rounded-full bg-[var(--v2-surface-subtle)] border border-[var(--v2-border)] text-xs font-semibold text-[var(--v2-ink)] hover:bg-[var(--v2-accent-soft)] transition-colors cursor-pointer v2-focus-ring"
+                    onClick={() => onManageCollateral?.(aaveSuppliedStep.reserveId)}
+                  >
+                    Manage collateral
+                  </button>
+                  {awaitingCollateral && (
+                    <button
+                      type="button"
+                      disabled={isRefreshingCollateral || isSubmitting}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--v2-surface-subtle)] border border-[var(--v2-border)] text-xs font-semibold text-[var(--v2-ink)] hover:bg-[var(--v2-accent-soft)] transition-colors cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed v2-focus-ring"
+                      onClick={async () => {
+                        setIsRefreshingCollateral(true)
+                        setError(null)
+                        try {
+                          if (onRefresh) await onRefresh()
+                          else onSuccess()
+                        } catch (err) {
+                          setError(err instanceof Error ? err.message : 'Could not refresh Aave positions.')
+                        } finally {
+                          setIsRefreshingCollateral(false)
+                        }
+                      }}
+                    >
+                      <RefreshCw size={12} aria-hidden="true" className={isRefreshingCollateral ? 'arcis-spin' : ''} />
+                      <span>{isRefreshingCollateral ? 'Refreshing…' : 'Refresh'}</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={isSubmitting}
+                    className="inline-flex items-center px-3 py-1.5 rounded-full bg-[var(--v2-surface-subtle)] border border-[var(--v2-border)] text-xs font-semibold text-[var(--v2-ink-muted)] hover:text-[var(--v2-ink)] hover:bg-[var(--v2-accent-soft)] transition-colors cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed v2-focus-ring"
+                    onClick={() => {
+                      localStorage.removeItem(recoveryKey)
+                      setAaveSuppliedStep(null)
+                      setError(null)
+                    }}
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              )}
               {/* Primary Editable Input Box */}
               {needsAmount || isAaveBorrowMode ? (
                 <AssetInputPanel
+                  surface="light"
                   label={
                     isAave
                       ? aaveAction === 'borrow'
@@ -1937,71 +1891,36 @@ export default function BorrowActionModal({
                   }
                   amount={aaveSuppliedStep ? aaveSuppliedStep.amount : amount}
                   onAmountChange={handleAmountChange}
-                  maxDecimals={8}
+                  maxDecimals={inputDecimals}
                   placeholder="0.00"
                   tokenSymbol={activeTokenSymbol}
                   tokenIcon={resolveAssetIcon(activeTokenSymbol, activeTokenLogo)}
                   tokenListAvailable={false}
-                  balance={
-                    isAave && aaveAction === 'repay'
-                      ? walletConnected
-                        ? isLoadingBalance
-                          ? '…'
-                          : formatCompactAmount(aaveMaxRepay)
-                        : undefined
-                      : isAaveBorrowMode || isMarketMode || loanAction === 'collateral'
-                        ? walletConnected
-                          ? isLoadingBalance
-                            ? '…'
-                            : maxCollateralSpendable !== null
-                              ? formatCompactAmount(maxCollateralSpendable)
-                              : undefined
-                          : undefined
-                        : loanAction === 'repay' && activeLoan
-                          ? activeLoan.borrowedNumber.toFixed(4)
-                          : undefined
-                  }
-                  onMaxClick={
-                    aaveSuppliedStep
-                      ? undefined
-                      : isAave && aaveAction === 'repay'
-                        ? walletConnected && aaveMaxRepay > 0
-                          ? () => { void handleSetMax() }
-                          : undefined
-                        : isAaveBorrowMode || isMarketMode || loanAction === 'collateral'
-                          ? walletConnected && collateralBalance !== null && collateralBalance > 0
-                            ? () => { void handleSetMax() }
-                            : undefined
-                          : loanAction === 'repay' && activeLoan
-                            ? () => { void handleSetMax() }
-                            : undefined
-                  }
+                  balance={walletConnected && spending.data ? cap.max : '—'}
+                  onMaxClick={walletConnected && cap.cap > 0n && !aaveSuppliedStep ? () => handleQuickPercentage(100) : undefined}
                   quickPercentages={aaveSuppliedStep ? undefined : [25, 50, 75, 100]}
                   onSelectPercentage={aaveSuppliedStep ? undefined : handleQuickPercentage}
                   fiatEstimate={inputUsd !== null ? `≈ ${formatCompactUsd(inputUsd)} USD` : ''}
-                  disabled={isSubmitting || isResolvingMax || Boolean(aaveSuppliedStep)}
+                  disabled={isSubmitting || spending.loading || Boolean(aaveSuppliedStep)}
                   readOnly={Boolean(aaveSuppliedStep)}
                   error={exceedsCollateralBalance || aaveExceedsLimit}
                   gasReserveNotice={amount ? maxReserveNotice : null}
                 />
               ) : (
-                <div
-                  className="rounded-2xl p-4 space-y-2 text-xs"
-                  style={{ background: 'rgba(11, 13, 24, 0.85)', border: '1px solid rgba(255, 255, 255, 0.08)' }}
-                >
+                <div className="rounded-xl p-4 space-y-2 text-xs bg-[#F7FAFF] border border-[var(--v2-border)]">
                   <div className="flex items-center justify-between">
-                    <span style={{ color: 'var(--fp-3)' }}>Full Debt to Repay</span>
-                    <span className="font-mono font-semibold text-white">
-                      {activeLoan?.borrowedAmount} {loanSymbol}
+                    <span className="text-[var(--v2-ink-muted)]">Full Debt to Repay</span>
+                    <span className="font-mono font-semibold text-[var(--v2-ink)] v2-tabular">
+                      {activeLoan?.borrowedAmount || '—'} {loanSymbol}
                     </span>
                   </div>
                   <div className="flex items-center justify-between">
-                    <span style={{ color: 'var(--fp-3)' }}>Collateral Returned</span>
-                    <span className="font-mono font-semibold" style={{ color: 'var(--earned-green)' }}>
-                      {activeLoan?.collateralAmount} {collateralSymbol}
+                    <span className="text-[var(--v2-ink-muted)]">Collateral Returned</span>
+                    <span className="font-mono font-semibold text-[var(--v2-mainnet-text)] v2-tabular">
+                      {activeLoan?.collateralAmount || '—'} {collateralSymbol}
                     </span>
                   </div>
-                  <p className="text-[11px] pt-2 border-t border-white/[0.06]" style={{ color: 'var(--fp-4)' }}>
+                  <p className="text-[11px] pt-2 border-t border-[var(--v2-border)] text-[var(--v2-ink-muted)]">
                     Repays 100% of principal + accrued interest and unlocks your full {collateralSymbol} collateral atomically.
                   </p>
                 </div>
@@ -2011,10 +1930,11 @@ export default function BorrowActionModal({
               {(isAaveBorrowMode || (!isAave && isMarketMode)) && (
                 <div className="space-y-2">
                   <AssetInputPanel
+                    surface="light"
                     label="Borrow"
                     amount={
                       computedBorrowNum > 0
-                        ? computedBorrowNum.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+                        ? computedBorrowStr
                         : '0.00'
                     }
                     readOnly={true}
@@ -2025,10 +1945,10 @@ export default function BorrowActionModal({
                     tokenListAvailable={false}
                     balance={
                       isAaveBorrowMode
-                        ? formatCompactAmount(aaveExistingBorrowable)
+                        ? formatCompactAmount(aaveUserReserveState?.borrowable)
                         : formatCompactAmount(activeMarket?.liquidityAmount)
                     }
-                    fiatEstimate={`${borrowPreviewUsd !== null ? `≈ ${formatCompactUsd(borrowPreviewUsd)} USD · ` : ''}Target HF: ${formatHealthFactor(isAaveBorrowMode ? targetHf : (borrowEstimate?.resultingHf ?? targetHf))}x${(isAaveBorrowMode ? aaveBorrowQuote?.cappedByLiquidity : borrowEstimate?.cappedByLiquidity) ? ' · Capped by liquidity' : ''}`}
+                    fiatEstimate={`${borrowPreviewUsd !== null ? `≈ ${formatCompactUsd(borrowPreviewUsd)} USD · ` : ''}Target HF: ${formatHealthFactor(targetHf)}x${(isAaveBorrowMode ? aaveBorrowQuote?.cappedByLiquidity : borrowEstimate?.cappedByLiquidity) ? ' · Capped by liquidity' : ''}`}
                     disabled={isSubmitting}
                   />
 
@@ -2039,12 +1959,12 @@ export default function BorrowActionModal({
                         <button
                           key={preset.hf}
                           type="button"
-                          onClick={() => setTargetHf(preset.hf)}
-                          className="px-2 py-1.5 rounded-xl text-[11px] font-medium transition-all cursor-pointer"
+                          disabled={isSubmitting} onClick={() => setTargetHf(preset.hf)}
+                          className="px-2 py-1.5 rounded-full text-[11px] font-semibold transition-[background-color,border-color,color] duration-150 cursor-pointer v2-focus-ring"
                           style={{
-                            color: active ? '#ffffff' : 'var(--fp-3)',
-                            background: active ? 'rgba(152, 150, 255, 0.22)' : 'rgba(255, 255, 255, 0.03)',
-                            border: active ? '1px solid rgba(152, 150, 255, 0.45)' : '1px solid rgba(255, 255, 255, 0.07)',
+                            color: active ? 'var(--v2-accent-hover)' : 'var(--v2-ink-muted)',
+                            background: active ? 'var(--v2-accent-soft)' : 'var(--v2-surface-solid)',
+                            border: active ? '1px solid rgba(11, 83, 191, 0.28)' : '1px solid var(--v2-border)',
                           }}
                         >
                           {preset.label}
@@ -2056,16 +1976,13 @@ export default function BorrowActionModal({
               )}
 
               {/* Unified Summary Rows */}
-              <div
-                className="rounded-2xl p-3.5 space-y-2 text-xs"
-                style={{ background: 'rgba(255, 255, 255, 0.02)', border: '1px solid rgba(255, 255, 255, 0.06)' }}
-              >
+              <div className="rounded-xl p-3.5 space-y-2 text-xs bg-[#F7FAFF] border border-[var(--v2-border)] text-[var(--v2-ink-muted)]">
                 {isAave ? (
                   aaveAction === 'borrow' ? (
                     <>
                       <div className="flex items-center justify-between gap-2">
-                        <span style={{ color: 'var(--fp-3)' }}>Collateral ({collateralSymbol})</span>
-                        <span className="tabular-nums font-medium text-white" style={{ fontFamily: 'var(--fonts--space-grotesk)' }}>
+                        <span>Collateral ({collateralSymbol})</span>
+                        <span className="v2-tabular font-semibold text-[var(--v2-ink)]">
                           {aaveSuppliedStep
                             ? `${formatCompactAmount(Number.parseFloat(aaveSuppliedStep.amount))} ${collateralSymbol}`
                             : numericAmount > 0
@@ -2074,44 +1991,48 @@ export default function BorrowActionModal({
                         </span>
                       </div>
                       <div className="flex items-center justify-between gap-2">
-                        <span style={{ color: 'var(--fp-3)' }}>Loan ({loanSymbol})</span>
-                        <span className="tabular-nums font-medium text-white" style={{ fontFamily: 'var(--fonts--space-grotesk)' }}>
+                        <span>Loan ({loanSymbol})</span>
+                        <span className="v2-tabular font-semibold text-[var(--v2-ink)]">
                           {computedBorrowNum > 0
-                            ? computedBorrowNum.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+                            ? computedBorrowStr
                             : '0.00'}
                         </span>
                       </div>
                       <div className="flex items-center justify-between gap-2">
-                        <span style={{ color: 'var(--fp-3)' }}>Est. LTV / Max CF</span>
-                        <span className="tabular-nums font-medium" style={{ fontFamily: 'var(--fonts--space-grotesk)', color: 'var(--secondary-colors--sky-sync)' }}>
+                        <span>Est. LTV / Selected CF</span>
+                        <span className="v2-tabular font-semibold text-[var(--v2-accent-hover)]">
                           {estimatedLtvPct !== null ? `${estimatedLtvPct.toFixed(2)}%` : '—'} / {aaveCollateralFactor != null ? formatPct(aaveCollateralFactor, 2) : '—'}
                         </span>
                       </div>
                       {aaveExistingBorrowable > 0 && (
                         <div className="flex items-center justify-between gap-2">
-                          <span style={{ color: 'var(--fp-3)' }}>Borrowable (Existing)</span>
-                          <span className="tabular-nums font-medium" style={{ fontFamily: 'var(--fonts--space-grotesk)', color: 'var(--earned-green)' }}>
-                            {formatCompactAmount(aaveExistingBorrowable)} {loanSymbol}
+                          <span>Borrowable (Existing)</span>
+                          <span className="v2-tabular font-semibold text-[var(--v2-mainnet-text)]">
+                            {formatCompactAmount(aaveUserReserveState?.borrowable)} {loanSymbol}
                           </span>
                         </div>
                       )}
                       {aaveSpokePosition?.healthFactor != null && (
                         <div className="flex items-center justify-between gap-2">
-                          <span style={{ color: 'var(--fp-3)' }}>Current Spoke HF</span>
-                          <span className="tabular-nums font-medium text-white" style={{ fontFamily: 'var(--fonts--space-grotesk)' }}>
+                          <span>Current Spoke HF</span>
+                          <span className="v2-tabular font-semibold text-[var(--v2-ink)]">
                             {formatHealthFactor(aaveSpokePosition.healthFactor)}x
                           </span>
                         </div>
                       )}
                       <div className="flex items-center justify-between gap-2">
-                        <span style={{ color: 'var(--fp-3)' }}>Pool Liquidity</span>
-                        <span className="tabular-nums font-medium text-white" style={{ fontFamily: 'var(--fonts--space-grotesk)' }}>
+                        <span>{isAave ? 'Reserve borrowable' : 'Pool Liquidity'}</span>
+                        <span className="v2-tabular font-semibold text-[var(--v2-ink)]">
                           {activeMarket ? `${formatCompactAmount(activeMarket.liquidityAmount)} ${loanSymbol}` : '—'}
                         </span>
                       </div>
-                      <p className="text-[11px] pt-2 border-t border-white/[0.06] leading-relaxed" style={{ color: 'var(--fp-4)' }}>
+                      <p className="text-[11px] pt-2 border-t border-[var(--v2-border)] leading-relaxed text-[var(--v2-ink-muted)]">
                         {aaveSuppliedStep
-                          ? `Collateral is confirmed on the ${activeMarket?.spokeName || 'Main'} Spoke. Confirm borrow to complete.`
+                          ? !aaveSuppliedStep.confirmed
+                            ? `Waiting for collateral confirmation on the ${activeMarket?.spokeName || 'Main'} Spoke.`
+                            : awaitingCollateral
+                              ? `Waiting for Aave to index your collateral on the ${activeMarket?.spokeName || 'Main'} Spoke.`
+                              : `Collateral is confirmed on the ${activeMarket?.spokeName || 'Main'} Spoke. Confirm borrow to complete.`
                           : aaveCanBorrowExistingOnly
                             ? `Uses your existing collateral on the ${activeMarket?.spokeName || 'Main'} Spoke (single borrow transaction).`
                             : `Requires 2 steps on the ${activeMarket?.spokeName || 'Main'} Spoke: supply ${collateralSymbol} as collateral, then borrow ${loanSymbol}.`}
@@ -2120,26 +2041,26 @@ export default function BorrowActionModal({
                   ) : (
                     <>
                       <div className="flex items-center justify-between gap-2">
-                        <span style={{ color: 'var(--fp-3)' }}>Your Debt</span>
-                        <span className="tabular-nums font-medium text-white" style={{ fontFamily: 'var(--fonts--space-grotesk)' }}>
+                        <span>Your Debt</span>
+                        <span className="v2-tabular font-semibold text-[var(--v2-ink)]">
                           {numericAmount > 0
                             ? `${formatCompactAmount(aaveDebt)} → ${formatCompactAmount(Math.max(0, aaveDebt - numericAmount))} ${loanSymbol}`
                             : `${formatCompactAmount(aaveDebt)} ${loanSymbol}`}
                         </span>
                       </div>
                       <div className="flex items-center justify-between gap-2">
-                        <span style={{ color: 'var(--fp-3)' }}>Wallet Balance</span>
-                        <span className="tabular-nums font-medium text-white" style={{ fontFamily: 'var(--fonts--space-grotesk)' }}>
+                        <span>Wallet Balance</span>
+                        <span className="v2-tabular font-semibold text-[var(--v2-ink)]">
                           {walletConnected ? `${formatCompactAmount(aaveWalletBal)} ${loanSymbol}` : '—'}
                         </span>
                       </div>
                       <div className="flex items-center justify-between gap-2">
-                        <span style={{ color: 'var(--fp-3)' }}>Max Collateral Factor</span>
-                        <span className="tabular-nums font-medium" style={{ fontFamily: 'var(--fonts--space-grotesk)', color: 'var(--secondary-colors--sky-sync)' }}>
-                          {aaveCollaterals.length > 0 ? formatPct(activeMarket?.lltv, 2) : '—'}
+                        <span>Weighted Collateral Factor</span>
+                        <span className="v2-tabular font-semibold text-[var(--v2-accent-hover)]">
+                          {formatPct(aaveSpokePosition?.averageCollateralFactor)}
                         </span>
                       </div>
-                      <p className="text-[11px] pt-2 border-t border-white/[0.06] leading-relaxed" style={{ color: 'var(--fp-4)' }}>
+                      <p className="text-[11px] pt-2 border-t border-[var(--v2-border)] leading-relaxed text-[var(--v2-ink-muted)]">
                         If ERC-20 allowance is insufficient, your wallet will prompt for an approval transaction before repayment.
                       </p>
                     </>
@@ -2147,39 +2068,38 @@ export default function BorrowActionModal({
                 ) : (
                   <>
                     <div className="flex items-center justify-between gap-2">
-                      <span style={{ color: 'var(--fp-3)' }}>Collateral ({collateralSymbol})</span>
-                      <span className="tabular-nums font-medium text-white" style={{ fontFamily: 'var(--fonts--space-grotesk)' }}>
+                      <span>Collateral ({collateralSymbol})</span>
+                      <span className="v2-tabular font-semibold text-[var(--v2-ink)]">
                         {isMarketMode
-                          ? numericAmount > 0
-                            ? formatCompactAmount(numericAmount)
-                            : '0.00'
+                          ? current
+                            ? current.data.collateral
+                            : '—'
                           : formatCompactAmount(activeLoan?.collateralNumber)}
                       </span>
                     </div>
                     <div className="flex items-center justify-between gap-2">
-                      <span style={{ color: 'var(--fp-3)' }}>Loan ({loanSymbol})</span>
-                      <span className="tabular-nums font-medium text-white" style={{ fontFamily: 'var(--fonts--space-grotesk)' }}>
+                      <span>Loan ({loanSymbol})</span>
+                      <span className="v2-tabular font-semibold text-[var(--v2-ink)]">
                         {isMarketMode
                           ? computedBorrowNum > 0
-                            ? computedBorrowNum.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+                            ? computedBorrowStr
                             : '0.00'
                           : formatCompactAmount(activeLoan?.borrowedNumber)}
                       </span>
                     </div>
                     <div className="flex items-center justify-between gap-2">
-                      <span style={{ color: 'var(--fp-3)' }}>Est. LTV / Liq. LTV</span>
-                      <span className="tabular-nums font-medium" style={{ fontFamily: 'var(--fonts--space-grotesk)', color: 'var(--secondary-colors--sky-sync)' }}>
+                      <span>Est. LTV / Liq. LTV</span>
+                      <span className="v2-tabular font-semibold text-[var(--v2-accent-hover)]">
                         {estimatedLtvPct !== null ? `${estimatedLtvPct.toFixed(2)}%` : '—'} / {formatPct(activeMarket?.lltv, 2)}
                       </span>
                     </div>
-                    {(borrowEstimate?.estLiqPrice || activeLoan?.liquidationPrice) && (
+                    {(current?.data.liquidation || activeLoan?.liquidationPrice) && (
                       <div className="flex items-center justify-between gap-2">
-                        <span style={{ color: 'var(--fp-3)' }}>Est. Liquidation Price</span>
-                        <span className="tabular-nums font-medium" style={{ fontFamily: 'var(--fonts--space-grotesk)', color: 'var(--secondary-colors--blockstream-gold)' }}>
-                          {borrowEstimate?.estLiqPrice
-                            ? `$${borrowEstimate.estLiqPrice.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-                            : activeLoan?.liquidationPrice}{' '}
-                          {loanSymbol}
+                        <span>Est. Liquidation Price</span>
+                        <span className="v2-tabular font-semibold text-[var(--v2-testnet)]">
+                          {current?.data.liquidation
+                            ? current.data.liquidation.amount + ' ' + current.data.liquidation.token
+                            : activeLoan?.liquidationPrice + ' ' + (activeLoan?.liquidationPriceSymbol ?? loanSymbol)}
                         </span>
                       </div>
                     )}
@@ -2190,14 +2110,7 @@ export default function BorrowActionModal({
               {/* Low Health Factor Warning (Morpho) */}
               {!isAave && ((isMarketMode && targetHf < 1.35) ||
                 (!isMarketMode && activeLoan?.healthFactor !== null && (activeLoan?.healthFactor ?? 99) < 1.35)) && (
-                  <div
-                    className="flex items-start gap-2.5 p-3 rounded-xl text-xs"
-                    style={{
-                      background: 'rgba(233, 161, 63, 0.1)',
-                      border: '1px solid rgba(233, 161, 63, 0.35)',
-                      color: 'var(--secondary-colors--blockstream-gold)',
-                    }}
-                  >
+                  <div className="flex items-start gap-2.5 p-3 rounded-xl text-xs bg-[var(--v2-testnet-soft)] border border-[var(--v2-testnet)]/25 text-[var(--v2-testnet)]">
                     <ShieldAlert size={15} className="shrink-0 mt-0.5" />
                     <span>
                       Low health factor carries elevated liquidation risk if {collateralSymbol} price drops relative to {loanSymbol}.
@@ -2205,36 +2118,78 @@ export default function BorrowActionModal({
                   </div>
                 )}
 
+              {!isAave && isMarketMode && current && (
+                <div className="rounded-xl p-3 text-xs v2-tabular bg-[var(--v2-surface-subtle)] border border-[var(--v2-border)] text-[var(--v2-ink)] space-y-1" role="status">
+                  <p>Collateral limit {amount} {collateralSymbol} · Quoted {current.data.collateral} · Slippage 0%</p>
+                  <p>Gross {current.data.gross} · Fees {current.data.fee} · Receive {current.data.net} {loanSymbol}</p>
+                  <p>Quoted health factor {current.data.health ?? 'Unavailable'}</p>
+                  <p className="text-[var(--v2-ink-muted)]">Circle sizes the collateral. Your target is a minimum for accepting this quote.</p>
+                  {!current.data.allowed && <p className="text-[var(--v2-danger)] font-medium">Quote exceeds collateral or falls below your health target.</p>}
+                </div>
+              )}
+              {reviewError && <p role="status" className="text-xs text-[var(--v2-testnet)]">{reviewError}</p>}
+              {!isAave && isMarketMode && numericAmount > 0 && !isSubmitting && (
+                <button
+                  type="button"
+                  className="inline-flex items-center px-3.5 py-1.5 rounded-full bg-[var(--v2-surface-subtle)] border border-[var(--v2-border)] text-xs font-semibold text-[var(--v2-ink)] hover:bg-[var(--v2-accent-soft)] transition-colors cursor-pointer v2-focus-ring"
+                  onClick={() => setQuoteVersion(v => v + 1)}
+                >
+                  Refresh quote
+                </button>
+              )}
+              {!isAave && batchId && (
+                <button
+                  type="button"
+                  className="inline-flex items-center px-3.5 py-1.5 rounded-full bg-[var(--v2-testnet-soft)] border border-[var(--v2-testnet)]/25 text-xs font-semibold text-[var(--v2-testnet)] hover:opacity-90 break-all cursor-pointer v2-focus-ring"
+                  onClick={async () => {
+                    const status = await checkBatch(provider, batchId).catch(() => 'pending')
+                    if (status !== 'pending') {
+                      localStorage.removeItem(batchKey)
+                      setBatchId('')
+                      onSuccess()
+                    }
+                    setError('Batch ' + status + '. Check your wallet and refreshed position.')
+                  }}
+                >
+                  Check pending batch {batchId}
+                </button>
+              )}
+              {isAaveBorrowStep2 && spending.data?.gasShort && (
+                <div
+                  role="alert"
+                  className="flex items-start gap-2 p-3 rounded-xl text-xs bg-[var(--v2-danger-soft)] border border-[var(--v2-danger)]/25 text-[var(--v2-danger)]"
+                >
+                  <AlertTriangle size={14} className="shrink-0 mt-0.5" />
+                  <span>Insufficient native USDC for Arc Mainnet gas fees. Top up USDC to finish borrowing.</span>
+                </div>
+              )}
               {error && (
                 <div
                   role="alert"
-                  className="flex items-start gap-2 p-3 rounded-xl text-xs"
-                  style={{
-                    background: 'rgba(239, 68, 68, 0.1)',
-                    border: '1px solid rgba(239, 68, 68, 0.3)',
-                    color: '#f87171',
-                  }}
+                  className="flex items-start gap-2 p-3 rounded-xl text-xs bg-[var(--v2-danger-soft)] border border-[var(--v2-danger)]/25 text-[var(--v2-danger)]"
                 >
                   <AlertTriangle size={14} className="shrink-0 mt-0.5" />
                   <span>{error}</span>
                 </div>
               )}
 
+              {consent.notice}
               <FintechActionButton
+                surface="light"
                 type="submit"
                 disabled={
-                  !isEvmSignerReady ||
-                  isSubmitting ||
+                  !consent.ready || !isEvmSignerReady ||
+                  isSubmitting || !validSpend ||
                   (isAave
-                    ? !aaveReserveId ||
+                    ? !aaveReserveId || (aaveAction === "repay" && (!aaveDebt || aaveBorrowPosition?.canRepay === false)) ||
                       (aaveAction === 'borrow'
-                        ? (!aaveSuppliedStep && !aaveCanBorrowExistingOnly && (!activeAaveCollateral?.reserveId || activeAaveCollateral.canSupply === false || numericAmount <= 0 || exceedsCollateralBalance)) ||
+                        ? (!aaveSuppliedStep && !aaveCanBorrowExistingOnly && (!activeAaveCollateral?.reserveId || activeAaveCollateral.canSupply === false || !cap.accepts(amount))) ||
                           Boolean(aaveBorrowQuote?.missingPrice) ||
                           computedBorrowNum <= 0
-                        : !(aaveUseMax && aaveDebt > 0) && (numericAmount <= 0 || aaveExceedsLimit))
+                        : !(isAaveMaxRepay) && (numericAmount <= 0 || aaveExceedsLimit))
                     : (needsAmount && numericAmount <= 0) ||
                       exceedsCollateralBalance ||
-                      (isMarketMode && (isLoadingPreview || computedBorrowNum <= 0)))
+                      Boolean(batchId) || (isMarketMode && (!current?.data.allowed || isLoadingPreview || computedBorrowNum <= 0)))
                 }
                 loading={isSubmitting}
                 loadingText={isAave && stepText ? stepText : 'Signing Transaction…'}
@@ -2251,16 +2206,20 @@ export default function BorrowActionModal({
                             ? `Insufficient ${collateralSymbol} Balance`
                             : aaveBorrowQuote?.missingPrice
                               ? 'Price Unavailable'
-                              : aaveSuppliedStep && computedBorrowNum > 0
-                                ? `Retry Borrow ${computedBorrowNum.toLocaleString('en-US', { maximumFractionDigits: 2 })} ${loanSymbol}`
-                                : computedBorrowNum > 0
+                              : aaveSuppliedStep && !aaveSuppliedStep.confirmed
+                                ? 'Waiting for Confirmation…'
+                                : awaitingCollateral
+                                  ? 'Waiting for Indexing…'
+                                  : aaveSuppliedStep && computedBorrowNum > 0
+                                    ? `Confirm Borrow ${computedBorrowStr} ${loanSymbol}`
+                                    : computedBorrowNum > 0
                                   ? aaveCanBorrowExistingOnly
-                                    ? `Borrow ${computedBorrowNum.toLocaleString('en-US', { maximumFractionDigits: 2 })} ${loanSymbol}`
-                                    : `Supply & Borrow ${computedBorrowNum.toLocaleString('en-US', { maximumFractionDigits: 2 })} ${loanSymbol}`
+                                    ? `Borrow ${computedBorrowStr} ${loanSymbol}`
+                                    : `Supply & Borrow ${computedBorrowStr} ${loanSymbol}`
                                   : `Enter ${collateralSymbol} Collateral`
                           : aaveExceedsLimit
                             ? `Insufficient ${loanSymbol} Balance`
-                            : aaveUseMax && aaveDebt > 0
+                            : isAaveMaxRepay
                               ? `Repay MAX ${loanSymbol}`
                               : `Repay ${numericAmount > 0 ? `${amount} ` : ''}${loanSymbol}`
                       : exceedsCollateralBalance
@@ -2269,7 +2228,7 @@ export default function BorrowActionModal({
                           ? isLoadingPreview
                             ? 'Calculating Quote…'
                             : computedBorrowNum > 0
-                              ? `Borrow ${computedBorrowNum.toLocaleString('en-US', { maximumFractionDigits: 2 })} ${loanSymbol}`
+                              ? `Borrow ${computedBorrowStr} ${loanSymbol}`
                               : `Enter ${collateralSymbol} Collateral`
                           : loanAction === 'repay'
                             ? `Repay ${numericAmount > 0 ? `${amount} ` : ''}${loanSymbol}`
