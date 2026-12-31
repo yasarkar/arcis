@@ -1,15 +1,14 @@
 import { AppKit, Blockchain } from '@circle-fin/app-kit'
 import { createViemAdapterFromProvider, createViemAdapterFromPrivateKey } from '@circle-fin/adapter-viem-v2'
-import { createPublicClient, createWalletClient, defineChain, http, erc20Abi, formatUnits, numberToHex } from 'viem'
+import { createPublicClient, createWalletClient, http, erc20Abi, formatUnits, numberToHex } from 'viem'
 import type { SendParams } from '@circle-fin/app-kit'
-import { arcTestnet, ARC_METADATA, ARC_TESTNET_TOKENS, IS_TESTNET } from '../config/arcChain'
+import { arcTestnet, ARC_METADATA, ARC_TESTNET_TOKENS } from '../config/arcChain'
 import {
   ALL_NETWORKS,
   arcMainnet,
   getNetworkRpcUrls,
   getTokenAddress,
   MAINNET_NETWORKS,
-  TESTNET_NETWORKS,
   type NetworkMode,
 } from '../config/networks/networkRegistry'
 import { getDynamicArcGasOptions, type SpeedTier } from '../config/feeTiers'
@@ -34,8 +33,14 @@ const kit = new AppKit()
  * Guarantees that client.chain.id is always defined and RPC is valid.
  */
 export function resolveViemChainAndRpc(chain: any): { viemChain: any; rpcUrl: string } {
-  const chainId = chain?.chainId || chain?.id
-  const chainName = chain?.name || chain?.chain || ''
+  const value = chain?.chainId ?? chain?.id ?? chain
+  const numeric = typeof value === 'number' || (typeof value === 'string' && /^(?:0x[0-9a-f]+|\d+)$/i.test(value.trim()))
+  const chainId = numeric ? Number(value) : undefined
+  const chainName = chain?.name || chain?.chain || (typeof chain === 'string' ? chain.trim() : '')
+  if (chainId !== undefined && (
+    ((chainName === 'Arc' || chain?.chain === 'Arc') && chainId !== arcMainnet.id) ||
+    ((chainName === 'Arc_Testnet' || chain?.chain === 'Arc_Testnet') && chainId !== arcTestnet.id)
+  )) throw new Error('Conflicting Arc network identifiers.')
 
   // 1a. Explicit Arc Mainnet check (must never be hijacked to Arc Testnet)
   if (
@@ -83,32 +88,7 @@ export function resolveViemChainAndRpc(chain: any): { viemChain: any; rpcUrl: st
     }
   }
 
-  // 3. Fallback: construct a valid Viem Chain via defineChain
-  const isTargetMainnet = chain?.testnet === false || !IS_TESTNET
-  const fallbackNet = isTargetMainnet ? MAINNET_NETWORKS.Ethereum : TESTNET_NETWORKS.Ethereum_Sepolia
-  const rpc =
-    chain?.rpcEndpoints?.[0] ||
-    chain?.rpcUrls?.default?.http?.[0] ||
-    getNetworkRpcUrls(fallbackNet.key)[0] ||
-    ARC_METADATA.rpcHttpUrl
-  const fallbackViemChain = defineChain({
-    id: chainId || fallbackNet.chainId,
-    name: chainName || fallbackNet.name,
-    nativeCurrency: chain?.nativeCurrency || {
-      name: 'Ether',
-      symbol: 'ETH',
-      decimals: 18,
-    },
-    rpcUrls: {
-      default: { http: [rpc] },
-      public: { http: [rpc] },
-    },
-  })
-
-  return {
-    viemChain: fallbackViemChain,
-    rpcUrl: rpc,
-  }
+  throw new Error('Unsupported network. Select a registered chain before sending.')
 }
 
 /**
@@ -223,13 +203,13 @@ export function patchViemAdapterChainSwitch(adapter: any, walletProvider?: any):
  * of falling back to the SDK's own action — a refused amount must never become a
  * standing allowance through the best-effort fallback below.
  */
-export function patchViemAdapterAllowanceCeiling(adapter: any): any {
+export function patchViemAdapterAllowanceCeiling(adapter: any, allowanceMode: 'target' | 'earn' = 'target'): any {
   if (!adapter) return adapter
 
   const originalPrepareAction = adapter.prepareAction?.bind(adapter)
   if (!originalPrepareAction) return adapter
 
-  adapter.prepareAction = async function (action: string, params: any, ctx: any) {
+  adapter.prepareAction = async function (action: string, params: any, ctx: any, ...context: any[]) {
     if (
       action === 'usdc.increaseAllowance' ||
       action === 'token.increaseAllowance' ||
@@ -242,12 +222,18 @@ export function patchViemAdapterAllowanceCeiling(adapter: any): any {
       try {
         requestedAmount = BigInt(params?.amount ?? 0n)
       } catch {
-        return originalPrepareAction(action, params, ctx)
+        return originalPrepareAction(action, params, ctx, ...context)
       }
-      if (requestedAmount >= IMPLAUSIBLE_APPROVAL_UNITS) {
+      if (requestedAmount <= 0n || requestedAmount >= IMPLAUSIBLE_APPROVAL_UNITS) {
         throw new Error(
           'Refusing to prepare an ERC-20 allowance for an implausible amount (an unlimited approval was refused).'
         )
+      }
+
+      // Earn computes required - current + one raw unit to keep the slot warm.
+      // Preserve the delta and authorization without a second allowance read.
+      if (allowanceMode === 'earn' && action === 'usdc.increaseAllowance') {
+        return originalPrepareAction(action, params, ctx, ...context)
       }
 
       try {
@@ -356,7 +342,7 @@ export function patchViemAdapterAllowanceCeiling(adapter: any): any {
           console.log(
             `[ViemAdapter Approval] Preparing exact approval: action=${action}, amount=${safeAmount.toString()} ${tokenSymbol}`
           )
-          const prepared = await originalPrepareAction(action, modifiedParams, ctx)
+          const prepared = await originalPrepareAction(action, modifiedParams, ctx, ...context)
 
           // Intercept execute to record the new ceiling when user confirms in their wallet
           if (prepared && typeof prepared.execute === 'function') {
@@ -385,7 +371,7 @@ export function patchViemAdapterAllowanceCeiling(adapter: any): any {
       }
     }
 
-    return originalPrepareAction(action, params, ctx)
+    return originalPrepareAction(action, params, ctx, ...context)
   }
 
   return adapter
@@ -425,7 +411,7 @@ export function createHeadlessSessionAdapter(privateKey: string): any {
  * with robust Viem Chain resolution and custom RPC endpoints to avoid
  * SDK built-in RPC failures.
  */
-export async function createViemAdapter(provider: any): Promise<any> {
+export async function createViemAdapter(provider: any, allowanceMode: 'target' | 'earn' = 'target'): Promise<any> {
   if (!provider) {
     throw new Error('No provider available. Please connect your browser wallet first.')
   }
@@ -438,7 +424,7 @@ export async function createViemAdapter(provider: any): Promise<any> {
     },
   })
 
-  const patched = patchViemAdapterAllowanceCeiling(patchViemAdapterChainSwitch(adapter, provider))
+  const patched = patchViemAdapterAllowanceCeiling(patchViemAdapterChainSwitch(adapter, provider), allowanceMode)
   // Expose the EIP-1193 provider so downstream signers (e.g. swapService's Arc-native EOA path)
   // can build a wallet client from the exact provider the user connected — instead of reaching
   // for window.ethereum.

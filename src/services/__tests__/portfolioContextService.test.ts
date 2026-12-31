@@ -5,16 +5,18 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { POOL_CONTRACTS } from '../../config/poolsConfig'
 import { ARC_TOKENS } from '../../config/arcChain'
-import { getLivePortfolioSnapshot, invalidatePortfolioCache } from '../portfolioContextService'
+import { getLivePortfolioSnapshot, invalidatePortfolioCache, formatPortfolioForPrompt } from '../portfolioContextService'
 
 const mocks = vi.hoisted(() => ({
   resilientGetBalance: vi.fn(),
   resilientReadContract: vi.fn(),
   getGatewayBalances: vi.fn(),
+  getResilientPublicClient: vi.fn(() => ({})),
 }))
 
 vi.mock('../rpc', () => ({
   getArcPublicClient: () => ({}),
+  getResilientPublicClient: mocks.getResilientPublicClient,
   resilientGetBalance: mocks.resilientGetBalance,
   resilientReadContract: mocks.resilientReadContract,
 }))
@@ -77,6 +79,7 @@ beforeEach(() => {
   mocks.resilientGetBalance.mockReset()
   mocks.resilientReadContract.mockReset()
   mocks.getGatewayBalances.mockReset()
+  mocks.getResilientPublicClient.mockClear()
   invalidatePortfolioCache()
 })
 
@@ -166,5 +169,48 @@ describe('getLivePortfolioSnapshot chain reads', () => {
     expect(snapshot.liquidWeth).toBe(0)
     expect(Number.isFinite(snapshot.totalNetWorthUsd)).toBe(true)
     expect(snapshot.liquidUsdc).toBe(0)
+    // The ERC-20 read of the same USDC balance succeeded, so only WETH is unknown.
+    expect(snapshot.unreadable).toEqual(['liquidWeth'])
+  })
+
+  it.each(['testnet', 'mainnet'] as const)('tells the model which %s balances could not be read instead of calling them zero', async (mode) => {
+    setChainBalances()
+    expect((await getLivePortfolioSnapshot(WALLET, mode)).unreadable).toBeUndefined()
+    invalidatePortfolioCache()
+    mocks.resilientGetBalance.mockRejectedValue(new Error('rpc'))
+    mocks.resilientReadContract.mockRejectedValue(new Error('rpc'))
+    mocks.getGatewayBalances.mockRejectedValue(new Error('gateway'))
+
+    const prompt = formatPortfolioForPrompt(await getLivePortfolioSnapshot(WALLET, mode))
+    for (const line of ['Liquid USDC', 'Liquid EURC', 'Liquid WETH', 'Liquid cirBTC', 'Circle Gateway Omnichain USDC']) {
+      expect(prompt).toMatch(new RegExp(`- ${line}[^\\n]*: unavailable`))
+    }
+    expect(prompt).toContain('(incomplete')
+    expect(prompt).toMatch(mode === 'mainnet' ? /Active Borrow Positions: unavailable/ : /Real-Yield Vault \(af-USDC\): unavailable/)
+  })
+
+  it('isolates Mainnet snapshots from Testnet cache and skips Testnet Yield Vault reads', async () => {
+    setChainBalances()
+    const testnetSnap = await getLivePortfolioSnapshot(WALLET, 'testnet')
+    const mainnetSnap = await getLivePortfolioSnapshot(WALLET, 'mainnet')
+
+    expect(testnetSnap.networkMode).toBe('testnet')
+    expect(mainnetSnap.networkMode).toBe('mainnet')
+    expect(mocks.getResilientPublicClient).toHaveBeenCalledWith('Arc')
+    expect(mocks.getGatewayBalances).toHaveBeenLastCalledWith(WALLET, 'mainnet')
+    expect(mainnetSnap.vaultStakedUsdc).toBe(0)
+    expect(mainnetSnap.recommendedVaultDeposit).toBe(0)
+    expect(mainnetSnap.hasActiveSession).toBe(false)
+
+    const prompt = formatPortfolioForPrompt({
+      ...mainnetSnap,
+      mainnetEarnTotalUsd: 250.5,
+      mainnetEarnPositionCount: 1,
+      mainnetBorrowTotalUsd: 100,
+      mainnetBorrowLoanCount: 1,
+      mainnetLowestHealthFactor: 1.85,
+    })
+    expect(prompt).toContain('$250.50 across 1 vault')
+    expect(prompt).toContain('$100.00 debt across 1 loan (Lowest HF: 1.85)')
   })
 })

@@ -1,9 +1,9 @@
 // Multi-Tier Dynamic Token Price Oracle & Cache for Arcis and Ask Arcis Copilot
-// 1. In-Memory Micro Cache (0ms) -> 2. Redis Cache (30s TTL) -> 3. Live Oracle/DEX API -> 4. Safe Static Fallback
+import { MAINNET_NETWORKS } from '../config/networks/mainnetNetworks.js'
 import { redisCache } from './redisCacheService.js'
 import { logger } from '../utils/logger.js'
 
-/** Scoped logger: the Redis price cache is optional, but a failed warm-up must stay visible. */
+/** Scoped logger: the browser price cache is optional, but a failed warm-up must stay visible. */
 const log = logger.createScope('tokenPriceService')
 
 export interface TokenPriceMap {
@@ -28,7 +28,7 @@ export const DEFAULT_TOKEN_PRICES: TokenPriceMap = {
   AFUSDC: 1.0842,
 }
 
-const CACHE_KEY = 'arcis:token_prices:v1'
+const CACHE_KEY = 'arcis:token_prices:browser:v1'
 const VERIFIED_CACHE_KEY = 'arcis:token_prices:verified:v1'
 const LAST_KNOWN_CACHE_KEY = 'arcis:token_prices:last_known:v1'
 const CACHE_TTL_SECONDS = 30
@@ -65,7 +65,7 @@ let hasVerifiedLivePrices = false
 let currentPriceFeedStatus: PriceFeedStatus = { source: 'static_fallback' }
 
 /**
- * Returns true if prices were successfully verified from live oracles (CoinGecko/DeFiLlama/Binance/Redis)
+ * Returns true if prices were successfully verified from live oracles (CoinGecko/DeFiLlama/Binance)
  */
 export function isLivePriceAvailable(): boolean {
   return hasVerifiedLivePrices
@@ -272,16 +272,16 @@ async function fetchVerifiedLivePricesFromUpstreams(now: number): Promise<TokenP
 
     console.log('[LivePriceOracle] ✅ Successfully resolved live token prices:', livePrices)
 
-    // Persist verified, merged, and timestamped 24h last-known-good views to Redis asynchronously.
+    // Persist verified, merged, and timestamped 24h last-known-good views to browser memory.
     redisCache
       .set(VERIFIED_CACHE_KEY, verified, CACHE_TTL_SECONDS)
-      .catch((err) => log.debug('Verified live token prices could not be cached in Redis; they remain in-memory.', err))
+      .catch((err) => log.debug('Verified live token prices could not be cached in browser memory; they remain in-memory.', err))
     redisCache
       .set(CACHE_KEY, livePrices, CACHE_TTL_SECONDS)
-      .catch((err) => log.debug('Live token prices could not be cached in Redis; they remain in the in-memory cache.', err))
+      .catch((err) => log.debug('Live token prices could not be cached in browser memory; they remain in the in-memory cache.', err))
     redisCache
       .set(LAST_KNOWN_CACHE_KEY, lastKnownSnapshot, LAST_KNOWN_TTL_SECONDS)
-      .catch((err) => log.debug('Timestamped price snapshot could not be persisted to Redis.', err))
+      .catch((err) => log.debug('Timestamped price snapshot could not be persisted to browser memory.', err))
   }
 
   return verified
@@ -289,7 +289,7 @@ async function fetchVerifiedLivePricesFromUpstreams(now: number): Promise<TokenP
 
 /**
  * Fail-closed live oracle lookup for paid financial analytics (e.g. x402 Pool Spread Scanner).
- * Returns ONLY symbols actually verified from live upstreams or the verified Redis cache.
+ * Returns ONLY symbols actually verified from live upstreams or the verified browser cache.
  * Never returns `DEFAULT_TOKEN_PRICES` or expired stale entries when live feeds fail.
  */
 export async function getVerifiedLiveTokenPrices(): Promise<TokenPriceMap> {
@@ -300,19 +300,19 @@ export async function getVerifiedLiveTokenPrices(): Promise<TokenPriceMap> {
     return { ...verifiedMemoryCache.prices }
   }
 
-  // 2. Verified Redis cache (never reads the merged fallback cache key)
+  // 2. Verified browser cache (never reads the merged fallback cache key)
   try {
     const cached = await redisCache.get<TokenPriceMap>(VERIFIED_CACHE_KEY)
     const clean = sanitizeVerifiedPriceMap(cached)
     if (Object.keys(clean).length > 0) {
       hasVerifiedLivePrices = true
-      currentPriceFeedStatus = { source: 'live_oracle', provider: 'Redis Live Cache' }
+      currentPriceFeedStatus = { source: 'live_oracle', provider: 'Browser price cache' }
       verifiedMemoryCache = { prices: clean, timestamp: now }
       memoryCache = { prices: { ...DEFAULT_TOKEN_PRICES, ...clean }, timestamp: now }
       return { ...clean }
     }
   } catch (err) {
-    console.warn('[tokenPriceService] Verified Redis cache lookup error:', err)
+    console.warn('[tokenPriceService] Verified browser cache lookup error:', err)
   }
 
   // 3. Live upstream fetch (returns {} on outage; never falls back to static defaults)
@@ -339,11 +339,45 @@ export function normalizeTokenSymbol(symbol: string): string {
 /**
  * Fetches live token prices using multi-tiered caching:
  * Tier 1: In-memory cache (<1ms)
- * Tier 2: Redis distributed cache (30s TTL)
+ * Tier 2: browser cache (30s TTL)
  * Tier 3: Public CoinGecko Simple Price API (with Binance fallback)
  * Tier 4: Built-in safe fallback prices
  */
-export async function getLiveTokenPrices(): Promise<TokenPriceMap> {
+export interface ArcPrice {
+  symbol: string
+  address: string
+  chainId: number
+  price: number | null
+  timestamp?: number
+  source?: string
+  fresh: boolean
+}
+
+export async function fetchArcPrices(signal?: AbortSignal, refresh = false): Promise<ArcPrice[]> {
+  const params = new URLSearchParams({ key: 'arcis:token_prices:v1', chain: 'Arc' })
+  if (refresh) params.set('refresh', 'true')
+  const res = await fetch('/api/cache?' + params, { signal: signal ?? AbortSignal.timeout(6000), cache: 'no-store' })
+  if (!res.ok) throw new Error('Arc prices unavailable.')
+  const json = await res.json()
+  if (!json.success || !Array.isArray(json.prices)) throw new Error('Invalid Arc prices.')
+  return json.prices.filter((p: ArcPrice) =>
+    p.chainId === 5042 && typeof p.address === 'string' &&
+    MAINNET_NETWORKS.Arc.tokens[p.symbol]?.toLowerCase() === p.address.toLowerCase())
+}
+
+export function freshArcPrices(prices: ArcPrice[], now = Date.now()): TokenPriceMap {
+  const live: TokenPriceMap = {}
+  for (const p of prices) {
+    if (p.fresh && p.source && p.timestamp && now >= p.timestamp && now - p.timestamp <= 300_000 &&
+        p.price != null && Number.isFinite(p.price) && p.price > 0) {
+      live[p.symbol.toUpperCase()] = p.price
+    }
+  }
+  return live
+}
+
+export async function getLiveTokenPrices(chain?: 'Arc'): Promise<TokenPriceMap> {
+  if (chain === 'Arc') return freshArcPrices(await fetchArcPrices())
   const now = Date.now()
 
   // 1. In-Memory Cache Check
@@ -351,12 +385,12 @@ export async function getLiveTokenPrices(): Promise<TokenPriceMap> {
     return memoryCache.prices
   }
 
-  // 2. Redis Cache Check (fresh 30s cache)
+  // 2. Browser cache Check (fresh 30s cache)
   try {
     const cached = await redisCache.get<TokenPriceMap>(CACHE_KEY)
     if (cached && typeof cached === 'object') {
       hasVerifiedLivePrices = true
-      currentPriceFeedStatus = { source: 'live_oracle', provider: 'Redis Live Cache' }
+      currentPriceFeedStatus = { source: 'live_oracle', provider: 'Browser price cache' }
       memoryCache = {
         prices: { ...DEFAULT_TOKEN_PRICES, ...cached },
         timestamp: now,
@@ -364,7 +398,7 @@ export async function getLiveTokenPrices(): Promise<TokenPriceMap> {
       return memoryCache.prices
     }
   } catch (err) {
-    console.warn('[tokenPriceService] Redis cache lookup error:', err)
+    console.warn('[tokenPriceService] browser cache lookup error:', err)
   }
 
   // 3. Live Price Fetch (CoinGecko -> DeFiLlama -> Binance)
@@ -377,7 +411,7 @@ export async function getLiveTokenPrices(): Promise<TokenPriceMap> {
     console.warn('[tokenPriceService] Live price fetch failed, checking timestamped snapshot:', err)
   }
 
-  // 4. Timestamped Last-Known-Good Redis Snapshot (max 24h old; never treated as fresh verified live)
+  // 4. Timestamped Last-Known-Good browser snapshot (max 24h old; never treated as fresh verified live)
   hasVerifiedLivePrices = false
   try {
     const storedSnapshot = await redisCache.get<LastKnownSnapshot>(LAST_KNOWN_CACHE_KEY)

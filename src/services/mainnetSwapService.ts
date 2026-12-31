@@ -96,6 +96,7 @@ export interface MainnetSwapQuote {
   appliedSlippage?: number
   routeFees?: SwapRouteFee[]
   gasCostUsd: number
+  gasLabel?: string
   fromAmountUsd: number
   toAmountUsd: number
   transactionRequest: {
@@ -114,6 +115,8 @@ export interface MainnetSwapExecutionResult {
   explorerUrl: string
   amountIn: string
   amountOut: string
+  /** Set when `amountOut` is still the quote, because the receipt shows no matching transfer. */
+  isAmountOutQuoted?: true
   tokenIn: string
   tokenOut: string
   /** Formatted on-chain network gas fee (e.g. "0.00042 ETH") read from the mined receipt. */
@@ -354,6 +357,7 @@ export async function fetchMainnetSwapQuote(params: {
     appliedSlippage: json.appliedSlippage,
     routeFees: json.routeFees,
     gasCostUsd: Number(json.gasCostUsd || 0),
+    gasLabel: typeof json.gasLabel === 'string' && json.gasLabel.trim() ? json.gasLabel.trim() : undefined,
     fromAmountUsd: Number(json.fromAmountUsd || 0),
     toAmountUsd: Number(json.toAmountUsd || 0),
     transactionRequest: {
@@ -853,6 +857,7 @@ export async function executeMainnetSwap(params: {
     explorerUrl: getExplorerTxUrl(quote.chainKey, txHash, 'mainnet'),
     amountIn: quote.fromAmount,
     amountOut: actuals.actualAmountOut ?? quote.toAmountFormatted,
+    ...(actuals.actualAmountOut ? {} : { isAmountOutQuoted: true as const }),
     tokenIn: quote.fromToken.symbol,
     tokenOut: quote.toToken.symbol,
     networkFee: actuals.networkFeeDisplay,

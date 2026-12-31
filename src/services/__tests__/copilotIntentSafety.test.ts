@@ -24,8 +24,9 @@ const blocked = [
   'USDC/EURC havuzundan LP çekme', 'USDC/EURC havuzundan LP çıkarma', 'don\'t remove LP', 'How do I remove LP?',
   'swap 10 USDC to EURC çevirme', 'bridge 10 USDC from Arc to Base aktarma',
   'cancel', 'iptal et', 'vazgeç', 'stop', 'do not change it to 5',
-  `How do I send 10 USDC to ${RECIPIENT}?`, `Can you send 10 USDC to ${RECIPIENT}?`,
-  `10 USDC nasıl gönderilir ${RECIPIENT}`, `10 USDC gönderir misin ${RECIPIENT}?`, `10 USDC gönderir misin ${RECIPIENT}`, `10 USDC göndermek istemiyorum ${RECIPIENT}`,
+  `How do I send 10 USDC to ${RECIPIENT}?`, `Can I send 10 USDC to ${RECIPIENT}?`,
+  `Can you explain how to send 10 USDC to ${RECIPIENT}?`, `Can you send 10 USDC to ${RECIPIENT}? Is it safe?`,
+  `10 USDC nasıl gönderilir ${RECIPIENT}`, `10 USDC gönderebilir miyim ${RECIPIENT}?`, `10 USDC gönderirsem ne olur ${RECIPIENT}`, `10 USDC göndermek istemiyorum ${RECIPIENT}`,
   'what if I swap 10 USDC to EURC', 'Explain deposit 10 USDC', 'dry run bridge 10 USDC to Base',
   `For example send 10 USDC to ${RECIPIENT}`, `örnek: send 10 USDC to ${RECIPIENT}`,
   `"send 10 USDC to ${RECIPIENT}"`, '`swap 10 USDC to EURC`',
@@ -58,6 +59,14 @@ describe('A02 blocked instructions', () => {
 })
 
 describe('A02 new commands versus draft revisions', () => {
+  // Product decision (2026-12-25): a polite request prepares a card; the user still confirms it.
+  it.each([`Can you send 10 USDC to ${RECIPIENT}?`, `10 USDC gönderir misin ${RECIPIENT}?`, `10 USDC gönderir misin ${RECIPIENT}`])(
+    'prepares, but never executes, a polite request: %s', prompt => {
+      expect(parseLocalIntentFallback(prompt).actionPayload).toMatchObject({
+        type: 'interactive_send', data: { amount: 10, tokenSymbol: 'USDC', recipient: RECIPIENT },
+      })
+    })
+
   const commands = [
     [`5 USDC gönder ${RECIPIENT}`, 'interactive_send'],
     [`actually send 5 USDC to ${RECIPIENT}`, 'interactive_send'],
@@ -137,33 +146,27 @@ describe('A02 new commands versus draft revisions', () => {
     expect((await queryArcisLLM('actually make it 5', undefined, [], snapshot)).actionPayload).toBeUndefined()
   })
 
-  it('refuses to bridge non-USDC tokens and never converts them to USDC', async () => {
-    const nonUsdcBridgePrompts = [
-      'bridge 1 WETH to Ethereum Sepolia',
-      '0.05 cirBTC bridge et',
-      '100 EURC köprüle',
-      'bridge 2 ETH to Sepolia',
+  it('never converts another token to a USDC bridge, whatever the server returns', async () => {
+    const nonUsdcBridgePrompts: Array<[string, string | undefined]> = [
+      ['bridge 1 WETH to Ethereum Sepolia', 'WETH'],
+      ['100 EURC köprüle', undefined],
+      ['0.05 cirBTC bridge et', undefined],
+      ['bridge 2 ETH to Sepolia', 'WETH'],
+      ['bridge 1 WETH to Base', undefined],
+      ['0.01 BTC köprüle', undefined],
     ]
 
-    for (const p of nonUsdcBridgePrompts) {
-      const local = parseLocalIntentFallback(p, undefined, undefined, [])
-      expect(local.actionPayload).toBeDefined()
-      expect(local.actionPayload?.type).toBe('unsupported_bridge')
-      expect(local.actionPayload?.type).not.toBe('interactive_bridge')
-      expect(local.message).toContain('Unsupported bridge token')
-      expect(local.message).toContain('Bridge')
-
-      // Even if backend LLM attempts to return an execute_bridge for USDC, queryArcisLLM refuses it
+    for (const [p, token] of nonUsdcBridgePrompts) {
+      // The server is not even asked; if it were, its USDC card must not be shown.
       vi.stubGlobal('fetch', vi.fn(async () => Response.json({
         success: true,
         message: 'Prepared bridge.',
         actionPayload: { type: 'interactive_bridge', title: 'Bridge', data: { fromChain: 'Arc Testnet', toChain: 'Ethereum Sepolia', amount: 1 } },
       })))
-      const result = await queryArcisLLM(p, undefined, [], snapshot)
-      expect(result.actionPayload).toBeDefined()
-      expect(result.actionPayload?.type).toBe('unsupported_bridge')
-      expect(result.actionPayload?.type).not.toBe('interactive_bridge')
-      expect(result.message).toContain('Unsupported bridge token')
+      for (const result of [parseLocalIntentFallback(p, undefined, undefined, []), await queryArcisLLM(p, undefined, [], snapshot)]) {
+        expect(result.actionPayload?.type, p).toBe(token ? 'bridge_preview' : undefined)
+        expect(result.actionPayload?.data?.tokenSymbol, p).toBe(token)
+      }
     }
 
     // Normal USDC bridge works seamlessly

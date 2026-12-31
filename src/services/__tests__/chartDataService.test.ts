@@ -12,6 +12,7 @@ describe('chartDataService', () => {
 
   it('normalizes token symbols correctly', () => {
     expect(normalizeChartSymbol('cirBTC')).toBe('BTC')
+    expect(normalizeChartSymbol('cbBTC')).toBe('BTC')
     expect(normalizeChartSymbol('WBTC')).toBe('BTC')
     expect(normalizeChartSymbol('WETH')).toBe('ETH')
     expect(normalizeChartSymbol('MATIC')).toBe('POL')

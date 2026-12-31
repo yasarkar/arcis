@@ -32,8 +32,8 @@ describe('bridgeFeeEstimator (P1-2 Standard & Fast forwarder quotes)', () => {
     expect(await quoteDirectCctpFee('fast', 'Arc', 'Base', '100')).toBe('0.60')
   })
 
-  it('falls back to 0.00 on Standard only when the forwarding quote endpoint is unavailable', async () => {
+  it('returns null on Standard instead of a fabricated 0.00 when the forwarding quote endpoint is unavailable', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 503, json: async () => ({}) })))
-    expect(await quoteDirectCctpFee('standard', 'Arc', 'Arbitrum', '50')).toBe('0.00')
+    expect(await quoteDirectCctpFee('standard', 'Arc', 'Arbitrum', '50')).toBeNull()
   })
 })

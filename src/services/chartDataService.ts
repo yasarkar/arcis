@@ -65,7 +65,7 @@ const CACHE_TTL_MS = 30_000 // 30s cache
 export function normalizeChartSymbol(symbol: string): string {
   const s = (symbol || '').toUpperCase().trim()
   if (s === 'WETH') return 'ETH'
-  if (s === 'CIRBTC' || s === 'WBTC') return 'BTC'
+  if (s === 'CIRBTC' || s === 'WBTC' || s === 'CBBTC') return 'BTC'
   if (s === 'MATIC') return 'POL'
   return s
 }
