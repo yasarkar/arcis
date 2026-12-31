@@ -308,6 +308,11 @@ function snapshotUsdValueAtTx(
     if (valB !== null) return Number(valB.toFixed(6))
   }
 
+  if (item.poolAction?.action === 'claim_rewards' && item.claimedRewards?.length) {
+    const amounts = item.claimedRewards.map(reward => legUsd(reward.amount, reward.symbol))
+    if (amounts.some(value => value == null)) return undefined
+    return amounts.reduce<number>((sum, value) => sum + (value ?? 0), 0)
+  }
   const single = legUsd(item.amount, item.tokenSymbol)
   return single !== null ? Number(single.toFixed(6)) : undefined
 }

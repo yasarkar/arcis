@@ -1,4 +1,7 @@
+import type { PoolAction } from './poolAction.js'
+
 export interface HistoryItem {
+  poolAction?: PoolAction
   id: string
   type:
     | 'send'
@@ -9,6 +12,7 @@ export interface HistoryItem {
     | 'add_liquidity'
     | 'remove_liquidity'
     | 'harvest'
+    | 'pool_action'
   txHash: string
   /**
    * Destination transaction hash for a bridge or cross-chain swap. The source
