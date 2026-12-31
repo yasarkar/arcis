@@ -9,6 +9,10 @@ vi.mock('../copilotLpRemoveQuote', () => ({
   getCopilotLpRemoveQuote: vi.fn(),
 }))
 
+vi.mock('../copilotSwapAction', () => ({
+  attachMainnetSwapPreviewQuote: vi.fn(),
+}))
+
 vi.mock('../../arcGasService', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../arcGasService')>()
   return {
@@ -20,6 +24,7 @@ vi.mock('../../arcGasService', async (importOriginal) => {
 import { getSwapEstimate } from '../../swapService'
 import { getDynamicArcGasOptions } from '../../arcGasService'
 import { getCopilotLpRemoveQuote } from '../copilotLpRemoveQuote'
+import { attachMainnetSwapPreviewQuote } from '../copilotSwapAction'
 import { isSettingsSyncableDraft, syncDraftWithExecutionSettings } from '../copilotDraftSync'
 
 describe('syncDraftWithExecutionSettings', () => {
@@ -306,5 +311,60 @@ describe('syncDraftWithExecutionSettings', () => {
 
     expect(getDynamicArcGasOptions).toHaveBeenCalledWith(undefined, 'turbo', 240_000n)
     expect(updated?.data?.estimatedFeeUsdc).toBe('0.00720')
+  })
+
+  it('re-quotes Mainnet swap drafts via attachMainnetSwapPreviewQuote and skips Testnet gas pricing', async () => {
+    vi.mocked(attachMainnetSwapPreviewQuote).mockResolvedValue({
+      ok: true,
+      actionPayload: {
+        type: 'interactive_swap',
+        title: '🔄 Confirm Swap: 100 USDC ➔ 0.04 ETH',
+        draftId: 'mainnet-draft-1',
+        revision: 2,
+        data: {
+          amount: 100,
+          fromToken: 'USDC',
+          toToken: 'ETH',
+          chain: 'Base',
+          slippageBps: 150,
+          estimatedOut: '0.04',
+          minReceived: '0.0394',
+          networkMode: 'mainnet',
+        },
+      },
+    })
+
+    const draft: CopilotActionPayload = {
+      type: 'interactive_swap',
+      title: '🔄 Confirm Swap: 100 USDC ➔ 0.04 ETH',
+      draftId: 'mainnet-draft-1',
+      revision: 2,
+      data: {
+        amount: 100,
+        fromToken: 'USDC',
+        toToken: 'ETH',
+        chain: 'Base',
+        slippageBps: 50,
+        networkMode: 'mainnet',
+      },
+    }
+
+    const updated = await syncDraftWithExecutionSettings(
+      draft,
+      { copilotSlippage: 1.5, copilotSpeedTier: 'turbo' },
+      '0x1111111111111111111111111111111111111111',
+      'mainnet'
+    )
+
+    expect(attachMainnetSwapPreviewQuote).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ slippageBps: 150, networkMode: 'mainnet', chain: 'Base' }),
+      }),
+      '0x1111111111111111111111111111111111111111'
+    )
+    expect(getSwapEstimate).not.toHaveBeenCalled()
+    expect(getDynamicArcGasOptions).not.toHaveBeenCalled()
+    expect(updated?.data?.slippageBps).toBe(150)
+    expect(updated?.draftId).toBe('mainnet-draft-1')
   })
 })

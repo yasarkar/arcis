@@ -1,16 +1,20 @@
-import { type Hex, encodeFunctionData, createWalletClient, http, type Address, parseUnits } from 'viem'
+import { type Hex, encodeFunctionData, type Address, parseUnits } from 'viem'
 import {
   COPILOT_SEND_DECIMALS,
   COPILOT_SEND_TOKENS,
+  hasNativeEth,
   isValidEvmAddress,
   isUnsupportedCopilotToken,
   isZeroAddress,
+  sendTokenOnNetwork,
   validateSendAmount,
   WBTC_UNSUPPORTED_MESSAGE,
 } from '../../config/copilotTokens'
-import { ARC_TOKENS, arcTestnet, ARC_METADATA } from '../../config/arcChain'
+import { ARC_TOKENS } from '../../config/arcChain'
 import { numberToExactDecimal } from '../../utils/copilotAmount'
 import { resolveArcActualFeeUsdc } from '../arcGasService'
+import { ARC_GAS_LIMITS } from '../../config/feeTiers'
+import { estimateNativeGasReserveWei } from '../gasReserve'
 import type { InlineExecutionReceipt } from '../../types/sessionKey'
 import {
   verifySessionLimits,
@@ -29,7 +33,11 @@ import {
   createModularUsdcTransferCall,
 } from '../modularWalletService'
 import { POOL_CONTRACTS, ERC20_ABI } from '../../config/poolsConfig'
+import { findNetworkKey, getActiveArcKey, getNetwork, IS_TESTNET, type NetworkMode } from '../../config/networks/networkRegistry'
 import { getExplorerTxUrl } from '../../config/sendConfig'
+import { isUcwMainnetConfigured } from '../../config/walletAuthPolicy'
+import { isCircleUcwChain } from '../../utils/circleBlockchain'
+import { getResilientPublicClient } from '../rpc'
 import { addTransaction } from '../../utils/history'
 import { formatCopilotError, isUserCanceled } from '../../utils/errorUtils'
 import { logger } from '../../utils/logger'
@@ -43,7 +51,9 @@ import {
   tokenUnits,
   getVerifiedArcReceipt,
   verifyArcTokenTransferReceipt,
+  verifyNativeTransfer,
 } from './copilotCommon'
+import { createSessionSigner, unconfirmedSessionSpend } from './sessionSpend'
 
 const log = logger.createScope('copilotSendAction')
 
@@ -64,7 +74,15 @@ export async function executeCopilotSendAction(
   const data = actionPayload.data || {}
 
   const amount = Number(data.amount)
-  const tokenSymbol = resolveCopilotToken(data.tokenSymbol || data.token, 'USDC')
+  const effectiveMode: NetworkMode = context.networkMode ?? (IS_TESTNET ? 'testnet' : 'mainnet')
+  const isMainnetMode = effectiveMode === 'mainnet'
+  const arcKey = getActiveArcKey(effectiveMode)
+  const rawChain = String(data.chain || data.network || arcKey).trim()
+  const sendChainKey = findNetworkKey(rawChain, effectiveMode) || ''
+  const rawToken = data.tokenSymbol || data.token
+  // Outside Arc a card for ETH moves native ETH; resolving it to WETH would send another token than the card shows.
+  const knownToken = resolveCopilotToken(rawToken, 'USDC')
+  const tokenSymbol = knownToken && rawToken ? sendTokenOnNetwork(String(rawToken), sendChainKey) : knownToken
   const recipient = String(data.recipient || data.recipientAddress || data.to || '').trim()
   const memo = String(data.memo || '').trim()
   const hasMemo = memo.length > 0
@@ -77,7 +95,7 @@ export async function executeCopilotSendAction(
     if (onProgress) onProgress('failed')
     return failedActionReceipt('send', 'Unsupported Token', WBTC_UNSUPPORTED_MESSAGE, startTime)
   }
-  if (!COPILOT_SEND_TOKENS.includes(tokenSymbol as any)) {
+  if (tokenSymbol !== 'ETH' && !COPILOT_SEND_TOKENS.includes(tokenSymbol as any)) {
     if (onProgress) onProgress('failed')
     return failedActionReceipt('send', 'Unsupported Token', `${tokenSymbol} cannot be sent from the copilot.`, startTime)
   }
@@ -117,9 +135,63 @@ export async function executeCopilotSendAction(
 
   const normalizedAmount = amountCheck.normalized
   const spendUsdc = tokenAmountToUsd(tokenSymbol, normalizedAmount)
+  const sendNet = sendChainKey ? getNetwork(sendChainKey) : undefined
+  const expectedTestnet = !isMainnetMode
+  if (!sendNet || sendNet.testnet !== expectedTestnet || !sendNet.capabilities.send) {
+    if (onProgress) onProgress('failed')
+    return failedActionReceipt(
+      'send',
+      'Network Not Supported',
+      `${rawChain} is not supported for ${effectiveMode} transfers; no transaction was sent.`,
+      startTime
+    )
+  }
+  const isArcChain = sendChainKey === 'Arc' || sendChainKey === 'Arc_Testnet'
+  if (hasMemo && !isArcChain) {
+    if (onProgress) onProgress('failed')
+    return failedActionReceipt(
+      'send',
+      'Memo Not Supported',
+      `On-chain memos are only supported on Arc chains (${sendNet.name} is unsupported); no transaction was sent.`,
+      startTime
+    )
+  }
+  const resolvedTokenAddress = (sendNet.tokens?.[tokenSymbol] ||
+    (sendChainKey === 'Arc_Testnet' ? ARC_TOKENS[tokenSymbol as keyof typeof ARC_TOKENS] : undefined)) as Address | undefined
+  const resolvedTokenDecimals = sendNet.tokenDecimals?.[tokenSymbol] ?? COPILOT_SEND_DECIMALS[tokenSymbol] ?? 6
+  const isNativeEth = tokenSymbol === 'ETH' && hasNativeEth(sendChainKey)
+  if (!resolvedTokenAddress && !isNativeEth) {
+    if (onProgress) onProgress('failed')
+    return failedActionReceipt(
+      'send',
+      'Unsupported Token',
+      `No ${sendNet.name} contract address is configured for ${tokenSymbol}.`,
+      startTime
+    )
+  }
+  const chainClient = getResilientPublicClient(sendChainKey)
+  /** Native ETH also pays the network fee, so the amount alone is not enough. */
+  const coversAmount = async (): Promise<boolean> => {
+    const [balance, fee] = await Promise.all([
+      readArcSendBalance(tokenSymbol, activeWallet, sendChainKey),
+      isNativeEth ? estimateNativeGasReserveWei({ chainKey: sendChainKey, speedTier: 'fast', gasLimit: ARC_GAS_LIMITS.nativeTransfer }) : null,
+    ])
+    return balance >= parseUnits(numberToExactDecimal(normalizedAmount)!, resolvedTokenDecimals) + (fee?.reserveWei ?? 0n)
+  }
+  const insufficient = `Insufficient ${tokenSymbol} balance on ${sendNet.name}${isNativeEth ? ' for the amount and the network fee' : ''}; no transaction was sent.`
+  /** The mined receipt and whether it proves this payment; no receipt while either cannot be read. */
+  const readOutcome = async (hash: Hex, description: string) => {
+    const receipt = await getVerifiedArcReceipt(hash, description, sendChainKey)
+    if (receipt?.status !== 'success') return { receipt, isProven: false }
+    if (!isNativeEth) {
+      return { receipt, isProven: verifyArcTokenTransferReceipt(receipt, resolvedTokenAddress!, recipient, normalizedAmount, resolvedTokenDecimals, activeWallet) }
+    }
+    const isProven = await verifyNativeTransfer(hash, recipient, normalizedAmount, activeWallet, sendChainKey)
+    return { receipt: isProven === undefined ? null : receipt, isProven: Boolean(isProven) }
+  }
 
-  // ── 0. AUTONOMOUS SESSION ENCLAVE DIRECT EXECUTION (ZERO-POPUP) ──
-  const ephemeralAccount = getEphemeralSessionAccount(activeWallet, 'copilot')
+  // ── 0. AUTONOMOUS SESSION ENCLAVE DIRECT EXECUTION (ZERO-POPUP, ARC TESTNET ONLY) ──
+  const ephemeralAccount = !isMainnetMode && sendChainKey === 'Arc_Testnet' ? getEphemeralSessionAccount(activeWallet, 'copilot') : null
   if (ephemeralAccount && tokenSymbol === 'USDC') {
     const limitCheck = verifySessionLimits('send', spendUsdc, activeWallet, 'copilot')
     if (limitCheck.allowed || budgetManaged) {
@@ -135,13 +207,8 @@ export async function executeCopilotSendAction(
       if (onProgress) onProgress('signing')
       if (onProgress) onProgress('broadcasting')
 
+      const session = createSessionSigner(ephemeralAccount)
       try {
-        const walletClient = createWalletClient({
-          account: ephemeralAccount,
-          chain: arcTestnet,
-          transport: http(ARC_METADATA.rpcHttpUrl),
-        })
-
         const enclaveMemoCall = hasMemo
           ? buildMemoCall({
               tokenAddress: POOL_CONTRACTS.USDC as Address,
@@ -152,7 +219,7 @@ export async function executeCopilotSendAction(
             })
           : null
 
-        const realTxHash = await walletClient.sendTransaction(
+        const realTxHash = await session.spend(
           enclaveMemoCall
             ? {
                 to: enclaveMemoCall.to,
@@ -251,6 +318,11 @@ export async function executeCopilotSendAction(
           timestamp: Date.now(),
         }
       } catch (enclaveErr: any) {
+        if (session.spendHash) {
+          log.error('Autonomous send failed after it was submitted; not falling back to the wallet:', enclaveErr)
+          onProgress?.('pending')
+          return unconfirmedSessionSpend({ actionType: 'send', txHash: session.spendHash, fromToken: tokenSymbol, amountIn: normalizedAmount, recipient }, startTime)
+        }
         log.warn('Autonomous enclave send error, falling back to connected provider:', enclaveErr)
       }
     }
@@ -258,78 +330,86 @@ export async function executeCopilotSendAction(
 }
 
   if (ucwHandlers?.authSource === 'ucw') {
-    if (!ucwHandlers.executeUcwTransfer) {
+    if (isMainnetMode && !isUcwMainnetConfigured()) {
       if (onProgress) onProgress('failed')
-      return failedActionReceipt('send', 'Circle UCW Unavailable', 'Circle UCW transfer handler is unavailable; no fallback signer was used.', startTime)
+      return failedActionReceipt('send', 'Circle UCW Unavailable', 'Circle UCW Mainnet is not configured; no fallback signer was used.', startTime)
+    }
+    if (!ucwHandlers.executeUcwTransfer || !isCircleUcwChain(sendChainKey)) {
+      if (onProgress) onProgress('failed')
+      return failedActionReceipt('send', 'Circle UCW Unavailable', `Circle UCW transfer handler is unavailable for ${sendNet.name}; no fallback signer was used.`, startTime)
     }
     if (memo) {
       if (onProgress) onProgress('failed')
       return failedActionReceipt('send', 'Memo Not Supported', 'Memos cannot be attached to Circle UCW transfers; no transaction was sent.', startTime)
     }
     try {
-      const balance = await readArcSendBalance(tokenSymbol, activeWallet)
-      if (balance < tokenUnits(normalizedAmount, tokenSymbol)) {
+      if (!(await coversAmount())) {
         if (onProgress) onProgress('failed')
-        return failedActionReceipt('send', 'Insufficient Balance', `Insufficient ${tokenSymbol} balance; no transaction was sent.`, startTime)
+        return failedActionReceipt('send', 'Insufficient Balance', insufficient, startTime)
       }
     } catch {
       if (onProgress) onProgress('failed')
-      return failedActionReceipt('send', 'Balance Unavailable', `Could not verify the ${tokenSymbol} balance; no transaction was sent.`, startTime)
+      return failedActionReceipt('send', 'Balance Unavailable', `Could not verify the ${tokenSymbol} balance on ${sendNet.name}; no transaction was sent.`, startTime)
     }
 
     if (onProgress) onProgress('routing')
-    const tokenAddress = tokenSymbol === 'USDC' ? '' : ARC_TOKENS[tokenSymbol as keyof typeof ARC_TOKENS]
+    // Circle takes an empty address as the network's own coin.
+    const tokenAddress = isNativeEth || (isArcChain && tokenSymbol === 'USDC') ? '' : resolvedTokenAddress
     const transfer = await ucwHandlers.executeUcwTransfer({
       destinationAddress: recipient,
       amount: numberToExactDecimal(normalizedAmount)!,
       tokenSymbol,
       tokenAddress,
-      blockchain: 'ARC-TESTNET',
+      blockchain: sendNet.circleBlockchain || (isMainnetMode ? 'ARC' : 'ARC-TESTNET'),
     })
     if (!transfer.success) throw new Error(transfer.error || 'Circle UCW transfer challenge failed.')
     if (!isTransactionHash(transfer.txHash)) {
       if (onProgress) onProgress('pending')
       return {
         id: `rcpt_pending_${Date.now()}`, actionType: 'send', title: 'Transfer Submitted — Confirmation Pending',
-        status: 'PENDING', txHash: '', fromToken: tokenSymbol, amountIn: normalizedAmount, recipient, gasUsdc: 0,
+        status: 'PENDING', txHash: '', fromChain: sendChainKey, networkMode: effectiveMode, fromToken: tokenSymbol, amountIn: normalizedAmount, recipient, gasUsdc: 0,
         settlementLatencyMs: Date.now() - startTime, timestamp: Date.now(),
         errorMessage: 'Circle accepted the challenge, but no valid transaction hash is available yet.',
       }
     }
     if (onProgress) onProgress('broadcasting')
-    const receipt = await getVerifiedArcReceipt(transfer.txHash, 'Copilot UCW transfer')
+    const { receipt, isProven: transferProof } = await readOutcome(transfer.txHash, 'Copilot UCW transfer')
     if (!receipt) {
       if (onProgress) onProgress('pending')
       return {
         id: `rcpt_pending_${Date.now()}`, actionType: 'send', title: 'Transfer Submitted — Confirmation Pending',
-        status: 'PENDING', txHash: transfer.txHash, fromToken: tokenSymbol, amountIn: normalizedAmount, recipient, gasUsdc: 0,
+        status: 'PENDING', txHash: transfer.txHash, fromChain: sendChainKey, networkMode: effectiveMode, fromToken: tokenSymbol, amountIn: normalizedAmount, recipient, gasUsdc: 0,
         settlementLatencyMs: Date.now() - startTime, timestamp: Date.now(),
         errorMessage: 'The transaction is awaiting a successful on-chain receipt.',
       }
     }
     if (receipt.status !== 'success') {
       if (onProgress) onProgress('failed')
-      return failedActionReceipt('send', 'Transfer Reverted', 'The confirmed Arc transfer transaction reverted; no success history or session spend was recorded.', startTime)
+      return failedActionReceipt('send', 'Transfer Reverted', `The confirmed ${sendNet.name} transfer transaction reverted; no success history or session spend was recorded.`, startTime)
     }
-    const transferProof = verifyArcTokenTransferReceipt(receipt, ARC_TOKENS[tokenSymbol as keyof typeof ARC_TOKENS], recipient, normalizedAmount, COPILOT_SEND_DECIMALS[tokenSymbol], activeWallet)
     if (!transferProof) {
       if (onProgress) onProgress('failed')
-      return failedActionReceipt('send', 'Transfer Not Verified', 'The successful receipt contains no matching token Transfer event for this sender, recipient, token, and amount; no success history or session spend was recorded.', startTime)
+      return failedActionReceipt('send', 'Transfer Not Verified', 'The mined transaction does not match this sender, recipient, token, and amount; no success history or session spend was recorded.', startTime)
     }
-    const fee = await resolveArcActualFeeUsdc(transfer.txHash)
-    addTransaction({ type: 'send', txHash: transfer.txHash, amount: numberToExactDecimal(normalizedAmount)!, tokenSymbol, sourceChain: 'Arc_Testnet', recipient, userAddress: activeWallet, status: 'success' })
+    const fee = isArcChain ? await resolveArcActualFeeUsdc(transfer.txHash, chainClient) : { feeUsdc: null, baseFeeUsdcExact: null, priorityFeeUsdcExact: null }
+    addTransaction({ type: 'send', txHash: transfer.txHash, amount: numberToExactDecimal(normalizedAmount)!, tokenSymbol, sourceChain: sendChainKey, recipient, userAddress: activeWallet, status: 'success', networkMode: effectiveMode })
     if (onProgress) onProgress('confirmed')
     return {
       id: `rcpt_${Date.now()}`, actionType: 'send', title: 'Transfer Completed Successfully', status: 'SUCCESS',
-      txHash: transfer.txHash, explorerUrl: getExplorerTxUrl('Arc_Testnet', transfer.txHash),
-      fromToken: tokenSymbol, amountIn: normalizedAmount, recipient,
+      txHash: transfer.txHash, explorerUrl: getExplorerTxUrl(sendChainKey, transfer.txHash, effectiveMode),
+      fromChain: sendChainKey, fromToken: tokenSymbol, amountIn: normalizedAmount, recipient, networkMode: effectiveMode,
       gasUsdc: fee.feeUsdc ?? 0, actualGasUsdc: fee.feeUsdc,
       baseFeeUsdc: fee.baseFeeUsdcExact, priorityFeeUsdc: fee.priorityFeeUsdcExact,
       settlementLatencyMs: Date.now() - startTime, timestamp: Date.now(),
     }
   }
 
-  const isPasskeyMode = isPasskeyWalletContext(context)
+  const isPasskeyMode = !isMainnetMode && isPasskeyWalletContext(context)
+  if (isPasskeyMode && !isArcChain) {
+    // The smart account exists on Arc only; going on would spend there what the card shows on another network.
+    if (onProgress) onProgress('failed')
+    return failedActionReceipt('send', 'Network Not Supported', `A passkey wallet can only send on Arc, not on ${sendNet.name}; no transaction was sent.`, startTime)
+  }
   if (isPasskeyMode) {
     if (onProgress) onProgress('routing')
 
@@ -389,7 +469,7 @@ export async function executeCopilotSendAction(
     const transferProof = verifyArcTokenTransferReceipt(receipt, ARC_TOKENS[tokenSymbol as keyof typeof ARC_TOKENS], recipient, normalizedAmount, COPILOT_SEND_DECIMALS[tokenSymbol], activeWallet)
     if (!transferProof) {
       if (onProgress) onProgress('failed')
-      return failedActionReceipt('send', 'Transfer Not Verified', 'The successful receipt contains no matching token Transfer event for this sender, recipient, token, and amount; no success history or session spend was recorded.', startTime)
+      return failedActionReceipt('send', 'Transfer Not Verified', 'The mined transaction does not match this sender, recipient, token, and amount; no success history or session spend was recorded.', startTime)
     }
     const fee = await resolveArcActualFeeUsdc(realTxHash)
     const durationMs = Date.now() - startTime
@@ -456,6 +536,16 @@ export async function executeCopilotSendAction(
   }
 
   try {
+    if (!(await coversAmount())) {
+      if (onProgress) onProgress('failed')
+      return failedActionReceipt('send', 'Insufficient Balance', insufficient, startTime)
+    }
+  } catch {
+    if (onProgress) onProgress('failed')
+    return failedActionReceipt('send', 'Balance Unavailable', `Could not verify the ${tokenSymbol} balance on ${sendNet.name}; no transaction was sent.`, startTime)
+  }
+
+  try {
     if (onProgress) onProgress('routing')
     if (onProgress) onProgress('signing')
     if (onProgress) onProgress('broadcasting')
@@ -465,19 +555,15 @@ export async function executeCopilotSendAction(
     let eoaMemoIndex: number | undefined
 
     if (hasMemo) {
-      const tokenContractAddress = ARC_TOKENS[tokenSymbol as keyof typeof ARC_TOKENS] as Address | undefined
-      if (!tokenContractAddress) {
-        if (onProgress) onProgress('failed')
-        return failedActionReceipt('send', 'Unsupported Token', `No Arc Testnet contract address is configured for ${tokenSymbol}.`, startTime)
-      }
       const speedTier = walletSettingsService.getCopilotSpeedTier(activeWallet)
       const memoRes = await sendTokenWithMemo(effectiveProvider, {
-        tokenAddress: tokenContractAddress,
-        decimals: COPILOT_SEND_DECIMALS[tokenSymbol] ?? 6,
+        tokenAddress: resolvedTokenAddress!,
+        decimals: resolvedTokenDecimals,
         recipient,
         amount: numberToExactDecimal(normalizedAmount)!,
         memoText: memo,
         tier: speedTier,
+        mode: effectiveMode,
       })
       realTxHash = memoRes.txHash
       eoaMemoId = memoRes.memoId
@@ -485,7 +571,7 @@ export async function executeCopilotSendAction(
     } else {
       const sendRes = await sendToken(
         effectiveProvider,
-        'Arc_Testnet',
+        sendChainKey,
         tokenSymbol,
         recipient,
         numberToExactDecimal(normalizedAmount)!
@@ -498,21 +584,20 @@ export async function executeCopilotSendAction(
       if (onProgress) onProgress('failed')
       return failedActionReceipt('send', 'Transfer Not Confirmed', 'Send service did not return a valid transaction hash.', startTime)
     }
-    const receipt = await getVerifiedArcReceipt(realTxHash as Hex, 'Copilot EOA transfer')
+    const { receipt, isProven: transferProof } = await readOutcome(realTxHash as Hex, 'Copilot EOA transfer')
     if (!receipt) {
       if (onProgress) onProgress('pending')
-      return { id: `rcpt_pending_${Date.now()}`, actionType: 'send', title: 'Transfer Submitted — Confirmation Pending', status: 'PENDING', txHash: realTxHash, fromToken: tokenSymbol, amountIn: normalizedAmount, recipient, gasUsdc: 0, settlementLatencyMs: Date.now() - startTime, timestamp: Date.now() }
+      return { id: `rcpt_pending_${Date.now()}`, actionType: 'send', title: 'Transfer Submitted — Confirmation Pending', status: 'PENDING', txHash: realTxHash, fromChain: sendChainKey, networkMode: effectiveMode, fromToken: tokenSymbol, amountIn: normalizedAmount, recipient, gasUsdc: 0, settlementLatencyMs: Date.now() - startTime, timestamp: Date.now() }
     }
     if (receipt.status !== 'success') {
       if (onProgress) onProgress('failed')
-      return failedActionReceipt('send', 'Transfer Reverted', 'The confirmed Arc transfer transaction reverted; no success history or session spend was recorded.', startTime)
+      return failedActionReceipt('send', 'Transfer Reverted', `The confirmed ${sendNet.name} transfer transaction reverted; no success history or session spend was recorded.`, startTime)
     }
-    const transferProof = verifyArcTokenTransferReceipt(receipt, ARC_TOKENS[tokenSymbol as keyof typeof ARC_TOKENS], recipient, normalizedAmount, COPILOT_SEND_DECIMALS[tokenSymbol], activeWallet)
     if (!transferProof) {
       if (onProgress) onProgress('failed')
-      return failedActionReceipt('send', 'Transfer Not Verified', 'The successful receipt contains no matching token Transfer event for this sender, recipient, token, and amount; no success history or session spend was recorded.', startTime)
+      return failedActionReceipt('send', 'Transfer Not Verified', 'The mined transaction does not match this sender, recipient, token, and amount; no success history or session spend was recorded.', startTime)
     }
-    const fee = await resolveArcActualFeeUsdc(realTxHash)
+    const fee = isArcChain ? await resolveArcActualFeeUsdc(realTxHash, chainClient) : { feeUsdc: null, baseFeeUsdcExact: null, priorityFeeUsdcExact: null }
     const durationMs = Date.now() - startTime
 
     addTransaction({
@@ -520,10 +605,11 @@ export async function executeCopilotSendAction(
       txHash: realTxHash,
       amount: numberToExactDecimal(normalizedAmount)!,
       tokenSymbol,
-      sourceChain: 'Arc_Testnet',
+      sourceChain: sendChainKey,
       recipient,
       userAddress: activeWallet,
       status: 'success',
+      networkMode: effectiveMode,
       ...(hasMemo && {
         memo,
         ...(eoaMemoId && { memoId: eoaMemoId }),
@@ -543,6 +629,9 @@ export async function executeCopilotSendAction(
       title: `Send Completed Successfully`,
       status: 'SUCCESS',
       txHash: realTxHash,
+      explorerUrl: getExplorerTxUrl(sendChainKey, realTxHash, effectiveMode),
+      fromChain: sendChainKey,
+      networkMode: effectiveMode,
       fromToken: tokenSymbol,
       amountIn: normalizedAmount,
       recipient,

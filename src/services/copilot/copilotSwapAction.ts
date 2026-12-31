@@ -1,13 +1,13 @@
-import { type Hex, parseUnits, encodeFunctionData, createWalletClient, http, type Address } from 'viem'
+import { type Hex, parseUnits, formatUnits, encodeFunctionData, type Address } from 'viem'
 import {
   isUnsupportedCopilotToken,
   WBTC_UNSUPPORTED_MESSAGE,
 } from '../../config/copilotTokens'
-import { arcTestnet, ARC_METADATA } from '../../config/arcChain'
 import { numberToExactDecimal } from '../../utils/copilotAmount'
 import { resolveArcActualFeeUsdc } from '../arcGasService'
 import { getResilientPublicClient } from '../rpc'
-import type { InlineExecutionReceipt } from '../../types/sessionKey'
+import type { CopilotActionPayload } from '../../types/marketplace'
+import type { InlineExecutionReceipt, SessionCustody } from '../../types/sessionKey'
 import {
   verifySessionLimits,
   deductSessionSpend,
@@ -27,6 +27,16 @@ import {
   STABLE_SWAP_ABI,
   ERC20_ABI,
 } from '../../config/poolsConfig'
+import { findNetworkKey, getActiveArcKey, getNetwork, IS_TESTNET } from '../../config/networks/networkRegistry'
+import { MAINNET_SWAP_CHAIN_KEYS, type MainnetSwapChainKey } from '../../config/networks/mainnetSwapRoutes'
+import {
+  executeMainnetSwap,
+  fetchMainnetSwapQuote,
+  getMainnetSwapTokensForChain,
+  isFreshQuoteWithinApprovedMinimum,
+  MAINNET_MAX_SLIPPAGE_BPS,
+  MAINNET_MIN_SLIPPAGE_BPS,
+} from '../mainnetSwapService'
 import { getExplorerTxUrl } from '../../config/sendConfig'
 import { addTransaction } from '../../utils/history'
 import { formatCopilotError, isUserCanceled } from '../../utils/errorUtils'
@@ -41,13 +51,313 @@ import {
   valueTokenAmountUsd,
 } from './copilotCommon'
 import { verifyArcSwapReceipt } from './copilotReceiptVerifier'
+import { createSessionSigner, forwardSessionToken, unconfirmedSessionSpend } from './sessionSpend'
 
 const log = logger.createScope('copilotSwapAction')
+
+function resolveMainnetSwapSlippageBps(data: Record<string, any>): number {
+  const rawBps = Number(data.slippageBps)
+  if (Number.isFinite(rawBps) && rawBps > 0) {
+    return Math.min(Math.max(Math.round(rawBps), MAINNET_MIN_SLIPPAGE_BPS), MAINNET_MAX_SLIPPAGE_BPS)
+  }
+  const rawPct = Number(data.slippage)
+  if (Number.isFinite(rawPct) && rawPct > 0) {
+    return Math.min(Math.max(Math.round(rawPct * 100), MAINNET_MIN_SLIPPAGE_BPS), MAINNET_MAX_SLIPPAGE_BPS)
+  }
+  return 50
+}
+
+async function executeMainnetCopilotSwapAction(
+  context: CopilotActionContext
+): Promise<InlineExecutionReceipt> {
+  const { actionPayload, activeWallet, provider, onProgress, ucwHandlers, onSubmission, startTime } = context
+  const data = actionPayload.data || {}
+  const effectiveProvider =
+    provider || (typeof window !== 'undefined' && (window as any).ethereum ? (window as any).ethereum : null)
+
+  // Non-custodial Mainnet swaps via LI.FI require an injected EVM browser wallet.
+  if (ucwHandlers?.authSource === 'ucw' || ucwHandlers?.authSource === 'passkey') {
+    onProgress?.('failed')
+    return failedActionReceipt(
+      'swap',
+      'Browser Wallet Required',
+      'Mainnet DEX swaps require a connected EVM browser wallet (MetaMask, Rabby, or Coinbase).',
+      startTime
+    )
+  }
+  if (!effectiveProvider) {
+    onProgress?.('failed')
+    return failedActionReceipt(
+      'swap',
+      'Wallet Not Connected',
+      'Connect an EVM browser wallet (MetaMask, Rabby, or Coinbase) to swap on Mainnet.',
+      startTime
+    )
+  }
+
+  const rawChain = String(data.chain || data.fromChain || data.network || 'Arc').trim()
+  const isTestnetChainHint = /(?:sepolia|amoy|fuji|devnet|testnet|apothem)/i.test(rawChain)
+  const chainKey = isTestnetChainHint ? undefined : findNetworkKey(rawChain, 'mainnet')
+  const net = chainKey ? getNetwork(chainKey) : undefined
+  if (!chainKey || !net || net.testnet || !MAINNET_SWAP_CHAIN_KEYS.includes(chainKey as MainnetSwapChainKey)) {
+    onProgress?.('failed')
+    return failedActionReceipt(
+      'swap',
+      'Unsupported Swap Network',
+      `${rawChain} is not supported for Mainnet DEX swaps; no transaction was sent.`,
+      startTime
+    )
+  }
+
+  const tokens = getMainnetSwapTokensForChain(chainKey)
+  const rawFrom = String(data.fromToken || '').trim().toLowerCase()
+  const rawTo = String(data.toToken || '').trim().toLowerCase()
+  const fromToken = tokens.find((t) => t.symbol.toLowerCase() === rawFrom)
+  const toToken = tokens.find((t) => t.symbol.toLowerCase() === rawTo)
+  if (!fromToken || !toToken) {
+    onProgress?.('failed')
+    return failedActionReceipt(
+      'swap',
+      'Unsupported Swap Token',
+      `Pair ${String(data.fromToken || '?')} → ${String(data.toToken || '?')} is not available on ${net.name}.`,
+      startTime
+    )
+  }
+  if (fromToken.address.toLowerCase() === toToken.address.toLowerCase()) {
+    onProgress?.('failed')
+    return failedActionReceipt('swap', 'Invalid Swap Pair', 'Choose two different tokens to swap.', startTime)
+  }
+
+  const amountIn = Number(data.amount)
+  const amountDec = typeof data.amountDecimal === 'string' && /^\d+(\.\d+)?$/.test(data.amountDecimal)
+    ? data.amountDecimal
+    : numberToExactDecimal(amountIn)
+  if (!amountDec || !isPositiveTokenAmount(amountIn, fromToken.decimals)) {
+    onProgress?.('failed')
+    return failedActionReceipt(
+      'swap',
+      'Invalid Swap Amount',
+      `Swap amount must be positive and within ${fromToken.symbol}'s ${fromToken.decimals} decimals.`,
+      startTime
+    )
+  }
+
+  const slippageBps = resolveMainnetSwapSlippageBps(data)
+  const speedTier = walletSettingsService.getCopilotSpeedTier(activeWallet)
+
+  try {
+    onProgress?.('routing')
+    const freshQuote = await fetchMainnetSwapQuote({
+      chainKey,
+      fromToken,
+      toToken,
+      amount: amountDec,
+      fromAddress: activeWallet,
+      recipientAddress: activeWallet,
+      slippageBps,
+    })
+
+    // Enforce the minimum output the user approved on the confirmation card before signing.
+    const approvedMinRaw =
+      typeof data.toAmountMin === 'string' && /^\d+$/.test(data.toAmountMin) && BigInt(data.toAmountMin) > 0n
+        ? data.toAmountMin
+        : typeof data.minReceived === 'string' && /^\d+(\.\d+)?$/.test(data.minReceived)
+          ? parseUnits(data.minReceived, toToken.decimals).toString()
+          : null
+
+    if (approvedMinRaw && !isFreshQuoteWithinApprovedMinimum({ toAmountMin: approvedMinRaw }, freshQuote)) {
+      onProgress?.('failed')
+      return failedActionReceipt(
+        'swap',
+        'Quote Moved Below Minimum',
+        `Live output moved below your approved minimum (${data.minReceived || formatUnits(BigInt(approvedMinRaw), toToken.decimals)} ${toToken.symbol}). Request a fresh quote and retry.`,
+        startTime
+      )
+    }
+
+    const effectiveMinRaw = approvedMinRaw || freshQuote.toAmountMin
+    onProgress?.('signing')
+    onProgress?.('broadcasting')
+
+    const result = await executeMainnetSwap({
+      provider: effectiveProvider,
+      quote: freshQuote,
+      walletAddress: activeWallet,
+      recipientAddress: activeWallet,
+      speedTier,
+      validateFunding: true,
+      prepareTransaction: async (afterApproval) => {
+        if (!afterApproval) return freshQuote.transactionRequest
+        const postApprovalQuote = await fetchMainnetSwapQuote({
+          chainKey,
+          fromToken,
+          toToken,
+          amount: amountDec,
+          fromAddress: activeWallet,
+          recipientAddress: activeWallet,
+          slippageBps,
+        })
+        if (!isFreshQuoteWithinApprovedMinimum({ toAmountMin: effectiveMinRaw }, postApprovalQuote)) {
+          throw new Error('Price moved below your approved minimum output after approval; swap was not submitted.')
+        }
+        return postApprovalQuote.transactionRequest
+      },
+      onSubmitted: (stage, hash) => {
+        onSubmission?.({ txHash: hash, phase: stage === 'approve' ? 'approval' : 'spend' })
+      },
+    })
+
+    const explorerUrl = result.explorerUrl || getExplorerTxUrl(chainKey, result.txHash, 'mainnet')
+    if (result.status === 'pending') {
+      const isApproval = result.pendingStage === 'approve'
+      onProgress?.('pending')
+      return {
+        id: `rcpt_pending_${Date.now()}`,
+        actionType: 'swap',
+        title: isApproval ? 'Token Approval Pending — Swap Not Sent' : 'Swap Submitted — Confirmation Pending',
+        status: 'PENDING',
+        ...(isApproval && { pendingStage: 'approval' as const }),
+        txHash: isTransactionHash(result.txHash) ? result.txHash : '',
+        explorerUrl,
+        fromChain: chainKey,
+        networkMode: 'mainnet',
+        fromToken: fromToken.symbol,
+        toToken: toToken.symbol,
+        amountIn,
+        gasUsdc: 0,
+        settlementLatencyMs: Date.now() - startTime,
+        timestamp: Date.now(),
+        errorMessage: isApproval
+          ? 'Your token approval was submitted and is awaiting confirmation. The swap itself has not been sent.'
+          : 'The swap was submitted and is awaiting on-chain confirmation.',
+      }
+    }
+
+    const actualOut = Number(result.amountOut)
+    addTransaction({
+      type: 'swap',
+      txHash: result.txHash,
+      amount: amountDec,
+      tokenSymbol: fromToken.symbol,
+      sourceChain: chainKey,
+      recipient: activeWallet,
+      userAddress: activeWallet,
+      status: 'success',
+      networkMode: 'mainnet',
+      amountIn: amountDec,
+      amountOut: result.amountOut,
+      tokenIn: fromToken.symbol,
+      tokenOut: toToken.symbol,
+      ...(result.feeAmount && { feeAmount: result.feeAmount }),
+      ...(result.feeSymbol && { feeSymbol: result.feeSymbol }),
+    })
+
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('arcis_portfolio_updated'))
+    }
+
+    onProgress?.('confirmed')
+    return {
+      id: `rcpt_${Date.now()}`,
+      actionType: 'swap',
+      title: 'Swap Completed Successfully',
+      subtitle: `${net.name} • ${freshQuote.toolName}`,
+      status: 'SUCCESS',
+      txHash: result.txHash,
+      explorerUrl,
+      fromChain: chainKey,
+      networkMode: 'mainnet',
+      fromToken: fromToken.symbol,
+      toToken: toToken.symbol,
+      amountIn,
+      ...(Number.isFinite(actualOut) && actualOut > 0 ? { amountOut: actualOut, rate: actualOut / amountIn } : {}),
+      ...(result.isAmountOutQuoted && { isAmountOutQuoted: true as const }),
+      gasUsdc: 0,
+      actualGasUsdc: null,
+      settlementLatencyMs: Date.now() - startTime,
+      timestamp: Date.now(),
+    }
+  } catch (err: any) {
+    console.error('[copilotSwapAction] Mainnet swap error:', err)
+    onProgress?.('failed')
+    const cleanErr = formatCopilotError(err)
+    const isCanceled = cleanErr.isCanceled || isUserCanceled(err) || err?.isCanceled === true
+    return {
+      id: `rcpt_err_${Date.now()}`,
+      actionType: 'swap',
+      title: isCanceled ? 'Swap Canceled' : cleanErr.title || 'Swap Failed',
+      status: isCanceled ? 'CANCELED' : 'FAILED',
+      txHash: '',
+      fromChain: chainKey,
+      networkMode: 'mainnet',
+      fromToken: fromToken.symbol,
+      toToken: toToken.symbol,
+      amountIn,
+      gasUsdc: 0,
+      settlementLatencyMs: Date.now() - startTime,
+      timestamp: Date.now(),
+      errorMessage: cleanErr.message || err?.message || 'Mainnet swap transaction failed.',
+    }
+  }
+}
+
+export async function attachMainnetSwapPreviewQuote(
+  actionPayload: CopilotActionPayload,
+  walletAddress?: string,
+  signal?: AbortSignal
+): Promise<{ ok: true; actionPayload: CopilotActionPayload } | { ok: false; error: string }> {
+  const sData = actionPayload.data || {}
+  const sChainKey = String(sData.chain || sData.fromChain || 'Arc')
+  const sTokens = getMainnetSwapTokensForChain(sChainKey)
+  const fromTok = sTokens.find((t) => t.symbol.toLowerCase() === String(sData.fromToken || '').toLowerCase())
+  const toTok = sTokens.find((t) => t.symbol.toLowerCase() === String(sData.toToken || '').toLowerCase())
+  if (!fromTok || !toTok) {
+    return { ok: false, error: `Pair ${String(sData.fromToken || '?')} → ${String(sData.toToken || '?')} is not supported on ${sChainKey}.` }
+  }
+  try {
+    const liveQ = await fetchMainnetSwapQuote({
+      chainKey: sChainKey,
+      fromToken: fromTok,
+      toToken: toTok,
+      amount: String(sData.amountDecimal || sData.amount),
+      fromAddress: walletAddress,
+      recipientAddress: walletAddress,
+      slippageBps: resolveMainnetSwapSlippageBps(sData),
+      signal,
+    })
+    return {
+      ok: true,
+      actionPayload: {
+        ...actionPayload,
+        title: `🔄 Confirm Swap: ${sData.amount} ${fromTok.symbol} ➔ ${liveQ.toAmountFormatted} ${toTok.symbol}`,
+        data: {
+          ...sData,
+          fromToken: fromTok.symbol,
+          toToken: toTok.symbol,
+          estimatedOut: liveQ.toAmountFormatted,
+          minReceived: liveQ.toAmountMinFormatted,
+          toAmountMin: liveQ.toAmountMin,
+          rate: Number(liveQ.toAmountFormatted) / Number(sData.amount),
+          gasCostUsd: liveQ.gasCostUsd,
+          gasLabel: liveQ.gasLabel,
+          toolName: liveQ.toolName,
+          networkMode: 'mainnet',
+        },
+      },
+    }
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'Could not fetch a live quote from the DEX aggregator.' }
+  }
+}
 
 export async function executeCopilotSwapAction(
   context: CopilotActionContext,
   sessionConfig: { isActive: boolean }
 ): Promise<InlineExecutionReceipt> {
+  const effectiveMode = context.networkMode ?? (IS_TESTNET ? 'testnet' : 'mainnet')
+  if (effectiveMode === 'mainnet') {
+    return executeMainnetCopilotSwapAction(context)
+  }
   const {
     actionPayload,
     activeWallet,
@@ -146,13 +456,15 @@ export async function executeCopilotSwapAction(
       if (onProgress) onProgress('signing')
       if (onProgress) onProgress('broadcasting')
 
+      const session = createSessionSigner(ephemeralAccount)
+      const outputInSession: SessionCustody = {
+        sessionAddress: ephemeralAccount.address,
+        tokenAddress: swapRoute.tokenOutAddr,
+        tokenSymbol: toTok,
+      }
+      let reachedWallet = activeWallet.toLowerCase() === ephemeralAccount.address.toLowerCase()
       try {
         const resilientClient = getResilientPublicClient('Arc_Testnet')
-        const walletClient = createWalletClient({
-          account: ephemeralAccount,
-          chain: arcTestnet,
-          transport: http(ARC_METADATA.rpcHttpUrl),
-        })
 
         const amountInUnits = parseUnits(numberToExactDecimal(amountIn)!, swapRoute.decIn)
 
@@ -164,7 +476,7 @@ export async function executeCopilotSwapAction(
         })) as bigint
 
         if (allowance < amountInUnits) {
-          const approveHash = await walletClient.sendTransaction({
+          const approveHash = await session.send({
             to: swapRoute.tokenInAddr as Hex,
             data: encodeFunctionData({
               abi: ERC20_ABI,
@@ -176,7 +488,7 @@ export async function executeCopilotSwapAction(
           await resilientClient.waitForTransactionReceipt({ hash: approveHash, timeout: 20000 })
         }
 
-        const swapHash = await walletClient.sendTransaction({
+        const swapHash = await session.spend({
           to: swapRoute.poolAddress as Hex,
           data: encodeFunctionData({
             abi: STABLE_SWAP_ABI,
@@ -202,35 +514,26 @@ export async function executeCopilotSwapAction(
             fromToken: fromTok,
             toToken: toTok,
             amountIn,
+            sessionCustody: outputInSession,
             gasUsdc: 0,
             settlementLatencyMs: Date.now() - startTime,
             timestamp: Date.now(),
             errorMessage: 'A matching successful pool/router event has not been verified yet.',
           }
         }
-        if (swapProof.status === 'reverted') throw new Error('Autonomous swap reverted on Arc Testnet.')
+        if (swapProof.status === 'reverted') {
+          if (onProgress) onProgress('failed')
+          return failedActionReceipt('swap', 'Swap Reverted', 'Autonomous swap reverted on Arc Testnet; your USDC stayed in the session account and your wallet was not asked to repeat it.', startTime)
+        }
 
         // Forward output tokens to activeWallet so the user's primary wallet receives the swapped token
-        try {
-          const tokenOutContract = swapRoute.tokenOutAddr as Address
-          const outBal = (await resilientClient.readContract({
-            address: tokenOutContract,
-            abi: ERC20_ABI,
-            functionName: 'balanceOf',
-            args: [ephemeralAccount.address],
-          })) as bigint
-          if (outBal > 0n && activeWallet.toLowerCase() !== ephemeralAccount.address.toLowerCase()) {
-            await walletClient.sendTransaction({
-              to: tokenOutContract,
-              data: encodeFunctionData({
-                abi: ERC20_ABI,
-                functionName: 'transfer',
-                args: [activeWallet as Address, outBal],
-              }),
-            })
+        if (!reachedWallet) {
+          try {
+            const moved = await forwardSessionToken(session, ephemeralAccount.address, activeWallet as Address, swapRoute.tokenOutAddr as Address)
+            reachedWallet = moved === 'moved'
+          } catch (fwdErr) {
+            log.warn('Could not forward swapped tokenOut to activeWallet:', fwdErr)
           }
-        } catch (fwdErr) {
-          log.warn('Could not forward swapped tokenOut to activeWallet:', fwdErr)
         }
 
         const fee = await resolveArcActualFeeUsdc(swapHash)
@@ -262,8 +565,11 @@ export async function executeCopilotSwapAction(
         return {
           id: `rcpt_${Date.now()}`,
           actionType: 'swap',
-          title: 'Swap Completed Successfully',
-          subtitle: 'Executed via Session Key (Zero-Popup)',
+          title: reachedWallet ? 'Swap Completed Successfully' : `Swap Completed — ${toTok} in Session Account`,
+          subtitle: reachedWallet
+            ? 'Executed via Session Key (Zero-Popup)'
+            : `The swap succeeded, but the transfer of your ${toTok} to your wallet did not confirm.`,
+          ...(reachedWallet ? {} : { sessionCustody: outputInSession }),
           status: 'SUCCESS',
           txHash: swapHash,
           fromToken: fromTok,
@@ -279,6 +585,11 @@ export async function executeCopilotSwapAction(
           timestamp: Date.now(),
         }
       } catch (enclaveSwapErr: any) {
+        if (session.spendHash) {
+          log.error('Autonomous swap failed after it was submitted; not falling back to the wallet:', enclaveSwapErr)
+          onProgress?.('pending')
+          return unconfirmedSessionSpend({ actionType: 'swap', txHash: session.spendHash, fromToken: fromTok, toToken: toTok, amountIn, ...(reachedWallet ? {} : { sessionCustody: outputInSession }) }, startTime)
+        }
         log.warn('Autonomous enclave swap error, falling back to connected provider:', enclaveSwapErr)
       }
     }
@@ -356,11 +667,13 @@ export async function executeCopilotSwapAction(
       }
       if (swapProof.status === 'reverted') throw new Error('Swap reverted on Arc Testnet.')
       const fee = await resolveArcActualFeeUsdc(hash)
-      addTransaction({ type: 'swap', txHash: hash, amount: numberToExactDecimal(amountIn)!, tokenSymbol: fromTok, sourceChain: 'Arc_Testnet', recipient: activeWallet, userAddress: activeWallet, status: 'success', amountIn: numberToExactDecimal(amountIn)!, amountOut: swapProof.amountOut.toString(), tokenIn: fromTok, tokenOut: toTok })
+      const effectiveMode = context.networkMode ?? (IS_TESTNET ? 'testnet' : 'mainnet')
+      const arcKey = getActiveArcKey(effectiveMode)
+      addTransaction({ type: 'swap', txHash: hash, amount: numberToExactDecimal(amountIn)!, tokenSymbol: fromTok, sourceChain: arcKey, recipient: activeWallet, userAddress: activeWallet, status: 'success', networkMode: effectiveMode, amountIn: numberToExactDecimal(amountIn)!, amountOut: swapProof.amountOut.toString(), tokenIn: fromTok, tokenOut: toTok })
       if (onProgress) onProgress('confirmed')
       return {
         id: `rcpt_${Date.now()}`, actionType: 'swap', title: 'Swap Completed Successfully', status: 'SUCCESS', txHash: hash,
-        explorerUrl: getExplorerTxUrl('Arc_Testnet', hash), fromToken: fromTok, toToken: toTok, amountIn,
+        explorerUrl: getExplorerTxUrl(arcKey, hash, effectiveMode), fromToken: fromTok, toToken: toTok, amountIn, networkMode: effectiveMode,
         amountOut: swapProof.amountOut, rate: swapProof.amountOut / amountIn, gasUsdc: fee.feeUsdc ?? 0, actualGasUsdc: fee.feeUsdc,
         baseFeeUsdc: fee.baseFeeUsdcExact, priorityFeeUsdc: fee.priorityFeeUsdcExact,
         settlementLatencyMs: Date.now() - startTime, timestamp: Date.now(),

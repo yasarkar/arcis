@@ -118,7 +118,7 @@ describe('Copilot Autonomous Enclave Execution (Zero-Popup)', () => {
 
     // Mock getVerifiedArcReceipt to return success receipt with matching log
     const copilotCommon = await import('../copilotCommon')
-    vi.spyOn(copilotCommon, 'readArcSendBalance').mockResolvedValue(100n)
+    vi.spyOn(copilotCommon, 'readArcSendBalance').mockResolvedValue(100_000_000n)
     vi.spyOn(copilotCommon, 'getVerifiedArcReceipt').mockResolvedValue({
       status: 'success',
       logs: [],
@@ -162,7 +162,7 @@ describe('Copilot Autonomous Enclave Execution (Zero-Popup)', () => {
     }
 
     const copilotCommon = await import('../copilotCommon')
-    vi.spyOn(copilotCommon, 'readArcSendBalance').mockResolvedValue(100n)
+    vi.spyOn(copilotCommon, 'readArcSendBalance').mockResolvedValue(100_000_000n)
     vi.spyOn(copilotCommon, 'getVerifiedArcReceipt').mockResolvedValue({
       status: 'success',
       logs: [],
@@ -390,7 +390,7 @@ describe('Copilot Autonomous Enclave Execution (Zero-Popup)', () => {
     }
 
     const copilotCommon = await import('../copilotCommon')
-    vi.spyOn(copilotCommon, 'readArcSendBalance').mockResolvedValue(100n)
+    vi.spyOn(copilotCommon, 'readArcSendBalance').mockResolvedValue(100_000_000n)
     vi.spyOn(copilotCommon, 'getVerifiedArcReceipt').mockResolvedValue({
       status: 'success',
       logs: [],
@@ -447,5 +447,91 @@ describe('Copilot Autonomous Enclave Execution (Zero-Popup)', () => {
     expect(decoded.functionName).toBe('memo')
     expect(hexToString((decoded.args as any)[3])).toBe('Invoice #42')
     expect(mockProvider.request).not.toHaveBeenCalled()
+  })
+
+  describe('a submitted session spend is never handed to the wallet (bulgu 17)', () => {
+    const contextFor = (type: string, data: Record<string, unknown>): CopilotActionContext => ({
+      actionPayload: { type, title: '', data } as any,
+      activeWallet: MOCK_WALLET,
+      provider: { request: vi.fn() },
+      budgetManaged: true,
+      startTime: Date.now(),
+    })
+    const cases: Array<[string, (context: CopilotActionContext) => Promise<any>, CopilotActionContext]> = [
+      ['send', (c) => executeCopilotSendAction(c, { isActive: true }), contextFor('send', { token: 'USDC', amount: 5, recipient: MOCK_RECIPIENT })],
+      ['deposit', (c) => executeCopilotDepositAction(c, { isActive: true }), contextFor('interactive_deposit', { amount: 5 })],
+      ['swap', (c) => executeCopilotSwapAction(c, { isActive: true }), contextFor('trade', { fromToken: 'USDC', toToken: 'EURC', amount: 5, minReceived: '4.9' })],
+    ]
+
+    beforeEach(async () => {
+      vi.spyOn(sessionEnclaveService, 'fetchEnclaveUsdcBalance').mockResolvedValue(50)
+      const copilotCommon = await import('../copilotCommon')
+      vi.spyOn(copilotCommon, 'getVerifiedArcReceipt').mockResolvedValue({ status: 'success', logs: [] } as any)
+      vi.spyOn(copilotCommon, 'verifyArcTokenTransferReceipt').mockReturnValue(true)
+    })
+
+    it.each(cases)('%s: an error after the broadcast ends as pending with its hash', async (_name, execute, context) => {
+      const gas = await import('../../arcGasService')
+      vi.mocked(gas.resolveArcActualFeeUsdc).mockRejectedValueOnce(new Error('RPC timeout'))
+      const sendToken = vi.spyOn(await import('../../sendService'), 'sendToken')
+
+      const receipt = await execute(context)
+
+      expect(receipt).toMatchObject({ status: 'PENDING', txHash: MOCK_TX_HASH })
+      expect(context.provider.request).not.toHaveBeenCalled()
+      expect(sendToken).not.toHaveBeenCalled()
+    })
+
+    it('reports a reverted session swap instead of repeating it from the wallet', async () => {
+      const verifier = await import('../copilotReceiptVerifier')
+      vi.mocked(verifier.verifyArcSwapReceipt).mockResolvedValueOnce({ status: 'reverted' })
+      const [, execute, context] = cases[2]
+      const receipt = await execute(context)
+      expect(receipt).toMatchObject({ status: 'FAILED', title: 'Swap Reverted' })
+      expect(context.provider.request).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('swap output left in the session account (bulgu 18)', () => {
+    const swap = () => executeCopilotSwapAction({
+      actionPayload: { type: 'trade', title: '', data: { fromToken: 'USDC', toToken: 'EURC', amount: 10, minReceived: '9.90' } },
+      activeWallet: MOCK_WALLET, provider: { request: vi.fn() }, budgetManaged: true, startTime: Date.now(),
+    }, { isActive: true })
+
+    beforeEach(() => {
+      vi.spyOn(sessionEnclaveService, 'fetchEnclaveUsdcBalance').mockResolvedValue(50)
+    })
+
+    it.each([
+      ['does not confirm', null],
+      ['reverts', { status: 'reverted' }],
+    ])('is disclosed when the forward %s', async (_name, forwardReceipt) => {
+      const copilotCommon = await import('../copilotCommon')
+      vi.spyOn(copilotCommon, 'getVerifiedArcReceipt').mockResolvedValue(forwardReceipt as any)
+      const receipt = await swap()
+      expect(receipt.status).toBe('SUCCESS')
+      expect(receipt.title).toBe('Swap Completed — EURC in Session Account')
+      expect(receipt.sessionCustody).toMatchObject({ sessionAddress: MOCK_ENCLAVE_PUB, tokenSymbol: 'EURC' })
+    })
+
+    it('is disclosed when the forward cannot be sent', async () => {
+      mockSendTransaction.mockResolvedValueOnce(MOCK_TX_HASH).mockRejectedValueOnce(new Error('insufficient gas'))
+      expect((await swap()).sessionCustody).toBeDefined()
+    })
+
+    it('moves the balance to the owner on request, and only with the key of that account', async () => {
+      const { recoverSessionToken } = await import('../sessionSpend')
+      const copilotCommon = await import('../copilotCommon')
+      vi.spyOn(copilotCommon, 'getVerifiedArcReceipt').mockResolvedValue({ status: 'success', logs: [] } as any)
+      const custody = { sessionAddress: MOCK_ENCLAVE_PUB, tokenAddress: '0x3611111111111111111111111111111111111111', tokenSymbol: 'EURC' }
+
+      expect(await recoverSessionToken(MOCK_WALLET, custody)).toBe('moved')
+      const { data } = (mockSendTransaction.mock.calls as any[][])[0][0]
+      expect(String(data).toLowerCase()).toContain(MOCK_WALLET.slice(2))
+
+      mockSendTransaction.mockClear()
+      await expect(recoverSessionToken(MOCK_WALLET, { ...custody, sessionAddress: MOCK_RECIPIENT })).rejects.toThrow('not in this browser')
+      expect(mockSendTransaction).not.toHaveBeenCalled()
+    })
   })
 })

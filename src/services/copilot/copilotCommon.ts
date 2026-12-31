@@ -2,12 +2,13 @@ import { type Hex, parseUnits, formatUnits, decodeEventLog } from 'viem'
 import {
   canonicalCopilotTokenSymbol,
   COPILOT_SEND_DECIMALS,
+  hasNativeEth,
 } from '../../config/copilotTokens'
 import { ARC_TOKENS } from '../../config/arcChain'
 import { numberToExactDecimal } from '../../utils/copilotAmount'
 import { getResilientPublicClient } from '../rpc'
 import { getLiveTokenPrices, normalizeTokenSymbol, DEFAULT_TOKEN_PRICES } from '../tokenPriceService'
-import type { NetworkMode } from '../../config/networks/networkRegistry'
+import { getActiveArcKey, getNetwork, IS_TESTNET, type NetworkMode } from '../../config/networks/networkRegistry'
 import type { CopilotActionPayload } from '../../types/marketplace'
 import type { InlineExecutionReceipt, ExecutionProgressState, SessionActionType } from '../../types/sessionKey'
 import { ERC20_ABI } from '../../config/poolsConfig'
@@ -92,12 +93,25 @@ export function resolveCopilotToken(raw: unknown, fallback: string): string | nu
   return canonicalCopilotTokenSymbol(String(raw))
 }
 
-export async function readArcSendBalance(tokenSymbol: string, wallet: string): Promise<bigint> {
-  const client = getResilientPublicClient('Arc_Testnet')
-  const tokenAddress = ARC_TOKENS[tokenSymbol as keyof typeof ARC_TOKENS]
-  if (!tokenAddress) throw new Error(`No Arc Testnet token address is configured for ${tokenSymbol}.`)
+import { isCopilotActionAllowedInMode } from '../../utils/copilotIntent'
+export { isCopilotActionAllowedInMode }
+
+export function resolveCopilotArcKey(networkMode?: NetworkMode): 'Arc' | 'Arc_Testnet' {
+  return getActiveArcKey(networkMode ?? (IS_TESTNET ? 'testnet' : 'mainnet'))
+}
+
+export async function readArcSendBalance(
+  tokenSymbol: string,
+  wallet: string,
+  chainKey: string = 'Arc_Testnet'
+): Promise<bigint> {
+  const client = getResilientPublicClient(chainKey)
+  if (tokenSymbol === 'ETH' && hasNativeEth(chainKey)) return client.getBalance({ address: wallet as `0x${string}` })
+  const netToken = getNetwork(chainKey)?.tokens?.[tokenSymbol]
+  const tokenAddress = netToken || (chainKey === 'Arc_Testnet' ? ARC_TOKENS[tokenSymbol as keyof typeof ARC_TOKENS] : undefined)
+  if (!tokenAddress) throw new Error(`No ${chainKey} token address is configured for ${tokenSymbol}.`)
   return client.readContract({
-    address: tokenAddress,
+    address: tokenAddress as `0x${string}`,
     abi: ERC20_ABI,
     functionName: 'balanceOf',
     args: [wallet as `0x${string}`],
@@ -108,9 +122,9 @@ export function tokenUnits(amount: number, tokenSymbol: string): bigint {
   return parseUnits(numberToExactDecimal(amount)!, COPILOT_SEND_DECIMALS[tokenSymbol] ?? 6)
 }
 
-export async function getVerifiedArcReceipt(hash: Hex, description: string) {
+export async function getVerifiedArcReceipt(hash: Hex, _description: string, chainKey: string = 'Arc_Testnet') {
   try {
-    const client = getResilientPublicClient('Arc_Testnet')
+    const client = getResilientPublicClient(chainKey)
     const receipt = await client.waitForTransactionReceipt({ hash, timeout: 20_000 })
     return receipt.transactionHash.toLowerCase() === hash.toLowerCase() ? receipt : null
   } catch {
@@ -151,6 +165,28 @@ export function verifyArcTokenTransferReceipt(
   })
 }
 
+/**
+ * A native coin leaves no Transfer event, so the mined transaction itself must be the payment: this sender, this
+ * recipient, this amount. Undefined when the transaction cannot be read, which proves nothing either way.
+ */
+export async function verifyNativeTransfer(
+  hash: Hex,
+  recipient: string,
+  amount: number,
+  sender: string,
+  chainKey: string
+): Promise<boolean | undefined> {
+  try {
+    const tx = await getResilientPublicClient(chainKey).getTransaction({ hash })
+    return tx.from.toLowerCase() === sender.toLowerCase() &&
+      tx.to?.toLowerCase() === recipient.toLowerCase() &&
+      tx.value === parseUnits(numberToExactDecimal(amount)!, 18)
+  } catch (error) {
+    console.warn(`[copilotCommon] The transaction on ${chainKey} could not be read back:`, error)
+    return undefined
+  }
+}
+
 export function failedActionReceipt(
   actionType: InlineExecutionReceipt['actionType'],
   title: string,
@@ -174,7 +210,7 @@ export function budgetActionType(payload: CopilotActionPayload): SessionActionTy
   if (['interactive_swap', 'trade'].includes(payload.type)) return 'swap'
   if (['interactive_deposit', 'interactive_lp_deposit', 'view_pool'].includes(payload.type)) return 'deposit'
   if (['interactive_bridge', 'bridge'].includes(payload.type)) return 'bridge'
-  if (['interactive_send', 'send', 'interactive_batch_send'].includes(payload.type)) return 'send'
+  if (['interactive_send', 'send'].includes(payload.type)) return 'send'
   return undefined
 }
 

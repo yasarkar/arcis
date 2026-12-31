@@ -12,8 +12,6 @@ import {
   formatUnits,
   encodeFunctionData,
   decodeEventLog,
-  createWalletClient,
-  http,
 } from 'viem'
 import {
   ERC20_ABI,
@@ -25,7 +23,6 @@ import {
   poolMinLpShares,
   poolSlippageBps,
 } from '../../config/poolsConfig'
-import { arcTestnet, ARC_METADATA } from '../../config/arcChain'
 import { numberToExactDecimal } from '../../utils/copilotAmount'
 import { getCopilotLpPoolById } from '../../utils/copilotPoolParser'
 import {
@@ -60,6 +57,7 @@ import {
   getVerifiedArcReceipt,
   valueTokenAmountUsd,
 } from './copilotCommon'
+import { createSessionSigner, unconfirmedSessionSpend } from './sessionSpend'
 
 const log = logger.createScope('copilotLpDepositAction')
 
@@ -289,15 +287,28 @@ export async function executeCopilotLpDepositAction(
       if (enclaveBalance >= amountA) {
         if (onProgress) onProgress('signing')
         if (onProgress) onProgress('broadcasting')
+        const session = createSessionSigner(ephemeralAccount)
+        /** The swap half went through and the liquidity half did not: nothing may be repeated automatically. */
+        const unfinishedZap = (txHash: string): InlineExecutionReceipt => {
+          if (onProgress) onProgress('failed')
+          return {
+            ...failedActionReceipt(
+              'deposit',
+              'LP Zap Not Finished',
+              `Half of the USDC was swapped to ${tokenB.symbol}, but the liquidity was not added. Your wallet was not asked to pay again. Move the ${tokenB.symbol} below first. The unused USDC stays in your session balance, and "Revoke Session" in Session Settings returns it to your wallet.`,
+              startTime
+            ),
+            txHash,
+            fundsMoved: true,
+            sessionCustody: { sessionAddress: ephemeralAccount.address, tokenAddress: tokenBAddress, tokenSymbol: tokenB.symbol },
+          }
+        }
+        // 'swapped' = the first half is confirmed on-chain; 'adding' = the second half may be too.
+        let stage: 'swapping' | 'swapped' | 'adding' = 'swapping'
+        let forwardedToWallet = activeWallet.toLowerCase() === ephemeralAccount.address.toLowerCase()
         try {
           const { halfUsdc, remainingUsdc, minSwapOut } = computeZapSwapParams()
           if (minSwapOut <= 0n) throw new Error('Pool liquidity is insufficient for Zap swap.')
-
-          const walletClient = createWalletClient({
-            account: ephemeralAccount,
-            chain: arcTestnet,
-            transport: http(ARC_METADATA.rpcHttpUrl),
-          })
 
           // Approve USDC to pool
           const usdcAllowance = (await resilientClient.readContract({
@@ -307,7 +318,7 @@ export async function executeCopilotLpDepositAction(
             args: [ephemeralAccount.address, poolAddress],
           })) as bigint
           if (usdcAllowance < amountAUnits) {
-            const approveHash = await walletClient.sendTransaction({
+            const approveHash = await session.send({
               to: POOL_CONTRACTS.USDC as Hex,
               data: encodeFunctionData({
                 abi: ERC20_ABI,
@@ -330,13 +341,17 @@ export async function executeCopilotLpDepositAction(
 
           // Step A: Swap half USDC → counter token
           const swapCall = buildPoolSwapCall(poolAddress, POOL_CONTRACTS.USDC, tokenBAddress, halfUsdc, minSwapOut)
-          const swapHash = await walletClient.sendTransaction({
+          const swapHash = await session.spend({
             to: poolAddress as Hex,
             data: encodeFunctionData({ abi: STABLE_SWAP_ABI, ...swapCall }),
           })
           onSubmission?.({ txHash: swapHash, phase: 'spend' })
           const swapRec = await resilientClient.waitForTransactionReceipt({ hash: swapHash, timeout: 20000 })
-          if (swapRec.status !== 'success') throw new Error('Enclave Zap swap reverted on-chain.')
+          if (swapRec.status !== 'success') {
+            if (onProgress) onProgress('failed')
+            return failedActionReceipt('deposit', 'LP Zap Reverted', 'The confirmed Zap swap reverted on Arc Testnet; your USDC stayed in the session account and your wallet was not asked to repeat it.', startTime)
+          }
+          stage = 'swapped'
 
           const counterAfter = (await resilientClient.readContract({
             address: tokenBAddress,
@@ -355,7 +370,7 @@ export async function executeCopilotLpDepositAction(
             args: [ephemeralAccount.address, poolAddress],
           })) as bigint
           if (counterAllowance < actualCounter) {
-            const appCounterHash = await walletClient.sendTransaction({
+            const appCounterHash = await session.send({
               to: tokenBAddress as Hex,
               data: encodeFunctionData({
                 abi: ERC20_ABI,
@@ -372,10 +387,11 @@ export async function executeCopilotLpDepositAction(
 
           // Step B: addLiquidity
           const addCall = buildPoolAddLiquidityCall(poolAddress, remainingUsdc, actualCounter, minLp)
-          const addHash = await walletClient.sendTransaction({
+          const addHash = await session.spend({
             to: poolAddress as Hex,
             data: encodeFunctionData({ abi: STABLE_SWAP_ABI, ...addCall }),
           })
+          stage = 'adding'
           onSubmission?.({ txHash: addHash, phase: 'spend' })
           const addReceipt = await getVerifiedArcReceipt(addHash as Hex, 'Copilot autonomous LP Zap')
           if (!addReceipt) {
@@ -399,7 +415,7 @@ export async function executeCopilotLpDepositAction(
           }
           if (addReceipt.status !== 'success') {
             if (onProgress) onProgress('failed')
-            return failedActionReceipt('deposit', 'LP Zap Reverted', 'Autonomous LP Zap liquidity addition reverted on Arc Testnet.', startTime)
+            return unfinishedZap(addHash)
           }
 
           const decoded = decodeLiquidityAddedFromReceipt(addReceipt, poolAddress, ephemeralAccount.address)
@@ -410,7 +426,6 @@ export async function executeCopilotLpDepositAction(
           // Forward minted LP tokens from the ephemeral enclave to activeWallet so the user's
           // primary wallet owns the position (required for Remove LP, Claim Fees, and portfolio reads).
           // All Arc V4 pool LP tokens inherit ERC20 and checkpoint LpFeeAccounting inside `_update`.
-          let forwardedToWallet = activeWallet.toLowerCase() === ephemeralAccount.address.toLowerCase()
           if (!forwardedToWallet) {
             try {
               const enclaveLpBal = (await resilientClient.readContract({
@@ -421,7 +436,7 @@ export async function executeCopilotLpDepositAction(
               }).catch(() => lpMintedRaw)) as bigint
               const lpToForward = enclaveLpBal > 0n ? enclaveLpBal : lpMintedRaw
               if (lpToForward > 0n) {
-                const forwardHash = await walletClient.sendTransaction({
+                const forwardHash = await session.send({
                   to: poolAddress as Hex,
                   data: encodeFunctionData({
                     abi: ERC20_ABI,
@@ -494,7 +509,9 @@ export async function executeCopilotLpDepositAction(
             lpTokenSymbol: pool.lpTokenSymbol,
             lpMinted: lpMintedFormatted,
             poolSharePct,
-            apy: `${pool.apy.toFixed(2)}% ${pool.apyType}`,
+            ...(forwardedToWallet
+              ? {}
+              : { sessionCustody: { sessionAddress: ephemeralAccount.address, tokenAddress: poolAddress, tokenSymbol: pool.lpTokenSymbol || 'LP' } }),
             gasUsdc: fee.feeUsdc ?? 0,
             actualGasUsdc: fee.feeUsdc,
             baseFeeUsdc: fee.baseFeeUsdcExact,
@@ -503,6 +520,15 @@ export async function executeCopilotLpDepositAction(
             timestamp: Date.now(),
           }
         } catch (enclaveErr: any) {
+          if (session.spendHash) {
+            log.error('Autonomous LP Zap failed after it was submitted; not falling back to the wallet:', enclaveErr)
+            if (stage === 'swapped') return unfinishedZap(session.spendHash)
+            onProgress?.('pending')
+            return unconfirmedSessionSpend({ actionType: 'deposit', txHash: session.spendHash, fromToken: tokenA.symbol, amountIn: amountA, poolId: pool.id, poolName: pool.name, lpMode: 'zap',
+              ...(stage === 'adding' && !forwardedToWallet
+                ? { sessionCustody: { sessionAddress: ephemeralAccount.address, tokenAddress: poolAddress, tokenSymbol: pool.lpTokenSymbol || 'LP' } }
+                : {}) }, startTime)
+          }
           log.warn('Autonomous enclave LP Zap failed, falling back to connected wallet:', enclaveErr)
         }
       }
@@ -1014,7 +1040,6 @@ export async function executeCopilotLpDepositAction(
     lpTokenSymbol: pool.lpTokenSymbol,
     lpMinted: lpMintedFormatted,
     poolSharePct,
-    apy: `${pool.apy.toFixed(2)}% ${pool.apyType}`,
     gasUsdc: fee.feeUsdc ?? 0,
     actualGasUsdc: fee.feeUsdc,
     baseFeeUsdc: fee.baseFeeUsdcExact,

@@ -1,15 +1,11 @@
+import { parseUnits } from 'viem'
 import { numberToExactDecimal } from '../../utils/copilotAmount'
-import { resolveCanonicalChainKey, getChainDisplayName } from '../../config/chainMeta'
+import { getChainDisplayName } from '../../config/chainMeta'
 import { isBridgeRouteSupported } from '../../config/bridgeRouteMatrix'
 import {
-  getBridgeFeeRecipient,
-  getBridgePlatformFeeValue,
-  isBridgePlatformFeeCharged,
-} from '../../config/fees'
-import {
+  findNetworkKey,
   getNetwork,
   IS_TESTNET,
-  resolveNetworkKey,
   type NetworkMode,
 } from '../../config/networks/networkRegistry'
 import { getExplorerTxUrl } from '../../config/sendConfig'
@@ -33,7 +29,9 @@ import {
   failedActionReceipt,
   isPositiveTokenAmount,
   isTransactionHash,
+  readArcSendBalance,
 } from './copilotCommon'
+import { readCopilotBridgeCosts, walletBridgeFees } from './copilotBridgeCosts'
 
 const log = logger.createScope('copilotBridgeAction')
 const EVM_ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/
@@ -76,13 +74,13 @@ export async function executeCopilotBridgeAction(
   const arcKeyForMode = isMainnetMode ? 'Arc' : 'Arc_Testnet'
 
   const rawFromChain = String(data.fromChain || defaultSource).trim()
-  const sourceChainKey = resolveNetworkKey(rawFromChain, effectiveMode) || resolveCanonicalChainKey(rawFromChain)
+  const sourceChainKey = findNetworkKey(rawFromChain, effectiveMode) || ''
   const rawToChain = String(
     data.toChain || (sourceChainKey === arcKeyForMode ? defaultDest : defaultSource)
   ).trim()
-  const destChainKey = resolveNetworkKey(rawToChain, effectiveMode) || resolveCanonicalChainKey(rawToChain)
-  const fromDisplayName = getChainDisplayName(sourceChainKey)
-  const toDisplayName = getChainDisplayName(destChainKey)
+  const destChainKey = findNetworkKey(rawToChain, effectiveMode) || ''
+  const fromDisplayName = sourceChainKey ? getChainDisplayName(sourceChainKey) : rawFromChain
+  const toDisplayName = destChainKey ? getChainDisplayName(destChainKey) : rawToChain
   const bridgeRecipient = String(data.recipient || activeWallet).trim()
   if (!EVM_ADDRESS_RE.test(bridgeRecipient)) {
     if (onProgress) onProgress('failed')
@@ -113,6 +111,10 @@ export async function executeCopilotBridgeAction(
     )
   }
 
+  // The platform fee and, on Arc, the gas are paid in USDC too, so whoever pays must hold the total.
+  const costs = await readCopilotBridgeCosts(amount, sourceChainKey, effectiveMode)
+  const { amountUnits, decimals: usdcDecimals, feeRecipient, platformFeeAmount } = costs
+
   // ── 0. AUTONOMOUS SESSION ENCLAVE EXECUTION (ZERO-POPUP, ARC TESTNET SOURCE) ──
   // When the user has an active, funded Session Enclave on Arc Testnet, bridge directly
   // from the enclave via the headless Viem adapter so MetaMask does not pop up.
@@ -131,10 +133,31 @@ export async function executeCopilotBridgeAction(
         } catch (balErr) {
           log.debug('Could not fetch enclave balance for bridge:', balErr)
         }
-        if (enclaveBalance >= amount) {
+        if (parseUnits(enclaveBalance.toFixed(usdcDecimals), usdcDecimals) >= amountUnits + costs.platformFeeUnits + costs.gasUnits) {
           sourceAdapter = createHeadlessSessionAdapter(ephemeralKey)
         }
       }
+    }
+  }
+
+  // The connected wallet pays: check its balance on the source chain before asking for any signature.
+  if (!sourceAdapter) {
+    let balance: bigint
+    try {
+      balance = await readArcSendBalance('USDC', activeWallet, sourceChainKey)
+    } catch (balErr) {
+      log.warn(`USDC balance on ${sourceChainKey} is unavailable:`, balErr)
+      if (onProgress) onProgress('failed')
+      return failedActionReceipt('bridge', 'Balance Unavailable', `Could not verify the USDC balance on ${srcNet.name}; no transaction was sent.`, startTime)
+    }
+    const fees = walletBridgeFees(costs, ucwHandlers?.authSource === 'ucw')
+    if (balance >= amountUnits && balance < amountUnits + fees.units) {
+      if (onProgress) onProgress('failed')
+      return failedActionReceipt('bridge', 'Insufficient Balance', `The ${fees.text} must be paid on top of the amount, and the USDC balance on ${srcNet.name} does not cover it all; no transaction was sent.`, startTime)
+    }
+    if (balance < amountUnits) {
+      if (onProgress) onProgress('failed')
+      return failedActionReceipt('bridge', 'Insufficient Balance', `Insufficient USDC balance on ${srcNet.name}; no transaction was sent.`, startTime)
     }
   }
 
@@ -165,7 +188,7 @@ export async function executeCopilotBridgeAction(
         if (onProgress) onProgress('pending')
         return {
           id: `rcpt_pending_${Date.now()}`, actionType: 'bridge', title: 'Bridge Submitted — Source Transaction Pending',
-          status: 'PENDING', txHash: '', fromChain: fromDisplayName, toChain: toDisplayName, amountIn: amount, recipient: bridgeRecipient,
+          status: 'PENDING', txHash: '', fromChain: fromDisplayName, toChain: toDisplayName, networkMode: effectiveMode, amountIn: amount, recipient: bridgeRecipient,
           gasUsdc: 0, settlementLatencyMs: Date.now() - startTime, timestamp: Date.now(),
           errorMessage: 'Circle UCW accepted the challenge but no valid source transaction hash is available yet.',
         }
@@ -182,6 +205,7 @@ export async function executeCopilotBridgeAction(
         explorerUrl: result.sourceExplorerUrl,
         fromChain: fromDisplayName,
         toChain: toDisplayName,
+        networkMode: effectiveMode,
         amountIn: amount,
         recipient: bridgeRecipient,
         gasUsdc: 0,
@@ -223,14 +247,6 @@ export async function executeCopilotBridgeAction(
   try {
     if (onProgress) onProgress('routing')
 
-    const platformFeeCharged = isBridgePlatformFeeCharged({
-      bridgeMode: 'direct',
-      authSource: 'evm',
-      networkMode: effectiveMode,
-    })
-    const feeRecipient = platformFeeCharged ? getBridgeFeeRecipient(sourceChainKey, effectiveMode) : ''
-    const platformFeeAmount = platformFeeCharged ? getBridgePlatformFeeValue(amount, effectiveMode) : 0
-
     const result: any = await executeBridge(
       {
         fromChain: sourceChainKey,
@@ -240,7 +256,7 @@ export async function executeCopilotBridgeAction(
         recipientAddress: bridgeRecipient,
         useForwarder: true,
         transferSpeed: 'FAST',
-        ...(platformFeeCharged && feeRecipient && platformFeeAmount > 0 && {
+        ...(platformFeeAmount > 0 && {
           customFee: {
             value: formatFeeDecimals(platformFeeAmount),
             recipientAddress: feeRecipient,
@@ -297,6 +313,7 @@ export async function executeCopilotBridgeAction(
         explorerUrl: sourceHash ? getExplorerTxUrl(sourceChainKey, sourceHash, effectiveMode) : undefined,
         fromChain: fromDisplayName,
         toChain: toDisplayName,
+        networkMode: effectiveMode,
         amountIn: amount,
         recipient: bridgeRecipient,
         gasUsdc: 0,
@@ -331,6 +348,7 @@ export async function executeCopilotBridgeAction(
         explorerUrl: sourceHash ? getExplorerTxUrl(sourceChainKey, sourceHash, effectiveMode) : undefined,
         fromChain: fromDisplayName,
         toChain: toDisplayName,
+        networkMode: effectiveMode,
         amountIn: amount,
         recipient: bridgeRecipient,
         gasUsdc: 0,
@@ -375,6 +393,7 @@ export async function executeCopilotBridgeAction(
       explorerUrl,
       fromChain: fromDisplayName,
       toChain: toDisplayName,
+      networkMode: effectiveMode,
       amountIn: amount,
       amountOut: Number(destinationSettlement.receivedAmount),
       recipient: bridgeRecipient,
@@ -396,6 +415,7 @@ export async function executeCopilotBridgeAction(
       txHash: '',
       fromChain: fromDisplayName,
       toChain: toDisplayName,
+      networkMode: effectiveMode,
       amountIn: amount,
       gasUsdc: 0,
       settlementLatencyMs: Date.now() - startTime,

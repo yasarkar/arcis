@@ -1,14 +1,17 @@
 import { formatUnits } from 'viem'
 import type { SpeedTier } from '../../config/feeTiers'
+import { getActiveArcKey, type NetworkMode } from '../../config/networks/networkRegistry'
 import { COPILOT_SEND_DECIMALS } from '../../config/copilotTokens'
 import type { CopilotActionPayload } from '../../types/marketplace'
 import { numberToExactDecimal } from '../../utils/copilotAmount'
 import { exactSwapOutputUnits, swapMinimumUnits, swapPercentToBps } from '../../utils/swapSlippage'
 import { ARC_GAS_LIMITS, calculateArcGasCostFromFee, getDynamicArcGasOptions } from '../arcGasService'
 import { getSwapEstimate } from '../swapService'
+import { attachMainnetSwapPreviewQuote } from './copilotSwapAction'
 import { getCopilotLpPoolById } from '../../utils/copilotPoolParser'
 import { getCopilotLpQuote } from './copilotLpQuote'
 import { getCopilotLpRemoveQuote } from './copilotLpRemoveQuote'
+import { getCopilotVaultWithdrawQuote } from './copilotVaultWithdrawQuote'
 
 export interface CopilotExecutionSettingsSnapshot {
   copilotSlippage: number
@@ -18,7 +21,7 @@ export interface CopilotExecutionSettingsSnapshot {
 function gasLimitForDraft(payload: CopilotActionPayload): bigint {
   const type = payload.type
   const data = payload.data || {}
-  if (type === 'interactive_send' || type === 'send' || type === 'interactive_batch_send') {
+  if (type === 'interactive_send' || type === 'send') {
     const hasMemo = Boolean(data.memo && String(data.memo).trim().length > 0)
     const tokenSymbol = String(data.tokenSymbol || data.token || 'USDC').toUpperCase()
     if (hasMemo) return ARC_GAS_LIMITS.memoTransfer
@@ -45,11 +48,13 @@ export function isSettingsSyncableDraft(draft?: CopilotActionPayload | null): dr
     draft.type === 'trade' ||
     draft.type === 'interactive_send' ||
     draft.type === 'send' ||
-    draft.type === 'interactive_batch_send' ||
+    draft.type === 'interactive_bridge' ||
+    draft.type === 'bridge' ||
     draft.type === 'interactive_deposit' ||
     draft.type === 'view_pool' ||
     draft.type === 'interactive_lp_deposit' ||
     draft.type === 'interactive_lp_remove' ||
+    draft.type === 'interactive_vault_withdraw' ||
     draft.type === 'interactive_claim_fees'
   )
 }
@@ -63,7 +68,8 @@ export function isSettingsSyncableDraft(draft?: CopilotActionPayload | null): dr
 export async function syncDraftWithExecutionSettings(
   draft: CopilotActionPayload,
   settings: CopilotExecutionSettingsSnapshot,
-  walletAddress?: string
+  walletAddress?: string,
+  networkMode: NetworkMode = 'testnet'
 ): Promise<CopilotActionPayload | null> {
   if (!isSettingsSyncableDraft(draft)) return null
   const isSwap = draft.type === 'interactive_swap' || draft.type === 'trade'
@@ -81,6 +87,17 @@ export async function syncDraftWithExecutionSettings(
       slippageBps = swapPercentToBps(settings.copilotSlippage)
     } catch {
       return null
+    }
+
+    if (networkMode === 'mainnet') {
+      const quoted = await attachMainnetSwapPreviewQuote(
+        {
+          ...draft,
+          data: { ...nextData, slippage: undefined, slippageBps, networkMode: 'mainnet' },
+        },
+        walletAddress
+      )
+      return quoted.ok ? quoted.actionPayload : null
     }
 
     const fromToken = String(data.fromToken || 'USDC')
@@ -105,7 +122,7 @@ export async function syncDraftWithExecutionSettings(
     if (amountDecimal) {
       try {
         const quote = await getSwapEstimate({
-          fromChain: 'Arc_Testnet',
+          fromChain: getActiveArcKey(networkMode),
           tokenIn: fromToken,
           tokenOut: toToken,
           amountIn: amountDecimal,
@@ -244,7 +261,37 @@ export async function syncDraftWithExecutionSettings(
     }
   }
 
-  // 2. Update Network Fee for Swap, Send, and Deposit using the selected gas speed tier
+  // 1d. Re-quote a vault withdrawal: its minimum received depends on the tolerance.
+  if (draft.type === 'interactive_vault_withdraw') {
+    try {
+      const res = await getCopilotVaultWithdrawQuote({
+        walletAddress,
+        withdrawMode: data.withdrawMode,
+        withdrawValue: String(data.withdrawValue || ''),
+        slippageBps: swapPercentToBps(settings.copilotSlippage),
+        speedTier: settings.copilotSpeedTier,
+      })
+      return res.ok ? { ...draft, data: { ...nextData, ...res.quote } } : null
+    } catch {
+      // An invalid tolerance keeps the draft the user already reviewed.
+      return null
+    }
+  }
+
+  // 1e. Re-quote bridge source gas and forwarding fees when execution settings change.
+  if (draft.type === 'interactive_bridge' || draft.type === 'bridge') {
+    const { attachBridgeFeePreview } = await import('./copilotBridgeFeePreview')
+    return attachBridgeFeePreview(draft, networkMode, walletAddress, settings.copilotSpeedTier)
+  }
+
+  // 2. Update Network Fee for Swap, Send, and Deposit using the selected gas speed tier (Arc Testnet only)
+  if (networkMode === 'mainnet') {
+    return {
+      ...draft,
+      title: nextTitle,
+      data: nextData,
+    }
+  }
   const gasLimit = gasLimitForDraft(draft)
   try {
     const gas = await getDynamicArcGasOptions(undefined, settings.copilotSpeedTier, gasLimit)

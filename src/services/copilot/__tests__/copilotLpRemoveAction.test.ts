@@ -111,7 +111,7 @@ describe('parseCopilotLpRemoveAmount', () => {
 
   it('rejects out-of-range percentages and ambiguous thousands separators fail-closed', () => {
     expect(parseCopilotLpRemoveAmount('remove 150% LP from USDC/EURC').status).toBe('error')
-    expect(parseCopilotLpRemoveAmount('remove 1.000 LP from USDC/EURC').status).toBe('error')
+    expect(parseCopilotLpRemoveAmount('remove 1.234 LP from USDC/EURC').status).toBe('error')
     expect(parseCopilotLpRemoveAmount('remove LP from USDC/EURC').status).toBe('missing')
   })
 })
