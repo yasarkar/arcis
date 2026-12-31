@@ -1,4 +1,4 @@
-import { getCircleApiKey } from './_utils/circleCredentials.js'
+import { getCircleApiKey } from '../_utils/circleCredentials.js'
 // api/health.ts
 // Arcis Protocol Healthcheck & System Status Endpoint
 //
@@ -9,10 +9,10 @@ import { getCircleApiKey } from './_utils/circleCredentials.js'
 
 import { timingSafeEqual } from 'node:crypto'
 import { formatUnits } from 'viem'
-import { arcActiveChain, ARC_TOKENS, APP_ENV, IS_TESTNET, ARC_METADATA } from '../src/config/arcChain.js'
-import { getArcPublicClient, resilientReadContract } from '../src/services/rpc/index.js'
-import { isRedisConnected, getRedisInstance } from './_utils/rateLimiter.js'
-import { getServerSignerAccount } from './_utils/serverSigner.js'
+import { arcActiveChain, ARC_TOKENS, APP_ENV, IS_TESTNET, ARC_METADATA } from '../../src/config/arcChain.js'
+import { getArcPublicClient, resilientReadContract } from '../../src/services/rpc/index.js'
+import { isRedisConnected, getRedisInstance } from '../_utils/rateLimiter.js'
+import { getServerSignerAccount } from '../_utils/serverSigner.js'
 
 const USDC_ADDRESS = ARC_TOKENS.USDC
 const DETAIL_TOKEN_ENV = 'HEALTH_CHECK_TOKEN'

@@ -6,25 +6,7 @@
   "cleanUrls": true,
   "trailingSlash": false,
   "functions": {
-    "api/copilot.ts": {
-      "maxDuration": 30
-    },
-    "api/x402.ts": {
-      "maxDuration": 30
-    },
-    "api/swap.ts": {
-      "maxDuration": 30
-    },
-    "api/swap-routes.ts": {
-      "maxDuration": 30
-    },
-    "api/circle-swap.ts": {
-      "maxDuration": 30
-    },
-    "api/relayer.ts": {
-      "maxDuration": 30
-    },
-    "api/bridge.ts": {
+    "api/router.ts": {
       "maxDuration": 30
     },
     "api/workflow-flow.ts": {
@@ -45,12 +27,8 @@
       "destination": "/api/workflow-flow"
     },
     {
-      "source": "/api/x402/(.*)",
-      "destination": "/api/x402"
-    },
-    {
       "source": "/api/(.*)",
-      "destination": "/api/$1"
+      "destination": "/api/router?__route=$1"
     },
     {
       "source": "/(.*)",

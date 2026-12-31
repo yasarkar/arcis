@@ -177,7 +177,7 @@ describe('shared execution policy (system prompt scope)', () => {
 
   it('is the only execution-policy source of the only prompt builder (33)', () => {
     const read = (file: string) => readFileSync(path.resolve(process.cwd(), file), 'utf8')
-    const server = read('api/copilot.ts')
+    const server = read('api/_routes/copilot.ts')
     expect(server).toContain('COPILOT_EXECUTION_POLICY')
     const browser = read('src/services/llmService.ts')
     // A second prompt, tool list or provider call in the browser would drift from the server's.

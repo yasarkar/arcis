@@ -20,8 +20,8 @@ vi.mock('react-dom', async (importOriginal) => {
 import MarketplaceTab from '../marketplace/MarketplaceTab'
 import CircleAuthModal from '../CircleAuthModal'
 import { NetworkModeProvider } from '../../context/NetworkModeContext'
-import { POST as copilotPost } from '../../../api/copilot'
-import { POST as ucwPost } from '../../../api/ucw'
+import { POST as copilotPost } from '../../../api/_routes/copilot'
+import { POST as ucwPost } from '../../../api/_routes/ucw'
 import {
   isAuthSourceAllowedInMode,
   resolveActiveAuthSource,

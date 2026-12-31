@@ -18,7 +18,7 @@ vi.mock('@circle-fin/user-controlled-wallets', () => ({
   }),
 }))
 
-import { POST } from '../ucw.js'
+import { POST } from '../_routes/ucw.js'
 
 describe('api/ucw createTransfer Mainnet guards', () => {
   const originalMainnetKey = process.env.CIRCLE_MAINNET_API_KEY

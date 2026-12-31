@@ -26,7 +26,7 @@ import {
   getMainnetSwapTokensForChain,
 } from '../../services/mainnetSwapService'
 import { MAINNET_NETWORKS } from '../../config/networks/networkRegistry'
-import { ALLOWED_MAINNET_CHAIN_IDS, GET as swapQuoteGet } from '../../../api/swap-quote'
+import { ALLOWED_MAINNET_CHAIN_IDS, GET as swapQuoteGet } from '../../../api/_routes/swap-quote'
 import { LIFI_SAME_CHAIN_ROUTERS } from '../../config/networks/mainnetSwapRoutes'
 
 vi.mock('../../../api/_utils/rateLimiter.js', () => ({ checkRateLimit: vi.fn(async () => ({ allowed: true })) }))

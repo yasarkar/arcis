@@ -1,7 +1,7 @@
 import type { SwapConfig, SwapParams } from '@circle-fin/app-kit'
-import { apiError, apiSuccess } from './_utils/apiResponse.js'
-import { checkRateLimit } from './_utils/rateLimiter.js'
-import { extractTrustedClientIp } from './_utils/trustedIp.js'
+import { apiError, apiSuccess } from '../_utils/apiResponse.js'
+import { checkRateLimit } from '../_utils/rateLimiter.js'
+import { extractTrustedClientIp } from '../_utils/trustedIp.js'
 import {
   circleSwapKit,
   circleSwapParams,
@@ -10,7 +10,7 @@ import {
   isCircleSwapChain,
   swapAddress,
   SWAP_HASH,
-} from '../src/services/swap/circleSwap.js'
+} from '../../src/services/swap/circleSwap.js'
 
 function readCustomFee(chain: string): SwapConfig['customFee'] {
   if (process.env.CIRCLE_MAINNET_SWAP_FEE_ENABLED !== 'true') return undefined

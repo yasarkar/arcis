@@ -75,7 +75,7 @@ describe('Turkish replies (20)', () => {
 
   it('has no entry for a sentence the app no longer writes', () => {
     const files = [
-      'api/copilot.ts', 'src/services/llmService.ts', 'src/hooks/useArcCopilot.ts', 'src/services/sessionKeyService.ts', 'src/components/copilot/InlineActionCard.tsx',
+      'api/_routes/copilot.ts', 'src/services/llmService.ts', 'src/hooks/useArcCopilot.ts', 'src/services/sessionKeyService.ts', 'src/components/copilot/InlineActionCard.tsx',
       ...['src/services/copilot', 'src/utils'].flatMap((dir) => readdirSync(dir).filter((name) => name.endsWith('.ts')).map((name) => `${dir}/${name}`)),
     ]
     const source = files.map((file) => readFileSync(file, 'utf8')).join('\n').replace(/\\'/g, "'").replace(/\\n/g, '\n')

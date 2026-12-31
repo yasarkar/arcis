@@ -3,7 +3,7 @@
 // If either side drifts — serialized field names, or the chat-history role mapping — these fail.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { POST } from '../copilot'
+import { POST } from '../_routes/copilot'
 import { formatPortfolioForPrompt } from '../../src/utils/portfolioPrompt'
 import {
   formatPortfolioForPrompt as serviceFormatPortfolioForPrompt,

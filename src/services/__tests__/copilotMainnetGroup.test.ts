@@ -13,7 +13,7 @@ vi.mock('../mainnetSwapService', async (original) => ({
   fetchMainnetSwapNetworkBalance: mocks.balance,
 }))
 
-import { POST as postCopilot } from '../../../api/copilot'
+import { POST as postCopilot } from '../../../api/_routes/copilot'
 import { getNetwork } from '../../config/networks/networkRegistry'
 import type { CopilotActionPayload, CopilotMessage } from '../../types/marketplace'
 import type { InlineExecutionReceipt } from '../../types/sessionKey'

@@ -39,7 +39,7 @@ vi.mock('@circle-fin/user-controlled-wallets', () => ({
   }),
 }))
 
-import { POST } from '../ucw'
+import { POST } from '../_routes/ucw'
 
 const SECRETS = [
   'user-token-secret-value',
@@ -150,9 +150,9 @@ describe('POST /api/ucw — provider failure path', () => {
   })
 })
 
-describe('api/ucw.ts log sites', () => {
+describe('api/_routes/ucw.ts log sites', () => {
   it('routes every console.warn/error through the redactor', () => {
-    const source = readFileSync(path.resolve(process.cwd(), 'api/ucw.ts'), 'utf8')
+    const source = readFileSync(path.resolve(process.cwd(), 'api/_routes/ucw.ts'), 'utf8')
     const logLines = source.split('\n').filter((line) => /console\.(warn|error)\(/.test(line))
 
     expect(logLines.length).toBeGreaterThan(0)

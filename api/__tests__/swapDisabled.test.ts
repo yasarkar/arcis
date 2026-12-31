@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { GET, POST } from '../swap'
+import { GET, POST } from '../_routes/swap'
 
 describe('server-controlled swap safe-off boundary (SEC-03)', () => {
   it('never advertises an executable swap route while authorization is undefined', async () => {

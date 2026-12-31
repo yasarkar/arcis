@@ -12,7 +12,7 @@ import { normalizeEarnVaults } from '../../src/services/earnService'
 import { normalizeBorrowMarkets } from '../../src/services/borrowService'
 import { vi } from 'vitest'
 import { fetchAaveUserPositions } from '../_utils/aaveV4'
-import { morphoRisk } from '../borrow'
+import { morphoRisk } from '../_routes/borrow'
 import { computeAaveBorrowQuote } from '../../src/components/pools/mainnet/BorrowActionModal'
 
 describe('aaveV4 adapter', () => {

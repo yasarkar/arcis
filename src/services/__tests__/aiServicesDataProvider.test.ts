@@ -19,7 +19,7 @@ import { generateLiveServiceData } from '../aiServicesDataProvider'
 import { buildReportCsv } from '../../utils/reportExport'
 import { getSwapEstimate } from '../swapService'
 import { hasAcceptedX402Payment, hasVerifiedX402Settlement, isServiceDataAvailable, isSuccessfulX402ServiceResult } from '../x402Client'
-import { isX402ServiceResultAvailable } from '../../../api/x402'
+import { isX402ServiceResultAvailable } from '../../../api/_routes/x402'
 import type { X402ExecutionReceipt } from '../../types/x402'
 import { invalidateGatewayFlowCache } from '../gatewayFlowIndexer'
 
@@ -1874,8 +1874,8 @@ describe('no fabricated service figures remain in the source', () => {
 
   it('keeps random settlement hashes out of the paid call paths', () => {
     const orchestrator = read('src/services/x402/paymentOrchestrator.ts')
-    const tollgate = read('api/x402.ts')
-    const relayer = read('api/relayer.ts')
+    const tollgate = read('api/_routes/x402.ts')
+    const relayer = read('api/_routes/relayer.ts')
 
     // A batched Gateway authorization has no on-chain hash: neither path may mint one.
     expect(orchestrator).not.toContain('batchTxHash')

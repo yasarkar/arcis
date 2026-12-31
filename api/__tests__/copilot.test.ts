@@ -4,7 +4,7 @@
 // Express adapter (server.ts) and the Vercel serverless runtime call.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { POST } from '../copilot'
+import { POST } from '../_routes/copilot'
 
 function makeRequest(ip: string, auth?: string): Request {
   const headers: Record<string, string> = {

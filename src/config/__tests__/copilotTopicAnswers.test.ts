@@ -18,7 +18,7 @@ describe('Ask Arco facts have one source', () => {
 
   it('keeps typed vault and pool rates out of every Ask Arco source', () => {
     for (const path of [
-      'api/copilot.ts', 'src/services/llmService.ts', 'src/utils/portfolioPrompt.ts', 'src/services/portfolioContextService.ts',
+      'api/_routes/copilot.ts', 'src/services/llmService.ts', 'src/utils/portfolioPrompt.ts', 'src/services/portfolioContextService.ts',
       'src/config/copilotTopicAnswers.ts', 'src/config/copilotTopicAnswersTr.ts', 'src/config/copilotRepliesTr.ts', 'src/config/copilotSlashCommands.ts', 'src/components/copilot/InlineActionCard.tsx',
       'src/services/copilot/copilotLpDepositAction.ts',
     ]) {

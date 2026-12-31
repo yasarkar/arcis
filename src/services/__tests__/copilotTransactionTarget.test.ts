@@ -321,7 +321,7 @@ describe('33. a memo reaches the card, or no card opens', () => {
   })
 
   it('writes real line breaks, never a visible "\\n"', () => {
-    for (const file of ['src/services/llmService.ts', 'api/copilot.ts', 'src/hooks/useArcCopilot.ts']) {
+    for (const file of ['src/services/llmService.ts', 'api/_routes/copilot.ts', 'src/hooks/useArcCopilot.ts']) {
       expect(readFileSync(file, 'utf8').includes(String.raw`\\n`), file).toBe(false)
     }
   })

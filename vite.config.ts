@@ -39,57 +39,57 @@ function apiPlugin(): Plugin {
 
             let handler: any = null
             if (pathname === '/api/health') {
-              const mod = await server.ssrLoadModule('/api/health.ts')
+              const mod = await server.ssrLoadModule('/api/_routes/health.ts')
               if (req.method === 'GET') handler = mod.GET
             } else if (pathname === '/api/ucw') {
-              const mod = await server.ssrLoadModule('/api/ucw.ts')
+              const mod = await server.ssrLoadModule('/api/_routes/ucw.ts')
               handler = mod.POST
             } else if (pathname === '/api/swap') {
-              const mod = await server.ssrLoadModule('/api/swap.ts')
+              const mod = await server.ssrLoadModule('/api/_routes/swap.ts')
               handler = mod.POST
             } else if (pathname === '/api/swap-routes') {
-              const mod = await server.ssrLoadModule('/api/swap-routes.ts')
+              const mod = await server.ssrLoadModule('/api/_routes/swap-routes.ts')
               if (req.method === 'POST') handler = mod.POST
             } else if (pathname === '/api/circle-swap') {
-              const mod = await server.ssrLoadModule('/api/circle-swap.ts')
+              const mod = await server.ssrLoadModule('/api/_routes/circle-swap.ts')
               if (req.method === 'GET') handler = mod.GET
             } else if (pathname === '/api/swap-quote') {
-              const mod = await server.ssrLoadModule('/api/swap-quote.ts')
+              const mod = await server.ssrLoadModule('/api/_routes/swap-quote.ts')
               if (req.method === 'GET') handler = mod.GET
             } else if (pathname === '/api/faucet') {
-              const mod = await server.ssrLoadModule('/api/faucet.ts')
+              const mod = await server.ssrLoadModule('/api/_routes/faucet.ts')
               handler = mod.POST
             } else if (pathname === '/api/cache') {
-              const mod = await server.ssrLoadModule('/api/cache.ts')
+              const mod = await server.ssrLoadModule('/api/_routes/cache.ts')
               if (req.method === 'GET') handler = mod.GET
               else if (req.method === 'POST') handler = mod.POST
               else if (req.method === 'DELETE') handler = mod.DELETE
             } else if (pathname === '/api/relayer') {
-              const mod = await server.ssrLoadModule('/api/relayer.ts')
+              const mod = await server.ssrLoadModule('/api/_routes/relayer.ts')
               if (req.method === 'GET') handler = mod.GET
               else if (req.method === 'POST') handler = mod.POST
             } else if (pathname === '/api/copilot') {
-              const mod = await server.ssrLoadModule('/api/copilot.ts')
+              const mod = await server.ssrLoadModule('/api/_routes/copilot.ts')
               if (req.method === 'POST') handler = mod.POST
             } else if (pathname.startsWith('/api/x402')) {
-              const mod = await server.ssrLoadModule('/api/x402.ts')
+              const mod = await server.ssrLoadModule('/api/_routes/x402.ts')
               if (req.method === 'GET') handler = mod.GET
               else if (req.method === 'POST') handler = mod.POST
             } else if (pathname === '/api/history') {
-              const mod = await server.ssrLoadModule('/api/history.ts')
+              const mod = await server.ssrLoadModule('/api/_routes/history.ts')
               if (req.method === 'GET') handler = mod.GET
               else if (req.method === 'POST') handler = mod.POST
               else if (req.method === 'DELETE') handler = mod.DELETE
             } else if (pathname === '/api/bridge') {
-              const mod = await server.ssrLoadModule('/api/bridge.ts')
+              const mod = await server.ssrLoadModule('/api/_routes/bridge.ts')
               if (req.method === 'GET') handler = mod.GET
               else if (req.method === 'POST') handler = mod.POST
             } else if (pathname === '/api/earn') {
-              const mod = await server.ssrLoadModule('/api/earn.ts')
+              const mod = await server.ssrLoadModule('/api/_routes/earn.ts')
               if (req.method === 'GET') handler = mod.GET
               else if (req.method === 'POST') handler = mod.POST
             } else if (pathname === '/api/borrow') {
-              const mod = await server.ssrLoadModule('/api/borrow.ts')
+              const mod = await server.ssrLoadModule('/api/_routes/borrow.ts')
               if (req.method === 'GET') handler = mod.GET
               else if (req.method === 'POST') handler = mod.POST
             } else if (

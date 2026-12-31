@@ -14,17 +14,17 @@ import {
   type Address,
   type Hex,
 } from 'viem'
-import { ARC_TESTNET_TOKENS, arcTestnet } from '../src/config/arcChain.js'
-import { CIRCLE_ENDPOINTS } from '../src/config/networks/networkRegistry.js'
+import { ARC_TESTNET_TOKENS, arcTestnet } from '../../src/config/arcChain.js'
+import { CIRCLE_ENDPOINTS } from '../../src/config/networks/networkRegistry.js'
 import {
   PROVIDER_LEDGER_TYPES,
   SERVICE_REGISTRATION_TYPES,
   X402_AUTHORIZATION_DOMAIN,
   hashServiceManifest,
-} from '../src/config/x402/authorization.js'
-import { OFFICIAL_MANIFESTS } from '../src/config/x402/manifests/index.js'
-import { splitSettlementAmount, usdcToBaseUnits } from '../src/config/x402/pricing.js'
-import { resolveSettlementRoute, resolveX402TreasuryAddress } from '../src/config/x402/treasury.js'
+} from '../../src/config/x402/authorization.js'
+import { OFFICIAL_MANIFESTS } from '../../src/config/x402/manifests/index.js'
+import { splitSettlementAmount, usdcToBaseUnits } from '../../src/config/x402/pricing.js'
+import { resolveSettlementRoute, resolveX402TreasuryAddress } from '../../src/config/x402/treasury.js'
 import {
   CIRCLE_BATCHING_METADATA,
   DEFAULT_X402_DOMAIN,
@@ -33,20 +33,20 @@ import {
   GATEWAY_CONTRACTS,
   X402_NETWORKS,
   X402_SCHEMES,
-} from '../src/config/x402/schemes.js'
-import { arePayoutAddressesConfirmed, auditManifestPayout } from '../src/config/x402/payouts.js'
-import { generateLiveServiceData } from '../src/services/aiServicesDataProvider.js'
-import { enrichManifestWithLiveStats } from '../src/services/serviceStats.js'
+} from '../../src/config/x402/schemes.js'
+import { arePayoutAddressesConfirmed, auditManifestPayout } from '../../src/config/x402/payouts.js'
+import { generateLiveServiceData } from '../../src/services/aiServicesDataProvider.js'
+import { enrichManifestWithLiveStats } from '../../src/services/serviceStats.js'
 import type {
   PaymentReceipt,
   ProviderLedger,
   ServiceManifest,
   X402ExecutionReceipt,
   X402PaymentRequirements,
-} from '../src/types/x402.js'
-import { createBoundedTtlMap, createBoundedTtlSet } from './_utils/boundedStore.js'
-import { checkRateLimit } from './_utils/rateLimiter.js'
-import { extractTrustedClientIp } from './_utils/trustedIp.js'
+} from '../../src/types/x402.js'
+import { createBoundedTtlMap, createBoundedTtlSet } from '../_utils/boundedStore.js'
+import { checkRateLimit } from '../_utils/rateLimiter.js'
+import { extractTrustedClientIp } from '../_utils/trustedIp.js'
 import {
   getStorageDriver,
   kvCreateProviderSettlementIntent,
@@ -58,13 +58,13 @@ import {
   kvSet,
   kvSetIfAbsent,
   kvUpdateProviderLedger,
-} from './_utils/redisStorage.js'
-import { readLatencySnapshot } from './_utils/x402Latency.js'
-import { isX402PayoutConfigured, resolveX402TreasurySigner, sendProviderPayout } from './_utils/x402Payout.js'
-import { runReconcileSweep } from './_utils/x402Reconciler.js'
-import { reconcileSettlementByNonce } from './_utils/x402Settlement.js'
-import { readPlatformStats, recordPlatformCall, recordServiceHealthSample } from './_utils/x402Stats.js'
-import { upsertServerHistoryItem } from './_utils/historyStore.js'
+} from '../_utils/redisStorage.js'
+import { readLatencySnapshot } from '../_utils/x402Latency.js'
+import { isX402PayoutConfigured, resolveX402TreasurySigner, sendProviderPayout } from '../_utils/x402Payout.js'
+import { runReconcileSweep } from '../_utils/x402Reconciler.js'
+import { reconcileSettlementByNonce } from '../_utils/x402Settlement.js'
+import { readPlatformStats, recordPlatformCall, recordServiceHealthSample } from '../_utils/x402Stats.js'
+import { upsertServerHistoryItem } from '../_utils/historyStore.js'
 
 function getEnv(key: string): string {
   const localEnv = (typeof process !== 'undefined' && process.env) || {}

@@ -1,16 +1,16 @@
-import { collectPages, morphoPages } from './_utils/defiPages.js'
-import { BoundedMap, defiFetch, incomplete, forced } from './_utils/defiRead.js'
-import { catalog, privateResponse } from './_utils/defiCatalog.js'
+import { collectPages, morphoPages } from '../_utils/defiPages.js'
+import { BoundedMap, defiFetch, incomplete, forced } from '../_utils/defiRead.js'
+import { catalog, privateResponse } from '../_utils/defiCatalog.js'
 // api/earn.ts
 // Server-side read proxy for Circle App Kit Earn vault discovery (Arc Mainnet).
 // Keeps both Circle API keys strictly server-side (App Kit rejects API keys passed from browsers)
 // and caches vault listings briefly to stay within Circle rate limits.
 
-import { getCircleApiKey } from './_utils/circleCredentials.js'
-import { previewWithdrawal, fetchAaveEarnVaults, fetchAaveExecutionPlan, fetchAaveUserPositions } from './_utils/aaveV4.js'
+import { getCircleApiKey } from '../_utils/circleCredentials.js'
+import { previewWithdrawal, fetchAaveEarnVaults, fetchAaveExecutionPlan, fetchAaveUserPositions } from '../_utils/aaveV4.js'
 import { AppKit } from '@circle-fin/app-kit'
-import { apiError, apiSuccess } from './_utils/apiResponse.js'
-import { isHiddenEarnVault } from '../src/config/earnVaultBlacklist.js'
+import { apiError, apiSuccess } from '../_utils/apiResponse.js'
+import { isHiddenEarnVault } from '../../src/config/earnVaultBlacklist.js'
 
 const MORPHO_META_CACHE_TTL_MS = 6 * 60 * 60 * 1000 // Immutable contract/curator metadata
 const MORPHO_ALLOC_CACHE_TTL_MS = 10 * 60 * 1000 // Active exposure allocations

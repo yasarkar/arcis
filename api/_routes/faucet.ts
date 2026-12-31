@@ -1,12 +1,12 @@
-import { getCircleApiKey } from './_utils/circleCredentials.js'
-import { apiSuccess, apiError, safeJsonParse } from './_utils/apiResponse.js'
-import { extractTrustedClientIp } from './_utils/trustedIp.js'
-import { checkRateLimit } from './_utils/rateLimiter.js'
+import { getCircleApiKey } from '../_utils/circleCredentials.js'
+import { apiSuccess, apiError, safeJsonParse } from '../_utils/apiResponse.js'
+import { extractTrustedClientIp } from '../_utils/trustedIp.js'
+import { checkRateLimit } from '../_utils/rateLimiter.js'
 import {
   CIRCLE_ENDPOINTS,
   CIRCLE_FAUCET_CHAIN_KEYS,
   TESTNET_NETWORKS,
-} from '../src/config/networks/networkRegistry.js'
+} from '../../src/config/networks/networkRegistry.js'
 
 export const ALLOWED_FAUCET_TESTNETS = new Set<string>([
   ...CIRCLE_FAUCET_CHAIN_KEYS

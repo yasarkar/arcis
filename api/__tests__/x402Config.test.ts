@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
-import { GET } from '../x402'
+import { GET } from '../_routes/x402'
 
 import * as payoutsModule from '../../src/config/x402/payouts'
 

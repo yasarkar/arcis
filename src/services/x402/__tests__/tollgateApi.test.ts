@@ -5,7 +5,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { getAddress, type Hex, type Address } from 'viem'
-import { GET, POST } from '../../../../api/x402'
+import { GET, POST } from '../../../../api/_routes/x402'
 import { OFFICIAL_MANIFESTS } from '../../../config/x402/manifests'
 import {
   GATEWAY_BATCHED_DOMAIN,

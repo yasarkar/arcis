@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { GET, POST, DELETE } from '../history'
+import { GET, POST, DELETE } from '../_routes/history'
 
 describe('/api/history endpoint', () => {
   const testWallet = '0x1111111111111111111111111111111111111111'

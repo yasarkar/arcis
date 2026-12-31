@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { GET } from '../x402'
+import { GET } from '../_routes/x402'
 import {
   kvConfirmPendingProviderSettlement,
   kvCreateProviderSettlementIntent,
