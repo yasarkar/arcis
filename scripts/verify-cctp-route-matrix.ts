@@ -258,7 +258,7 @@ async function checkRoutes() {
         ['cirBTC', 'Base'],
       ]
     : [
-        ['EURC', 'Optimism_Sepolia'],
+        ['EURC', 'HyperEVM_Testnet'],
         ['WETH', 'Base_Sepolia'],
         ['cirBTC', 'Base_Sepolia'],
       ]

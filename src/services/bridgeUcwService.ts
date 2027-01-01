@@ -65,17 +65,13 @@ export function getBridgeTokenAddress(chainKey: string, tokenSymbol?: string): A
  * Whether a Circle UCW wallet can bridge `tokenSymbol` out of `chainKey`.
  *
  * A UCW wallet signs challenges, so the token needs a mechanism whose calldata it
- * can submit AND the token's own contract on the source chain: EURC rides standard
- * CCTP v2, wETH/cirBTC ride CCTP-X, and native ETH is excluded because the wrap
- * step needs an EIP-1193 provider to sign `deposit()`.
+ * can submit AND the token's own contract on the source chain: USDC rides standard
+ * CCTP v2, wETH/cirBTC ride CCTP-X, EURC has no working mechanism, and native ETH is
+ * excluded because the wrap step needs an EIP-1193 provider to sign `deposit()`.
  */
 export function canUcwBridgeTokenFrom(chainKey: string, tokenSymbol: string): boolean {
   const mechanism = getUcwBridgeMechanism(tokenSymbol)
   if (mechanism === null) return false
-  // Circle's Iris CCTP v2 fee/forwarding endpoint only quotes USDC; Mainnet EURC routes via CCTP-X.
-  if (getNetwork(chainKey)?.testnet === false && normalizeMatrixToken(tokenSymbol) === 'EURC') {
-    return false
-  }
   return Boolean(getBridgeTokenAddress(chainKey, tokenSymbol))
 }
 
@@ -639,10 +635,7 @@ export async function executeUcwBridgeTransfer(
   }
   mintRecipientBytes32 = pad(trimmedRecipient.toLowerCase() as Address, { size: 32 })
 
-  // Standard CCTP v2 carries USDC and EURC; only the token address and its
-  // decimals differ, so both flow through the same burn below.
   const normalizedToken = String(tokenSymbol ?? 'USDC').toUpperCase()
-  const isUsdcToken = normalizedToken === 'USDC'
   const tokenLabel =
     normalizedToken === 'CIRBTC'
       ? 'cirBTC'
@@ -650,26 +643,21 @@ export async function executeUcwBridgeTransfer(
         ? 'wETH'
         : normalizedToken
 
-  // Fail closed on the mechanism, not just on the address: this function can
-  // only ever sign a standard CCTP v2 burn, and Circle carries USDC + EURC that
-  // way. wETH/cirBTC belong to the CCTP-X path (different contract, registry id
-  // and fee quote), so they must never reach a TokenMessenger burn here.
-  if (normalizedToken !== 'USDC' && normalizedToken !== 'EURC') {
+  // Fail closed before any approval: this function can only sign a standard CCTP v2
+  // burn, which carries USDC alone. EURC reverts there with "Burn token not
+  // supported" (see getUcwBridgeMechanism); wETH/cirBTC belong to the CCTP-X path.
+  if (normalizedToken === 'EURC') {
+    throw new Error(
+      'EURC cannot be bridged with a Circle wallet. Use a browser wallet for EURC, or bridge USDC.'
+    )
+  }
+  if (normalizedToken !== 'USDC') {
     throw new Error(
       `${tokenLabel} cannot be bridged over standard CCTP v2; use the CCTP-X bridge for it.`
     )
   }
 
-  // shortcut: Testnet UCW EURC still uses the legacy TokenMessengerV2 path pinned by existing tests; upgrade when UCW EURC moves to Mainnet CCTP-X quotes.
-  if (normalizedToken === 'EURC' && effectiveMode === 'mainnet') {
-    throw new Error(
-      'Mainnet EURC bridging via Circle UCW is not supported on standard CCTP v2 because Circle only quotes USDC burn/forwarding fees; use an EVM wallet for Mainnet EURC.'
-    )
-  }
-
-  const sourceToken = isUsdcToken
-    ? getSourceUsdcAddress(sourceChain)
-    : getBridgeTokenAddress(sourceChain, tokenSymbol)
+  const sourceToken = getSourceUsdcAddress(sourceChain)
   if (!sourceToken) {
     throw new Error(
       `${tokenLabel} is not deployed on ${sourceChain}, so it cannot be bridged from there.`

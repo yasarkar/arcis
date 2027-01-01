@@ -16,6 +16,7 @@
 import { describe, expect, it } from 'vitest'
 import { AppKit } from '@circle-fin/app-kit'
 import { BRIDGE_SELECTABLE_CHAINS, getBridgeSelectableChainsForMode } from '../bridgeConfig'
+import { TESTNET_NETWORKS } from '../networks/networkRegistry'
 import {
   CCTPX_ELIGIBLE_CHAINS,
   CCTPX_ELIGIBLE_MAINNET_CHAINS,
@@ -34,6 +35,7 @@ import {
   getNonUsdcRoutePartners,
   isBridgeRouteSupported,
   isNonUsdcRouteSupported,
+  isUcwBridgeRouteSupported,
   normalizeMatrixToken,
 } from '../bridgeRouteMatrix'
 
@@ -45,7 +47,7 @@ interface RegistryRow {
 }
 
 /**
- * Measured 2026-11-21 from the sandbox IRIS registry (all 25 pages / 1215 rows).
+ * Measured 2027-01-01 from the sandbox IRIS registry (all 30 pages / 1487 rows).
  * These are the official Circle tokens; the same host also carries hundreds of
  * third-party test tokens, which the matrix deliberately ignores.
  */
@@ -54,7 +56,7 @@ const RECORDED_REGISTRY_ROWS: RegistryRow[] = [
     symbol: 'EURC',
     tokenId: '0x2587821a0ee7daa174b95436b5dab1731cfa1844775b010217d3c0dd02a4eecd',
     decimals: 6,
-    domains: [0, 1, 6, 14, 21, 26],
+    domains: [0, 1, 2, 6, 14, 21, 26, 32, 33],
   },
   {
     symbol: 'WETH',
@@ -150,6 +152,7 @@ describe('CCTP route matrix — registry deployments', () => {
     expect(getNonUsdcRoutePartners('EURC', 'Arc_Testnet')).toEqual([
       'Ethereum_Sepolia',
       'Avalanche_Fuji',
+      'Optimism_Sepolia',
       'Base_Sepolia',
       'World_Chain_Sepolia',
       'Ink_Testnet',
@@ -166,9 +169,36 @@ describe('CCTP route matrix — registry deployments', () => {
     expect(CCTPX_ELIGIBLE_CHAINS.HyperEVM_Testnet).toBe(19)
     expect(getNonUsdcRoutePartners('EURC', 'HyperEVM_Testnet')).toEqual([])
     expect(isBridgeRouteSupported('EURC', 'Arc_Testnet', 'HyperEVM_Testnet')).toBe(false)
+    // Cronos and Plasma Testnet are in the EURC registry row, but the SDK marks neither eligible.
+    for (const chain of ['Cronos_Testnet', 'Plasma_Testnet']) {
+      expect(isBridgeRouteSupported('EURC', 'Arc_Testnet', chain)).toBe(false)
+      expect(isBridgeRouteSupported('EURC', chain, 'Arc_Testnet')).toBe(false)
+    }
   })
 
-  it('gives EURC fifteen pairs and WETH/cirBTC one pair each, all symmetric and distinct', () => {
+  it('pins the Optimism Sepolia EURC contract to the registry deployment', () => {
+    // The address held before 2027-01-01 (0x94a9…E4C8) has no code on that chain.
+    expect(TESTNET_NETWORKS.Optimism_Sepolia.tokens.EURC?.toLowerCase()).toBe(
+      '0xa50ecd01f4ae5f83fb3ff4122f41eba14cb24e32'
+    )
+  })
+
+  it('offers EURC to no Circle wallet on any route, in either mode', () => {
+    for (const [from, to] of [
+      ['Arc_Testnet', 'Base_Sepolia'],
+      ['Ethereum_Sepolia', 'Arc_Testnet'],
+      ['Arc_Testnet', 'Optimism_Sepolia'],
+      ['Arc', 'Base'],
+    ]) {
+      expect(isBridgeRouteSupported('EURC', from, to)).toBe(true)
+      expect(isUcwBridgeRouteSupported('EURC', from, to)).toBe(false)
+      expect(isUcwBridgeRouteSupported('USDC', from, to)).toBe(true)
+    }
+    expect(isUcwBridgeRouteSupported('WETH', 'Ethereum_Sepolia', 'Arc_Testnet')).toBe(true)
+    expect(isUcwBridgeRouteSupported('ETH', 'Ethereum_Sepolia', 'Arc_Testnet')).toBe(false)
+  })
+
+  it('gives EURC twenty-one pairs and WETH/cirBTC one pair each, all symmetric and distinct', () => {
     const expected: Record<string, Array<[string, string]>> = {
       EURC: [
         ['Ethereum_Sepolia', 'Avalanche_Fuji'],
@@ -176,6 +206,12 @@ describe('CCTP route matrix — registry deployments', () => {
         ['Ethereum_Sepolia', 'World_Chain_Sepolia'],
         ['Ethereum_Sepolia', 'Ink_Testnet'],
         ['Ethereum_Sepolia', 'Arc_Testnet'],
+        ['Optimism_Sepolia', 'Ethereum_Sepolia'],
+        ['Optimism_Sepolia', 'Avalanche_Fuji'],
+        ['Optimism_Sepolia', 'Base_Sepolia'],
+        ['Optimism_Sepolia', 'World_Chain_Sepolia'],
+        ['Optimism_Sepolia', 'Ink_Testnet'],
+        ['Optimism_Sepolia', 'Arc_Testnet'],
         ['Avalanche_Fuji', 'Base_Sepolia'],
         ['Avalanche_Fuji', 'World_Chain_Sepolia'],
         ['Avalanche_Fuji', 'Ink_Testnet'],
@@ -269,6 +305,7 @@ describe('CCTP route matrix — selection helpers', () => {
     expect(filterReachableDestinations('EURC', 'Arc_Testnet', BRIDGE_SELECTABLE_CHAINS)).toEqual([
       'Ethereum_Sepolia',
       'Base_Sepolia',
+      'Optimism_Sepolia',
       'Avalanche_Fuji',
       'World_Chain_Sepolia',
       'Ink_Testnet',
@@ -288,6 +325,7 @@ describe('CCTP route matrix — selection helpers', () => {
     expect(filterReachableSources('EURC', 'Base_Sepolia', BRIDGE_SELECTABLE_CHAINS)).toEqual([
       'Arc_Testnet',
       'Ethereum_Sepolia',
+      'Optimism_Sepolia',
       'Avalanche_Fuji',
       'World_Chain_Sepolia',
       'Ink_Testnet',
@@ -298,8 +336,12 @@ describe('CCTP route matrix — selection helpers', () => {
     const all = ['USDC', 'EURC', 'WETH', 'cirBTC']
 
     expect(filterBridgeableTokens(all, 'Arc_Testnet', BRIDGE_SELECTABLE_CHAINS)).toEqual(all)
-    // Optimism Sepolia is CCTP-X eligible but no token is deployed there.
     expect(filterBridgeableTokens(all, 'Optimism_Sepolia', BRIDGE_SELECTABLE_CHAINS)).toEqual([
+      'USDC',
+      'EURC',
+    ])
+    // Arbitrum Sepolia is CCTP-X eligible but no token is deployed there.
+    expect(filterBridgeableTokens(all, 'Arbitrum_Sepolia', BRIDGE_SELECTABLE_CHAINS)).toEqual([
       'USDC',
     ])
     // Not eligible at all, so even a source with balances offers USDC only.
@@ -308,12 +350,12 @@ describe('CCTP route matrix — selection helpers', () => {
 
   it('assigns each UCW-bridgeable token to the mechanism whose calldata the wallet can sign', () => {
     // A UCW wallet can only submit encoded calls, so every token needs a
-    // mechanism it can carry: USDC and EURC ride standard CCTP v2
-    // (TokenMessengerV2.depositForBurn with the token's own ERC-20 and decimals),
-    // while wETH and cirBTC ride CCTP-X (`crossChainTransfer` on the proxy).
+    // mechanism it can carry: USDC rides standard CCTP v2
+    // (TokenMessengerV2.depositForBurn), while wETH and cirBTC ride CCTP-X (`crossChainTransfer` on the proxy).
     expect(getUcwBridgeMechanism('USDC')).toBe('cctp-v2')
     expect(getUcwBridgeMechanism('usdc')).toBe('cctp-v2')
-    expect(getUcwBridgeMechanism('EURC')).toBe('cctp-v2')
+    // The CCTP v2 minter refuses EURC ("Burn token not supported", simulated 2027-01-01).
+    expect(getUcwBridgeMechanism('EURC')).toBeNull()
     expect(getUcwBridgeMechanism('WETH')).toBe('cctpx')
     expect(getUcwBridgeMechanism('cirBTC')).toBe('cctpx')
 
@@ -327,12 +369,11 @@ describe('CCTP route matrix — selection helpers', () => {
     // `canUcwDirectBridgeToken` is the same question as a boolean.
     expect(canUcwDirectBridgeToken('USDC')).toBe(true)
     expect(canUcwDirectBridgeToken('usdc')).toBe(true)
-    expect(canUcwDirectBridgeToken('EURC')).toBe(true)
     expect(canUcwDirectBridgeToken('wETH')).toBe(true)
     expect(canUcwDirectBridgeToken('cirBTC')).toBe(true)
     // Registry symbols are case-insensitive on input, case-sensitive on output.
     expect(canUcwDirectBridgeToken('CIRBTC')).toBe(true)
-    for (const token of ['ETH', '', 'DAI']) {
+    for (const token of ['EURC', 'ETH', '', 'DAI']) {
       expect(canUcwDirectBridgeToken(token)).toBe(false)
     }
   })

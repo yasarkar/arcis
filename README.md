@@ -273,7 +273,7 @@ Each network mode has its own chain set, and a route never mixes the two. The un
 
 - **Gateway (Unified Balance)**: USDC-only burn-and-mint across the 13 Gateway networks.
 - **Direct Bridge — CCTP v2**: USDC across all 22 selectable EVM chains.
-- **Direct Bridge — other tokens from Arc**: EURC to and from Ethereum, Base, Avalanche, World Chain and Ink; `wETH` and `cirBTC` to and from Ethereum. On Testnet these are the matching Sepolia and Fuji networks. Circle's forwarding is mandatory for these routes.
+- **Direct Bridge — other tokens from Arc**: EURC to and from Ethereum, Base, Avalanche, World Chain and Ink; `wETH` and `cirBTC` to and from Ethereum. On Testnet these are the matching Sepolia and Fuji networks, and EURC also runs to and from Optimism Sepolia. A Circle wallet cannot bridge EURC in either mode. Circle's forwarding is mandatory for these routes.
 
 Beyond the 12 Gateway EVM networks, the direct USDC bridge also offers Monad, Ink, Linea, Plume, XDC, Codex, Cronos, Edge, Plasma and X Layer.
 

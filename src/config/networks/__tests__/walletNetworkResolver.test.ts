@@ -201,7 +201,7 @@ describe('walletNetworkResolver — wallet-aware testnet networks & dynamic toke
       })
       expect(ethToArcEvmWithWrap.map((t) => t.symbol)).toEqual(['USDC', 'EURC', 'cirBTC', 'WETH', 'ETH'])
 
-      // UCW cannot auto-wrap native ETH
+      // UCW cannot auto-wrap native ETH, and no CCTP v2 minter burns EURC
       const ethToArcUcw = getChainSupportedTokens({
         surface: 'bridge',
         chainKey: 'Ethereum_Sepolia',
@@ -210,7 +210,7 @@ describe('walletNetworkResolver — wallet-aware testnet networks & dynamic toke
         mode: 'direct',
         canAutoWrapEth: true,
       })
-      expect(ethToArcUcw.map((t) => t.symbol)).toEqual(['USDC', 'EURC', 'cirBTC', 'WETH'])
+      expect(ethToArcUcw.map((t) => t.symbol)).toEqual(['USDC', 'cirBTC', 'WETH'])
 
       // Ink_Testnet <-> Arc_Testnet supports USDC and EURC (domain 21)
       const inkToArc = getChainSupportedTokens({
@@ -221,6 +221,19 @@ describe('walletNetworkResolver — wallet-aware testnet networks & dynamic toke
         mode: 'direct',
       })
       expect(inkToArc.map((t) => t.symbol)).toEqual(['USDC', 'EURC'])
+
+      // Optimism Sepolia carries EURC for EVM wallets, not for Circle wallets, in both directions
+      for (const [chainKey, destChainKey] of [
+        ['Arc_Testnet', 'Optimism_Sepolia'],
+        ['Optimism_Sepolia', 'Arc_Testnet'],
+      ]) {
+        const symbols = (authSource: 'evm' | 'ucw') =>
+          getChainSupportedTokens({ surface: 'bridge', chainKey, destChainKey, authSource, mode: 'direct' }).map(
+            (t) => t.symbol
+          )
+        expect(symbols('evm')).toEqual(['USDC', 'EURC'])
+        expect(symbols('ucw')).toEqual(['USDC'])
+      }
 
       // Monad_Testnet <-> Arc_Testnet supports USDC only
       const monadToArc = getChainSupportedTokens({

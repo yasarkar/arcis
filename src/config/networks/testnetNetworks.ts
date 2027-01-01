@@ -665,7 +665,7 @@ export const TESTNET_NETWORKS: Record<string, NetworkConfig> = {
     blockExplorers: { name: 'Optimism Explorer', url: 'https://sepolia-optimism.etherscan.io' },
     tokens: {
       USDC: '0x5fd84259d66Cd46123540766Be93DFE6D43130D7',
-      EURC: '0x94a9D9AC8a22534E3FaCa9F4e7F2E2cf85d5E4C8',
+      EURC: '0xA50ECd01f4AE5F83fB3ff4122F41EBA14cb24e32',
       WETH: '0x4200000000000000000000000000000000000006',
     },
     tokenDecimals: { USDC: 6, EURC: 6, WETH: 18 },
