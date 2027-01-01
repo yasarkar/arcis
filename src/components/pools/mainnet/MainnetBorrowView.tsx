@@ -157,7 +157,7 @@ export default function MainnetBorrowView({
       (assetLower
         ? [...markets]
             .filter((m) => m.loanAsset.symbol.toLowerCase() === assetLower && m.canBorrow !== false)
-            .sort((a, b) => (a.borrowApy || 0) - (b.borrowApy || 0))[0]
+            .sort((a, b) => (Number.isFinite(a.borrowApy) ? a.borrowApy : Infinity) - (Number.isFinite(b.borrowApy) ? b.borrowApy : Infinity))[0]
         : undefined)
 
     if (!match) return
@@ -252,7 +252,7 @@ export default function MainnetBorrowView({
         b.debtUsd !== null && Number.isFinite(b.debtUsd)
           ? b.debtUsd
           : resolveLoanAssetUsdValue(b.debt, b.symbol, linkedMarket?.loanAsset.priceUsd, tokenPrices)
-      const accruedInterestAmount = Number.isFinite(b.interest) ? b.interest : null
+      const accruedInterestAmount = b.interest !== null && Number.isFinite(b.interest) ? b.interest : null
       const accruedInterestUsd =
         accruedInterestAmount !== null
           ? accruedInterestAmount === 0
@@ -285,13 +285,13 @@ export default function MainnetBorrowView({
         collateralFormatted: null,
         collateralUsd,
         isSpokeCollateral: true,
-        rateApy: b.borrowApy ?? linkedMarket?.borrowApy ?? null,
+        rateApy: b.borrowApy ?? (linkedMarket && Number.isFinite(linkedMarket.borrowApy) ? linkedMarket.borrowApy : null),
         healthFactor: spokePos?.healthFactor ?? null,
         ltv,
         lltv: spokePos?.averageCollateralFactor ?? null,
         liquidationPrice: null,
         liquidationPriceSymbol: null,
-        utilization: linkedMarket?.utilization ?? null,
+        utilization: linkedMarket && Number.isFinite(linkedMarket.utilization) ? linkedMarket.utilization : null,
         accruedInterestAmount,
         accruedInterestFormatted: accruedInterestAmount !== null ? String(b.interest) : null,
         accruedInterestUsd,
@@ -328,13 +328,13 @@ export default function MainnetBorrowView({
         collateralFormatted: loan.collateralAmount,
         collateralUsd,
         isSpokeCollateral: false,
-        rateApy: loan.borrowApy ?? linkedMarket?.borrowApy ?? null,
+        rateApy: loan.borrowApy ?? (linkedMarket && Number.isFinite(linkedMarket.borrowApy) ? linkedMarket.borrowApy : null),
         healthFactor: loan.healthFactor,
         ltv: loan.ltv,
         lltv: loan.lltv ?? null,
         liquidationPrice: loan.liquidationPrice,
         liquidationPriceSymbol: loan.liquidationPriceSymbol,
-        utilization: linkedMarket?.utilization ?? null,
+        utilization: linkedMarket && Number.isFinite(linkedMarket.utilization) ? linkedMarket.utilization : null,
         accruedInterestAmount,
         accruedInterestFormatted: rawInterest,
         accruedInterestUsd,

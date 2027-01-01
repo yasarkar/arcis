@@ -233,6 +233,10 @@ function formatCompactUsd(value: number | null | undefined): string {
   return `$${value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 }
 
+function finiteOrNull(value: number | null | undefined): number | null {
+  return value != null && Number.isFinite(value) ? value : null
+}
+
 function formatPct(decimalRatio: number | null | undefined, digits = 2): string {
   if (decimalRatio === null || decimalRatio === undefined || !Number.isFinite(decimalRatio)) return '—'
   return `${(decimalRatio * 100).toFixed(digits)}%`
@@ -1352,10 +1356,10 @@ export default function BorrowActionModal({
                     Borrow Rate (6h)
                   </div>
                   <div className="text-xl font-semibold text-[var(--v2-ink)] mt-1 v2-tabular">
-                    {formatPct(activeMarket?.borrowRate6h ?? activeMarket?.borrowApy ?? activeLoan?.borrowApy)}
+                    {formatPct(activeMarket?.borrowRate6h ?? finiteOrNull(activeMarket?.borrowApy) ?? activeLoan?.borrowApy)}
                   </div>
                   <div className="text-[11px] v2-tabular mt-0.5 text-[var(--v2-ink-muted)]">
-                    Instant: {formatPct(activeMarket?.borrowApy ?? activeLoan?.borrowApy)}
+                    Instant: {formatPct(finiteOrNull(activeMarket?.borrowApy) ?? activeLoan?.borrowApy)}
                   </div>
                 </div>
 
@@ -1543,7 +1547,7 @@ export default function BorrowActionModal({
                       </div>
                     </div>
                     {([
-                      ['Instant', activeMarket?.borrowApy ?? activeLoan?.borrowApy, null],
+                      ['Instant', finiteOrNull(activeMarket?.borrowApy) ?? activeLoan?.borrowApy, null],
                       ['6h Avg', activeMarket?.borrowRate6h, activeMarket?.lendRate6h],
                       ['24h Avg', activeMarket?.borrowRate24h, activeMarket?.lendRate24h],
                       ['7D Avg', activeMarket?.borrowRate7d, activeMarket?.lendRate7d],

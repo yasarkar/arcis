@@ -50,6 +50,7 @@ export interface BorrowMarket {
   reserveSupplyUsd?: number | null
   canBorrow?: boolean
   borrowApy: number
+  lendApy?: number | null
   utilization: number
   liquidityAmount: number
   liquidityFormatted: string
@@ -237,8 +238,9 @@ export function normalizeBorrowMarkets(rawList: unknown[]): BorrowMarket[] {
       reserveSupplyAmount: toNullableFinite(m.reserveSupplyAmount),
       reserveSupplyUsd: currentUsd(toNullableFinite(m.reserveSupplyUsd), m.priceExpiresAt),
       canBorrow: m.canBorrow !== false,
-      borrowApy: toFinite(m.borrowApy, 0),
-      utilization: toFinite(m.utilization, 0),
+      borrowApy: toNullableFinite(m.borrowApy) ?? NaN,
+      lendApy: toNullableFinite(m.lendApy),
+      utilization: toNullableFinite(m.utilization) ?? NaN,
       liquidityAmount,
       liquidityFormatted,
       totalBorrowedAmount: toNullableFinite(m.borrowAssets?.amount) ?? NaN,
@@ -246,7 +248,10 @@ export function normalizeBorrowMarkets(rawList: unknown[]): BorrowMarket[] {
       totalLiquidityAmount: toNullableFinite(m.totalLiquidityAmount),
       reallocatableLiquidityAmount: toNullableFinite(m.reallocatableLiquidityAmount),
       totalCollateralAmount: toNullableFinite(m.totalCollateralAmount),
-      totalCollateralUsd: currentUsd(toNullableFinite(m.totalCollateralUsd), m.priceExpiresAt),
+      totalCollateralUsd: currentUsd(
+        toNullableFinite(m.totalCollateralUsd),
+        m.collateralAsset?.priceExpiresAt ?? m.priceExpiresAt
+      ),
       borrowRate6h: toNullableFinite(m.borrowRate6h),
       borrowRate24h: toNullableFinite(m.borrowRate24h),
       borrowRate7d: toNullableFinite(m.borrowRate7d),

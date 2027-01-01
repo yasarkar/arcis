@@ -287,7 +287,7 @@ async function collateralPreview(actionPayload: CopilotActionPayload, markets: B
       data: {
         ...data, subTab: 'borrow', mode: 'borrow', targetId: market.marketId, protocol: market.protocol, asset: market.loanAsset.symbol, networkMode: 'mainnet',
         ...(market.spokeName ? { spokeName: market.spokeName } : {}), liquidityFormatted: market.liquidityFormatted,
-        borrowAprPct: Number((market.borrowApy * 100).toFixed(2)),
+        ...(Number.isFinite(market.borrowApy) ? { borrowAprPct: Number((market.borrowApy * 100).toFixed(2)) } : {}),
         acceptedCollateral: symbolList((market.collateralAssets ?? [market.collateralAsset]).map((option) => option.symbol)),
       },
     },
@@ -318,7 +318,7 @@ export function selectBestBorrowMarket(
     .filter((m) => !options.collateral || acceptsCollateral(m, options.collateral))
     .filter((m) => !protocolUpper || normalizeProtocol(m.protocol) === protocolUpper)
 
-  return [...filtered].sort((a, b) => (a.borrowApy || 0) - (b.borrowApy || 0))[0]
+  return [...filtered].sort((a, b) => (Number.isFinite(a.borrowApy) ? a.borrowApy : Infinity) - (Number.isFinite(b.borrowApy) ? b.borrowApy : Infinity))[0]
 }
 
 export async function attachMainnetPoolsPreview(
@@ -436,7 +436,7 @@ export async function attachMainnetPoolsPreview(
       if (!market) {
         return { ok: false, error: 'No live Borrow markets are currently available on Arc Mainnet.' }
       }
-      const borrowAprPct = Number((market.borrowApy * 100).toFixed(2))
+      const borrowAprPct = Number.isFinite(market.borrowApy) ? Number((market.borrowApy * 100).toFixed(2)) : undefined
       // The collateral the user named is shown, not the first one the market lists.
       const option = data.collateral ? market.collateralAssets?.find((c) => sameToken(c.symbol, data.collateral)) : undefined
       const collateral = option?.symbol ?? market.collateralAsset.symbol
@@ -456,7 +456,7 @@ export async function attachMainnetPoolsPreview(
             asset: market.loanAsset.symbol,
             collateral,
             ...(data.collateral ? { namesCollateral: true } : {}),
-            borrowAprPct,
+            ...(borrowAprPct !== undefined ? { borrowAprPct } : {}),
             ...(lltvPct !== undefined ? { lltvPct } : {}),
             liquidityFormatted: market.liquidityFormatted,
             ...(Number.isFinite(amountNum) && amountNum > 0 ? { amount: amountNum } : {}),

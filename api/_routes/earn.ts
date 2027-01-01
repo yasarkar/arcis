@@ -1,5 +1,6 @@
 import { collectPages, morphoPages } from '../_utils/defiPages.js'
 import { BoundedMap, defiFetch, incomplete, forced } from '../_utils/defiRead.js'
+import { tokenPrice } from '../_utils/defiPrices.js'
 import { catalog, privateResponse } from '../_utils/defiCatalog.js'
 // api/earn.ts
 // Server-side read proxy for Circle App Kit Earn vault discovery (Arc Mainnet).
@@ -36,6 +37,7 @@ interface MorphoCuratorInfo {
 
 interface MorphoTokenInfo {
   symbol: string
+  decimals: number | null
   logoUri: string | null
 }
 
@@ -396,15 +398,26 @@ async function getMorphoTokenInfo(chainId: number, address: string): Promise<Mor
     })
     if (!res.ok) return cached?.info ?? null
     const json = (await res.json()) as {
-      data?: { symbol?: string; logo_uri?: string | null }
+      data?: { symbol?: string; decimals?: number | null; logo_uri?: string | null }
     }
     const symbol = String(json?.data?.symbol || '').trim()
     if (!symbol) return cached?.info ?? null
-    const info: MorphoTokenInfo = { symbol, logoUri: safeHttpsUrl(json?.data?.logo_uri) }
+    const dec = typeof json?.data?.decimals === 'number' && Number.isInteger(json.data.decimals) ? json.data.decimals : null
+    const info: MorphoTokenInfo = { symbol, decimals: dec, logoUri: safeHttpsUrl(json?.data?.logo_uri) }
     morphoTokenCache.set(key, { info, fetchedAt: now })
     return info
   } catch {
     return cached?.info ?? null
+  }
+}
+
+async function getVaultAssetPrice(chainId: number, address: string) {
+  if (!/^0x[a-f0-9]{40}$/i.test(address)) return null
+  try {
+    const record = await tokenPrice(chainId, address)
+    return record.fresh ? record : null
+  } catch {
+    return null
   }
 }
 
@@ -426,7 +439,7 @@ async function mapWithConcurrency<T, R>(
   return results
 }
 
-async function enrichVaultsWithMorpho(
+export async function enrichVaultsWithMorpho(
   chain: string,
   rawVaults: unknown[],
   metaMap: Map<string, MorphoVaultMeta>,
@@ -467,11 +480,17 @@ async function enrichVaultsWithMorpho(
     }),
   ])
 
-  // Collect every unique collateral address across Circle rows and Morpho allocations.
+  // Collect every unique underlying and collateral address across Circle rows and Morpho allocations.
   const tokenAddrs = new Set<string>()
+  const vaultAssetAddrs = new Set<string>()
   for (const item of rawVaults) {
     if (!item || typeof item !== 'object') continue
     const v = item as Record<string, unknown>
+    const assetAddr = String(v.assetAddress || '').trim().toLowerCase()
+    if (/^0x[a-f0-9]{40}$/.test(assetAddr)) {
+      tokenAddrs.add(assetAddr)
+      vaultAssetAddrs.add(assetAddr)
+    }
     const cols = Array.isArray(v.collateral) ? v.collateral : []
     for (const c of cols) {
       const a = String((c as Record<string, unknown>)?.assetAddress || '').trim().toLowerCase()
@@ -483,15 +502,25 @@ async function enrichVaultsWithMorpho(
   }
 
   const tokenInfoByAddr = new Map<string, MorphoTokenInfo>()
-  await mapWithConcurrency([...tokenAddrs], 6, async (addr) => {
-    const info = await getMorphoTokenInfo(chainId, addr)
-    if (info) tokenInfoByAddr.set(addr, info)
-  })
+  const assetPriceByAddr = new Map<string, NonNullable<Awaited<ReturnType<typeof getVaultAssetPrice>>>>()
+  await Promise.all([
+    mapWithConcurrency([...tokenAddrs], 6, async (addr) => {
+      const info = await getMorphoTokenInfo(chainId, addr)
+      if (info) tokenInfoByAddr.set(addr, info)
+    }),
+    mapWithConcurrency([...vaultAssetAddrs], 6, async (addr) => {
+      const price = await getVaultAssetPrice(chainId, addr)
+      if (price) assetPriceByAddr.set(addr, price)
+    }),
+  ])
 
   return rawVaults.map((item) => {
     if (!item || typeof item !== 'object') return item
     const v = item as Record<string, unknown>
     const addr = String(v.vaultAddress || v.address || '').trim().toLowerCase()
+    const assetAddr = String(v.assetAddress || '').trim().toLowerCase()
+    const assetInfo = /^0x[a-f0-9]{40}$/.test(assetAddr) ? tokenInfoByAddr.get(assetAddr) : undefined
+    const assetPrice = /^0x[a-f0-9]{40}$/.test(assetAddr) ? assetPriceByAddr.get(assetAddr) : undefined
     const meta = metaMap.get(addr)
     const curatorInfo = matchCurator(curators, meta)
 
@@ -505,11 +534,18 @@ async function enrichVaultsWithMorpho(
 
     const morphoExps = exposureByVault.get(addr) ?? []
     const morphoState = stateByVault.get(addr) ?? null
-    const assetDecimals = Number(v.assetDecimals)
-    const assetScale = Number.isInteger(assetDecimals) && assetDecimals >= 0 && assetDecimals <= 36
-      ? 10 ** assetDecimals : ['USDC', 'EURC'].includes(String(v.asset).toUpperCase()) ? 1_000_000 : NaN
+    const rawDecimals = Number(v.assetDecimals)
+    const resolvedDecimals =
+      Number.isInteger(rawDecimals) && rawDecimals >= 0 && rawDecimals <= 36
+        ? rawDecimals
+        : assetInfo?.decimals != null && assetInfo.decimals >= 0 && assetInfo.decimals <= 36
+          ? assetInfo.decimals
+          : ['USDC', 'EURC'].includes(String(v.asset).toUpperCase())
+            ? 6
+            : null
+    const assetScale = resolvedDecimals !== null ? 10 ** resolvedDecimals : null
     const idleAssets =
-      morphoState && morphoState.idleAssets >= 0n
+      morphoState && morphoState.idleAssets >= 0n && assetScale !== null
         ? Number(morphoState.idleAssets) / assetScale
         : null
     const idleAllocationPct =
@@ -517,20 +553,40 @@ async function enrichVaultsWithMorpho(
         ? Number((morphoState.idleAssets * 10_000n) / morphoState.totalAssets) / 10_000
         : null
 
-    const allocatedAddresses = new Set<string>()
-    let mergedCollateral = existingCollateral.map((c) => {
+    const mergedByAddr = new Map<string, Record<string, unknown>>()
+    let mergedCollateral: Array<Record<string, unknown>> = []
+    for (const c of existingCollateral) {
       const cAddr = String(c?.assetAddress || '').trim().toLowerCase()
-      const match = morphoExps.find((e) => e.assetAddress === cAddr)
-      if (!match) return c
-      if (allocatedAddresses.has(cAddr)) return { ...c, allocatedAmount: null, allocationPct: null }
-      allocatedAddresses.add(cAddr)
-      const allocatedAmount = Number(match.allocatedAssets) / assetScale
+      const match = /^0x[a-f0-9]{40}$/.test(cAddr) ? morphoExps.find((e) => e.assetAddress === cAddr) : undefined
+      if (!match) {
+        mergedCollateral.push(c)
+        continue
+      }
+      const prev = mergedByAddr.get(cAddr)
+      if (prev) {
+        const prevSupply = Number(prev.supplyUsd)
+        const curSupply = Number(c.supplyUsd)
+        const prevLltv = Number(prev.lltv)
+        const curLltv = Number(c.lltv)
+        prev.supplyUsd = (Number.isFinite(prevSupply) ? prevSupply : 0) + (Number.isFinite(curSupply) ? curSupply : 0)
+        prev.lltv = Math.max(Number.isFinite(prevLltv) ? prevLltv : 0, Number.isFinite(curLltv) ? curLltv : 0)
+        if (!(morphoState && morphoState.totalAssets > 0n)) {
+          const prevPct = Number(prev.allocationPct)
+          const curPct = Number(c.allocationPct)
+          if (Number.isFinite(prevPct) && Number.isFinite(curPct)) prev.allocationPct = prevPct + curPct
+        }
+        if (!prev.logoUri && c.logoUri) prev.logoUri = c.logoUri
+        continue
+      }
+      const allocatedAmount = assetScale !== null ? Number(match.allocatedAssets) / assetScale : null
       const pct =
         morphoState && morphoState.totalAssets > 0n
           ? Number((match.allocatedAssets * 10_000n) / morphoState.totalAssets) / 10_000
           : c.allocationPct
-      return { ...c, allocatedAmount, allocationPct: pct }
-    })
+      const entry: Record<string, unknown> = { ...c, allocatedAmount, allocationPct: pct }
+      mergedByAddr.set(cAddr, entry)
+      mergedCollateral.push(entry)
+    }
 
     if (morphoExps.length > 0) {
       const seenAddrs = new Set(
@@ -552,7 +608,7 @@ async function enrichVaultsWithMorpho(
           assetAddress: exp.assetAddress,
           lltv: 0,
           supplyUsd: 0,
-          allocatedAmount: Number(exp.allocatedAssets) / assetScale,
+          allocatedAmount: assetScale !== null ? Number(exp.allocatedAssets) / assetScale : null,
           allocationPct: pct,
           logoUri: tok.logoUri,
         })
@@ -565,6 +621,9 @@ async function enrichVaultsWithMorpho(
     const vedaCreated = vedaCreationByVault.get(addr)
     return {
       ...v,
+      ...(resolvedDecimals !== null ? { assetDecimals: resolvedDecimals } : {}),
+      assetPriceUsd: assetPrice?.price ?? null,
+      priceExpiresAt: assetPrice ? assetPrice.timestamp + 300_000 : 0,
       creationTimestamp: meta?.creationTimestamp ?? vedaCreated?.creationTimestamp ?? null,
       creationBlockNumber: meta?.creationBlockNumber ?? vedaCreated?.creationBlockNumber ?? null,
       curatorImage: curatorInfo?.imageUrl ?? null,

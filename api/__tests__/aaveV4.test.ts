@@ -48,9 +48,11 @@ describe('aaveV4 adapter', () => {
       vi.unstubAllGlobals()
     }
   })
-  it('uses raw oracle units for risk and keeps small liquidation prices', () => {
+  it('uses raw oracle units for risk and keeps small liquidation prices without scientific notation', () => {
     const result = morphoRisk(1000000n, 10n ** 21n, 2n * 10n ** 21n, 8n * 10n ** 17n, 6, 18, 1)
     expect(result).toMatchObject({ ltv: 0.5, healthFactor: 1.6, liquidationPrice: { amount: '0.00125' } })
+    const tiny = morphoRisk(100n, 10n ** 21n, 2n * 10n ** 21n, 8n * 10n ** 17n, 6, 18, 1)
+    expect(tiny.liquidationPrice).toEqual({ amount: '0.000000125', token: 'USD (est.)' })
     expect(morphoRisk(1n, 1n, null, 8n * 10n ** 17n).healthFactor).toBeNull()
     expect(morphoRisk(null, 1n, 10n ** 36n, 8n * 10n ** 17n).ltv).toBeNull()
   })
@@ -347,5 +349,105 @@ describe('aaveV4 adapter', () => {
         amount: '0',
       })
     ).rejects.toThrow(/positive amount/)
+  })
+
+  it('preserves null/NaN for missing Aave vault, market, and borrow fields instead of coercing to zero', async () => {
+    const now = Date.now()
+    const rawVaults: AaveHubAssetRaw[] = [
+      {
+        id: 'ha-missing',
+        hub: { name: 'Core', address: '0x17288dfc86205301064577b98B02b81017e6F79C' },
+        underlying: { address: '0x3600000000000000000000000000000000000000', info: { symbol: 'USDC', decimals: 6 } },
+        summary: {},
+        collateralExposure: {
+          byAsset: [
+            { asset: { underlying: { address: '0x1', info: { symbol: 'cirBTC' } } }, value: { value: '100' }, share: null },
+          ],
+        },
+      },
+    ]
+    const [vault] = normalizeEarnVaults(mapAaveHubAssetsToEarnVaults(rawVaults, 'Arc', undefined, undefined, now))
+    expect(Number.isNaN(vault.totalDeposits)).toBe(true)
+    expect(Number.isNaN(vault.availableLiquidity)).toBe(true)
+    expect(Number.isNaN(vault.currentApy)).toBe(true)
+    expect(vault.liquidityStatus).toBe('unknown')
+    expect(vault.collateral[0].allocationPct).toBeNull()
+
+    const reserves: AaveReserveRaw[] = [
+      {
+        id: 'res-col-empty-spoke',
+        spoke: { id: 'spoke-2', name: 'Alt', address: '0xB843bdC3a87A05E77E07Df9FE48928b3A34b134d' },
+        asset: {
+          id: 'ha-btc',
+          hub: { id: 'h-core', name: 'Core', address: '0x17288dfc86205301064577b98B02b81017e6F79C' },
+          underlying: { address: '0x171A4217b86A807A64eB94757Db6849fb4bDbAA0', info: { symbol: 'cirBTC', decimals: 8 } },
+          summary: { supplied: { amount: { value: '10' }, exchange: { value: '800000' } } },
+        },
+        canBorrow: false,
+        canSupply: true,
+        canUseAsCollateral: true,
+        status: { active: true, paused: false, frozen: false },
+        summary: { supplied: { amount: { value: '0' }, exchange: { value: '0' } } },
+        settings: { collateralFactor: { value: '0.75' } },
+      },
+      {
+        id: 'res-loan-missing',
+        spoke: { id: 'spoke-2', name: 'Alt', address: '0xB843bdC3a87A05E77E07Df9FE48928b3A34b134d' },
+        asset: {
+          id: 'ha-usdc',
+          hub: { id: 'h-core', name: 'Core', address: '0x17288dfc86205301064577b98B02b81017e6F79C' },
+          underlying: { address: '0x3600000000000000000000000000000000000000', info: { symbol: 'USDC', decimals: 6 } },
+          summary: { supplied: { amount: { value: '100' }, exchange: { value: '100' } } },
+        },
+        canBorrow: true,
+        canSupply: true,
+        canUseAsCollateral: false,
+        status: { active: true, paused: false, frozen: false },
+        summary: { supplyApy: { value: '0.031' } },
+      },
+    ]
+    const [market] = normalizeBorrowMarkets(mapAaveReservesToBorrowMarkets(reserves, new Map(), 'Arc', undefined, now))
+    expect(market.collateralAssets?.[0].priceUsd).toBe(80_000)
+    expect(market.lendApy).toBe(0.031)
+    expect(Number.isNaN(market.borrowApy)).toBe(true)
+    expect(Number.isNaN(market.utilization)).toBe(true)
+    expect(Number.isNaN(market.liquidityAmount)).toBe(true)
+    expect(Number.isNaN(market.totalBorrowedAmount)).toBe(true)
+    expect(market.liquidityFormatted).toBe('')
+
+    vi.stubGlobal('fetch', async () => Response.json({
+      data: {
+        supplies: [],
+        borrows: [{
+          id: 'b1',
+          reserve: {
+            id: 'r1',
+            canBorrow: true,
+            status: { active: true, paused: false },
+            spoke: { name: 'Main', address: '0xB843bdC3a87A05E77E07Df9FE48928b3A34b134d' },
+            asset: { underlying: { address: '0x3600000000000000000000000000000000000000', info: { symbol: 'USDC', decimals: 6 } } },
+          },
+          debt: { amount: { value: '10' }, exchange: { value: '10' } },
+          principal: null,
+          interest: null,
+        }],
+        reserveStates: [],
+        positions: [{
+          spoke: { address: '0xB843bdC3a87A05E77E07Df9FE48928b3A34b134d', name: 'Main' },
+          healthFactor: { current: '2.5' },
+          totalCollateral: { current: { value: '100' } },
+          totalDebt: { current: { value: '10' } },
+          maxBorrowingPower: { value: '80' },
+          remainingBorrowingPower: { value: '70' },
+        }],
+      },
+    }))
+    try {
+      const pos = await fetchAaveUserPositions('0x' + '1'.repeat(40))
+      expect(pos.borrows[0].principal).toBeNull()
+      expect(pos.borrows[0].interest).toBeNull()
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })

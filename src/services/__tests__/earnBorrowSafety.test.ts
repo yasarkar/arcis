@@ -379,6 +379,8 @@ describe('Arc Mainnet transaction safety', () => {
     expect(mergeLoans([{ ...blue[0], chain: 'Other' }], [loan], sender, 'Arc')[0].loanId).toBeNull()
     expect(mergeLoans([], [loan], sender, 'Arc')).toEqual([loan])
     expect(mergeLoans(blue, [loan], sender, 'Arc')[0].loanId).toBe(loanId)
+    expect(mergeLoans([{ ...blue[0], borrowApy: null }], [{ ...loan, borrowApy: 0.042 }], sender, 'Arc')[0].borrowApy).toBe(0.042)
+    expect(mergeLoans([{ ...blue[0], borrowApy: 0.03 }], [{ ...loan, borrowApy: 0.042 }], sender, 'Arc')[0].borrowApy).toBe(0.03)
     for (const other of [{ ...loan, chain: 'Other' }, { ...loan, walletAddress: 'other' }, { ...loan, loanId: 'key' }]) {
       expect(mergeLoans(blue, [other], sender, 'Arc')[0].loanId).toBeNull()
     }

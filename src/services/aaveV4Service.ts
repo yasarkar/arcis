@@ -44,8 +44,8 @@ export interface AaveUserBorrow {
   debt: number
   debtFormatted: string
   debtUsd: number | null
-  principal: number
-  interest: number
+  principal: number | null
+  interest: number | null
   borrowApy: number | null
 }
 

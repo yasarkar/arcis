@@ -14,7 +14,7 @@ import { apiError, apiSuccess } from '../_utils/apiResponse.js'
 
 const MORPHO_META_CACHE_TTL_MS = 6 * 60 * 60 * 1000 // Immutable market metadata & curators
 const MORPHO_TRUSTED_CACHE_TTL_MS = 10 * 60 * 1000 // Vault-to-market allocations
-const MORPHO_DYNAMIC_CACHE_TTL_MS = 60 * 1000 // Market state & liquidity
+const MORPHO_DYNAMIC_CACHE_TTL_MS = 30 * 1000 // Market state & liquidity (aligned with sharedRead 30s TTL)
 const MORPHO_RATES_CACHE_TTL_MS = 5 * 60 * 1000 // Rolling APY averages, collateral sum & prices
 const MORPHO_TOKEN_CACHE_TTL_MS = 24 * 60 * 60 * 1000 // Immutable token symbol, decimals & logo
 const MORPHO_REST_ORIGIN = 'https://api.morpho.org'
@@ -387,6 +387,22 @@ async function readOraclePrice(chainId: number, address: string) {
   }
 }
 
+function formatPlainDecimal(value: number, sigFigs = 8): string | null {
+  if (!Number.isFinite(value) || value <= 0) return null
+  const rounded = Number(value.toPrecision(sigFigs))
+  if (!Number.isFinite(rounded) || rounded <= 0) return null
+  const str = String(rounded)
+  if (!/[eE]/.test(str)) return str
+  const [mantissa, expStr] = str.toLowerCase().split('e')
+  const exp = Number.parseInt(expStr, 10)
+  const [intPart, fracPart = ''] = mantissa.split('.')
+  const digits = intPart + fracPart
+  const decimalPos = intPart.length + exp
+  if (decimalPos <= 0) return `0.${'0'.repeat(-decimalPos)}${digits}`.replace(/\.?0+$/, '')
+  if (decimalPos >= digits.length) return digits + '0'.repeat(decimalPos - digits.length)
+  return `${digits.slice(0, decimalPos)}.${digits.slice(decimalPos)}`.replace(/\.?0+$/, '')
+}
+
 export function morphoRisk(debt: bigint | null, collateral: bigint | null, oracle: bigint | null, lltv: bigint | null,
   loanDecimals?: number | null, collateralDecimals?: number | null, loanUsd?: number | null) {
   const unknown = { ltv: null, healthFactor: null, liquidationPrice: null }
@@ -397,11 +413,11 @@ export function morphoRisk(debt: bigint | null, collateral: bigint | null, oracl
   const liquidationUsd = collateral && loanDecimals != null && collateralDecimals != null && loanUsd
     ? Number(debt * 10n ** BigInt(collateralDecimals)) / Number(collateral * lltv) * 10 ** (18 - loanDecimals) * loanUsd
     : null
+  const liquidationAmount = liquidationUsd !== null ? formatPlainDecimal(liquidationUsd, 8) : null
   return {
     ltv: value ? Number(debt) / Number(value) : null,
     healthFactor: Number(limit) / Number(debt),
-    liquidationPrice: liquidationUsd && Number.isFinite(liquidationUsd)
-      ? { amount: String(Number(liquidationUsd.toPrecision(8))), token: 'USD (est.)' } : null,
+    liquidationPrice: liquidationAmount ? { amount: liquidationAmount, token: 'USD (est.)' } : null,
   }
 }
 
@@ -559,7 +575,7 @@ async function getMorphoMarketDynamic(chainId: number, marketId: string): Promis
   return next
 }
 
-async function enrichMarketsWithMorpho(chain: string, rawMarkets: unknown[]): Promise<unknown[]> {
+export async function enrichMarketsWithMorpho(chain: string, rawMarkets: unknown[]): Promise<unknown[]> {
   const chainId = MORPHO_CHAIN_ID[chain]
   if (!chainId || rawMarkets.length === 0) return rawMarkets
 
@@ -623,10 +639,15 @@ async function enrichMarketsWithMorpho(chain: string, rawMarkets: unknown[]): Pr
     const dyn = dynamicByMarket.get(id)
     const trustedRaw = trustedMap.get(id) ?? []
 
+    const circleLiq = toNullableFinite(m.liquidity?.amount)
     const marketLiq = dyn ? bigIntToDecimalNumber(dyn.marketLiquidityRaw, loanDecimals) : null
     const reallocLiq = dyn ? bigIntToDecimalNumber(dyn.reallocatableLiquidityRaw, loanDecimals) : null
-    const totalLiquidityAmount =
+    const baseTotalLiquidity =
       marketLiq !== null && reallocLiq !== null ? marketLiq + reallocLiq : marketLiq
+    const totalLiquidityAmount =
+      baseTotalLiquidity !== null && circleLiq !== null
+        ? Math.max(baseTotalLiquidity, circleLiq)
+        : baseTotalLiquidity
     const totalCollateralAmount = dyn ? bigIntToDecimalNumber(dyn.totalCollateralRaw, colDecimals) : null
     const totalCollateralUsd =
       totalCollateralAmount !== null && colPriceUsd !== null ? totalCollateralAmount * colPriceUsd : null
@@ -821,8 +842,8 @@ async function handleGet(req: Request): Promise<Response> {
             const batch = await kit.borrow.exploreMarkets({ chain: chain as any, pageAfter })
             return { rows: batch.markets, next: batch.pagination.pageAfter }
           })
+          if (result.rows.length) marketCache.set(chain, { markets: result.rows, fetchedAt: Date.now() })
           const markets = base ? result.rows : await enrichMarketsWithMorpho(chain, result.rows)
-          if (markets.length && !isIncomplete()) marketCache.set(chain, { markets, fetchedAt: Date.now() })
           return markets
         },
       }

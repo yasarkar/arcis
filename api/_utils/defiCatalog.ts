@@ -36,18 +36,33 @@ export async function catalog(req: Request, chain: string, field: 'markets' | 'v
     const { data, attemptedAt, fetchedAt, missing } = result.value
     for (const item of data) {
       const row = item as Record<string, any>
-      const priceExpiresAt = fetchedAt && !missing.length ? fetchedAt + 300000 : 0
+      const fallbackExpiresAt = fetchedAt && !missing.length ? fetchedAt + 300000 : 0
+      const hasRowExpiry = typeof row.priceExpiresAt === 'number'
       if (field === 'vaults') {
-        rows.push({ ...row, priceExpiresAt, assetPriceUsd: name === 'Aave' ? row.assetPriceUsd : null })
-      } else {
-        const asset = (token: Record<string, any>) => ({
-          ...token, priceExpiresAt: name === 'Aave' ? priceExpiresAt :
-            missing.includes('Morpho price') ? 0 : token?.priceExpiresAt ?? 0,
+        const priceExpiresAt = hasRowExpiry ? row.priceExpiresAt : (name === 'Aave' ? fallbackExpiresAt : 0)
+        rows.push({
+          ...row,
+          priceExpiresAt,
+          assetPriceUsd: priceExpiresAt > 0 ? (row.assetPriceUsd ?? null) : null,
         })
-        rows.push({ ...row, priceExpiresAt,
-          loanAsset: asset(row.loanAsset), collateralAsset: asset(row.collateralAsset),
+      } else {
+        const priceExpiresAt = hasRowExpiry ? row.priceExpiresAt : fallbackExpiresAt
+        const asset = (token: Record<string, any>) => ({
+          ...token,
+          priceExpiresAt: typeof token?.priceExpiresAt === 'number'
+            ? token.priceExpiresAt
+            : (name === 'Aave' ? priceExpiresAt : 0),
+        })
+        const collateralAsset = asset(row.collateralAsset)
+        rows.push({
+          ...row,
+          priceExpiresAt,
+          loanAsset: asset(row.loanAsset),
+          collateralAsset,
           collateralAssets: Array.isArray(row.collateralAssets) ? row.collateralAssets.map(asset) : undefined,
-          totalCollateralUsd: name === 'Aave' ? row.totalCollateralUsd : null,
+          totalCollateralUsd: name === 'Aave'
+            ? null
+            : (collateralAsset.priceExpiresAt > 0 ? (row.totalCollateralUsd ?? null) : null),
         })
       }
     }

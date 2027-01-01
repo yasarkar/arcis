@@ -68,8 +68,8 @@ export interface AaveUserBorrow {
   debt: number
   debtFormatted: string
   debtUsd: number | null
-  principal: number
-  interest: number
+  principal: number | null
+  interest: number | null
   borrowApy: number | null
 }
 
@@ -265,7 +265,8 @@ export function mapAaveHubAssetsToEarnVaults(
   hubAssets: readonly AaveHubAssetRaw[],
   chain = 'Arc',
   primaryReserveByHubAsset?: ReadonlyMap<string, PrimarySupplyReserve>,
-  creationTsByHubAsset?: ReadonlyMap<string, number>
+  creationTsByHubAsset?: ReadonlyMap<string, number>,
+  priceFetchedAt?: number
 ): unknown[] {
   const out: unknown[] = []
   for (const ha of hubAssets) {
@@ -275,9 +276,9 @@ export function mapAaveHubAssetsToEarnVaults(
     if (!symbol) continue
 
     const decimals = Number.isInteger(ha?.underlying?.info?.decimals) ? ha.underlying.info.decimals : 6
-    const totalDeposits = toNum(ha?.summary?.supplied?.amount?.value, 0)
-    const availableLiquidity = toNum(ha?.summary?.availableLiquidity?.amount?.value, 0)
-    const currentApy = toNum(ha?.summary?.supplyApy?.value, 0)
+    const totalDeposits = toNullableNum(ha?.summary?.supplied?.amount?.value)
+    const availableLiquidity = toNullableNum(ha?.summary?.availableLiquidity?.amount?.value)
+    const currentApy = toNullableNum(ha?.summary?.supplyApy?.value)
     const apy7d = toNullableNum(ha?.summary?.trailingSupplyApy?.value)
     const liquidityFee = toNullableNum(ha?.settings?.liquidityFee?.value)
     const assetPriceUsd = deriveUnitPriceUsd(
@@ -295,7 +296,7 @@ export function mapAaveHubAssetsToEarnVaults(
           assetAddress: String(item?.asset?.underlying?.address || ''),
           lltv: 0,
           supplyUsd: toNum(item?.value?.value, 0),
-          allocationPct: toNum(item?.share?.value, 0),
+          allocationPct: toNullableNum(item?.share?.value),
           allocatedAmount: null,
           logoUri: safeHttpsUrl(item?.asset?.underlying?.info?.icon),
         }
@@ -313,6 +314,9 @@ export function mapAaveHubAssetsToEarnVaults(
       assetDecimals: decimals,
       assetLogoUri: safeHttpsUrl(ha?.underlying?.info?.icon),
       assetPriceUsd,
+      ...(priceFetchedAt !== undefined
+        ? { priceExpiresAt: assetPriceUsd !== null ? priceFetchedAt + 300_000 : 0 }
+        : {}),
       aaveReserveId: primaryReserve?.reserveId ?? null,
       spokeName: primaryReserve?.spokeName ?? null,
       spokeAddress: primaryReserve?.spokeAddress ?? null,
@@ -326,7 +330,7 @@ export function mapAaveHubAssetsToEarnVaults(
       liquidityProfile: {
         available: availableLiquidity,
         totalDeposits,
-        status: availableLiquidity > 0 ? 'active' : 'low_liquidity',
+        status: availableLiquidity === null ? 'unknown' : availableLiquidity > 0 ? 'active' : 'low_liquidity',
       },
       liquidity: availableLiquidity,
       fee: {
@@ -355,8 +359,12 @@ export function mapAaveReservesToBorrowMarkets(
   reserves: readonly AaveReserveRaw[],
   rateHistoryByReserveId: ReadonlyMap<string, AaveRateAverages>,
   chain = 'Arc',
-  creationTsByHubAsset?: ReadonlyMap<string, number>
+  creationTsByHubAsset?: ReadonlyMap<string, number>,
+  priceFetchedAt?: number
 ): unknown[] {
+  const priceExpiry = (price: number | null) =>
+    priceFetchedAt !== undefined ? { priceExpiresAt: price !== null ? priceFetchedAt + 300_000 : 0 } : {}
+
   // Group collateral-eligible reserves by spoke so each borrow row reflects the pooled spoke model.
   const collateralsBySpoke = new Map<
     string,
@@ -368,6 +376,7 @@ export function mapAaveReservesToBorrowMarkets(
       decimals: number
       logoUri: string | null
       priceUsd: number | null
+      priceExpiresAt?: number
       collateralFactor: number | null
     }>
   >()
@@ -377,6 +386,9 @@ export function mapAaveReservesToBorrowMarkets(
     const spokeId = r.spoke?.id
     const sym = String(r.asset?.underlying?.info?.symbol || '').trim()
     if (!spokeId || !sym) continue
+    const colPriceUsd =
+      deriveUnitPriceUsd(r.summary?.supplied?.amount?.value, r.summary?.supplied?.exchange?.value) ??
+      deriveUnitPriceUsd(r.asset?.summary?.supplied?.amount?.value, r.asset?.summary?.supplied?.exchange?.value)
     const list = collateralsBySpoke.get(spokeId) ?? []
     list.push({
       reserveId: r.id,
@@ -385,7 +397,8 @@ export function mapAaveReservesToBorrowMarkets(
       address: String(r.asset.underlying.address || ''),
       decimals: Number.isInteger(r.asset.underlying.info.decimals) ? r.asset.underlying.info.decimals : 18,
       logoUri: safeHttpsUrl(r.asset.underlying.info.icon),
-      priceUsd: deriveUnitPriceUsd(r.summary?.supplied?.amount?.value, r.summary?.supplied?.exchange?.value),
+      priceUsd: colPriceUsd,
+      ...priceExpiry(colPriceUsd),
       collateralFactor: toNullableNum(r.settings?.collateralFactor?.value),
     })
     collateralsBySpoke.set(spokeId, list)
@@ -404,6 +417,10 @@ export function mapAaveReservesToBorrowMarkets(
       deriveUnitPriceUsd(r.asset?.summary?.supplied?.amount?.value, r.asset?.summary?.supplied?.exchange?.value)
     const reserveSupplyAmount = toNullableNum(r.summary?.supplied?.amount?.value)
     const reserveSupplyUsd = toNullableNum(r.summary?.supplied?.exchange?.value)
+    const borrowableAmount =
+      toNullableNum(r.summary?.borrowable?.amount?.value) !== null ? String(r.summary!.borrowable!.amount!.value) : null
+    const borrowedAmount =
+      toNullableNum(r.summary?.borrowed?.amount?.value) !== null ? String(r.summary!.borrowed!.amount!.value) : null
     const rates = rateHistoryByReserveId.get(r.id)
     const spokeName = String(r.spoke?.displayName || r.spoke?.name || '').trim() || null
 
@@ -415,12 +432,14 @@ export function mapAaveReservesToBorrowMarkets(
       spokeName,
       spokeAddress: String(r.spoke?.address || ''),
       hubAddress: r.asset.hub.address,
+      ...priceExpiry(reserveSupplyUsd),
       loanAsset: {
         symbol: loanSymbol,
         address: String(r.asset.underlying.address || ''),
         decimals: Number.isInteger(r.asset.underlying.info.decimals) ? r.asset.underlying.info.decimals : 6,
         logoUri: safeHttpsUrl(r.asset.underlying.info.icon),
         priceUsd: loanPriceUsd,
+        ...priceExpiry(loanPriceUsd),
       },
       collateralAsset: primaryCollateral
         ? {
@@ -429,6 +448,7 @@ export function mapAaveReservesToBorrowMarkets(
             decimals: primaryCollateral.decimals,
             logoUri: primaryCollateral.logoUri,
             priceUsd: primaryCollateral.priceUsd,
+            ...priceExpiry(primaryCollateral.priceUsd),
           }
         : {
             symbol: '—',
@@ -436,18 +456,20 @@ export function mapAaveReservesToBorrowMarkets(
             decimals: 18,
             logoUri: null,
             priceUsd: null,
+            ...priceExpiry(null),
           },
       collateralAssets: spokeCollaterals,
       lltv: null,
-      borrowApy: toNum(r.summary?.borrowApy?.value, 0),
-      utilization: toNum(r.asset?.summary?.utilizationRate?.value, 0),
+      borrowApy: toNullableNum(r.summary?.borrowApy?.value),
+      lendApy: toNullableNum(r.summary?.supplyApy?.value),
+      utilization: toNullableNum(r.asset?.summary?.utilizationRate?.value),
       liquidity: {
-        amount: String(r.summary?.borrowable?.amount?.value ?? '0'),
+        amount: borrowableAmount,
         token: loanSymbol,
         tokenAddress: String(r.asset.underlying.address || ''),
       },
       borrowAssets: {
-        amount: String(r.summary?.borrowed?.amount?.value ?? '0'),
+        amount: borrowedAmount,
         token: loanSymbol,
       },
       refreshedAt: null,
@@ -867,8 +889,8 @@ export async function fetchAaveUserPositions(
       debt: toNum(debtFormatted, 0),
       debtFormatted,
       debtUsd: toNullableNum(b.debt?.exchange?.value),
-      principal: toNum(b.principal?.amount?.value, 0),
-      interest: toNum(b.interest?.amount?.value, 0),
+      principal: toNullableNum(b.principal?.amount?.value),
+      interest: toNullableNum(b.interest?.amount?.value),
       borrowApy: toNullableNum(b.reserve.summary?.borrowApy?.value),
     }
   })
@@ -1020,6 +1042,7 @@ export async function fetchAaveEarnVaults(chain: string, forceRefresh = false, b
 
   if (!data?.hubAssets || !data.reserves) throw new Error('Aave vault catalog unavailable.')
 
+  const priceFetchedAt = Date.now()
   const primaryByHubAsset = pickPrimarySupplyReservesByHubAsset(data.reserves ?? [])
   const creationTsByHubAsset = baseOnly ? new Map() : await fetchAaveCreationTimestamps(
     chain,
@@ -1030,7 +1053,8 @@ export async function fetchAaveEarnVaults(chain: string, forceRefresh = false, b
     data.hubAssets,
     chain,
     primaryByHubAsset,
-    creationTsByHubAsset
+    creationTsByHubAsset,
+    priceFetchedAt
   )
   if (!baseOnly && !isIncomplete()) earnCache.set(chain, { vaults, fetchedAt: now })
   return vaults
@@ -1140,6 +1164,7 @@ export async function fetchAaveBorrowMarkets(chain: string, forceRefresh = false
 
   if (!data?.reserves) throw new Error('Aave market catalog unavailable.')
 
+  const priceFetchedAt = Date.now()
   const borrowableReserves = data.reserves
     .filter((r) => r?.status?.active && !r?.status?.paused && r?.canBorrow)
   const borrowableIds = borrowableReserves.map((r) => r.id)
@@ -1149,7 +1174,7 @@ export async function fetchAaveBorrowMarkets(chain: string, forceRefresh = false
         fetchAaveRateHistories(chain, borrowableIds, forceRefresh),
         fetchAaveCreationTimestamps(chain, borrowableReserves.map((r) => r.asset.id), forceRefresh),
       ])
-  const markets = mapAaveReservesToBorrowMarkets(data.reserves, rates, chain, creationTsByHubAsset)
+  const markets = mapAaveReservesToBorrowMarkets(data.reserves, rates, chain, creationTsByHubAsset, priceFetchedAt)
   if (!baseOnly && !isIncomplete()) borrowCache.set(chain, { markets, fetchedAt: now })
   return markets
 }

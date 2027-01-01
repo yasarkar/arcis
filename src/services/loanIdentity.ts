@@ -15,7 +15,11 @@ export function mergeLoans(blue: Row[], circle: Row[], wallet: string, chain: st
       ? matches.filter(c => key(c) === key(row)) : []
     const linked = candidates.length === 1 ? candidates[0] : undefined
     if (linked) remaining.delete(linked)
-    return { ...row, loanId: linked?.loanId ?? null }
+    return {
+      ...row,
+      loanId: linked?.loanId ?? null,
+      ...(row.borrowApy == null && linked?.borrowApy != null ? { borrowApy: linked.borrowApy } : {}),
+    }
   })
   return [...result, ...remaining]
 }

@@ -592,10 +592,12 @@ export function sortBorrowPositionRows(
     const valA = getBorrowPositionSortValue(a, sort.field)
     const valB = getBorrowPositionSortValue(b, sort.field)
 
-    // Unknown/null metrics always sort last regardless of direction.
-    if (valA === null && valB === null) return a.loanSymbol.localeCompare(b.loanSymbol)
-    if (valA === null) return 1
-    if (valB === null) return -1
+    // Unknown/null/non-finite metrics always sort last regardless of direction.
+    const missingA = valA === null || (typeof valA === 'number' && !Number.isFinite(valA))
+    const missingB = valB === null || (typeof valB === 'number' && !Number.isFinite(valB))
+    if (missingA && missingB) return a.loanSymbol.localeCompare(b.loanSymbol)
+    if (missingA) return 1
+    if (missingB) return -1
 
     if (typeof valA === 'string' && typeof valB === 'string') {
       const cmp = valA.localeCompare(valB)

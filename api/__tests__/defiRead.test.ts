@@ -106,4 +106,186 @@ describe('Public pool data', () => {
     await expect(withinBudget(() => defiFetch('https://local/'), 1000, false, abort.signal)).rejects.toThrow()
     expect(fetch).toHaveBeenCalledTimes(2)
   })
+
+  it('preserves Morpho totalCollateralUsd, per-token priceExpiresAt, verified vault prices, and Aave prices on history failures', async () => {
+    const { catalog } = await import('../_utils/defiCatalog')
+    const { incomplete } = await import('../_utils/defiRead')
+    const { normalizeBorrowMarkets } = await import('../../src/services/borrowService')
+    const { normalizeEarnVaults } = await import('../../src/services/earnService')
+    const freshUntil = Date.now() + 300_000
+
+    const marketRes = await catalog(
+      new Request('https://local/api/borrow?stage=details'),
+      'Arc',
+      'markets',
+      '',
+      {
+        Circle: async () => {
+          incomplete('Morpho price')
+          return [
+            {
+              marketId: '0x' + '1'.repeat(64),
+              protocol: 'MORPHO',
+              loanAsset: { symbol: 'USDC', address: '0x' + '2'.repeat(40), decimals: 6, priceUsd: 1, priceExpiresAt: freshUntil },
+              collateralAsset: { symbol: 'cirBTC', address: '0x' + '3'.repeat(40), decimals: 8, priceUsd: 80_000, priceExpiresAt: freshUntil },
+              totalCollateralAmount: 2,
+              totalCollateralUsd: 160_000,
+              borrowApy: 0.02,
+              utilization: 0.5,
+              liquidity: { amount: '1000', token: 'USDC' },
+            },
+            {
+              marketId: '0x' + '4'.repeat(64),
+              protocol: 'MORPHO',
+              loanAsset: { symbol: 'USDC', address: '0x' + '2'.repeat(40), decimals: 6, priceUsd: 1, priceExpiresAt: freshUntil },
+              collateralAsset: { symbol: 'UNKNOWN', address: '0x' + '5'.repeat(40), decimals: 18, priceUsd: null, priceExpiresAt: 0 },
+              totalCollateralAmount: 10,
+              totalCollateralUsd: null,
+              borrowApy: 0.03,
+              utilization: 0.4,
+              liquidity: { amount: '500', token: 'USDC' },
+            },
+          ]
+        },
+        Aave: async () => {
+          incomplete('Aave history')
+          return [{
+            marketId: 'aave:5042:res1',
+            protocol: 'AAVE',
+            priceExpiresAt: freshUntil,
+            reserveSupplyUsd: 50_000,
+            loanAsset: { symbol: 'USDC', address: '0x' + '2'.repeat(40), decimals: 6, priceUsd: 1, priceExpiresAt: freshUntil },
+            collateralAsset: { symbol: 'cirBTC', address: '0x' + '3'.repeat(40), decimals: 8, priceUsd: 80_000, priceExpiresAt: freshUntil },
+            collateralAssets: [{ symbol: 'cirBTC', address: '0x' + '3'.repeat(40), decimals: 8, priceUsd: 80_000, priceExpiresAt: freshUntil }],
+            borrowApy: 0.025,
+            utilization: 0.3,
+            liquidity: { amount: '100', token: 'USDC' },
+          }]
+        },
+      }
+    )
+    const marketJson = await marketRes.json()
+    const normalizedMarkets = normalizeBorrowMarkets(marketJson.markets)
+    expect(normalizedMarkets[0].loanAsset.priceUsd).toBe(1)
+    expect(normalizedMarkets[0].collateralAsset.priceUsd).toBe(80_000)
+    expect(normalizedMarkets[0].totalCollateralUsd).toBe(160_000)
+    expect(normalizedMarkets[1].loanAsset.priceUsd).toBe(1)
+    expect(normalizedMarkets[1].collateralAsset.priceUsd).toBeNull()
+    expect(normalizedMarkets[1].totalCollateralUsd).toBeNull()
+    expect(normalizedMarkets[2].loanAsset.priceUsd).toBe(1)
+    expect(normalizedMarkets[2].collateralAssets?.[0].priceUsd).toBe(80_000)
+    expect(normalizedMarkets[2].reserveSupplyUsd).toBe(50_000)
+
+    const vaultRes = await catalog(
+      new Request('https://local/api/earn?stage=details'),
+      'Arc',
+      'vaults',
+      '',
+      {
+        Circle: async () => [
+          { vaultAddress: '0x' + 'a'.repeat(40), protocol: 'MORPHO', asset: 'WETH', assetPriceUsd: 3200, priceExpiresAt: freshUntil },
+          { vaultAddress: '0x' + 'b'.repeat(40), protocol: 'VEDA', asset: 'WETH', assetPriceUsd: 9999 },
+        ],
+        Aave: async () => {
+          incomplete('Aave history')
+          return [{ vaultAddress: '0x' + 'c'.repeat(40), protocol: 'AAVE', asset: 'cirBTC', assetPriceUsd: 80_000, priceExpiresAt: freshUntil }]
+        },
+      }
+    )
+    const vaultJson = await vaultRes.json()
+    const normalizedVaults = normalizeEarnVaults(vaultJson.vaults)
+    expect(normalizedVaults[0].assetPriceUsd).toBe(3200)
+    expect(normalizedVaults[1].assetPriceUsd).toBeNull()
+    expect(normalizedVaults[2].assetPriceUsd).toBe(80_000)
+  })
+
+  it('deduplicates Morpho vault collateral by address, resolves non-USDC decimals/prices, and floors borrow total liquidity', async () => {
+    const nowSec = Math.floor(Date.now() / 1000)
+    const vaultAddr = '0x' + 'a'.repeat(40)
+    const wethAddr = '0x' + 'b'.repeat(40)
+    const btcAddr = '0x' + 'c'.repeat(40)
+    const marketId = '0x' + 'd'.repeat(64)
+
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url.includes('/allocations')) {
+        return Response.json({
+          data: {
+            unscoped_caps: [
+              { cap_type: 'collateral', collateral_address: btcAddr, allocated_assets: '1500000000000000000' },
+            ],
+            allocations: [],
+          },
+        })
+      }
+      if (url.includes('/state')) {
+        return Response.json({
+          data: { total_assets: '2000000000000000000', idle_assets: '500000000000000000' },
+        })
+      }
+      if (url.includes(`/v0/tokens/5042:${wethAddr}/price`)) {
+        return Response.json({ data: { chain_id: 5042, address: wethAddr, price: 3200, timestamp: nowSec, provider: 'test' } })
+      }
+      if (url.includes(`/v0/tokens/5042:${btcAddr}/price`)) {
+        return Response.json({ data: { chain_id: 5042, address: btcAddr, price: 80000, timestamp: nowSec, provider: 'test' } })
+      }
+      if (url.includes(`/v0/tokens/5042:${wethAddr}`)) {
+        return Response.json({ data: { symbol: 'WETH', decimals: 18, logo_uri: 'https://cdn.example/weth.png' } })
+      }
+      if (url.includes(`/v0/tokens/5042:${btcAddr}`)) {
+        return Response.json({ data: { symbol: 'cirBTC', decimals: 8, logo_uri: 'https://cdn.example/btc.png' } })
+      }
+      if (url.includes('/v0/blue/markets') && url.includes('/liquidity')) {
+        return Response.json({ data: { market_liquidity: '70000000', reallocatable_liquidity: '0' } })
+      }
+      if (url.includes('/apy-averages')) {
+        return Response.json({ data: { borrow_apy_averages: { '6h': 0.02 }, supply_apy_averages: { '6h': 0.01 } } })
+      }
+      if (url.includes('/borrow-positions')) {
+        return Response.json({ data: [{ collateral_assets: '100000000' }], cursor: null })
+      }
+      return Response.json({ data: [] })
+    }))
+
+    const { enrichVaultsWithMorpho } = await import('../_routes/earn')
+    const [enrichedVault] = (await enrichVaultsWithMorpho(
+      'Arc',
+      [{
+        vaultAddress: vaultAddr,
+        protocol: 'MORPHO',
+        asset: 'WETH',
+        assetAddress: wethAddr,
+        collateral: [
+          { asset: 'cirBTC', assetAddress: btcAddr, lltv: 0.77, supplyUsd: 50_000, allocationPct: 0.25 },
+          { asset: 'cirBTC', assetAddress: btcAddr, lltv: 0.86, supplyUsd: 80_000, allocationPct: 0.50 },
+        ],
+      }],
+      new Map(),
+      { byAddress: new Map(), byName: new Map(), fetchedAt: 0 }
+    )) as Array<Record<string, any>>
+
+    expect(enrichedVault.assetDecimals).toBe(18)
+    expect(enrichedVault.assetPriceUsd).toBe(3200)
+    expect(enrichedVault.idleAssets).toBeCloseTo(0.5, 6)
+    expect(enrichedVault.collateral).toHaveLength(1)
+    expect(enrichedVault.collateral[0]).toMatchObject({
+      asset: 'cirBTC',
+      lltv: 0.86,
+      supplyUsd: 130_000,
+      allocatedAmount: 1.5,
+      allocationPct: 0.75,
+    })
+
+    const { enrichMarketsWithMorpho } = await import('../_routes/borrow')
+    const [enrichedMarket] = (await enrichMarketsWithMorpho('Arc', [{
+      marketId,
+      protocol: 'MORPHO',
+      loanAsset: { symbol: 'USDC', address: wethAddr, decimals: 6 },
+      collateralAsset: { symbol: 'cirBTC', address: btcAddr, decimals: 8 },
+      liquidity: { amount: '80', token: 'USDC', tokenAddress: wethAddr },
+    }])) as Array<Record<string, any>>
+
+    expect(enrichedMarket.totalLiquidityAmount).toBe(80)
+    expect(enrichedMarket.totalCollateralAmount).toBe(1)
+    expect(enrichedMarket.totalCollateralUsd).toBe(80_000)
+  })
 })
