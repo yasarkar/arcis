@@ -36,7 +36,7 @@ import {
 import type { SpeedTier } from '../config/feeTiers'
 import { getMainnetSwapPriorityFees } from './swap/mainnetSwapPriority'
 import { arcErc20GasInputNativeUnits, verifyMainnetSwapTransactionFunding } from './swap/mainnetSwapFunding'
-import { verifySwapCalldata, type GuardedSwapProvider } from './swap/swapCalldataGuard'
+import { isMinimumWithinSlippage, verifySwapCalldata, type GuardedSwapProvider } from './swap/swapCalldataGuard'
 import { LIFI_SAME_CHAIN_ROUTERS } from '../config/networks/mainnetSwapRoutes'
 
 const MULTICALL3_ETH_BALANCE_ABI = parseAbi(['function getEthBalance(address) view returns (uint256)'])
@@ -332,6 +332,9 @@ export async function fetchMainnetSwapQuote(params: {
 
   const toAmountRaw = BigInt(json.toAmount || '0')
   const toAmountMinRaw = BigInt(json.toAmountMin || '0')
+  if (!isMinimumWithinSlippage(toAmountRaw, toAmountMinRaw, slippageDecimal)) {
+    throw new Error('The LI.FI quote allows more slippage than you selected. Request a fresh quote.')
+  }
 
   return {
     chainId: net.chainId,
@@ -396,17 +399,18 @@ export function resolveMainnetSlippageBps(
 }
 
 /**
- * Verifies a freshly fetched quote still meets the minimum output the user
- * approved on screen before any wallet signature is requested.
+ * Verifies a freshly fetched quote still guarantees the minimum output the user
+ * approved on screen before any wallet signature is requested. The expected output is no
+ * guarantee: only `toAmountMin` is enforced by the calldata.
  */
 export function isFreshQuoteWithinApprovedMinimum(
   approvedQuote: Pick<MainnetSwapQuote, 'toAmountMin'>,
-  freshQuote: Pick<MainnetSwapQuote, 'toAmount'>
+  freshQuote: Pick<MainnetSwapQuote, 'toAmountMin'>
 ): boolean {
   try {
     const approvedMin = BigInt(approvedQuote.toAmountMin || '0')
-    const freshOut = BigInt(freshQuote.toAmount || '0')
-    return approvedMin > 0n && freshOut >= approvedMin
+    const freshMin = BigInt(freshQuote.toAmountMin || '0')
+    return approvedMin > 0n && freshMin >= approvedMin
   } catch {
     return false
   }
@@ -724,7 +728,6 @@ export async function executeMainnetSwap(params: {
       !/^0x[\da-f]{8}(?:[\da-f]{2})*$/i.test(request.data) || txValue !== expectedValue) {
     throw new Error('The prepared swap transaction does not match the verified router or value.')
   }
-  let calldataVerified = false
   const destinationChainId = isCrossChain && destinationKey ? MAINNET_NETWORKS[destinationKey]?.chainId : undefined
   if (isCrossChain && !destinationChainId) {
     throw new Error('Unsupported cross-chain swap destination.')
@@ -743,9 +746,8 @@ export async function executeMainnetSwap(params: {
   if (calldataCheck.status === 'mismatch') {
     throw new Error(calldataCheck.reason)
   }
-  if (calldataCheck.status === 'verified') {
-    calldataVerified = true
-  } else if (swapProvider !== 'lifi' || isCrossChain) {
+  // No simulation fallback: an RPC answer cannot stand in for a minimum that the calldata does not show.
+  if (calldataCheck.status !== 'verified') {
     throw new Error('Unrecognized swap calldata selector. Refresh the quote and try again.')
   }
   const gas = parseOptionalGasLimit(request.gasLimit)
@@ -795,9 +797,6 @@ export async function executeMainnetSwap(params: {
       }
     }
     if (!simulatedOutputVerified) {
-      if (!isCrossChain && !calldataVerified) {
-        throw new Error('Swap calldata could not be verified and output simulation is unavailable on this network.')
-      }
       await publicClient.call({ account: owner, to: request.to, data: request.data, value: txValue })
     }
     await assertSigner()

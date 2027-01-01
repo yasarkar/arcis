@@ -257,8 +257,23 @@ export async function executeCopilotLpDepositAction(
     const expectedCounterOut = isConstantProductPool(pool.id, pool.tags)
       ? calculateConstantProductExpectedOut(halfUsdc, reserveA, reserveB, feeBps)
       : calculateStableSwapExpectedOut(halfUsdc, reserveA, reserveB, feeBps, STABLE_SWAP_AMP)
-    const minSwapOut = expectedCounterOut > 0n ? (expectedCounterOut * (10000n - BigInt(slipBps))) / 10000n : 0n
-    return { halfUsdc, remainingUsdc, expectedCounterOut, minSwapOut }
+    const expectedLp = expectedCounterOut > 0n && expectedCounterOut < reserveB
+      ? computeExpectedLpShares(pool, reserveA + halfUsdc, reserveB - expectedCounterOut, totalLp, remainingUsdc, expectedCounterOut)
+      : 0n
+    const slipMinOut = expectedCounterOut > 0n ? (expectedCounterOut * (10000n - BigInt(slipBps))) / 10000n : 0n
+    // The swap half must return enough of the counter token for the approved LP shares.
+    const approvedMinOut = expectedLp > 0n ? (expectedCounterOut * approvedMinLpRaw + expectedLp - 1n) / expectedLp : 0n
+    const minSwapOut = approvedMinOut > slipMinOut ? approvedMinOut : slipMinOut
+    return { halfUsdc, remainingUsdc, expectedCounterOut, expectedLp, minSwapOut }
+  }
+  if (lpMode === 'zap' && POOL_VERSION_V4 && computeZapSwapParams().expectedLp < approvedMinLpRaw) {
+    if (onProgress) onProgress('failed')
+    return failedActionReceipt(
+      'deposit',
+      'Pool Ratio Moved',
+      `Live LP output moved below your approved minimum (${formatUnits(approvedMinLpRaw, 18)} ${pool.lpTokenSymbol || 'LP'}). Request a fresh quote and retry.`,
+      startTime
+    )
   }
 
   const readPostSwapMinLp = async (remainingUsdc: bigint, actualCounter: bigint): Promise<bigint> => {
@@ -268,7 +283,12 @@ export async function executeCopilotLpDepositAction(
       resilientClient.readContract({ address: poolAddress, abi: STABLE_SWAP_ABI, functionName: 'totalLp' }).catch(() => totalLp) as Promise<bigint>,
     ])
     const expectedLp = computeExpectedLpShares(pool, freshA, freshB, freshTotal, remainingUsdc, actualCounter)
-    return POOL_VERSION_V4 ? poolMinLpShares(expectedLp, slipBps) : 0n
+    if (!POOL_VERSION_V4) return 0n
+    if (expectedLp < approvedMinLpRaw) {
+      throw new Error(`The pool moved after the swap half and now pays fewer LP shares than you approved. The liquidity was not added; the ${tokenB.symbol} stays in the account that swapped.`)
+    }
+    const liveMin = poolMinLpShares(expectedLp, slipBps)
+    return liveMin > approvedMinLpRaw ? liveMin : approvedMinLpRaw
   }
 
   // ── 0. AUTONOMOUS SESSION ENCLAVE EXECUTION (ZERO-POPUP, USDC ZAP ONLY) ──

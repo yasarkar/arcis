@@ -226,6 +226,27 @@ describe('resilientRpcService Unit & Integration Tests', () => {
     })
   })
 
+  describe('Write retries', () => {
+    it('never repeats a write after a bare -32603, which may follow a broadcast', async () => {
+      const writeContract = vi.fn().mockRejectedValue(Object.assign(new Error('Internal JSON-RPC error.'), { code: -32603 }))
+      await expect(resilientWriteContract({ writeContract }, {})).rejects.toThrow('Internal JSON-RPC error')
+      expect(writeContract).toHaveBeenCalledTimes(1)
+    })
+
+    it('still retries an explicit rate limit', async () => {
+      vi.useFakeTimers()
+      try {
+        const writeContract = vi.fn().mockRejectedValueOnce(Object.assign(new Error('Limit'), { code: -32005 })).mockResolvedValue('0xhash')
+        const write = resilientWriteContract({ writeContract }, {})
+        await vi.runAllTimersAsync()
+        await expect(write).resolves.toBe('0xhash')
+        expect(writeContract).toHaveBeenCalledTimes(2)
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+  })
+
   describe('Receipt fallback verification', () => {
     const hash = `0x${'a'.repeat(64)}` as `0x${string}`
 

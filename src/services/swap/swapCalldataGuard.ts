@@ -8,6 +8,8 @@ import {
   type Hex,
 } from 'viem'
 
+import { MAINNET_NETWORKS } from '../../config/networks/mainnetNetworks.js'
+
 export type GuardedSwapProvider = 'lifi' | 'de1' | 'uniswap'
 
 export interface SwapCalldataExpectation {
@@ -45,7 +47,7 @@ const LIFI_CROSS_CHAIN_ABI = parseAbi([
   'struct SwapData { address callTo; address approveTo; address sendingAssetId; address receivingAssetId; uint256 fromAmount; bytes callData; bool requiresDeposit; }',
   'struct AcrossV4Data { bytes32 receiverAddress; bytes32 refundAddress; bytes32 sendingAssetId; bytes32 receivingAssetId; uint256 outputAmount; uint128 outputAmountPercent; bytes32 exclusiveRelayer; uint32 quoteTimestamp; uint32 fillDeadline; uint32 exclusivityParameter; bytes message; }',
   'struct RelayDepositoryData { bytes32 orderId; address refundTo; }',
-  'struct PolymerCCTPData { uint256 maxFee; uint256 minFinalityThreshold; bytes32 nonEvmReceiver; bytes32 destinationCaller; uint32 finalityThreshold; address refundAddress; bytes hookData; }',
+  'struct PolymerCCTPData { uint256 polymerFee; uint256 maxCctpFee; bytes32 nonEvmReceiver; bytes32 destinationCaller; uint32 finalityThreshold; address refundAddress; bytes hookData; }',
   'function startBridgeTokensViaAcrossV4(BridgeData _bridgeData, AcrossV4Data _acrossData)',
   'function swapAndStartBridgeTokensViaAcrossV4(BridgeData _bridgeData, SwapData[] _swapData, AcrossV4Data _acrossData)',
   'function startBridgeTokensViaRelayDepository(BridgeData _bridgeData, RelayDepositoryData _relayData)',
@@ -85,6 +87,25 @@ const UNI_CONTRACT_BALANCE = 1n << 255n
 const sameAddr = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
 
 const ZERO_BYTES32 = `0x${'00'.repeat(32)}`
+
+/**
+ * LI.FI rounds and charges inside the route, so its minimum can sit slightly under the exact
+ * tolerance: 0.9946 of the output at 0.5% was the lowest of 18 live quotes (2027-01-01).
+ */
+const PROVIDER_MINIMUM_TOLERANCE_BPS = 10n
+
+/** True when the provider's minimum honors the requested slippage (a fraction: 0.005 = 0.5%). */
+export function isMinimumWithinSlippage(expectedOut: bigint, minimumOut: bigint, slippage: number): boolean {
+  const slippageBps = BigInt(Math.ceil(Number((slippage * 10_000).toFixed(6))))
+  return minimumOut > 0n &&
+    (minimumOut + 1n) * 10_000n >= expectedOut * (10_000n - slippageBps - PROVIDER_MINIMUM_TOLERANCE_BPS)
+}
+
+function isRegistryUsdc(token: Address, chainId?: number): boolean {
+  return Object.values(MAINNET_NETWORKS).some((network) =>
+    (chainId === undefined || network.chainId === chainId) &&
+    sameAddr(network.tokens.USDC ?? '', token))
+}
 
 function sameBytes32Addr(word: Hex, addr: Address): boolean {
   return word.toLowerCase() === `0x${'00'.repeat(12)}${addr.slice(2).toLowerCase()}`
@@ -216,14 +237,28 @@ function verifyLifiCrossChainCalldata(selector: Hex, expected: SwapCalldataExpec
     return { status: 'verified', selector, decodedMinOut: across.outputAmount, decodedRecipient: bridgeData.receiver }
   }
   if (decoded.functionName === 'startBridgeTokensViaPolymerCCTP' || decoded.functionName === 'swapAndStartBridgeTokensViaPolymerCCTP') {
-    const polymer = bridgePayload as { refundAddress: Address }
+    const polymer = bridgePayload as {
+      polymerFee: bigint; maxCctpFee: bigint; nonEvmReceiver: Hex; destinationCaller: Hex; refundAddress: Address; hookData: Hex
+    }
     if (!sameAddr(polymer.refundAddress, expected.sender) && !sameAddr(polymer.refundAddress, expected.recipient)) {
       return fail('Polymer CCTP calldata refund address does not match the sender.')
     }
-    if (bridgeData.minAmount < expected.minAmountOut) {
+    if (polymer.nonEvmReceiver.toLowerCase() !== ZERO_BYTES32 || polymer.destinationCaller.toLowerCase() !== ZERO_BYTES32) {
+      return fail('Polymer CCTP calldata restricts or redirects the delivery.')
+    }
+    if (polymer.hookData !== '0x') {
+      return fail('Polymer CCTP calldata must not include a destination hook.')
+    }
+    if (!isRegistryUsdc(bridgeData.sendingAssetId) || !isRegistryUsdc(expected.tokenOut, expected.destinationChainId)) {
+      return fail('Polymer CCTP calldata must deliver USDC.')
+    }
+    // Both fees are taken from the bridged amount, so only the rest is guaranteed to arrive.
+    const netAmount = bridgeData.minAmount - polymer.polymerFee - polymer.maxCctpFee
+    // LI.FI signs Circle's fee as a ceiling 1% above the fee it quotes (three live quotes, 2027-01-01).
+    if ((expected.minAmountOut - netAmount) * 100n > polymer.maxCctpFee) {
       return fail('Polymer CCTP calldata minimum output is below the quoted minimum.')
     }
-    return { status: 'verified', selector, decodedMinOut: bridgeData.minAmount, decodedRecipient: bridgeData.receiver }
+    return { status: 'verified', selector, decodedMinOut: netAmount, decodedRecipient: bridgeData.receiver }
   }
   const relay = bridgePayload as { orderId: Hex; refundTo: Address }
   if (relay.orderId.toLowerCase() === ZERO_BYTES32) {
@@ -330,10 +365,11 @@ function verifyUniswapCalldata(selector: Hex, expected: SwapCalldataExpectation)
   let usedContractBalance = false
   let swapAmountInSum = 0n
   let directMinOutSum = 0n
-  let routedToContract = false
+  // Output that waits in the router: only a later SWEEP (or UNWRAP_WETH for wrapped native) delivers it.
+  let pendingRouterOutput = false
+  let pendingWrappedOutput = false
   let routedToContractSwapMinOut = 0n
   let contractDeliveryMinOut = 0n
-  let deliveredViaContract = false
   let v4Contribution = 0n
   let sawRecipientDelivery = false
 
@@ -373,7 +409,8 @@ function verifyUniswapCalldata(selector: Hex, expected: SwapCalldataExpectation)
     sawSwap = true
     const resolved = resolveUniRecipient(rawRecipient, expected.sender)
     if (resolved === null) {
-      routedToContract = true
+      if (nativeOut) pendingWrappedOutput = true
+      else pendingRouterOutput = true
       routedToContractSwapMinOut += amountOutMin
     } else {
       if (!sameAddr(resolved, expected.recipient)) {
@@ -415,9 +452,12 @@ function verifyUniswapCalldata(selector: Hex, expected: SwapCalldataExpectation)
           if (!sameAddr(resolved, expected.recipient)) {
             return fail('Uniswap calldata recipient does not match the swap recipient.')
           }
-          deliveredViaContract = true
-          sawRecipientDelivery = true
-          contractDeliveryMinOut += amountMin
+          // A sweep before the swap moves nothing, so neither it nor its minimum counts.
+          if (pendingRouterOutput) {
+            pendingRouterOutput = false
+            sawRecipientDelivery = true
+            contractDeliveryMinOut += amountMin
+          }
         } else if (sameAddr(token, expected.tokenIn)) {
           if (!sameAddr(resolved, expected.sender) && !sameAddr(resolved, expected.recipient)) {
             return fail('Uniswap input refund recipient does not match the sender.')
@@ -444,9 +484,11 @@ function verifyUniswapCalldata(selector: Hex, expected: SwapCalldataExpectation)
         if (resolved === null || !sameAddr(resolved, expected.recipient)) {
           return fail('Uniswap calldata recipient does not match the swap recipient.')
         }
-        deliveredViaContract = true
-        sawRecipientDelivery = true
-        contractDeliveryMinOut += amountMin
+        if (pendingWrappedOutput) {
+          pendingWrappedOutput = false
+          sawRecipientDelivery = true
+          contractDeliveryMinOut += amountMin
+        }
       } else if (cmd === 0x10) {
         const [actionsHex, params] = decodeAbiParameters(UNI_V4_SWAP, input)
         const actions = hexToBytes(actionsHex)
@@ -502,7 +544,7 @@ function verifyUniswapCalldata(selector: Hex, expected: SwapCalldataExpectation)
             const resolved = resolveUniRecipient(rawRecipient, expected.sender)
             if (sameAddr(currency, expected.tokenOut)) {
               if (resolved === null) {
-                routedToContract = true
+                pendingRouterOutput = true
                 v4RoutedToContract = true
                 v4Delivered = true
               } else {
@@ -554,11 +596,11 @@ function verifyUniswapCalldata(selector: Hex, expected: SwapCalldataExpectation)
     return fail('Uniswap calldata command parameters could not be decoded.')
   }
 
+  if (pendingRouterOutput || pendingWrappedOutput) {
+    return fail('Uniswap calldata routes output to the router without delivering it to the recipient.')
+  }
   if (!sawSwap || !sawRecipientDelivery) {
     return fail('Uniswap calldata does not perform a verified swap to the recipient.')
-  }
-  if (routedToContract && !deliveredViaContract) {
-    return fail('Uniswap calldata routes output to the router without delivering it to the recipient.')
   }
   if (swapAmountInSum > expected.amountIn || (!usedContractBalance && swapAmountInSum !== expected.amountIn)) {
     return fail('Uniswap calldata input amount does not match the quote.')

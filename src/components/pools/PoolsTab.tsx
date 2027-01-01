@@ -636,7 +636,8 @@ function TestnetPoolsTab({
     poolId: string,
     inputToken: string,
     inputAmount: string,
-    slippage: number
+    slippage: number,
+    displayedReserves?: { tokenA: number; tokenB: number }
   ) => {
     const targetPool = pools.find((p) => p.id === poolId)
     const poolName = targetPool?.name || 'LP Pool'
@@ -660,7 +661,7 @@ function TestnetPoolsTab({
     )
 
     try {
-      const result = await zapIn(poolId, inputToken, inputAmount, slippage)
+      const result = await zapIn(poolId, inputToken, inputAmount, slippage, displayedReserves)
       notifySuccess(
         notif,
         'Liquidity Added Successfully',
@@ -912,7 +913,8 @@ function TestnetPoolsTab({
     tokenIn: string,
     tokenOut: string,
     amountIn: string,
-    minOut?: string
+    minOut?: string,
+    slippage: number = 0.5
   ): Promise<{ txHash: string; amountOut: string }> => {
     const targetPool = pools.find((p) => p.id === poolId)
     const poolName = targetPool?.name || 'AMM Pool'
@@ -935,7 +937,7 @@ function TestnetPoolsTab({
     )
 
     try {
-      const result = await swapInPool(poolId, tokenIn, tokenOut, amountIn, minOut)
+      const result = await swapInPool(poolId, tokenIn, tokenOut, amountIn, minOut, false, slippage)
       notifySuccess(
         notif,
         'Swap Completed!',
@@ -972,7 +974,8 @@ function TestnetPoolsTab({
     poolId: string,
     sourceChainKey: string,
     amountUsdc: string,
-    slippage: number = 0.5
+    slippage: number = 0.5,
+    displayedReserves?: { tokenA: number; tokenB: number }
   ) => {
     const targetPool = pools.find((p) => p.id === poolId)
     const poolName = targetPool?.name || 'Vault'
@@ -1055,7 +1058,7 @@ function TestnetPoolsTab({
       // Step 2: Auto-deposit or Zap into the target pool/vault on Arc with effective minted amount
       let txResult: { txHash: string }
       if (targetPool?.isLpPool) {
-        txResult = await zapIn(poolId, 'USDC', effectiveDepositAmount, slippage)
+        txResult = await zapIn(poolId, 'USDC', effectiveDepositAmount, slippage, displayedReserves)
       } else {
         txResult = await depositToPool(poolId, effectiveDepositAmount, provider)
       }

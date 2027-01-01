@@ -335,26 +335,26 @@ describe('Mainnet fresh-quote slippage guard & gasLimit parser', () => {
     expect(
       isFreshQuoteWithinApprovedMinimum(
         { toAmountMin: '2985000000000000' },
-        { toAmount: '2990000000000000' }
+        { toAmountMin: '2990000000000000' }
       )
     ).toBe(true)
 
     expect(
       isFreshQuoteWithinApprovedMinimum(
         { toAmountMin: '2985000000000000' },
-        { toAmount: '2985000000000000' }
+        { toAmountMin: '2985000000000000' }
       )
     ).toBe(true)
 
     expect(
       isFreshQuoteWithinApprovedMinimum(
         { toAmountMin: '2985000000000000' },
-        { toAmount: '2984999999999999' }
+        { toAmountMin: '2984999999999999' }
       )
     ).toBe(false)
 
     expect(
-      isFreshQuoteWithinApprovedMinimum({ toAmountMin: '0' }, { toAmount: '100' })
+      isFreshQuoteWithinApprovedMinimum({ toAmountMin: '0' }, { toAmountMin: '100' })
     ).toBe(false)
   })
 
@@ -640,30 +640,22 @@ describe('Expanded mainnet swap token list & active-chain multicall balances', (
       quote: BASE_ERC20_QUOTE,
       walletAddress: WALLET,
       prepareTransaction: async () => ({ ...BASE_ERC20_QUOTE.transactionRequest, data: '0xdeadbeef00000000' }),
-    })).rejects.toThrow(/calldata could not be verified.*simulation is unavailable/i)
+    })).rejects.toThrow(/unrecognized swap calldata selector/i)
     expect(mockCall).not.toHaveBeenCalled()
     expect(mockSendTransaction).not.toHaveBeenCalled()
   })
 
-  it('allows unrecognized LI.FI selector only when simulateCalls proves received output meets toAmountMin', async () => {
+  it('refuses an unrecognized LI.FI selector even on a network that can simulate the output', async () => {
     mockReadContract.mockResolvedValue(10_000_000n)
-    mockWaitForReceipt.mockResolvedValueOnce({ status: 'unknown' })
-    mockSimulateCalls.mockResolvedValueOnce({
-      results: [
-        { status: 'success', result: 1_000_000_000_000_000n },
-        { status: 'success', result: undefined },
-        { status: 'success', result: 4_000_000_000_000_000n },
-      ],
-    })
     const request = vi.fn(async ({ method }) => method === 'eth_accounts' ? [WALLET] : '0x2105')
-    await executeMainnetSwap({
+    await expect(executeMainnetSwap({
       provider: { request },
       quote: BASE_ERC20_QUOTE,
       walletAddress: WALLET,
       prepareTransaction: async () => ({ ...BASE_ERC20_QUOTE.transactionRequest, data: '0xdeadbeef00000000' }),
-    })
-    expect(mockCall).not.toHaveBeenCalled()
-    expect(mockSendTransaction).toHaveBeenCalledTimes(1)
+    })).rejects.toThrow(/unrecognized swap calldata selector/i)
+    expect(mockSimulateCalls).not.toHaveBeenCalled()
+    expect(mockSendTransaction).not.toHaveBeenCalled()
   })
 
   it('fails closed immediately on unrecognized selector for De¹ and Uniswap even if simulateCalls is available', async () => {

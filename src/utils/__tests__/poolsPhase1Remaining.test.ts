@@ -51,7 +51,8 @@ describe('O3 — slippage tolerance is clamped to a safe band', () => {
   })
 
   it('the swap path derives its min-out guard from the shared clamp', () => {
-    expect(poolsDataSource).toMatch(/BigInt\(poolSlippageBps\(slippageTolerance\)\)/)
+    expect(poolsDataSource).toMatch(/approvedPoolMinOut\(liveOut, approvedMinOut, poolSlippageBps\(slippagePercent\)\)/)
+    expect(poolsDataSource).toMatch(/const slippageBps = poolSlippageBps\(slippageTolerance\)/)
   })
 })
 

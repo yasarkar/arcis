@@ -730,8 +730,8 @@ export function usePoolsData(
   )
 
   const zapIn = useCallback(
-    async (poolId: string, tokenInSymbol: string, inputAmountStr: string, slippage: number = 0.5) => {
-      const res = await executeZapIn(getExecutionContext(), poolId, tokenInSymbol, inputAmountStr, slippage)
+    async (poolId: string, tokenInSymbol: string, inputAmountStr: string, slippage: number = 0.5, displayedReserves?: { tokenA: number; tokenB: number }) => {
+      const res = await executeZapIn(getExecutionContext(), poolId, tokenInSymbol, inputAmountStr, slippage, displayedReserves)
       if (res?.txHash) recordOptimisticPoolTx(res.txHash)
       return res
     },
@@ -778,7 +778,8 @@ export function usePoolsData(
       tokenOut: string,
       amountInStr: string,
       minOutStr?: string,
-      skipCacheInvalidation: boolean = false
+      skipCacheInvalidation: boolean = false,
+      slippage: number = 0.5
     ) => {
       const res = await executeSwapInPool(
         getExecutionContext(),
@@ -787,7 +788,8 @@ export function usePoolsData(
         tokenOut,
         amountInStr,
         minOutStr,
-        skipCacheInvalidation
+        skipCacheInvalidation,
+        slippage
       )
       if (res?.txHash) recordOptimisticPoolTx(res.txHash)
       return res

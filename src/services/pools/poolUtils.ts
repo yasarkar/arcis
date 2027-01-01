@@ -3,10 +3,14 @@ import {
   POOL_VERSION_V4,
   poolSlippageBps,
   poolMinLpShares,
+  poolMinOut,
+  CONSTANT_PRODUCT_LP_FEE_BPS,
   STABLE_SWAP_AMP,
+  STABLE_SWAP_LP_FEE_BPS,
+  WETH_CONSTANT_PRODUCT_LP_FEE_BPS,
 } from '../../config/poolsConfig'
 import { detectPoolCustomError } from '../../utils/errorNormalizer'
-import { getStableSwapD } from '../../utils/poolMath'
+import { calculateConstantProductExpectedOut, calculateStableSwapExpectedOut, getStableSwapD } from '../../utils/poolMath'
 import { safeStorage, poolsLog } from './poolTypes'
 
 /**
@@ -90,6 +94,39 @@ export function measureVaultYieldApy(
   if (!(deltaYieldUsd > 0)) return 0
   const apy = ((deltaYieldUsd / windowDays) * 365 * 100) / totalAssetsUsd
   return Number.isFinite(apy) && apy > 0 ? parseFloat(apy.toFixed(2)) : 0
+}
+
+/** Output of a swap in an Arcis pool, with the pool's own curve and LP fee. */
+export function expectedPoolSwapOut(
+  pool: { id: string; feeTierPercent?: number },
+  amountIn: bigint,
+  reserveIn: bigint,
+  reserveOut: bigint
+): bigint {
+  const feeBps = pool.feeTierPercent ? BigInt(Math.round(pool.feeTierPercent * 100)) : undefined
+  if (pool.id === 'usdc-eurc-stable-pool') {
+    return calculateStableSwapExpectedOut(amountIn, reserveIn, reserveOut, feeBps ?? STABLE_SWAP_LP_FEE_BPS, STABLE_SWAP_AMP)
+  }
+  const isWethPool = pool.id === 'usdc-weth-pool' || pool.id === 'eurc-weth-pool' || pool.id === 'cirbtc-weth-pool'
+  return calculateConstantProductExpectedOut(
+    amountIn, reserveIn, reserveOut, feeBps ?? (isWethPool ? WETH_CONSTANT_PRODUCT_LP_FEE_BPS : CONSTANT_PRODUCT_LP_FEE_BPS)
+  )
+}
+
+/**
+ * The minimum output to sign: never below the one the user approved, and tighter when the live pool
+ * pays more. The live pool alone is no reference, because whoever moved it also sets its price.
+ * A market price is none either: the Testnet pools trade 10-250% away from it (measured 2027-01-01).
+ */
+export function approvedPoolMinOut(liveOut: bigint, approvedMin: bigint, slipBps: number): bigint {
+  if (approvedMin <= 0n) {
+    throw new Error('The displayed pool quote is missing. Refresh and retry; no swap was signed.')
+  }
+  if (liveOut < approvedMin) {
+    throw new Error('The pool price moved below your approved minimum. Review the updated quote and retry; no swap was signed.')
+  }
+  const liveMin = poolMinOut(liveOut, slipBps)
+  return liveMin > approvedMin ? liveMin : approvedMin
 }
 
 // V2/V3 helper: estimate expected LP shares from on-chain reserves and derive a

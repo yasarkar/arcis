@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { encodeAbiParameters, encodeFunctionData, parseAbi, parseAbiParameters, zeroAddress } from 'viem'
-import { verifySwapCalldata } from '../swapCalldataGuard'
+import { isMinimumWithinSlippage, verifySwapCalldata } from '../swapCalldataGuard'
 
 const SENDER = '0x5f8f4cC0403332fC9c22a23222DDb9B267BF2E70' as const
 const OTHER = '0x1111111111111111111111111111111111111111' as const
@@ -259,6 +259,34 @@ describe('swapCalldataGuard (Level 2 minOut & recipient calldata verification)',
     }).status).toBe('mismatch')
   })
 
+  it('counts router output as delivered only by a sweep after the swap', () => {
+    const v3ToRouter = encodeAbiParameters(
+      parseAbiParameters('address, uint256, uint256, bytes, bool'),
+      [ADDRESS_THIS, 5_000_000n, 1n, `${USDC}0001f4${EURC.slice(2)}` as `0x${string}`, true],
+    )
+    const sweep = encodeAbiParameters(parseAbiParameters('address, address, uint256'), [EURC, SENDER, 4_626_750n])
+    const check = (commands: `0x${string}`, inputs: `0x${string}`[]) => verifySwapCalldata({
+      provider: 'uniswap', tokenIn: USDC, tokenOut: EURC, amountIn: 5_000_000n, minAmountOut: 4_626_750n,
+      sender: SENDER, recipient: SENDER, nowSec: 1_800_000_000,
+      data: encodeFunctionData({ abi: uniAbi, functionName: 'execute', args: [commands, inputs, 1_900_000_000n] }),
+    }).status
+    expect(check('0x0004', [v3ToRouter, sweep])).toBe('verified')
+    expect(check('0x0400', [sweep, v3ToRouter])).toBe('mismatch')
+    // A direct 1-unit swap after a sweep that moved nothing must not borrow the sweep's minimum.
+    const direct = encodeAbiParameters(
+      parseAbiParameters('address, uint256, uint256, bytes, bool'),
+      [MSG_SENDER, 5_000_000n, 1n, `${USDC}0001f4${EURC.slice(2)}` as `0x${string}`, true],
+    )
+    expect(check('0x0400', [sweep, direct])).toBe('mismatch')
+  })
+
+  it('accepts a provider minimum only within the requested slippage and its rounding', () => {
+    expect(isMinimumWithinSlippage(1_000_000n, 995_000n, 0.005)).toBe(true)
+    expect(isMinimumWithinSlippage(1_000_000n, 994_600n, 0.005)).toBe(true) // lowest live LI.FI quote
+    expect(isMinimumWithinSlippage(1_000_000n, 993_000n, 0.005)).toBe(false)
+    expect(isMinimumWithinSlippage(1_000_000n, 0n, 0.05)).toBe(false)
+  })
+
   it('blocks MSW-02 Uniswap Universal Router adversarial bypasses', () => {
     const future = 1_900_000_000n
     const WETH = '0x4200000000000000000000000000000000000006' as const
@@ -421,7 +449,7 @@ describe('swapCalldataGuard (Level 2 minOut & recipient calldata verification)',
     })
 
     // 2. PolymerCCTP with source swap (Base ETH -> Arc USDC)
-    const polymerData = encodeFunctionData({
+    const polymerCall = (fields: { maxFee?: bigint; minFinalityThreshold?: bigint; destinationCaller?: `0x${string}`; hookData?: `0x${string}` } = {}) => encodeFunctionData({
       abi: lifiCrossAbi,
       functionName: 'swapAndStartBridgeTokensViaPolymerCCTP',
       args: [
@@ -437,9 +465,29 @@ describe('swapCalldataGuard (Level 2 minOut & recipient calldata verification)',
         {
           maxFee: 0n, minFinalityThreshold: 0n, nonEvmReceiver: `0x${'00'.repeat(32)}`,
           destinationCaller: `0x${'00'.repeat(32)}`, finalityThreshold: 2000, refundAddress: SENDER, hookData: '0x',
+          ...fields,
         },
       ],
     })
+    const polymerData = polymerCall()
+    const polymerCheck = (data: `0x${string}`, tokenOut: `0x${string}` = ARC_USDC) => verifySwapCalldata({
+      provider: 'lifi', data, tokenIn: zeroAddress, tokenOut, amountIn: 3_000_000_000_000_000n, minAmountOut: 4_277_694n,
+      sender: SENDER, recipient: SENDER, destinationChainId: 5042, bridge: 'polymerStandard',
+    }).status
+    // Both fees come out of the bridged amount; a foreign caller, a hook or another token is refused.
+    expect(polymerCheck(polymerCall({ maxFee: 1n }))).toBe('mismatch')
+    expect(polymerCheck(polymerCall({ minFinalityThreshold: 1_000_000n }))).toBe('mismatch')
+    expect(polymerCheck(polymerCall({ destinationCaller: `0x${'12'.repeat(32)}` }))).toBe('mismatch')
+    expect(polymerCheck(polymerCall({ hookData: '0x01' }))).toBe('mismatch')
+    expect(polymerCheck(polymerData, EURC)).toBe('mismatch')
+    // Live fast quote, Base -> Arbitrum (2027-01-01): signed fee ceiling 13098, quoted fee 12968.
+    const liveFast = (minAmountOut: bigint) => verifySwapCalldata({
+      provider: 'lifi', tokenIn: zeroAddress, tokenOut: ARC_USDC, amountIn: 3_000_000_000_000_000n, minAmountOut,
+      sender: SENDER, recipient: SENDER, destinationChainId: 5042, bridge: 'polymerStandard',
+      data: polymerCall({ maxFee: 9_975n, minFinalityThreshold: 13_098n }),
+    }).status
+    expect(liveFast(4_277_694n - 9_975n - 12_968n)).toBe('verified')
+    expect(liveFast(4_277_694n - 9_975n - 12_967n + 1n)).toBe('mismatch')
     expect(verifySwapCalldata({
       provider: 'lifi', data: polymerData, tokenIn: zeroAddress, tokenOut: ARC_USDC,
       amountIn: 3_000_000_000_000_000n, minAmountOut: 4_277_694n, sender: SENDER, recipient: SENDER,

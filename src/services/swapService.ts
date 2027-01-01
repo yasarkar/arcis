@@ -50,8 +50,18 @@ function resolveSwapSlippageBps(params: SwapExecuteParams): number {
   return bps
 }
 
-function executionMinimum(params: SwapExecuteParams, output: bigint, decimals: number, bps: number): bigint {
-  const minimum = params.minimumOutput === undefined ? swapMinimumUnits(output, bps) : exactSwapOutputUnits(params.minimumOutput, decimals)
+/**
+ * True only for the kit's refusal of a token name, which comes before any signature. Every other
+ * error may follow a broadcast, and a second `kit.swap` would then spend the input twice.
+ */
+function isTokenAliasError(err: unknown): boolean {
+  const message = err instanceof Error ? err.message : String(err)
+  return !isUserCanceled(err) && !/0x[0-9a-f]{64}/i.test(message) &&
+    /(unsupported|unknown|invalid|unrecognized) token|token\b.{0,80}\b(not supported|not found|unsupported|not recognized)/i.test(message)
+}
+
+function executionMinimum(params: SwapExecuteParams, output: bigint, decimals: number): bigint {
+  const minimum = exactSwapOutputUnits(params.minimumOutput, decimals)
   if (minimum <= 0n || output < minimum) throw new Error('Quote moved below the approved minimum; prepare and confirm a new quote.')
   return minimum
 }
@@ -590,12 +600,15 @@ export async function estimateArcTestnetSwapFunding(params: Pick<SwapExecutePara
   }
 }
 
+/** A swap is signed only with the minimum output that the user saw and approved. */
+export type ApprovedSwapParams = SwapExecuteParams & { minimumOutput: string }
+
 /**
  * Executes a same-chain or cross-chain swap transaction.
  * For Arc Testnet internal swaps, executes directly against Arcis liquidity pools.
  * For cross-chain swaps, it polls with kit.waitForSwap() until done or failed.
  */
-export async function executeSwap(params: SwapExecuteParams): Promise<SwapExecutionStatus> {
+export async function executeSwap(params: ApprovedSwapParams): Promise<SwapExecutionStatus> {
   if (!IS_TESTNET) {
     return {
       status: 'FAILED',
@@ -611,6 +624,9 @@ export async function executeSwap(params: SwapExecuteParams): Promise<SwapExecut
   }
   let submittedTxHash: string | undefined = undefined
   try {
+    if (!params.minimumOutput) {
+      throw new Error('The approved minimum output is missing. Prepare and confirm a new quote; no swap was signed.')
+    }
     const isArcNative = params.fromChain === 'Arc_Testnet' && (!params.toChain || params.toChain === 'Arc_Testnet')
     const arcRoute = isArcNative ? resolveArcNativeRoute(params.tokenIn, params.tokenOut) : null
 
@@ -679,7 +695,7 @@ export async function executeSwap(params: SwapExecuteParams): Promise<SwapExecut
         }
       }
 
-      const minOutUnits = executionMinimum(params, amountOutUnits, arcRoute.decOut, slippageBps)
+      const minOutUnits = executionMinimum(params, amountOutUnits, arcRoute.decOut)
 
       // A. Modular Smart Account (Passkey / MSCA) Execution
       // Explicit signer routing by authSource (fix #3): a passkey user MUST execute through the
@@ -857,11 +873,9 @@ export async function executeSwap(params: SwapExecuteParams): Promise<SwapExecut
           recordApprovedAmount(userAddress, params.tokenIn, amountInUnits, arcRoute.decIn, approveRes.txHash)
         }
 
-        if (params.minimumOutput !== undefined) {
-          const refreshed = await getSwapEstimate(params)
-          if (exactSwapOutputUnits(refreshed.estimatedOutput, arcRoute.decOut) < minOutUnits) {
-            throw new Error('Quote moved below the approved minimum after approval; prepare and confirm a new quote.')
-          }
+        const refreshed = await getSwapEstimate(params)
+        if (exactSwapOutputUnits(refreshed.estimatedOutput, arcRoute.decOut) < minOutUnits) {
+          throw new Error('Quote moved below the approved minimum after approval; prepare and confirm a new quote.')
         }
         // 3. Request swapWithFee challenge on ArcisSwapRouter via Circle UCW
         const treasuryRecipient = (params.customFee?.recipientAddress || zeroAddress) as Address
@@ -1032,6 +1046,9 @@ export async function executeSwap(params: SwapExecuteParams): Promise<SwapExecut
           if (approveRes.status === 'reverted') {
             throw new Error('Token approval reverted on Arc Testnet.')
           }
+          if (approveRes.status === 'unknown') {
+            return { status: 'PENDING', pendingStage: 'approve', sourceTxHash: approveTx, errorMessage: 'Token approval is awaiting on-chain confirmation.' }
+          }
           if (!approveRes.receipt || approveRes.receipt.transactionHash.toLowerCase() !== approveTx.toLowerCase()) {
             throw new Error('Token approval is not confirmed with a matching receipt; swap was not submitted.')
           }
@@ -1056,11 +1073,9 @@ export async function executeSwap(params: SwapExecuteParams): Promise<SwapExecut
           }
         }
 
-        if (params.minimumOutput !== undefined) {
-          const refreshed = await getSwapEstimate(params)
-          if (exactSwapOutputUnits(refreshed.estimatedOutput, arcRoute.decOut) < minOutUnits) {
-            throw new Error('Quote moved below the approved minimum after approval; prepare and confirm a new quote.')
-          }
+        const refreshed = await getSwapEstimate(params)
+        if (exactSwapOutputUnits(refreshed.estimatedOutput, arcRoute.decOut) < minOutUnits) {
+          throw new Error('Quote moved below the approved minimum after approval; prepare and confirm a new quote.')
         }
         // 2. Execute atomic swapWithFee on ArcisSwapRouter in a single transaction
         const treasuryRecipient = (params.customFee?.recipientAddress || zeroAddress) as Address
@@ -1114,7 +1129,12 @@ export async function executeSwap(params: SwapExecuteParams): Promise<SwapExecut
           routerCall.functionName === 'swapWithFeeAndDeadline'
             ? await walletClient.writeContract({ ...routerTxOptions, ...routerCall })
             : await walletClient.writeContract({ ...routerTxOptions, ...routerCall })
+        // From here on the swap exists on-chain: an error must never read as "not submitted".
+        submittedTxHash = swapTx
         const swapRes = await resilientWaitForReceipt(arcPublicClient, swapTx, 'Swap')
+        if (swapRes.status === 'unknown') {
+          return { status: 'PENDING', sourceTxHash: swapTx, errorMessage: 'Swap is awaiting on-chain confirmation.' }
+        }
         if (swapRes.status === 'reverted') {
           throw new Error('Swap transaction reverted on Arc Testnet. Liquidity may be insufficient or slippage tolerance was exceeded.')
         }
@@ -1162,7 +1182,7 @@ export async function executeSwap(params: SwapExecuteParams): Promise<SwapExecut
     }
 
     config.slippageBps = resolveSwapSlippageBps(params)
-    if (params.minimumOutput !== undefined) config.stopLimit = params.minimumOutput
+    config.stopLimit = params.minimumOutput
 
     if (params.customFee && params.customFee.percentageBps > 0 && params.customFee.recipientAddress) {
       config.customFee = {
@@ -1187,17 +1207,14 @@ export async function executeSwap(params: SwapExecuteParams): Promise<SwapExecut
     } catch (err: any) {
       const tokenInAddr = resolveTokenAddr(params.fromChain, params.tokenIn)
       const tokenOutAddr = resolveTokenAddr(params.fromChain, params.tokenOut)
-      if (tokenInAddr !== params.tokenIn || tokenOutAddr !== params.tokenOut) {
-        try {
-          result = await kit.swap({
-            ...swapParams,
-            tokenIn: tokenInAddr as any,
-            tokenOut: tokenOutAddr as any
-          })
-          submittedTxHash = result?.txHash
-        } catch (retryErr) {
-          throw err
-        }
+      if (isTokenAliasError(err) && (tokenInAddr !== params.tokenIn || tokenOutAddr !== params.tokenOut)) {
+        // Its own error must surface: it may follow a broadcast, unlike the alias refusal before it.
+        result = await kit.swap({
+          ...swapParams,
+          tokenIn: tokenInAddr as any,
+          tokenOut: tokenOutAddr as any
+        })
+        submittedTxHash = result?.txHash
       } else {
         throw err
       }

@@ -20,6 +20,9 @@ export const ARC_MIN_BASE_FEE_FLOOR = parseGwei('20') // 20 Gwei = 0.000000020 U
 /** Hard ceiling bounding worst-case base fee cost under peak congestion (20,000 Gwei). */
 export const ARC_MAX_BASE_FEE_CEILING = parseGwei('20000')
 
+/** Live tips are ~17 Gwei. A probe answer above this cap is a faulty or hostile RPC, never a price to sign. */
+export const ARC_MAX_PRIORITY_TIP = parseGwei('100')
+
 /** Standard gas limits on Arc L1 */
 export const ARC_GAS_LIMITS = {
   nativeTransfer: 21_000n,
@@ -122,11 +125,12 @@ export async function getObservedArcPriorityFee(
           return null
         }
       })
-      .filter((t): t is bigint => t !== null)
+      .filter((t): t is bigint => t !== null && t >= 0n)
       .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
 
     if (tips.length === 0) return null
-    return tips[Math.floor((tips.length - 1) / 2)]
+    const median = tips[Math.floor((tips.length - 1) / 2)]
+    return median > ARC_MAX_PRIORITY_TIP ? ARC_MAX_PRIORITY_TIP : median
   } catch {
     return null
   }

@@ -49,6 +49,7 @@ describe('Swap supported chains (testnet-only: Arc Testnet)', () => {
     ).rejects.toThrow('Mainnet swaps are disabled')
 
     const res = await executeSwap({
+      minimumOutput: '9',
       fromChain: 'Cronos',
       tokenIn: 'USDC',
       tokenOut: 'EURC',
