@@ -425,4 +425,93 @@ describe('EarnActionModal minimal 2-column Morpho layout', () => {
       mockArcBalance.exactTokenBalances = prev.exactTokenBalances
     }
   })
+
+  it('enforces 4-state Your Position KPI, unknown balance input dash, negative APY danger color, and variable yield fallback', () => {
+    // 1) Connected with zero deposit -> "0 USDC" + "No active deposit" (never "≈ $0.00").
+    const zeroPosHtml = renderToStaticMarkup(
+      React.createElement(EarnActionModal, {
+        vault: MORPHO_VAULT,
+        walletAddress: '0xAbCd000000000000000000000000000000001234',
+        walletConnected: true,
+        authSource: 'evm',
+        provider: {},
+        onClose: vi.fn(),
+        onSuccess: vi.fn(),
+      })
+    )
+    expect(zeroPosHtml).toContain('0 USDC')
+    expect(zeroPosHtml).toContain('No active deposit')
+    expect(zeroPosHtml).not.toContain('≈ $0.00</div>')
+    expect(zeroPosHtml).not.toContain('Native APY')
+    expect(zeroPosHtml).not.toContain('Reward share')
+
+    // 2) Active deposit on unpriced asset -> shows amount + "USD price unavailable" (never "No active deposit").
+    const unpricedHtml = renderToStaticMarkup(
+      React.createElement(EarnActionModal, {
+        vault: { ...MORPHO_VAULT, asset: 'MYSTERY', assetPriceUsd: null },
+        position: TEST_POSITION,
+        walletAddress: '0xAbCd000000000000000000000000000000001234',
+        walletConnected: true,
+        authSource: 'evm',
+        provider: {},
+        onClose: vi.fn(),
+        onSuccess: vi.fn(),
+      })
+    )
+    expect(unpricedHtml).toContain('1.00K MYSTERY')
+    expect(unpricedHtml).toContain('USD price unavailable')
+    expect(unpricedHtml).not.toContain('No active deposit')
+
+    // 3) Unknown balance in withdraw mode -> KPI "—" + input balance "—" (never "0 USDC").
+    const unknownWithdrawHtml = renderToStaticMarkup(
+      React.createElement(EarnActionModal, {
+        vault: MORPHO_VAULT,
+        initialAction: 'withdraw',
+        position: { ...TEST_POSITION, assetsNumber: null, assetsFormatted: '' },
+        walletAddress: '0xAbCd000000000000000000000000000000001234',
+        walletConnected: true,
+        authSource: 'evm',
+        provider: {},
+        onClose: vi.fn(),
+        onSuccess: vi.fn(),
+      })
+    )
+    expect(unknownWithdrawHtml).not.toContain('0 USDC')
+    expect(unknownWithdrawHtml).toContain('Asset value unavailable')
+    expect(unknownWithdrawHtml).toContain('>—</button>')
+
+    // 4) Negative APYs render in danger red; missing Aave reserve state renders input balance "—" + dotted tooltips.
+    const negAaveHtml = renderToStaticMarkup(
+      React.createElement(EarnActionModal, {
+        vault: { ...AAVE_VAULT, currentApy: -0.015, apy7d: -0.02 },
+        walletAddress: '0xAbCd000000000000000000000000000000001234',
+        walletConnected: true,
+        authSource: 'evm',
+        provider: {},
+        onClose: vi.fn(),
+        onSuccess: vi.fn(),
+      })
+    )
+    expect(negAaveHtml).toContain('-1.50%')
+    expect(negAaveHtml).toContain('-2.00%')
+    expect((negAaveHtml.match(/color:var\(--v2-danger\)/g) ?? []).length).toBeGreaterThanOrEqual(2)
+    expect(negAaveHtml).toContain('>—</button>')
+    expect((negAaveHtml.match(/decoration-dotted/g) ?? []).length).toBeGreaterThanOrEqual(3)
+
+    // 5) Missing nativeApy falls back to variable currentApy for Est. yearly yield when deposit amount is entered.
+    const varYieldHtml = renderToStaticMarkup(
+      React.createElement(EarnActionModal, {
+        vault: { ...VEDA_VAULT, nativeApy: null, currentApy: 0.05 },
+        initialAmount: '100',
+        walletAddress: '0xAbCd000000000000000000000000000000001234',
+        walletConnected: true,
+        authSource: 'evm',
+        provider: {},
+        onClose: vi.fn(),
+        onSuccess: vi.fn(),
+      })
+    )
+    expect(varYieldHtml).toContain('Est. yearly yield (variable)')
+    expect(varYieldHtml).toContain('5.00 USDC')
+  })
 })

@@ -385,4 +385,114 @@ describe('BorrowActionModal minimal 2-column Morpho layout', () => {
     ])
     expect(none).toContain('Collateral Factor</span><span class="v2-tabular font-semibold text-[var(--v2-accent-hover)]">—</span>')
   })
+
+  it('filters disabled Aave collaterals, avoids 6h fallback mislabeling, shows market liquidity & dash on missing quote, and aligns Aave active loan risk UI', () => {
+    const aaveMarket: BorrowMarket = {
+      ...TEST_MARKET,
+      marketId: 'aave:5042:reserve-usdc-main',
+      aaveReserveId: 'reserve-usdc-main',
+      protocol: 'AAVE',
+      spokeName: 'Main',
+      spokeAddress: '0xB843bdC3a87A05E77E07Df9FE48928b3A34b134d',
+      borrowRate6h: null,
+      lendApy: 0.0185,
+      liquidityAmount: 78_660_000,
+      canBorrow: true,
+      collateralAssets: [
+        { symbol: 'DISABLED', address: '0x9999', decimals: 18, reserveId: 'r-dis', canSupply: false, collateralFactor: 0.9 },
+        { symbol: 'cirBTC', address: '0x171a4217b86a807a64eb94757db6849fb4bdbaa0', decimals: 8, reserveId: 'r-btc', canSupply: true, priceUsd: null, collateralFactor: 0.785 },
+        { symbol: 'WETH', address: '0x128cc466b61f542da60c70e3aa11c10e19b84edb', decimals: 18, reserveId: 'r-eth', canSupply: true, priceUsd: 3_000, collateralFactor: 0.83 },
+      ],
+    }
+
+    // 1) Borrow mode with missing collateral price -> Borrow box shows "—", balance shows market liquidity (78.66M USDC), DISABLED filtered out, KPI says Instant.
+    const borrowHtml = renderToStaticMarkup(
+      React.createElement(BorrowActionModal, {
+        target: { kind: 'market', market: aaveMarket },
+        initialAmount: '1',
+        aaveUserReserveState: { borrowable: 0, suppliable: 1000, balance: 0 },
+        walletAddress: '0xAbCd000000000000000000000000000000001234',
+        walletConnected: true,
+        authSource: 'evm',
+        provider: {},
+        onClose: vi.fn(),
+        onSuccess: vi.fn(),
+      })
+    )
+    expect(borrowHtml).not.toContain('DISABLED')
+    expect(borrowHtml).toContain('Borrow Rate (Instant)')
+    expect(borrowHtml).toContain('6h avg: —')
+    expect(borrowHtml).toContain('value="—"')
+    expect(borrowHtml).toContain('78.66M USDC')
+
+    // 2) Aave active repay mode with low HF (< 1.35) -> Your Debt KPI, HF badge, Current Spoke HF, Low HF ShieldAlert, and clean Wallet Balance "—".
+    const repayLowHfHtml = renderToStaticMarkup(
+      React.createElement(BorrowActionModal, {
+        target: { kind: 'market', market: aaveMarket, initialAction: 'repay' },
+        aaveBorrowPosition: {
+          id: 'b-low',
+          reserveId: 'reserve-usdc-main',
+          marketId: aaveMarket.marketId,
+          spokeName: 'Main',
+          spokeAddress: '0xB843bdC3a87A05E77E07Df9FE48928b3A34b134d',
+          symbol: 'USDC',
+          assetAddress: aaveMarket.loanAsset.address,
+          decimals: 6,
+          debt: 500,
+          debtFormatted: '500',
+          debtUsd: 500,
+          principal: 495,
+          interest: 5,
+          borrowApy: 0.02,
+        },
+        aaveSpokePosition: {
+          spokeAddress: '0xB843bdC3a87A05E77E07Df9FE48928b3A34b134d',
+          spokeName: 'Main',
+          totalCollateralUsd: 700,
+          totalDebtUsd: 500,
+          maxBorrowingPowerUsd: 600,
+          remainingBorrowingPowerUsd: 100,
+          healthFactor: 1.2,
+          averageCollateralFactor: 0.785,
+        },
+        walletAddress: '0xAbCd000000000000000000000000000000001234',
+        walletConnected: true,
+        authSource: 'evm',
+        provider: {},
+        onClose: vi.fn(),
+        onSuccess: vi.fn(),
+      })
+    )
+    expect(repayLowHfHtml).toContain('HF: 1.20')
+    expect(repayLowHfHtml).toContain('Current Spoke HF')
+    expect(repayLowHfHtml).toContain('Low health factor carries elevated liquidation risk')
+    expect(repayLowHfHtml).toContain('≈ $500.00')
+    expect(repayLowHfHtml).not.toContain('— USDC')
+
+    // 3) Aave borrow using existing collateral only -> shows Est. LTV / Weighted CF (70.00%).
+    const existingColHtml = renderToStaticMarkup(
+      React.createElement(BorrowActionModal, {
+        target: { kind: 'market', market: { ...aaveMarket, collateralAssets: [{ ...aaveMarket.collateralAssets![2] }] } },
+        aaveUserReserveState: { borrowable: 100, suppliable: 1000, balance: 1000 },
+        aaveSpokePosition: {
+          spokeAddress: '0xB843bdC3a87A05E77E07Df9FE48928b3A34b134d',
+          spokeName: 'Main',
+          totalCollateralUsd: 500,
+          totalDebtUsd: 0,
+          maxBorrowingPowerUsd: 350,
+          remainingBorrowingPowerUsd: 350,
+          healthFactor: null,
+          averageCollateralFactor: 0.7,
+        },
+        walletAddress: '0xAbCd000000000000000000000000000000001234',
+        walletConnected: true,
+        authSource: 'evm',
+        provider: {},
+        onClose: vi.fn(),
+        onSuccess: vi.fn(),
+      })
+    )
+    expect(existingColHtml).toContain('Est. LTV / Weighted CF')
+    expect(existingColHtml).toContain('70.00%')
+  })
 })

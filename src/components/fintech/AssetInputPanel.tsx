@@ -246,7 +246,7 @@ export const AssetInputPanel: React.FC<AssetInputPanelProps> = ({
                 }
               }}
               className={`w-full bg-transparent border-0 p-0 text-3xl sm:text-4xl tracking-tight focus:outline-none v2-tabular ${
-                readOnly && (!amount || amount === '0' || amount === '0.0' || amount === '0.00' || parseFloat(amount) === 0)
+                readOnly && (!amount || amount === '—' || amount === '0' || amount === '0.0' || amount === '0.00' || parseFloat(amount) === 0)
                   ? 'text-[var(--v2-ink-subtle)] font-normal'
                   : 'text-[var(--v2-ink)] font-semibold'
               } placeholder:text-[var(--v2-ink-subtle)] placeholder:font-normal`}
