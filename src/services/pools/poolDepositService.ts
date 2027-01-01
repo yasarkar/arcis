@@ -24,7 +24,6 @@ import { resilientReadContract, resilientWriteContract } from '../rpc'
 import {
   analyzeDualDepositBalance,
   calculatePoolShare,
-  calculateStableSwapExpectedOut,
   DUAL_DEPOSIT_DONATION_BLOCK_PCT,
 } from '../../utils/poolMath'
 import { recordClientSwapVolume } from '../../utils/poolVolumeUtils'
@@ -35,7 +34,7 @@ import {
   buildPoolSwapUcwCall,
 } from './poolDeadline'
 import { poolsLog, type PoolExecutionContext, type UserPoolPosition } from './poolTypes'
-import { computeMinLpShares, estimateSafeGas, requireDeployed } from './poolUtils'
+import { approvedPoolMinOut, computeMinLpShares, estimateSafeGas, expectedPoolSwapOut, requireDeployed } from './poolUtils'
 
 /**
  * Standard deposit (Yield Vault & Gateway Settlement Pool)
@@ -237,7 +236,9 @@ export async function executeZapIn(
   poolId: string,
   _tokenInSymbol: string,
   inputAmountStr: string,
-  _slippage: number = 0.5
+  _slippage: number = 0.5,
+  /** Reserves behind the quote that the user saw. They give the approved price for any funded amount. */
+  displayedReserves?: { tokenA: number; tokenB: number }
 ): Promise<{ txHash: string; lpMinted: string; poolShare: number }> {
   const {
     walletAddress,
@@ -298,19 +299,19 @@ export async function executeZapIn(
     )
   }
 
-  const isConstantProduct = pool.id === 'usdc-cirbtc-pool' || pool.id === 'usdc-weth-pool' || pool.id === 'eurc-weth-pool' || pool.id === 'eurc-cirbtc-pool' || pool.tags?.includes('Constant Product')
-  const feeBps = pool.feeTierPercent ? BigInt(Math.round(pool.feeTierPercent * 100)) : (pool.id === 'usdc-weth-pool' || pool.id === 'eurc-weth-pool' ? 30n : (pool.id === 'usdc-cirbtc-pool' || pool.id === 'eurc-cirbtc-pool') ? 25n : 12n)
-  const inAfterFee = (halfUsdc * (10000n - feeBps)) / 10000n
-  let expectedOut = 0n
-  if (isConstantProduct) {
-    expectedOut = (resB * inAfterFee) / (resA + inAfterFee)
-  } else {
-    expectedOut = calculateStableSwapExpectedOut(halfUsdc, resA, resB, feeBps, STABLE_SWAP_AMP)
-  }
+  const expectedOut = expectedPoolSwapOut(pool, halfUsdc, resA, resB)
 
   const slippageTolerance = typeof _slippage === 'number' && _slippage > 0 ? _slippage : 0.5
-  const slippageBps = BigInt(poolSlippageBps(slippageTolerance))
-  const minOut = expectedOut > 0n ? (expectedOut * (10000n - slippageBps)) / 10000n : 0n
+  const slippageBps = poolSlippageBps(slippageTolerance)
+  const shown = displayedReserves ?? livePool?.reserves
+  const shownOut = shown && shown.tokenA > 0 && shown.tokenB > 0
+    ? expectedPoolSwapOut(
+      pool, halfUsdc,
+      parseUnits(shown.tokenA.toFixed(tokenADecimals), tokenADecimals),
+      parseUnits(shown.tokenB.toFixed(counterDecimals), counterDecimals)
+    )
+    : 0n
+  const minOut = approvedPoolMinOut(expectedOut, poolMinOut(shownOut, slippageBps), slippageBps)
 
   const smartAccount = getActiveSmartAccount()
 

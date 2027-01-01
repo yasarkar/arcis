@@ -104,7 +104,7 @@ describe('Circle-first Swap tab quotes', () => {
       : { success: false, hashPending: true, challengeId: 'challenge-1' })
     const onSubmitted = vi.fn()
     const completion = executeCircleSwap({
-      quote, onSubmitted, ucw: { wallet: { id: 'wallet-1', address: owner, blockchain: 'BASE' }, execute },
+      quote, onSubmitted, approvedMinimum: outcome === 'canceled' ? undefined : 9_050_000n, ucw: { wallet: { id: 'wallet-1', address: owner, blockchain: 'BASE' }, execute },
     })
     if (outcome === 'canceled') {
       await expect(completion).rejects.toThrow('User canceled')
@@ -114,6 +114,7 @@ describe('Circle-first Swap tab quotes', () => {
       expect(onSubmitted).toHaveBeenCalledWith({ stage: 'swap', challengeId: 'challenge-1' })
     }
     expect(execute).toHaveBeenCalledOnce()
+    expect(vi.mocked(sdk.circleSwapKit.swap).mock.calls.at(-1)?.[0].config?.stopLimit).toBe(outcome === 'canceled' ? '9' : '9.05')
     expect(execute).toHaveBeenCalledWith(expect.objectContaining({ walletId: 'wallet-1', blockchain: 'BASE' }))
   })
 
@@ -158,7 +159,10 @@ describe('Circle-first Swap tab quotes', () => {
       return executeCircleSwap({ quote, provider, onSubmitted: vi.fn() })
     }
 
+    const sentLimits = () => vi.mocked(sdk.circleSwapKit.swap).mock.calls.map(([{ config }]) => config?.stopLimit)
     await expect(runWithAmount(10_000_000n)).resolves.toMatchObject({ txHash: '0x' + 'a'.repeat(64) })
+    // The quote has no buffer, so the selected 0.5% gives the minimum that Circle must honor.
+    expect(sentLimits()).toEqual(['9.88035'])
     await expect(runWithAmount(10_000_001n)).rejects.toThrow('The Circle token approval does not match')
   })
 })

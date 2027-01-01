@@ -695,8 +695,9 @@ export async function checkArcNetworkHealth(): Promise<RpcHealthResult[]> {
 }
 
 /**
- * Resilient writeContract with automatic retry on RPC rate limits (HTTP 429 / -32005 / -32603).
- * Shields browser wallets from transient RPC throttling during user transactions.
+ * Resilient writeContract with automatic retry on explicit RPC rate limits (HTTP 429 / -32005).
+ * A bare -32603 (internal error) is not retried: the wallet may have broadcast before it failed,
+ * and a second request could send the same transaction twice.
  */
 export async function resilientWriteContract(
   walletClient: any,
@@ -729,9 +730,7 @@ export async function resilientWriteContract(
         msg.includes('too many requests') ||
         msg.includes('request is being rate limited') ||
         err?.code === -32005 ||
-        err?.code === -32603 ||
-        err?.cause?.code === -32005 ||
-        err?.cause?.code === -32603
+        err?.cause?.code === -32005
 
       if (isRateLimited && attempt <= maxRetries) {
         const delayMs = attempt * 1200 + Math.floor(Math.random() * 300)

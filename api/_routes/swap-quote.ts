@@ -9,7 +9,7 @@ import { checkRateLimit } from '../_utils/rateLimiter.js'
 import { extractTrustedClientIp } from '../_utils/trustedIp.js'
 import { LIFI_SAME_CHAIN_ROUTERS } from '../../src/config/networks/mainnetSwapRoutes.js'
 import { MAINNET_NETWORKS } from '../../src/config/networks/mainnetNetworks.js'
-import { verifySwapCalldata } from '../../src/services/swap/swapCalldataGuard.js'
+import { isMinimumWithinSlippage, verifySwapCalldata } from '../../src/services/swap/swapCalldataGuard.js'
 import { zeroAddress, type Address, type Hex } from 'viem'
 
 const LIFI_QUOTE_URL = 'https://li.quest/v1/quote'
@@ -125,7 +125,8 @@ export async function GET(req: Request): Promise<Response> {
         typeof transaction.data !== 'string' || !DATA_RE.test(transaction.data) ||
         !VALUE_RE.test(value) || BigInt(value) !== (nativeInput ? BigInt(fromAmount) : 0n) ||
         typeof expected !== 'string' || typeof minimum !== 'string' || !UINT_RE.test(expected) || !UINT_RE.test(minimum) ||
-        BigInt(minimum) <= 0n || BigInt(expected) < BigInt(minimum) || BigInt(expected) > MAX_UINT256) {
+        BigInt(minimum) <= 0n || BigInt(expected) < BigInt(minimum) || BigInt(expected) > MAX_UINT256 ||
+        !isMinimumWithinSlippage(BigInt(expected), BigInt(minimum), slippage)) {
       return apiError('The LI.FI quote does not match the requested swap.', 'INVALID_PROVIDER_QUOTE', 502)
     }
 
@@ -142,8 +143,8 @@ export async function GET(req: Request): Promise<Response> {
     if (calldataCheck.status === 'mismatch') {
       return apiError(calldataCheck.reason, 'INVALID_PROVIDER_QUOTE', 502)
     }
-    if (calldataCheck.status !== 'verified' && chainId === MAINNET_NETWORKS.Arc.chainId) {
-      return apiError('Unrecognized LI.FI calldata selector on Arc.', 'INVALID_PROVIDER_QUOTE', 502)
+    if (calldataCheck.status !== 'verified') {
+      return apiError('Unrecognized LI.FI calldata selector.', 'INVALID_PROVIDER_QUOTE', 502)
     }
 
     const gasUsd = Array.isArray(parsed.estimate.gasCosts)

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { encodeFunctionData, parseAbi } from 'viem'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
 vi.mock('wagmi', () => ({
@@ -243,6 +244,19 @@ describe('Mainnet DeFi Step 3: Non-Custodial Mainnet Swap', () => {
     expect((await badAddrRes.json()).code).toBe('INVALID_ADDRESS')
   })
 
+  const wallet = TEST_WALLET.toLowerCase() as `0x${string}`
+  const lifiBaseSwap = (minimum: bigint) => encodeFunctionData({
+    abi: parseAbi([
+      'struct SwapData { address callTo; address approveTo; address sendingAssetId; address receivingAssetId; uint256 fromAmount; bytes callData; bool requiresDeposit; }',
+      'function swapTokensSingleV3ERC20ToNative(bytes32 _transactionId, string _integrator, string _referrer, address payable _receiver, uint256 _minAmountOut, SwapData _swapData)',
+    ]),
+    functionName: 'swapTokensSingleV3ERC20ToNative',
+    args: [`0x${'11'.repeat(32)}`, 'arcis-protocol', '', wallet, minimum, {
+      callTo: wallet, approveTo: wallet, sendingAssetId: BASE_USDC, receivingAssetId: ZERO_ADDR,
+      fromAmount: 1_000_000n, callData: '0x', requiresDeposit: true,
+    }],
+  })
+
   it('returns the applied LI.FI slippage and keeps a default duration separate from the provider estimate', async () => {
     const fetch = vi.fn().mockResolvedValue(Response.json({
       action: {
@@ -261,7 +275,7 @@ describe('Mainnet DeFi Step 3: Non-Custodial Mainnet Swap', () => {
           { amount: '120000000000000', amountUSD: '0.30', token: { symbol: 'ETH', decimals: 18 } },
         ],
       },
-      transactionRequest: { chainId: 8453, from: TEST_WALLET, to: LIFI_SAME_CHAIN_ROUTERS.get(8453), data: '0xabcdef12', value: '0x0' },
+      transactionRequest: { chainId: 8453, from: TEST_WALLET, to: LIFI_SAME_CHAIN_ROUTERS.get(8453), data: lifiBaseSwap(995_000n), value: '0x0' },
     }))
     vi.stubGlobal('fetch', fetch)
     try {
@@ -288,7 +302,7 @@ describe('Mainnet DeFi Step 3: Non-Custodial Mainnet Swap', () => {
       fromAmount: '1000000', fromAddress: TEST_WALLET, toAddress: TEST_WALLET, slippage: 0.005,
     }
     const estimate = { toAmount: '1000000', toAmountMin: '995000', approvalAddress: router }
-    const tx = { chainId: 8453, from: TEST_WALLET, to: router, data: '0xabcdef12', value: '0x0' }
+    const tx = { chainId: 8453, from: TEST_WALLET, to: router, data: lifiBaseSwap(900_000n), value: '0x0' }
     const request = new Request(`http://127.0.0.1/api/swap-quote?chainId=8453&fromToken=${BASE_USDC}&toToken=${ZERO_ADDR}&fromAmount=1000000&fromAddress=${TEST_WALLET}`)
     const fetch = vi.fn()
     vi.stubGlobal('fetch', fetch)
@@ -299,6 +313,10 @@ describe('Mainnet DeFi Step 3: Non-Custodial Mainnet Swap', () => {
         { action, estimate, transactionRequest: { ...tx, to: TEST_WALLET } },
         { action, estimate, transactionRequest: { ...tx, value: '0x1' } },
         { action, estimate, transactionRequest: { ...tx, data: '0x' } },
+        // An unknown function is refused on every network, not only on Arc.
+        { action, estimate, transactionRequest: { ...tx, data: '0xabcdef12' } },
+        // 10% below the output at a requested 0.5%.
+        { action, estimate: { ...estimate, toAmountMin: '900000' }, transactionRequest: tx },
       ]) {
         fetch.mockResolvedValueOnce(Response.json(quote))
         expect(await (await swapQuoteGet(request)).json()).toMatchObject({ code: 'INVALID_PROVIDER_QUOTE' })

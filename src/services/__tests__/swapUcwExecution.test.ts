@@ -25,6 +25,8 @@ import { resilientReadContract } from '../rpc'
 describe('Swap UCW Execution Tests', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    // Reserves for the second quote, which is read after the approval.
+    vi.mocked(resilientReadContract).mockReset().mockResolvedValue(100_000_000_000n)
     vi.stubGlobal('localStorage', {
       getItem: vi.fn(() => null),
       setItem: vi.fn(),
@@ -35,6 +37,7 @@ describe('Swap UCW Execution Tests', () => {
   it('rejects cross-chain swap when using Circle UCW with a clear informative error', async () => {
     const mockExecuteUcw = vi.fn()
     const result = await executeSwap({
+      minimumOutput: '9',
       fromChain: 'Arc_Testnet',
       toChain: 'Base_Sepolia',
       tokenIn: 'USDC',
@@ -68,6 +71,7 @@ describe('Swap UCW Execution Tests', () => {
     }) as any)
 
     const result = await executeSwap({
+      minimumOutput: '9',
       fromChain: 'Arc_Testnet',
       tokenIn: 'USDC',
       tokenOut: 'EURC',
@@ -117,6 +121,7 @@ describe('Swap UCW Execution Tests', () => {
     }) as any)
 
     const result = await executeSwap({
+      minimumOutput: '9',
       fromChain: 'Arc_Testnet',
       tokenIn: 'USDC',
       tokenOut: 'EURC',
@@ -149,6 +154,7 @@ describe('Swap UCW Execution Tests', () => {
     })
 
     const result = await executeSwap({
+      minimumOutput: '9',
       fromChain: 'Arc_Testnet',
       tokenIn: 'USDC',
       tokenOut: 'EURC',
@@ -177,6 +183,7 @@ describe('Swap UCW Execution Tests', () => {
     }) as any)
 
     const result = await executeSwap({
+      minimumOutput: '9',
       fromChain: 'Arc_Testnet',
       tokenIn: 'USDC',
       tokenOut: 'EURC',

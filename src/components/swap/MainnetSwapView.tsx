@@ -43,7 +43,7 @@ import {
   readLifiComparisonStatus,
 } from '../../services/swap/arcSwapComparisonClient'
 import { CIRCLE_SWAP_CHAINS, SWAP_HASH, circleSwapTokenAllowed, exactSwapUnits, swapAddress } from '../../services/swap/circleSwap'
-import { circleMainnetSwapEnabled, circleTokenIdentifier, circleUcwSwapEnabled, executeCircleSwap, fetchSwapTabQuote, readCircleSwapStatus, readCircleTokenRate, readUcwSwapWallets, usesCircleSwap, type CircleQuote } from '../../services/swap/circleSwapClient'
+import { circleApprovedMinimum, circleMainnetSwapEnabled, circleTokenIdentifier, circleUcwSwapEnabled, executeCircleSwap, fetchSwapTabQuote, readCircleSwapStatus, readCircleTokenRate, readUcwSwapWallets, usesCircleSwap, type CircleQuote } from '../../services/swap/circleSwapClient'
 import { estimateMainnetSwapPriorityTiers } from '../../services/swap/mainnetSwapPriority'
 import { estimateMainnetSwapFunding } from '../../services/swap/mainnetSwapFunding'
 import { assertSwapFunding, evaluateSwapBalance, resolveSwapMaxAmount, SWAP_GAS_UNAVAILABLE, type SwapFunding } from '../../services/swap/swapFunding'
@@ -1261,11 +1261,7 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
         const previousGas = comparisonGas(quote)
         const freshGas = comparisonGas(fresh)
         const gasChanged = (previousGas === null) !== (freshGas === null) || Number(freshGas) > Number(previousGas)
-        // CCTP V2 cross-chain USDC quotes return stopLimit === estimatedOutput (0 buffer);
-        // apply slippageBps so micro-USDC forward-fee ticks do not reject the swap.
-        const approvedMin = quote.toAmount === quote.toAmountMin
-          ? BigInt(quote.toAmountMin) * BigInt(10_000 - slippageBps) / 10_000n
-          : BigInt(quote.toAmountMin)
+        const approvedMin = circleApprovedMinimum(quote)
         if (fresh.toolName !== quote.toolName || routeTools(fresh) !== routeTools(quote) ||
           JSON.stringify(fresh.customFee) !== JSON.stringify(quote.customFee) ||
           gasChanged || feeShape(fresh) !== feeShape(quote) ||
@@ -1276,7 +1272,7 @@ export const MainnetSwapView: React.FC<MainnetSwapViewProps> = ({
 
         await verifyFunding(fresh)
         await executeCircleSwap({
-          quote: fresh, provider, speedTier, validateFunding: true,
+          quote: fresh, provider, speedTier, validateFunding: true, approvedMinimum: approvedMin,
           ...(ucwActive && sourceWallet && executeUcwContract ? { ucw: { wallet: sourceWallet, execute: executeUcwContract } } : {}),
           onSubmitted: ({ stage, hash, challengeId }) => capture(stage, fresh, hash, challengeId),
         })

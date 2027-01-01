@@ -147,16 +147,6 @@ async function executeMainnetCopilotSwapAction(
 
   try {
     onProgress?.('routing')
-    const freshQuote = await fetchMainnetSwapQuote({
-      chainKey,
-      fromToken,
-      toToken,
-      amount: amountDec,
-      fromAddress: activeWallet,
-      recipientAddress: activeWallet,
-      slippageBps,
-    })
-
     // Enforce the minimum output the user approved on the confirmation card before signing.
     const approvedMinRaw =
       typeof data.toAmountMin === 'string' && /^\d+$/.test(data.toAmountMin) && BigInt(data.toAmountMin) > 0n
@@ -164,8 +154,28 @@ async function executeMainnetCopilotSwapAction(
         : typeof data.minReceived === 'string' && /^\d+(\.\d+)?$/.test(data.minReceived)
           ? parseUnits(data.minReceived, toToken.decimals).toString()
           : null
+    if (!approvedMinRaw) {
+      onProgress?.('failed')
+      return failedActionReceipt('swap', 'Quote Requires Confirmation', 'This card has no approved minimum output. Request a fresh quote and confirm it; no swap was signed.', startTime)
+    }
 
-    if (approvedMinRaw && !isFreshQuoteWithinApprovedMinimum({ toAmountMin: approvedMinRaw }, freshQuote)) {
+    /**
+     * A small price drop lowers the quoted minimum as well. Ask once more with the slippage that is left
+     * between the live output and the approved minimum, so the calldata itself carries that minimum.
+     */
+    const fetchQuoteAtApprovedMinimum = async () => {
+      const request = { chainKey, fromToken, toToken, amount: amountDec, fromAddress: activeWallet, recipientAddress: activeWallet }
+      const quote = await fetchMainnetSwapQuote({ ...request, slippageBps })
+      if (isFreshQuoteWithinApprovedMinimum({ toAmountMin: approvedMinRaw }, quote)) return quote
+      const output = BigInt(quote.toAmount)
+      const approved = BigInt(approvedMinRaw)
+      const remainingBps = output > approved ? Number(((output - approved) * 10_000n) / output) : 0
+      if (remainingBps < MAINNET_MIN_SLIPPAGE_BPS || remainingBps >= slippageBps) return quote
+      return fetchMainnetSwapQuote({ ...request, slippageBps: remainingBps })
+    }
+    const freshQuote = await fetchQuoteAtApprovedMinimum()
+
+    if (!isFreshQuoteWithinApprovedMinimum({ toAmountMin: approvedMinRaw }, freshQuote)) {
       onProgress?.('failed')
       return failedActionReceipt(
         'swap',
@@ -175,29 +185,21 @@ async function executeMainnetCopilotSwapAction(
       )
     }
 
-    const effectiveMinRaw = approvedMinRaw || freshQuote.toAmountMin
     onProgress?.('signing')
     onProgress?.('broadcasting')
 
     const result = await executeMainnetSwap({
       provider: effectiveProvider,
-      quote: freshQuote,
+      // The approved minimum is the floor for the calldata check, before and after an approval.
+      quote: { ...freshQuote, toAmountMin: approvedMinRaw },
       walletAddress: activeWallet,
       recipientAddress: activeWallet,
       speedTier,
       validateFunding: true,
       prepareTransaction: async (afterApproval) => {
         if (!afterApproval) return freshQuote.transactionRequest
-        const postApprovalQuote = await fetchMainnetSwapQuote({
-          chainKey,
-          fromToken,
-          toToken,
-          amount: amountDec,
-          fromAddress: activeWallet,
-          recipientAddress: activeWallet,
-          slippageBps,
-        })
-        if (!isFreshQuoteWithinApprovedMinimum({ toAmountMin: effectiveMinRaw }, postApprovalQuote)) {
+        const postApprovalQuote = await fetchQuoteAtApprovedMinimum()
+        if (!isFreshQuoteWithinApprovedMinimum({ toAmountMin: approvedMinRaw }, postApprovalQuote)) {
           throw new Error('Price moved below your approved minimum output after approval; swap was not submitted.')
         }
         return postApprovalQuote.transactionRequest
@@ -642,7 +644,7 @@ export async function executeCopilotSwapAction(
       if (onProgress) onProgress('signing')
       if (onProgress) onProgress('broadcasting')
       const execution = await executeSwap({
-        minimumOutput: data.minReceived !== undefined ? String(data.minReceived) : undefined,
+        minimumOutput: String(data.minReceived),
         fromChain: 'Arc_Testnet', tokenIn: fromTok, tokenOut: toTok, amountIn: numberToExactDecimal(amountIn)!,
         slippageBps, authSource: 'ucw', senderAddress: activeWallet, recipientAddress: activeWallet,
         executeUcwContract: ucwHandlers.executeUcwContract,
@@ -920,7 +922,7 @@ export async function executeCopilotSwapAction(
     if (onProgress) onProgress('broadcasting')
     const speedTier = walletSettingsService.getCopilotSpeedTier(activeWallet)
     const finalStatus = await executeSwap({
-      minimumOutput: data.minReceived !== undefined ? String(data.minReceived) : undefined,
+      minimumOutput: String(data.minReceived),
       fromChain: 'Arc_Testnet',
       tokenIn: fromTok,
       tokenOut: toTok,

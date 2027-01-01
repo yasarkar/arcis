@@ -12,13 +12,14 @@ import {
   ARCIS_POOLS,
   POOL_CONTRACTS,
   STABLE_SWAP_ABI,
+  poolSlippageBps,
 } from '../../config/poolsConfig'
 import { getActiveSmartAccount, sendModularUserOperation } from '../modularWalletService'
-import { resilientWriteContract } from '../rpc'
+import { resilientReadContract, resilientWriteContract } from '../rpc'
 import { recordClientSwapVolume } from '../../utils/poolVolumeUtils'
 import { buildPoolSwapCall, buildPoolSwapUcwCall } from './poolDeadline'
 import { poolsLog, type PoolExecutionContext } from './poolTypes'
-import { estimateSafeGas, requireDeployed } from './poolUtils'
+import { approvedPoolMinOut, estimateSafeGas, expectedPoolSwapOut, requireDeployed } from './poolUtils'
 
 /**
  * Pool Swap (USDC ↔ EURC via StableSwapPool or USDC ↔ cirBTC via ConstantProductPool)
@@ -30,7 +31,8 @@ export async function executeSwapInPool(
   tokenOut: string,
   amountInStr: string,
   minOutStr?: string,
-  skipCacheInvalidation: boolean = false
+  skipCacheInvalidation: boolean = false,
+  slippagePercent: number = 0.5
 ): Promise<{ txHash: string; amountOut: string }> {
   const {
     walletAddress,
@@ -92,10 +94,17 @@ export async function executeSwapInPool(
   const inDecimals = isWeth(tokenIn) ? 18 : (isCirBtc(tokenIn) || (counterToken?.decimals === 8 && tokenIn !== 'USDC' && tokenIn !== 'EURC')) ? 8 : 6
   const outDecimals = isWeth(tokenOut) ? 18 : (isCirBtc(tokenOut) || (counterToken?.decimals === 8 && tokenOut !== 'USDC' && tokenOut !== 'EURC')) ? 8 : 6
   const amountIn = parseUnits(amountInStr, inDecimals)
-  const minOut = minOutStr ? parseUnits(minOutStr, outDecimals) : 0n
-  if (minOut <= 0n) {
+  const approvedMinOut = minOutStr ? parseUnits(minOutStr, outDecimals) : 0n
+  if (approvedMinOut <= 0n) {
     throw new Error('A positive minimum-output guard is required; refusing to swap without slippage protection.')
   }
+
+  // The form quotes from polled reserves; check the approved minimum against the live pool before any prompt.
+  const [reserveA, reserveB] = await Promise.all((['reserveA', 'reserveB'] as const).map((functionName) =>
+    resilientReadContract(publicClient, { address: poolAddress, abi: STABLE_SWAP_ABI, functionName }) as Promise<bigint>))
+  const isTokenAIn = pool.tokens[0]?.address?.toLowerCase() === tokenInAddr.toLowerCase()
+  const liveOut = expectedPoolSwapOut(pool, amountIn, isTokenAIn ? reserveA : reserveB, isTokenAIn ? reserveB : reserveA)
+  const minOut = approvedPoolMinOut(liveOut, approvedMinOut, poolSlippageBps(slippagePercent))
 
   let swapVolUsd = 0
   if (tokenIn === 'USDC') {

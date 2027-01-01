@@ -143,7 +143,7 @@ describe('Phase 3 Ask Arco Mainnet Swap (LI.FI / mainnetSwapService)', () => {
   it('marks an output that is only quoted, so a next step never spends it', async () => {
     const swap = () => executeCopilotSwapAction(
       {
-        actionPayload: { type: 'interactive_swap', title: 'Swap', data: { fromToken: 'USDC', toToken: 'ETH', amount: 100, chain: 'Base', networkMode: 'mainnet' } },
+        actionPayload: { type: 'interactive_swap', title: 'Swap', data: { fromToken: 'USDC', toToken: 'ETH', amount: 100, chain: 'Base', minReceived: '0.0398', networkMode: 'mainnet' } },
         activeWallet: WALLET,
         provider: {},
         networkMode: 'mainnet',
@@ -162,6 +162,7 @@ describe('Phase 3 Ask Arco Mainnet Swap (LI.FI / mainnetSwapService)', () => {
     mocks.fetchMainnetSwapQuote.mockResolvedValueOnce({
       ...sampleBaseQuote,
       toAmount: '39000000000000000', // below approved 0.0398 ETH
+      toAmountMin: '38805000000000000',
     })
 
     const res = await executeCopilotSwapAction(
@@ -189,6 +190,35 @@ describe('Phase 3 Ask Arco Mainnet Swap (LI.FI / mainnetSwapService)', () => {
     expect(res.status).toBe('FAILED')
     expect(res.title).toBe('Quote Moved Below Minimum')
     expect(mocks.executeMainnetSwap).not.toHaveBeenCalled()
+  })
+
+  const confirm = (data: Record<string, unknown>) => executeCopilotSwapAction(
+    {
+      actionPayload: { type: 'interactive_swap', title: 'Swap', data: { fromToken: 'USDC', toToken: 'ETH', amount: 100, chain: 'Base', slippageBps: 50, networkMode: 'mainnet', ...data } },
+      activeWallet: WALLET, provider: {}, networkMode: 'mainnet', startTime: Date.now(),
+    },
+    { isActive: false }
+  )
+
+  it('asks for no signature when the guaranteed minimum is one unit below the approved one', async () => {
+    mocks.fetchMainnetSwapQuote.mockResolvedValue({ ...sampleBaseQuote, toAmountMin: '39799999999999999' })
+    const res = await confirm({ toAmountMin: '39800000000000000' })
+    expect(res.title).toBe('Quote Moved Below Minimum')
+    expect(mocks.executeMainnetSwap).not.toHaveBeenCalled()
+    expect((await confirm({})).title).toBe('Quote Requires Confirmation')
+    expect(mocks.executeMainnetSwap).not.toHaveBeenCalled()
+  })
+
+  it('spends the remaining slippage after a small price drop and keeps the approved minimum as the floor', async () => {
+    mocks.fetchMainnetSwapQuote
+      .mockResolvedValueOnce({ ...sampleBaseQuote, toAmount: '39900000000000000', toAmountMin: '39700500000000000' })
+      .mockResolvedValueOnce({ ...sampleBaseQuote, toAmount: '39900000000000000', toAmountMin: '39800250000000000' })
+    expect((await confirm({ toAmountMin: '39800000000000000' })).status).toBe('SUCCESS')
+    expect(mocks.fetchMainnetSwapQuote.mock.calls.map(([request]) => request.slippageBps)).toEqual([50, 25])
+    const { quote, prepareTransaction } = mocks.executeMainnetSwap.mock.calls[0][0]
+    expect(quote.toAmountMin).toBe('39800000000000000')
+    mocks.fetchMainnetSwapQuote.mockResolvedValue({ ...sampleBaseQuote, toAmountMin: '39799999999999999' })
+    await expect(prepareTransaction(true)).rejects.toThrow('approved minimum')
   })
 
   it('executes a Base Mainnet USDC -> ETH swap via mainnetSwapService and records explorer metadata', async () => {

@@ -982,6 +982,12 @@ function TestnetSwapModal({
       return
     }
 
+    if (isEstimating || estimateError || !stopLimit) {
+      setError('Wait for the current quote, then select Swap again.')
+      setIsCanceledError(false)
+      return
+    }
+
     setIsSwapping(true)
 
     const broadcastId = addBroadcast({
@@ -1036,6 +1042,7 @@ function TestnetSwapModal({
         senderAddress: connectedAddress,
         recipientAddress: targetRecipient,
         slippageTolerance,
+        minimumOutput: stopLimit,
         allowanceStrategy,
         speedTier,
         validateFunding: checksNetworkFee,

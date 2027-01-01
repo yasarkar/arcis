@@ -9,12 +9,9 @@ import {
 import { arcTestnet } from '../../config/arcChain'
 import {
   ARCIS_POOLS,
-  CONSTANT_PRODUCT_LP_FEE_BPS,
   POOL_CONTRACTS,
   POOL_VERSION_V4,
   STABLE_SWAP_ABI,
-  STABLE_SWAP_AMP,
-  STABLE_SWAP_LP_FEE_BPS,
   YIELD_VAULT_ABI,
   poolMinOut,
   poolSlippageBps,
@@ -22,13 +19,11 @@ import {
 import { getActiveSmartAccount, sendModularUserOperation } from '../modularWalletService'
 import { resilientReadContract, resilientWriteContract } from '../rpc'
 import {
-  calculateConstantProductExpectedOut,
   calculateLpClaimAmount,
-  calculateStableSwapExpectedOut,
 } from '../../utils/poolMath'
 import { resolveUcwTxHash } from '../../utils/ucwTxHash'
 import { poolsLog, type PoolExecutionContext, type PoolWithdrawResult, type UserPoolPosition } from './poolTypes'
-import { estimateSafeGas, requireDeployed } from './poolUtils'
+import { approvedPoolMinOut, estimateSafeGas, expectedPoolSwapOut, requireDeployed } from './poolUtils'
 import { executeSwapInPool } from './poolSwapService'
 
 /**
@@ -518,36 +513,31 @@ export async function executeWithdrawFromPool(
             }).catch(() => 0n),
           ])
 
-          let resA = (freshReserveA as bigint) || 0n
-          let resB = (freshReserveB as bigint) || 0n
+          const resA = (freshReserveA as bigint) || 0n
+          const resB = (freshReserveB as bigint) || 0n
 
-          if (resA === 0n || resB === 0n) {
-            const st = (onchainPoolState || {})[poolAddress] as any
-            if (st) {
-              resA = parseUnits(st.reserveA || '0', 6)
-              resB = parseUnits(st.reserveB || '0', counterDecimals)
-            }
-          }
-
-          if (resA > 0n && resB > 0n) {
-            let expectedOut = 0n
-            if (poolId === 'usdc-eurc-stable-pool') {
-              expectedOut = calculateStableSwapExpectedOut(receivedCounter, resB, resA, STABLE_SWAP_LP_FEE_BPS, STABLE_SWAP_AMP)
-            } else {
-              expectedOut = calculateConstantProductExpectedOut(receivedCounter, resB, resA, CONSTANT_PRODUCT_LP_FEE_BPS)
-            }
+          // A removal is proportional and leaves the price as it was. The pool the user saw, less their
+          // share, is therefore the reference that a price moved in between cannot lower.
+          const st = (onchainPoolState || {})[poolAddress] as any
+          const shownTotal = st?.totalLp ? parseUnits(st.totalLp, 18) : 0n
+          if (resA > 0n && resB > 0n && shownTotal > lpToWithdraw) {
+            const left = shownTotal - lpToWithdraw
+            const shownA = (parseUnits(st.reserveA || '0', 6) * left) / shownTotal
+            const shownB = (parseUnits(st.reserveB || '0', counterDecimals) * left) / shownTotal
             const slipBps = poolSlippageBps(_slippage)
-            const minOut = poolMinOut(expectedOut, slipBps)
-            if (minOut > 0n) {
-              minOutUsdcStr = formatUnits(minOut, 6)
-            }
+            const minOut = approvedPoolMinOut(
+              expectedPoolSwapOut(pool, receivedCounter, resB, resA),
+              poolMinOut(expectedPoolSwapOut(pool, receivedCounter, shownB, shownA), slipBps),
+              slipBps
+            )
+            minOutUsdcStr = formatUnits(minOut, 6)
           }
         } catch (mathErr) {
-          console.warn('[usePoolsData] Auto-swap fresh minOut calculation fallback:', mathErr)
+          console.warn('[usePoolsData] Auto-swap to USDC refused:', mathErr)
         }
 
         if ((parseFloat(minOutUsdcStr) || 0) > 0) {
-          await executeSwapInPool(ctx, poolId, counterToken.symbol, 'USDC', counterBalStr, minOutUsdcStr, skipCacheInvalidation)
+          await executeSwapInPool(ctx, poolId, counterToken.symbol, 'USDC', counterBalStr, minOutUsdcStr, skipCacheInvalidation, _slippage)
         } else {
           autoSwapFailed = true
           console.warn('[usePoolsData] Skipping auto-swap to USDC: could not compute a safe minOut from live reserves.')

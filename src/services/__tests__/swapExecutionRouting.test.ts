@@ -49,6 +49,8 @@ describe('Swap execution signer routing (authSource)', () => {
     vi.mocked(resilientReadContract)
       .mockResolvedValueOnce(100_000_000_000n)
       .mockResolvedValueOnce(100_000_000_000n)
+      // The quote is read again after the approval.
+      .mockResolvedValue(100_000_000_000n)
     vi.stubGlobal('localStorage', {
       getItem: vi.fn(() => null),
       setItem: vi.fn(),
@@ -60,6 +62,7 @@ describe('Swap execution signer routing (authSource)', () => {
     const mockExecuteUcw = vi.fn()
 
     const result = await executeSwap({
+      minimumOutput: '9',
       fromChain: 'Arc_Testnet',
       tokenIn: 'USDC',
       tokenOut: 'EURC',
@@ -85,6 +88,7 @@ describe('Swap execution signer routing (authSource)', () => {
     const mockExecuteUcw = vi.fn()
 
     const result = await executeSwap({
+      minimumOutput: '9',
       fromChain: 'Arc_Testnet',
       tokenIn: 'USDC',
       tokenOut: 'EURC',
@@ -107,6 +111,7 @@ describe('Swap execution signer routing (authSource)', () => {
     const mockExecuteUcw = vi.fn()
 
     const result = await executeSwap({
+      minimumOutput: '9',
       fromChain: 'Arc_Testnet',
       tokenIn: 'USDC',
       tokenOut: 'EURC',
@@ -126,6 +131,7 @@ describe('Swap execution signer routing (authSource)', () => {
 
   it('requires the UCW handler for ucw auth instead of silently falling through to another signer', async () => {
     const result = await executeSwap({
+      minimumOutput: '9',
       fromChain: 'Arc_Testnet',
       tokenIn: 'USDC',
       tokenOut: 'EURC',
@@ -149,6 +155,7 @@ describe('Swap execution signer routing (authSource)', () => {
       .mockResolvedValueOnce({ success: true, txHash: TX_B })
 
     const result = await executeSwap({
+      minimumOutput: '9',
       fromChain: 'Arc_Testnet',
       tokenIn: 'USDC',
       tokenOut: 'EURC',
@@ -183,6 +190,7 @@ describe('Swap execution signer routing (authSource)', () => {
     const mockExecuteUcw = vi.fn()
 
     const result = await executeSwap({
+      minimumOutput: '9',
       fromChain: 'Ethereum',
       tokenIn: 'USDC',
       tokenOut: 'EURC',
@@ -218,6 +226,7 @@ describe('Swap execution signer routing (authSource)', () => {
     const mockExecuteUcw = vi.fn().mockResolvedValueOnce({ success: true, txHash: TX_A })
 
     const result = await executeSwap({
+      minimumOutput: '9',
       fromChain: 'Arc_Testnet',
       tokenIn: 'USDC',
       tokenOut: 'EURC',

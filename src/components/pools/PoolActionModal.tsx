@@ -81,11 +81,11 @@ export interface PoolActionModalProps {
   availableWalletCirBtc?: string
   availableWalletWeth?: string
   onExecute: (poolId: string, amount: string, mode: 'deposit' | 'withdraw') => Promise<void>
-  onExecuteZap?: (poolId: string, inputToken: string, inputAmount: string, slippage: number) => Promise<void>
+  onExecuteZap?: (poolId: string, inputToken: string, inputAmount: string, slippage: number, displayedReserves?: { tokenA: number; tokenB: number }) => Promise<void>
   onExecuteDual?: (poolId: string, amountA: string, amountB: string, slippage: number) => Promise<void>
   onExecuteLpWithdraw?: (poolId: string, withdrawUsd: string, payoutMode: 'dual' | 'usdc', slippage: number) => Promise<void>
-  onExecuteSwap?: (poolId: string, tokenIn: string, tokenOut: string, amountIn: string, minOut?: string) => Promise<{ txHash: string; amountOut: string }>
-  onExecuteCrossChainZap?: (poolId: string, sourceChainKey: string, amount: string, slippage: number) => Promise<void>
+  onExecuteSwap?: (poolId: string, tokenIn: string, tokenOut: string, amountIn: string, minOut?: string, slippage?: number) => Promise<{ txHash: string; amountOut: string }>
+  onExecuteCrossChainZap?: (poolId: string, sourceChainKey: string, amount: string, slippage: number, displayedReserves?: { tokenA: number; tokenB: number }) => Promise<void>
 }
 
 // RPC fallback / contract gas limit for Arc Testnet pool actions (approve + deposit/addLiquidity/swap)
@@ -1041,7 +1041,7 @@ export default function PoolActionModal({
       setIsProcessing(true)
       try {
         if (onExecuteSwap) {
-          await onExecuteSwap(pool.id, swapTokenIn, swapTokenOut, swapAmountIn, minSwapOutStr)
+          await onExecuteSwap(pool.id, swapTokenIn, swapTokenOut, swapAmountIn, minSwapOutStr, slippage)
         }
         onClose()
       } catch (err: any) {
@@ -1073,9 +1073,9 @@ export default function PoolActionModal({
         setIsProcessing(true)
         try {
           if (onExecuteCrossChainZap) {
-            await onExecuteCrossChainZap(pool.id, resolvedSourceChainKey, amount, slippage)
+            await onExecuteCrossChainZap(pool.id, resolvedSourceChainKey, amount, slippage, pool.reserves)
           } else if (isLp && onExecuteZap) {
-            await onExecuteZap(pool.id, 'USDC', amount, slippage)
+            await onExecuteZap(pool.id, 'USDC', amount, slippage, pool.reserves)
           } else {
             await onExecute(pool.id, amount, 'deposit')
           }
@@ -1139,7 +1139,7 @@ export default function PoolActionModal({
       setIsProcessing(true)
       try {
         if (isLp && onExecuteZap) {
-          await onExecuteZap(pool.id, 'USDC', amount, slippage)
+          await onExecuteZap(pool.id, 'USDC', amount, slippage, pool.reserves)
         } else {
           await onExecute(pool.id, amount, 'deposit')
         }

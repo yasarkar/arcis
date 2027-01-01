@@ -42,6 +42,20 @@ export type CircleQuote = Omit<MainnetSwapQuote, 'approvalAddress' | 'transactio
 
 export type SwapQuote = MainnetSwapQuote | CircleQuote
 
+/**
+ * The minimum that a shown Circle quote stands for, in output base units. CCTP V2 cross-chain USDC quotes
+ * return stopLimit === estimatedOutput (no buffer); the selected slippage applies there, so a forward fee
+ * that moves by a micro-USDC does not reject the swap.
+ */
+export function circleApprovedMinimum(quote: Pick<CircleQuote, 'request' | 'toToken' | 'toAmount' | 'toAmountMin'>): bigint {
+  const quoted = BigInt(quote.toAmountMin)
+  const minimum = quote.toAmount === quote.toAmountMin
+    ? (quoted * BigInt(10_000 - quote.request.slippageBps)) / 10_000n
+    : quoted
+  const typed = quote.request.stopLimit ? exactSwapUnits(quote.request.stopLimit, quote.toToken.decimals) : 0n
+  return typed > minimum ? typed : minimum
+}
+
 type Request = Parameters<typeof fetchMainnetSwapQuote>[0] & {
   destination: string
   recipient?: string
@@ -168,6 +182,8 @@ export async function executeCircleSwap(params: {
   ucw?: { wallet: UcwSwapWallet; execute: UcwExecution }
   speedTier?: SpeedTier
   validateFunding?: boolean
+  /** Minimum of the quote the user selected; `quote` may be a later refresh of it. */
+  approvedMinimum?: bigint
   onSubmitted: (submission: CircleSwapSubmission) => void
 }) {
   const { quote, provider, ucw, onSubmitted } = params
@@ -303,7 +319,12 @@ export async function executeCircleSwap(params: {
     })
   }) as typeof adapter.prepareAction
   try {
-    const result = await circleSwapKit.swap(circleSwapParams(request, adapter, { customFee: quote.customFee }))
+    // Swap Kit prices the route again when it runs. Without a stop limit it derives a new minimum from that price.
+    const quoteMinimum = circleApprovedMinimum(quote)
+    const minimum = params.approvedMinimum && params.approvedMinimum > quoteMinimum ? params.approvedMinimum : quoteMinimum
+    const result = await circleSwapKit.swap(circleSwapParams(
+      { ...request, stopLimit: formatUnits(minimum, quote.toToken.decimals) }, adapter, { customFee: quote.customFee },
+    ))
     if (!SWAP_HASH.test(result.txHash)) throw new Error('Circle has not provided a valid transaction hash.')
     if (submitted?.hash !== result.txHash) remember({ stage: 'swap', hash: result.txHash })
     return result

@@ -93,6 +93,55 @@ beforeEach(() => {
   vi.clearAllMocks()
 })
 
+describe('Zap keeps the approved LP minimum', () => {
+  const pool = getCopilotLpPoolById('usdc-eurc-stable-pool')!
+  const confirmZap = (minLpSharesRaw: bigint, executeUcwContract: ReturnType<typeof vi.fn>) => executeCopilotLpDepositAction({
+    actionPayload: { type: 'interactive_lp_deposit', title: 'Zap', data: {
+      poolId: pool.id, poolName: pool.name, poolAddress: pool.contractAddress, lpMode: 'zap', tokenA: 'USDC', tokenB: 'EURC',
+      amountA: 100, slippageBps: 50, minLpSharesRaw: minLpSharesRaw.toString(),
+    } },
+    activeWallet: WALLET, ucwHandlers: { authSource: 'ucw', executeUcwContract: executeUcwContract as never }, startTime: Date.now(),
+  }, { isActive: true })
+  let reserveB = 0n
+  let counterBalance = 0n
+  beforeEach(() => {
+    reserveB = parseUnits('9200', 6)
+    counterBalance = 0n
+    mockReadContract.mockImplementation(async ({ address, functionName }: any) => {
+      if (functionName === 'reserveA') return parseUnits('10000', 6)
+      if (functionName === 'reserveB') return reserveB
+      if (functionName === 'totalLp') return parseUnits('19000', 18)
+      if (functionName === 'paused') return false
+      if (functionName === 'allowance') return 2n ** 200n
+      if (functionName === 'balanceOf') return address === POOL_CONTRACTS.EURC ? counterBalance : parseUnits('1000', 6)
+      return 0n
+    })
+  })
+  const expectedLp = async () => {
+    const res = await getCopilotLpQuote({ pool, mode: 'zap', amountA: 100, amountADecimal: '100', slippageBps: 50 })
+    if (!res.ok) throw new Error(res.error)
+    return parseUnits(res.quote.estimatedLpOut, 18)
+  }
+
+  it('asks for no signature when the live pool pays fewer shares than approved', async () => {
+    const ucw = vi.fn()
+    const receipt = await confirmZap(await expectedLp() + parseUnits('0.00001', 18), ucw)
+    expect(receipt).toMatchObject({ status: 'FAILED', title: 'Pool Ratio Moved' })
+    expect(ucw).not.toHaveBeenCalled()
+  })
+
+  it('does not add liquidity below the approved shares when the pool moves after the swap half', async () => {
+    mockWaitForTransactionReceipt.mockImplementation(async ({ hash }: any) => ({ status: 'success', transactionHash: hash, logs: [] }))
+    const ucw = vi.fn(async (_call: any) => {
+      counterBalance = parseUnits('40', 6)
+      return { success: true, txHash: TX_HASH }
+    })
+    const receipt = await confirmZap((await expectedLp() * 999n) / 1000n, ucw)
+    expect(receipt.status).toBe('FAILED')
+    expect(ucw.mock.calls.filter(([call]) => String(call.abiFunctionSignature ?? '').startsWith('addLiquidity'))).toHaveLength(0)
+  })
+})
+
 describe('getCopilotLpQuote', () => {
   it('computes a live 1-Click Zap quote for USDC/EURC with slippage-guarded minLpShares', async () => {
     const pool = getCopilotLpPoolById('usdc-eurc-stable-pool')!
