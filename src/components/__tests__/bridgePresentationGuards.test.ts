@@ -9,7 +9,7 @@
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { formatFeeDecimals } from '../../utils/tokenUtils'
-import { resolveBridgeNetReceived } from '../../utils/bridgeReceipt'
+import { completedBurnHash, resolveBridgeNetReceived } from '../../utils/bridgeReceipt'
 import { getBridgePlatformFeeValue, BRIDGE_CUSTOM_FEE_CONFIG } from '../../config/fees'
 
 const bridgeModalSource = readFileSync(new URL('../BridgeModal.tsx', import.meta.url), 'utf8')
@@ -92,7 +92,12 @@ describe('bridge surface cleanup guards', () => {
 
   it('enables pending-receipt recovery for UCW burns on non-reverted receipt timeout (P1-8)', () => {
     expect(bridgeModalSource).not.toContain("if (burnedTxHash && bridgeMode === 'direct' && authSource !== 'ucw')")
-    expect(bridgeModalSource).toContain('err?.burnTxHash')
+    expect(bridgeModalSource).toContain('completedBurnHash(err)')
+    const hash = `0x${'a'.repeat(64)}`
+    expect(completedBurnHash({ burnTxHash: hash })).toBe(hash)
+    expect(completedBurnHash({ bridgeResult: { steps: [{ name: 'burn', state: 'success', transactionHash: hash }] } })).toBe(hash)
+    expect(completedBurnHash({ bridgeResult: { steps: [{ name: 'burn', state: 'error', txHash: hash }] } })).toBeUndefined()
+    expect(completedBurnHash(new Error('rejected'))).toBeUndefined()
   })
 
   it('guards handleTransfer with an atomic ref lock and resets relayer fee + adapter on mode switch (P2-1)', () => {

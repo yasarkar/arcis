@@ -10,6 +10,7 @@ import {
 import { getExplorerTxUrl } from '../../config/sendConfig'
 import type { NetworkMode } from '../../config/networks/networkRegistry'
 import { resolveBridgeNetworkFee } from '../bridgeService'
+import { normalizeMatrixToken } from '../../config/bridgeRouteMatrix'
 import { applyBridgeDelivery } from '../../utils/bridgeReceipt'
 import { completeBridgeTransaction, notifyHistoryUpdated } from '../../utils/history'
 
@@ -193,6 +194,43 @@ export async function applyConfirmedDelivery(params: {
   })
 }
 
+/** True when a server record describes the bridge on screen, field by field. */
+export function isSameDelivery(params: DestinationDeliveryPollParams, delivery: ServerBridgeDeliveryRecord): boolean {
+  const key = params.isGateway ? `gateway:${params.gatewayTransferId}` : `cctp:${params.burnTxHash?.toLowerCase()}`
+  return (
+    delivery.deliveryKey === key &&
+    delivery.sourceChain === params.sourceChain &&
+    delivery.destChain === params.destChain &&
+    delivery.amount === params.amount &&
+    delivery.recipientAddress?.toLowerCase() === params.targetRecipient.toLowerCase() &&
+    normalizeMatrixToken(delivery.tokenSymbol) === normalizeMatrixToken(params.deliveredTokenSymbol)
+  )
+}
+
+/** A private record hides the received amount in the stream, so the browser reads it from the chain. */
+async function applyServerDelivery(params: DestinationDeliveryPollParams, delivery: ServerBridgeDeliveryRecord): Promise<void> {
+  const destTxHash = delivery.destTxHash!
+  let receivedAmount = delivery.receivedAmount
+  if (!receivedAmount && !params.isGateway && params.burnTxHash) {
+    const read = await pollCctpDestinationTx({
+      sourceChain: params.sourceChain,
+      destChain: params.destChain,
+      burnTxHash: params.burnTxHash,
+      recipientAddress: params.targetRecipient,
+      amount: params.amount,
+      tokenSymbol: params.deliveredTokenSymbol,
+      mintTxHash: destTxHash,
+      maxAttempts: 1,
+      intervalMs: 0,
+      signal: params.signal,
+    })
+    if (read.destTxHash?.toLowerCase() === destTxHash.toLowerCase()) receivedAmount = read.receivedAmount
+  }
+  await applyConfirmedDelivery({ ...params, destTxHash, receivedAmount, destFee: delivery.destFee })
+}
+
+const REGISTER_ATTEMPTS = 6
+
 function cancelReaderSafely(reader: ReadableStreamDefaultReader<Uint8Array>): Promise<void> {
   return reader.cancel().catch((cancelErr) => {
     bridgeLog.debug('Bridge SSE reader cancel notice:', cancelErr)
@@ -224,6 +262,7 @@ async function trackViaServerWorkflowSse(
     connectedAddress,
     networkMode,
     expectedMaxFeeUnits,
+    isPrivateBridge,
     signal,
     onStageChange,
     updateBroadcast,
@@ -231,7 +270,7 @@ async function trackViaServerWorkflowSse(
   } = params
 
   try {
-    const startRes = await fetch('/api/bridge', {
+    const register = () => fetch('/api/bridge', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       signal,
@@ -249,24 +288,29 @@ async function trackViaServerWorkflowSse(
         burnTxHash: burnTxHash || undefined,
         gatewayTransferId: gatewayTransferId || undefined,
         mintTxHash: mintTxHash || undefined,
+        ...(isPrivateBridge ? { isPrivate: true } : {}),
       }),
     })
 
+    // The server reads the burn itself, and its RPC may see the block a few seconds later.
+    let startRes = await register()
+    let startPayload: any = await startRes.json().catch(() => null)
+    for (let attempt = 1; attempt < REGISTER_ATTEMPTS; attempt++) {
+      if (startPayload?.code !== 'SOURCE_NOT_FOUND' && startPayload?.code !== 'SOURCE_UNAVAILABLE') break
+      await new Promise((r) => setTimeout(r, 3000))
+      if (signal.aborted) return 'handled'
+      startRes = await register()
+      startPayload = await startRes.json().catch(() => null)
+    }
     if (!startRes.ok) return 'fallback'
-    const startPayload: any = await startRes.json().catch(() => null)
     const delivery: ServerBridgeDeliveryRecord | undefined = startPayload?.delivery
     const workflowStarted = Boolean(startPayload?.started || startPayload?.alreadyTracked)
-    if (!delivery?.deliveryKey) return 'fallback'
+    if (!delivery || !isSameDelivery(params, delivery)) return 'fallback'
 
     onStageChange?.(delivery.stage, BRIDGE_STAGE_LABELS[delivery.stage] || 'Awaiting Destination Confirmation')
 
     if (delivery.status === 'confirmed' && delivery.destTxHash) {
-      await applyConfirmedDelivery({
-        ...params,
-        destTxHash: delivery.destTxHash,
-        receivedAmount: delivery.receivedAmount,
-        destFee: delivery.destFee,
-      })
+      await applyServerDelivery(params, delivery)
       return 'handled'
     }
 
@@ -335,18 +379,14 @@ async function trackViaServerWorkflowSse(
             }
             if (eventType === 'status' && dataLines.length > 0) {
               const latest = JSON.parse(dataLines.join('\n')) as ServerBridgeDeliveryRecord
+              if (latest.deliveryKey !== deliveryKey) continue
               onStageChange?.(
                 latest.stage,
                 BRIDGE_STAGE_LABELS[latest.stage] || 'Awaiting Destination Confirmation'
               )
               if (latest.status === 'confirmed' && latest.destTxHash) {
                 await cancelReaderSafely(reader)
-                await applyConfirmedDelivery({
-                  ...params,
-                  destTxHash: latest.destTxHash,
-                  receivedAmount: latest.receivedAmount,
-                  destFee: latest.destFee,
-                })
+                await applyServerDelivery(params, latest)
                 return 'handled'
               }
               if (latest.status === 'failed' || latest.status === 'expired') {

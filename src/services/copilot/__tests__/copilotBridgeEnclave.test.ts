@@ -54,6 +54,7 @@ import {
   fetchEnclaveUsdcBalance,
 } from '../../sessionEnclaveService'
 import { executeBridge } from '../../bridgeService'
+import { addTransaction } from '../../../utils/history'
 import { executeUcwBridgeTransfer, pollCctpDestinationTx } from '../../bridgeUcwService'
 import { executeCopilotBridgeAction } from '../copilotBridgeAction'
 import { getCopilotBridgeFee, getBridgePlatformFeeValue } from '../../../config/fees'
@@ -430,5 +431,49 @@ describe('executeCopilotBridgeAction Mainnet & security guards (P1-9)', () => {
         amount: '10',
       })
     )
+  })
+})
+
+describe('a bridge that stops after its burn is pending, not failed', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    readBalance.mockResolvedValue(10_000_000_000n)
+    vi.mocked(getEphemeralSessionAccount).mockReturnValue(null)
+    vi.mocked(createViemAdapter).mockResolvedValue({ kind: 'metamask-provider-adapter' } as any)
+  })
+
+  const run = (ucwHandlers?: any) =>
+    executeCopilotBridgeAction({
+      actionPayload: { type: 'interactive_bridge', title: '', data: { amount: 10, fromChain: 'Arc', toChain: 'Base' } },
+      activeWallet: WALLET, provider: { request: vi.fn() }, startTime: 0, networkMode: 'mainnet', ucwHandlers,
+    } as any, { isActive: false } as any)
+  const steps = (burn: string) => [
+    { name: 'burn', state: burn, txHash: BURN_HASH },
+    { name: 'mint', state: 'error', errorMessage: 'attestation timeout' },
+  ]
+  const expectPending = (receipt: any, title: string) => {
+    expect(receipt).toMatchObject({ status: 'PENDING', sourceTxHash: BURN_HASH, title: expect.stringContaining(title) })
+    expect(addTransaction).toHaveBeenCalledWith(expect.objectContaining({ txHash: BURN_HASH, status: 'pending', userAddress: WALLET }))
+  }
+
+  it('when the kit returns an error result', async () => {
+    vi.mocked(executeBridge).mockResolvedValue({ state: 'error', steps: steps('success') } as any)
+    expectPending(await run(), 'Source Burn Confirmed')
+  })
+
+  it('when the kit throws', async () => {
+    vi.mocked(executeBridge).mockRejectedValue(Object.assign(new Error('x'), { bridgeResult: { steps: steps('success') } }))
+    expectPending(await run(), 'Source Burn Confirmed')
+  })
+
+  it('when a Circle wallet burn is sent but unconfirmed, without calling it confirmed', async () => {
+    vi.mocked(executeUcwBridgeTransfer).mockRejectedValue(Object.assign(new Error('x'), { burnTxHash: BURN_HASH }))
+    expectPending(await run({ authSource: 'ucw', executeUcwContract: vi.fn() }), 'Source Transaction Pending')
+  })
+
+  it('but a burn that failed is a failure', async () => {
+    vi.mocked(executeBridge).mockResolvedValue({ state: 'error', steps: steps('error') } as any)
+    expect(await run()).toMatchObject({ status: 'FAILED' })
+    expect(addTransaction).not.toHaveBeenCalled()
   })
 })

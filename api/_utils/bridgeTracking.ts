@@ -38,6 +38,12 @@ export interface BridgeDeliveryRecord {
   destExplorerUrl?: string
   receivedAmount?: string
   destFee?: string
+  /** Hides amount and recipient from every public read, as `/api/history` does. */
+  isPrivate?: boolean
+  /** The chain proved sender, recipient, amount and networks. Only then is the record listed for a wallet. */
+  partiesVerified?: boolean
+  /** CCTP message of the source burn, taken from its receipt. */
+  sourceMessage?: string
   stage: BridgeDeliveryStage
   status: BridgeDeliveryStatus
   lastScannedBlock?: string
@@ -49,20 +55,21 @@ export interface BridgeDeliveryRecord {
 }
 
 export const BRIDGE_DELIVERY_TTL_SECONDS = 86_400 // 24 hours
-const DELIVERY_KEY_PREFIX = 'arcis:bridge:delivery:v1:'
-const USER_INDEX_PREFIX = 'arcis:bridge:user:v1:'
+// v1 held records that nobody had checked against the chain.
+const DELIVERY_KEY_PREFIX = 'arcis:bridge:delivery:v2:'
+const USER_INDEX_PREFIX = 'arcis:bridge:user:v2:'
 const MAX_USER_TRACKED_KEYS = 25
+
+export const DELIVERY_KEY_RE = /^(?:cctp:0x[0-9a-f]{64}|gateway:[A-Za-z0-9_-]{1,160})$/
 
 export function buildBridgeDeliveryKey(params: {
   mode: BridgeDeliveryMode
   gatewayTransferId?: string
   burnTxHash?: string
 }): string | null {
-  if (params.mode === 'gateway' && params.gatewayTransferId) {
-    const clean = params.gatewayTransferId.trim()
-    if (/^[a-zA-Z0-9_-]{1,160}$/.test(clean)) {
-      return `gateway:${clean}`
-    }
+  if (params.mode === 'gateway') {
+    const clean = params.gatewayTransferId?.trim() ?? ''
+    return /^[a-zA-Z0-9_-]{1,160}$/.test(clean) ? `gateway:${clean}` : null
   }
   if (params.burnTxHash && /^0x[0-9a-fA-F]{64}$/.test(params.burnTxHash.trim())) {
     return `cctp:${params.burnTxHash.trim().toLowerCase()}`
@@ -108,6 +115,7 @@ export async function saveBridgeDelivery(
   )
 
   const addresses = new Set<string>()
+  if (!next.partiesVerified) return ok
   if (next.userAddress && /^0x[0-9a-fA-F]{40}$/.test(next.userAddress)) {
     addresses.add(next.userAddress.toLowerCase())
   }
@@ -146,6 +154,17 @@ export async function listBridgeDeliveriesForUser(
     if (parsed) records.push(parsed)
   }
   return records.sort((a, b) => b.updatedAt - a.updatedAt)
+}
+
+/** What a public read may show: no internal fields, and for a private bridge no amount and no recipient. */
+export function publicBridgeDelivery(record: BridgeDeliveryRecord): BridgeDeliveryRecord {
+  const shown = withoutSourceMessage(record)
+  if (!record.isPrivate) return shown
+  return { ...shown, amount: '', recipientAddress: '', receivedAmount: undefined, expectedMaxFeeUnits: undefined }
+}
+
+export function withoutSourceMessage(record: BridgeDeliveryRecord): BridgeDeliveryRecord {
+  return { ...record, sourceMessage: undefined }
 }
 
 export function isTerminalBridgeStatus(status: BridgeDeliveryStatus): boolean {

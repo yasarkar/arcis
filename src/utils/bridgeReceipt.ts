@@ -17,6 +17,23 @@
 //   2. A pending transfer still carries its source burn hash, so the receipt can
 //      point at the transaction the user actually signed.
 
+const TX_HASH_RE = /^0x[0-9a-fA-F]{64}$/
+
+/**
+ * The source burn that a failed bridge already sent, if any. The transfer is pending then, not failed, and
+ * a retry would pay the recipient twice.
+ */
+export function completedBurnHash(error: unknown): string | undefined {
+  const failed = error as { burnTxHash?: unknown; bridgeResult?: { steps?: unknown } } | null | undefined
+  const steps: any[] = Array.isArray(failed?.bridgeResult?.steps) ? failed.bridgeResult.steps : []
+  for (const step of steps) {
+    if ((step?.name !== 'burn' && step?.name !== 'transfer') || step.state !== 'success') continue
+    const hash = step.txHash || step.transactionHash
+    if (typeof hash === 'string' && TX_HASH_RE.test(hash)) return hash
+  }
+  return typeof failed?.burnTxHash === 'string' && TX_HASH_RE.test(failed.burnTxHash) ? failed.burnTxHash : undefined
+}
+
 export type BridgeReceiptMode = 'direct' | 'gateway'
 
 export interface BridgeReceipt {

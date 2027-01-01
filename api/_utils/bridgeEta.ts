@@ -68,6 +68,9 @@ export function isPlausibleBridgeDurationSec(params: {
   const { mode, speed, sourceChain, durationSec } = params
   if (!Number.isFinite(durationSec) || durationSec < 1) return false
   if (mode === 'gateway') return durationSec <= 120
+  // No delivery is much faster than the finality that Circle waits for.
+  const fastest = Math.max(5, getBridgeEtaBaseline({ mode, speed, sourceChain }).minSec / 4)
+  if (durationSec < fastest) return false
   if (speed === 'FAST') return durationSec <= 600
   if (sourceChain === 'Linea') return durationSec <= 144_000
   return durationSec <= 3_600

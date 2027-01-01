@@ -48,7 +48,7 @@ import {
 import { formatUnits } from 'viem'
 import { formatDynamicAmount } from '../utils/formatNumber'
 import { normalizeAppError } from '../utils/errorNormalizer'
-import { buildBridgeReceipt, resolveBridgeNetReceived } from '../utils/bridgeReceipt'
+import { buildBridgeReceipt, completedBurnHash, resolveBridgeNetReceived } from '../utils/bridgeReceipt'
 import {
   maxBridgeAmount,
   bridgeAmountForPercentage,
@@ -1843,23 +1843,9 @@ export default function BridgeModal({
       setBridgePhase(null)
 
       const failedBridgeResult = err?.bridgeResult
-      const burnedTxHash: string | undefined =
-        failedBridgeResult?.steps?.find(
-          (s: any) =>
-            (s?.name === 'burn' || s?.name === 'transfer') &&
-            s?.state === 'success' &&
-            /^0x[0-9a-fA-F]{64}$/.test(s?.txHash || s?.transactionHash || '')
-        )?.txHash ||
-        failedBridgeResult?.steps?.find(
-          (s: any) =>
-            (s?.name === 'burn' || s?.name === 'transfer') &&
-            s?.state === 'success' &&
-            /^0x[0-9a-fA-F]{64}$/.test(s?.txHash || s?.transactionHash || '')
-        )?.transactionHash ||
-        (burnTxHash && /^0x[0-9a-fA-F]{64}$/.test(burnTxHash) ? burnTxHash : undefined) ||
-        (typeof err?.burnTxHash === 'string' && /^0x[0-9a-fA-F]{64}$/.test(err.burnTxHash)
-          ? err.burnTxHash
-          : undefined)
+      const burnedTxHash =
+        completedBurnHash(err) ||
+        (burnTxHash && /^0x[0-9a-fA-F]{64}$/.test(burnTxHash) ? burnTxHash : undefined)
 
       const candidateMintInFailure = failedBridgeResult?.steps?.find(
         (s: any) =>

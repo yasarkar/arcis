@@ -19,7 +19,7 @@ import {
   cancelAllBridgeDeliveries,
   resetBridgeDeliveryTracking,
 } from '../bridgeDeliveryPoll'
-import { applyConfirmedDelivery } from '../bridge/bridgeDeliveryTracker'
+import { applyConfirmedDelivery, isSameDelivery, pollDestinationDelivery } from '../bridge/bridgeDeliveryTracker'
 
 /** Lets the tracked runner's promise chain advance a few macrotasks. */
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
@@ -205,5 +205,49 @@ describe('bridge delivery poll registry', () => {
         badgeText: 'Failed',
       })
     )
+  })
+})
+
+describe('server tracking', () => {
+  const wallet = '0x1111111111111111111111111111111111111111'
+  const burnTxHash = `0x${'a'.repeat(64)}`
+  const destTxHash = `0x${'b'.repeat(64)}`
+  const params = () => ({
+    isGateway: false, burnTxHash, sourceChain: 'Arc', destChain: 'Base', targetRecipient: wallet, amount: '10',
+    deliveredTokenSymbol: 'USDC', connectedAddress: wallet, isPrivateBridge: true, broadcastId: 'b', networkMode: 'mainnet',
+    signal: new AbortController().signal, setSuccessReceipt: vi.fn(), setIsBridgePending: vi.fn(), updateBroadcast: vi.fn(), onSuccess: vi.fn(),
+  }) as any
+  const delivery = {
+    deliveryKey: `cctp:${burnTxHash}`, sourceChain: 'Arc', destChain: 'Base', amount: '10', tokenSymbol: 'USDC', recipientAddress: wallet,
+    status: 'confirmed', stage: 'confirmed', destTxHash, receivedAmount: '9.9', destFee: '0.01 USDC',
+  } as any
+
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+
+  it('reads only a record of the bridge on screen', () => {
+    expect(isSameDelivery(params(), delivery)).toBe(true)
+    for (const over of [
+      { deliveryKey: `cctp:${destTxHash}` }, { sourceChain: 'Base' }, { destChain: 'Ethereum' }, { amount: '1' }, { tokenSymbol: 'EURC' },
+      { recipientAddress: '0x2222222222222222222222222222222222222222' },
+    ]) expect(isSameDelivery(params(), { ...delivery, ...over }), JSON.stringify(over)).toBe(false)
+  })
+
+  it('registers a private bridge as private and waits for a burn the server cannot see yet', async () => {
+    vi.useFakeTimers()
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ success: false, code: 'SOURCE_NOT_FOUND' }), { status: 404 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ success: true, delivery }), { status: 200 }))
+      .mockImplementation(async () => new Response('{}', { status: 200 }))
+    vi.stubGlobal('fetch', fetchMock)
+    const p = params()
+    const done = pollDestinationDelivery(p)
+    await vi.advanceTimersByTimeAsync(3000)
+    await done
+    expect(fetchMock.mock.calls.filter(([url]) => url === '/api/bridge')).toHaveLength(2)
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toMatchObject({ isPrivate: true, burnTxHash })
+    expect(p.onSuccess).toHaveBeenCalledWith('10', destTxHash)
   })
 })

@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { encodeAbiParameters, encodeEventTopics, parseAbi, zeroAddress, type Hex } from 'viem'
-import { CCTP_CONTRACTS, MAINNET_NETWORKS } from '../../src/config/networks/networkRegistry.js'
+import { bridgeMessage, gatewayMintReceipt, irisMessage, mintReceipt, SPEC_HASH, type BurnSpec } from './helpers/bridgeFixtures.js'
 
 const mockGetTransactionReceipt = vi.fn()
 const mockGetBlockNumber = vi.fn()
@@ -38,22 +37,32 @@ vi.mock('../_utils/historyStore.js', () => ({
 
 import { probeBridgeDeliveryStep } from '../../workflows/bridgeDeliverySteps.js'
 
-const MINT_AND_WITHDRAW_ABI = parseAbi([
-  'event MintAndWithdraw(address indexed mintRecipient, uint256 amount, address indexed mintToken, uint256 feeCollected)',
-])
+const recipient = '0x1111111111111111111111111111111111111111'
+const stranger = '0x2222222222222222222222222222222222222222'
+const burnTxHash = `0x${'a'.repeat(64)}`
+const destTxHash = `0x${'b'.repeat(64)}`
+const otherTxHash = `0x${'c'.repeat(64)}`
 
-const ERC20_TRANSFER_ABI = parseAbi([
-  'event Transfer(address indexed from, address indexed to, uint256 value)',
-])
+const burn = (over: Partial<BurnSpec> = {}): BurnSpec => ({
+  from: 'Arc', to: 'Monad', amount: 10_000_000n, recipient, sender: recipient, nonce: 1n, ...over,
+})
+const atSource = (spec: BurnSpec) => bridgeMessage({ ...spec, nonce: undefined, feeExecuted: undefined })
+const probe = (spec: BurnSpec, over: Record<string, unknown> = {}) =>
+  probeBridgeDeliveryStep({
+    deliveryKey: `cctp:${burnTxHash}`, mode: 'direct', sourceChain: spec.from, destChain: spec.to, amount: '10', tokenSymbol: 'USDC',
+    recipientAddress: recipient, userAddress: recipient, burnTxHash, partiesVerified: true, sourceMessage: atSource(spec), ...over,
+  })
+const stubApi = (json: unknown) => {
+  const mock = vi.fn(async (..._args: unknown[]) => ({ ok: true, status: 200, json: async () => json }))
+  vi.stubGlobal('fetch', mock)
+  return mock
+}
 
 describe('bridgeDeliverySteps — Mainnet & non-Gateway CCTP support (P0-3)', () => {
-  const recipient = '0x1111111111111111111111111111111111111111'
-  const burnTxHash = '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
-  const destTxHash = '0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
-
   beforeEach(() => {
     savedRecords.length = 0
     vi.clearAllMocks()
+    for (const mock of [mockGetTransactionReceipt, mockGetBlockNumber, mockGetLogs]) mock.mockReset()
   })
 
   afterEach(() => {
@@ -61,433 +70,126 @@ describe('bridgeDeliverySteps — Mainnet & non-Gateway CCTP support (P0-3)', ()
   })
 
   it('tracks a Mainnet non-Gateway CCTP v2 bridge (Arc -> Monad) against production Iris and Monad contracts', async () => {
-    const fetchMock = vi.fn(async () => ({
-      ok: true,
-      json: async () => ({
-        messages: [
-          {
-            status: 'complete',
-            forwardTxHash: destTxHash,
-            decodedMessage: {
-              sourceDomain: '26',
-              destinationDomain: '15',
-              nonce: '0x01',
-              messageBody: '0x1234',
-              decodedMessageBody: {
-                mintRecipient: recipient,
-                burnToken: MAINNET_NETWORKS.Arc.tokens.USDC,
-                amount: '10000000',
-              },
-            },
-          },
-        ],
-      }),
-    }))
-    vi.stubGlobal('fetch', fetchMock)
+    const spec = burn()
+    const fetchMock = stubApi({ messages: [irisMessage(spec, { forwardTxHash: destTxHash })] })
+    mockGetTransactionReceipt.mockResolvedValue(mintReceipt(destTxHash, spec))
 
-    const monadUsdc = MAINNET_NETWORKS.Monad.tokens.USDC as Hex
-    const topics = encodeEventTopics({
-      abi: MINT_AND_WITHDRAW_ABI,
-      eventName: 'MintAndWithdraw',
-      args: {
-        mintRecipient: recipient as Hex,
-        mintToken: monadUsdc,
-      },
-    })
-    const data = encodeAbiParameters(
-      [{ type: 'uint256' }, { type: 'uint256' }],
-      [10_000_000n, 0n]
-    )
-
-    mockGetTransactionReceipt.mockResolvedValueOnce({
-      status: 'success',
-      transactionHash: destTxHash,
-      gasUsed: 100_000n,
-      effectiveGasPrice: 1_000_000_000n,
-      logs: [
-        {
-          address: CCTP_CONTRACTS.mainnet.tokenMessenger,
-          topics,
-          data,
-        },
-      ],
-    })
-
-    const result = await probeBridgeDeliveryStep({
-      deliveryKey: `cctp:${burnTxHash}`,
-      mode: 'direct',
-      sourceChain: 'Arc',
-      destChain: 'Monad',
-      amount: '10',
-      tokenSymbol: 'USDC',
-      recipientAddress: recipient,
-      userAddress: recipient,
-      burnTxHash,
-    })
-
+    expect(await probe(spec)).toMatchObject({ done: true, status: 'confirmed', stage: 'confirmed', destTxHash, receivedAmount: '10' })
     expect(fetchMock).toHaveBeenCalledTimes(1)
-    expect(String((fetchMock.mock.calls[0] as any)[0])).toBe(
-      `https://iris-api.circle.com/v2/messages/26?transactionHash=${burnTxHash}`
-    )
-    expect(result).toMatchObject({
-      done: true,
-      status: 'confirmed',
-      stage: 'confirmed',
-      destTxHash,
-      receivedAmount: '10',
-    })
+    expect(String(fetchMock.mock.calls[0][0])).toBe(`https://iris-api.circle.com/v2/messages/26?transactionHash=${burnTxHash}`)
     expect(savedRecords.at(-1)?.destExplorerUrl).toBe(`https://monadscan.com/tx/${destTxHash}`)
   })
 
-  it('tracks a Mainnet Gateway bridge (Arc -> Base) against production Gateway API and Base Mainnet USDC', async () => {
+  it('does not confirm with a mint of another bridge, whoever names it', async () => {
+    const spec = burn()
+    // Same recipient and amount, but an older message.
+    mockGetTransactionReceipt.mockResolvedValue(mintReceipt(otherTxHash, { ...spec, nonce: 9n }))
+    mockGetBlockNumber.mockResolvedValue(50_000n)
+    mockGetLogs.mockResolvedValue([])
+
+    stubApi({ messages: [irisMessage(spec)] })
+    expect(await probe(spec, { mintTxHash: otherTxHash })).toMatchObject({ done: false, status: 'pending' })
+    expect(mockGetTransactionReceipt).toHaveBeenCalled()
+
+    // Circle's answer about a different burn is not read as ours either.
+    stubApi({ messages: [irisMessage(burn({ sender: stranger }), { forwardTxHash: destTxHash })] })
+    expect(await probe(spec)).toMatchObject({ done: false, status: 'pending' })
+    expect(mockSettleServerBridgeHistory).not.toHaveBeenCalled()
+  })
+
+  it('stops at once for a record without a verified source message', async () => {
+    const fetchMock = stubApi({ messages: [] })
+    expect(await probe(burn(), { sourceMessage: undefined })).toMatchObject({ done: true, status: 'pending' })
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  describe('Gateway', () => {
     const transferId = 'gw_mainnet_transfer_123'
-    const fetchMock = vi.fn(async () => ({
-      ok: true,
-      json: async () => ({
-        status: 'confirmed',
-        forwardingDetails: { transactionHash: destTxHash },
-      }),
-    }))
-    vi.stubGlobal('fetch', fetchMock)
-
-    const baseUsdc = MAINNET_NETWORKS.Base.tokens.USDC as Hex
-    const topics = encodeEventTopics({
-      abi: ERC20_TRANSFER_ABI,
-      eventName: 'Transfer',
-      args: {
-        from: zeroAddress,
-        to: recipient as Hex,
-      },
+    const mint = { to: 'Base', mode: 'mainnet' as const, recipient, depositor: recipient, amount: 25_000_000n }
+    const gateway = () => probeBridgeDeliveryStep({
+      deliveryKey: `gateway:${transferId}`, mode: 'gateway', sourceChain: 'Arc', destChain: 'Base', amount: '25', tokenSymbol: 'USDC',
+      recipientAddress: recipient, userAddress: recipient, gatewayTransferId: transferId,
     })
-    const data = encodeAbiParameters([{ type: 'uint256' }], [25_000_000n])
+    const details = { status: 'confirmed', transactionHash: destTxHash, burnIntents: [{ transferSpecHash: SPEC_HASH }] }
 
-    mockGetTransactionReceipt.mockResolvedValueOnce({
-      status: 'success',
-      transactionHash: destTxHash,
-      gasUsed: 80_000n,
-      effectiveGasPrice: 100_000_000n,
-      logs: [
-        {
-          address: baseUsdc,
-          topics,
-          data,
-        },
-      ],
+    it('tracks a Mainnet Gateway bridge (Arc -> Base) against production Gateway API and Base Mainnet USDC', async () => {
+      const fetchMock = stubApi(details)
+      mockGetTransactionReceipt.mockResolvedValue(gatewayMintReceipt(destTxHash, mint))
+
+      expect(await gateway()).toMatchObject({ done: true, status: 'confirmed', stage: 'confirmed', destTxHash, receivedAmount: '25' })
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+      expect(String(fetchMock.mock.calls[0][0])).toBe(`https://gateway-api.circle.com/v1/transfer/${transferId}`)
+      expect(savedRecords.at(-1)?.destExplorerUrl).toBe(`https://basescan.org/tx/${destTxHash}`)
+      expect(savedRecords.at(-1)).toMatchObject({ partiesVerified: true, userAddress: recipient })
+      expect(mockSettleServerBridgeHistory).toHaveBeenCalledOnce()
     })
 
-    const result = await probeBridgeDeliveryStep({
-      deliveryKey: `gateway:${transferId}`,
-      mode: 'gateway',
-      sourceChain: 'Arc',
-      destChain: 'Base',
-      amount: '25',
-      tokenSymbol: 'USDC',
-      recipientAddress: recipient,
-      userAddress: recipient,
-      gatewayTransferId: transferId,
+    it('writes no history row for a wallet that did not pay', async () => {
+      stubApi(details)
+      mockGetTransactionReceipt.mockResolvedValue(gatewayMintReceipt(destTxHash, { ...mint, depositor: stranger }))
+      expect(await gateway()).toMatchObject({ status: 'confirmed' })
+      expect(savedRecords.at(-1).partiesVerified).toBeUndefined()
+      expect(savedRecords.at(-1).userAddress).toBeUndefined()
+      expect(mockSettleServerBridgeHistory).not.toHaveBeenCalled()
     })
-
-    expect(fetchMock).toHaveBeenCalledTimes(1)
-    expect(String((fetchMock.mock.calls[0] as any)[0])).toBe(
-      `https://gateway-api.circle.com/v1/transfer/${transferId}`
-    )
-    expect(result).toMatchObject({
-      done: true,
-      status: 'confirmed',
-      stage: 'confirmed',
-      destTxHash,
-      receivedAmount: '25',
-    })
-    expect(savedRecords.at(-1)?.destExplorerUrl).toBe(`https://basescan.org/tx/${destTxHash}`)
   })
 
   it('keeps Testnet CCTP bridges scoped to sandbox Iris API', async () => {
-    const fetchMock = vi.fn(async () => ({
-      ok: true,
-      json: async () => ({ messages: [] }),
-    }))
-    vi.stubGlobal('fetch', fetchMock)
-
-    const result = await probeBridgeDeliveryStep({
-      deliveryKey: `cctp:${burnTxHash}`,
-      mode: 'direct',
-      sourceChain: 'Arc_Testnet',
-      destChain: 'Base_Sepolia',
-      amount: '5',
-      tokenSymbol: 'USDC',
-      recipientAddress: recipient,
-      userAddress: recipient,
-      burnTxHash,
-    })
-
+    const fetchMock = stubApi({ messages: [] })
+    const result = await probe(burn({ from: 'Arc_Testnet', to: 'Base_Sepolia' }))
     expect(fetchMock).toHaveBeenCalledTimes(1)
-    expect(String((fetchMock.mock.calls[0] as any)[0])).toBe(
-      `https://iris-api-sandbox.circle.com/v2/messages/26?transactionHash=${burnTxHash}`
-    )
+    expect(String(fetchMock.mock.calls[0][0])).toBe(`https://iris-api-sandbox.circle.com/v2/messages/26?transactionHash=${burnTxHash}`)
     expect(result.done).toBe(false)
     expect(result.status).toBe('pending')
   })
 
   it('uses Edge Mainnet non-CREATE2 MessageTransmitterV2 and TokenMessengerV2 contracts (P0-4)', async () => {
-    const fetchMock = vi.fn(async () => ({
-      ok: true,
-      json: async () => ({
-        messages: [
-          {
-            status: 'complete',
-            decodedMessage: {
-              sourceDomain: '26',
-              destinationDomain: '28',
-              nonce: '0x02',
-              messageBody: '0x5678',
-              decodedMessageBody: {
-                mintRecipient: recipient,
-                burnToken: MAINNET_NETWORKS.Arc.tokens.USDC,
-                amount: '15000000',
-              },
-            },
-          },
-        ],
-      }),
-    }))
-    vi.stubGlobal('fetch', fetchMock)
+    const spec = burn({ to: 'Edge', nonce: 2n })
+    stubApi({ messages: [irisMessage(spec)] })
+    mockGetBlockNumber.mockResolvedValue(50_000n)
+    mockGetLogs.mockResolvedValue([{ transactionHash: destTxHash }])
+    mockGetTransactionReceipt.mockResolvedValue(mintReceipt(destTxHash, spec))
 
-    mockGetBlockNumber.mockResolvedValueOnce(50_000n)
-    mockGetLogs.mockResolvedValueOnce([
-      {
-        transactionHash: destTxHash,
-        args: { messageBody: '0x5678' },
-      },
-    ])
-
-    const edgeUsdc = MAINNET_NETWORKS.Edge.tokens.USDC as Hex
-    const topics = encodeEventTopics({
-      abi: MINT_AND_WITHDRAW_ABI,
-      eventName: 'MintAndWithdraw',
-      args: {
-        mintRecipient: recipient as Hex,
-        mintToken: edgeUsdc,
-      },
-    })
-    const data = encodeAbiParameters(
-      [{ type: 'uint256' }, { type: 'uint256' }],
-      [15_000_000n, 0n]
-    )
-
-    mockGetTransactionReceipt.mockResolvedValueOnce({
-      status: 'success',
-      transactionHash: destTxHash,
-      gasUsed: 120_000n,
-      effectiveGasPrice: 1_000_000_000n,
-      logs: [
-        {
-          address: MAINNET_NETWORKS.Edge.cctpContracts!.tokenMessenger,
-          topics,
-          data,
-        },
-      ],
-    })
-
-    const result = await probeBridgeDeliveryStep({
-      deliveryKey: `cctp:${burnTxHash}`,
-      mode: 'direct',
-      sourceChain: 'Arc',
-      destChain: 'Edge',
-      amount: '15',
-      tokenSymbol: 'USDC',
-      recipientAddress: recipient,
-      userAddress: recipient,
-      burnTxHash,
-    })
-
-    expect(mockGetLogs).toHaveBeenCalledWith(
-      expect.objectContaining({
-        address: '0x5b61381Fc9e58E70EfC13a4A97516997019198ee',
-      })
-    )
-    expect(result).toMatchObject({
-      done: true,
-      status: 'confirmed',
-      stage: 'confirmed',
-      destTxHash,
-      receivedAmount: '15',
-    })
-    expect(mockSettleServerBridgeHistory).toHaveBeenCalledWith(
-      expect.objectContaining({ networkMode: 'mainnet', destChain: 'Edge' })
-    )
+    expect(await probe(spec)).toMatchObject({ done: true, status: 'confirmed', stage: 'confirmed', destTxHash, receivedAmount: '10' })
+    expect(mockGetLogs).toHaveBeenCalledWith(expect.objectContaining({ address: '0x5b61381Fc9e58E70EfC13a4A97516997019198ee' }))
+    expect(mockSettleServerBridgeHistory).toHaveBeenCalledWith(expect.objectContaining({ networkMode: 'mainnet', destChain: 'Edge' }))
   })
 
-  it('matches forwarded Mainnet burn amounts exactly via expectedMaxFeeUnits and preserves networkMode', async () => {
-    const fetchMock = vi.fn(async () => ({
-      ok: true,
-      json: async () => ({
-        messages: [
-          {
-            status: 'complete',
-            forwardTxHash: destTxHash,
-            decodedMessage: {
-              sourceDomain: '26',
-              destinationDomain: '0',
-              nonce: '0x03',
-              messageBody: '0x5678',
-              decodedMessageBody: {
-                mintRecipient: recipient,
-                burnToken: MAINNET_NETWORKS.Arc.tokens.USDC,
-                // 5 USDC user amount + 3.5 USDC reserved Ethereum L1 forwarder fee (> 10% + 1 USDC tolerance)
-                amount: '8500000',
-              },
-            },
-          },
-        ],
-      }),
-    }))
-    vi.stubGlobal('fetch', fetchMock)
+  it('settles a forwarded Mainnet burn with the amount that arrived and preserves networkMode', async () => {
+    // 5 USDC for the user + 3.5 USDC reserved for the Ethereum forwarder.
+    const spec = burn({ to: 'Ethereum', amount: 8_500_000n, maxFee: 3_500_000n, feeExecuted: 3_500_000n, nonce: 3n })
+    stubApi({ messages: [irisMessage(spec, { forwardTxHash: destTxHash })] })
+    mockGetTransactionReceipt.mockResolvedValue(mintReceipt(destTxHash, spec))
 
-    const ethUsdc = MAINNET_NETWORKS.Ethereum.tokens.USDC as Hex
-    const topics = encodeEventTopics({
-      abi: MINT_AND_WITHDRAW_ABI,
-      eventName: 'MintAndWithdraw',
-      args: {
-        mintRecipient: recipient as Hex,
-        mintToken: ethUsdc,
-      },
-    })
-    const data = encodeAbiParameters(
-      [{ type: 'uint256' }, { type: 'uint256' }],
-      [5_000_000n, 3_500_000n]
-    )
-
-    mockGetTransactionReceipt.mockResolvedValueOnce({
-      status: 'success',
-      transactionHash: destTxHash,
-      gasUsed: 120_000n,
-      effectiveGasPrice: 20_000_000_000n,
-      logs: [
-        {
-          address: CCTP_CONTRACTS.mainnet.tokenMessenger,
-          topics,
-          data,
-        },
-      ],
-    })
-
-    const result = await probeBridgeDeliveryStep({
-      deliveryKey: `cctp:${burnTxHash}`,
-      mode: 'direct',
-      networkMode: 'mainnet',
-      sourceChain: 'Arc',
-      destChain: 'Ethereum',
-      amount: '5',
-      tokenSymbol: 'USDC',
-      expectedMaxFeeUnits: '3500000',
-      recipientAddress: recipient,
-      userAddress: recipient,
-      burnTxHash,
-    })
-
-    expect(result).toMatchObject({
-      done: true,
-      status: 'confirmed',
-      destTxHash,
-      receivedAmount: '5',
-    })
-    expect(savedRecords.at(-1)).toMatchObject({
-      networkMode: 'mainnet',
-      expectedMaxFeeUnits: '3500000',
-    })
+    const result = await probe(spec, { networkMode: 'mainnet', amount: '5', expectedMaxFeeUnits: '3500000', isPrivate: true })
+    expect(result).toMatchObject({ done: true, status: 'confirmed', destTxHash, receivedAmount: '5' })
+    expect(savedRecords.at(-1)).toMatchObject({ networkMode: 'mainnet', expectedMaxFeeUnits: '3500000' })
     expect(mockSettleServerBridgeHistory).toHaveBeenCalledWith(
-      expect.objectContaining({ networkMode: 'mainnet', destChain: 'Ethereum' })
+      expect.objectContaining({ networkMode: 'mainnet', destChain: 'Ethereum', isPrivate: true })
     )
   })
 
   it('retries eth_getLogs with a 99-block window when a public RPC rejects a 999-block range (Edge/X_Layer)', async () => {
-    const fetchMock = vi.fn(async () => ({
-      ok: true,
-      json: async () => ({
-        messages: [
-          {
-            status: 'complete',
-            decodedMessage: {
-              sourceDomain: '26',
-              destinationDomain: '28',
-              nonce: '0x04',
-              messageBody: '0x9999',
-              decodedMessageBody: {
-                mintRecipient: recipient,
-                burnToken: MAINNET_NETWORKS.Arc.tokens.USDC,
-                amount: '15000000',
-              },
-            },
-          },
-        ],
-      }),
-    }))
-    vi.stubGlobal('fetch', fetchMock)
-
-    mockGetBlockNumber.mockResolvedValueOnce(50_000n)
+    const spec = burn({ to: 'Edge', nonce: 4n })
+    stubApi({ messages: [irisMessage(spec)] })
+    mockGetBlockNumber.mockResolvedValue(50_000n)
     mockGetLogs
       .mockRejectedValueOnce(new Error('You can make eth_getLogs requests with up to a 100 block range'))
-      .mockResolvedValueOnce([
-        {
-          transactionHash: destTxHash,
-          args: { messageBody: '0x9999' },
-        },
-      ])
+      .mockResolvedValueOnce([{ transactionHash: destTxHash }])
+    mockGetTransactionReceipt.mockResolvedValue(mintReceipt(destTxHash, spec))
 
-    const edgeUsdc = MAINNET_NETWORKS.Edge.tokens.USDC as Hex
-    const topics = encodeEventTopics({
-      abi: MINT_AND_WITHDRAW_ABI,
-      eventName: 'MintAndWithdraw',
-      args: {
-        mintRecipient: recipient as Hex,
-        mintToken: edgeUsdc,
-      },
-    })
-    const data = encodeAbiParameters(
-      [{ type: 'uint256' }, { type: 'uint256' }],
-      [15_000_000n, 0n]
-    )
-
-    mockGetTransactionReceipt.mockResolvedValueOnce({
-      status: 'success',
-      transactionHash: destTxHash,
-      gasUsed: 120_000n,
-      effectiveGasPrice: 1_000_000_000n,
-      logs: [
-        {
-          address: MAINNET_NETWORKS.Edge.cctpContracts!.tokenMessenger,
-          topics,
-          data,
-        },
-      ],
-    })
-
-    const result = await probeBridgeDeliveryStep({
-      deliveryKey: `cctp:${burnTxHash}`,
-      mode: 'direct',
-      networkMode: 'mainnet',
-      sourceChain: 'Arc',
-      destChain: 'Edge',
-      amount: '15',
-      tokenSymbol: 'USDC',
-      recipientAddress: recipient,
-      userAddress: recipient,
-      burnTxHash,
-    })
-
+    expect(await probe(spec, { networkMode: 'mainnet' })).toMatchObject({ done: true, status: 'confirmed', destTxHash, receivedAmount: '10' })
     expect(mockGetLogs).toHaveBeenCalledTimes(2)
-    expect(mockGetLogs).toHaveBeenNthCalledWith(
-      2,
-      expect.objectContaining({
-        fromBlock: 48_000n,
-        toBlock: 48_099n,
-      })
-    )
-    expect(result).toMatchObject({
-      done: true,
-      status: 'confirmed',
-      destTxHash,
-      receivedAmount: '15',
-    })
+    expect(mockGetLogs).toHaveBeenNthCalledWith(2, expect.objectContaining({ fromBlock: 48_000n, toBlock: 48_099n }))
+  })
+
+  it('scans the same blocks again when a found receipt could not be read', async () => {
+    const spec = burn({ to: 'Edge' })
+    stubApi({ messages: [irisMessage(spec)] })
+    mockGetBlockNumber.mockResolvedValue(50_000n)
+    mockGetLogs.mockResolvedValue([{ transactionHash: destTxHash }])
+    mockGetTransactionReceipt.mockRejectedValue(new Error('rpc down'))
+    expect(await probe(spec)).toMatchObject({ done: false })
+    expect(savedRecords.at(-1).lastScannedBlock).toBeUndefined()
   })
 })
