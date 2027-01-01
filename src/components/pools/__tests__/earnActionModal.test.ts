@@ -448,7 +448,7 @@ describe('EarnActionModal minimal 2-column Morpho layout', () => {
     // 2) Active deposit on unpriced asset -> shows amount + "USD price unavailable" (never "No active deposit").
     const unpricedHtml = renderToStaticMarkup(
       React.createElement(EarnActionModal, {
-        vault: { ...MORPHO_VAULT, asset: 'MYSTERY', assetPriceUsd: null },
+        vault: { ...MORPHO_VAULT, asset: 'MYSTERY', assetAddress: '0x9999999999999999999999999999999999999999', assetPriceUsd: null },
         position: TEST_POSITION,
         walletAddress: '0xAbCd000000000000000000000000000000001234',
         walletConnected: true,

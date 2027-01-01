@@ -10,6 +10,7 @@ import type { ChainItem } from './ChainSelectorModal'
 import { formatUnits, erc20Abi, isAddress } from 'viem'
 import { getResilientPublicClient, resilientReadContract } from '../../services/rpc'
 import { sortSwapTokensByUsdValue } from '../../utils/swapAmountUtils'
+import { cleanTokenSymbol } from '../../utils/tokenSymbol'
 import {
   getStoredCustomTokens,
   saveCustomToken,
@@ -72,9 +73,9 @@ export function validateCustomErc20Metadata(
   symbol: unknown,
   decimals: unknown,
 ): { symbol: string; decimals: number } | null {
-  const cleanSymbol = typeof symbol === 'string' ? symbol.trim() : ''
+  const cleanSymbol = cleanTokenSymbol(symbol)
   const dec = Number(decimals)
-  if (!cleanSymbol || cleanSymbol.length > 32 || !Number.isInteger(dec) || dec < 0 || dec > 18) {
+  if (!cleanSymbol || !Number.isInteger(dec) || dec < 0 || dec > 18) {
     return null
   }
   return { symbol: cleanSymbol, decimals: dec }
@@ -354,7 +355,7 @@ export const TokenSelectorModal: React.FC<TokenSelectorModalProps> = ({
           const valid = validateCustomErc20Metadata(symbol, decimals)
           if (!valid) {
             setInspectionResult(null)
-            setInspectionError('Token contract returned an invalid symbol or decimals (must be 0–18).')
+            setInspectionError('Token contract returned unsupported decimals (must be 0–18) or a symbol with hidden or look-alike characters.')
             setIsInspecting(false)
             return
           }

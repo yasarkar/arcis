@@ -10,6 +10,9 @@ import {
   formatRatePct as formatPct,
 } from './poolFormatting'
 import { poolWallet } from '../../../services/poolWallet'
+import { marketTrust } from '../../../services/marketTrust'
+import { resolveTokenIcon, type TokenRef } from '../../../config/tokenIdentity'
+import { TokenIcon, UnverifiedTokenNote } from './TokenIcon'
 // src/components/pools/mainnet/BorrowActionModal.tsx
 // Minimal 2-column Morpho-inspired Borrow / Repay / Add Collateral / Close Loan modal for Arc Mainnet.
 
@@ -26,12 +29,8 @@ import {
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { formatUnits } from 'viem'
-import EurcIcon from '../../../assets/Token-Icon/EURC Token.svg'
-import UsdcIcon from '../../../assets/Token-Icon/USDC Token.svg'
-import CirBtcIcon from '../../../assets/Token-Icon/cirBTC Token.svg'
 import { checkCollateral, collateralIndexed, collateralKey, readCollateral, type CollateralStep } from '../../../services/aaveCollateral'
 import { getExplorerTxUrl, getExplorerAddressUrl } from '../../../config/networks/networkRegistry'
-import { getTokenIcon } from '../../../config/tokenIcons'
 import { useBodyScrollLock } from '../../../hooks/useBodyScrollLock'
 import { useLiveTokenPrices } from '../../../hooks/useLiveTokenPrices'
 import {
@@ -169,47 +168,36 @@ const HEALTH_PRESETS = [
   { label: 'Risk 1.25x', hf: 1.25 },
 ] as const
 
-function resolveAssetIcon(symbol: string, logoUri?: string | null): string | undefined {
-  if (logoUri) return logoUri
-  const upper = symbol.trim().toUpperCase()
-  if (upper === 'USDC') return UsdcIcon
-  if (upper === 'EURC') return EurcIcon
-  if (upper === 'CIRBTC' || upper === 'BTC') return CirBtcIcon
-  return getTokenIcon(symbol)
+function TokenCircle({ token, size = 20, ring = false }: { token: TokenRef; size?: number; ring?: boolean }) {
+  const sizeClass = size === 34 ? 'w-[34px] h-[34px]' : 'w-5 h-5'
+  return (
+    <TokenIcon
+      token={token}
+      fontSize={size === 34 ? 11 : 8}
+      className={`${sizeClass} rounded-full bg-[var(--v2-surface-subtle)] object-contain shrink-0 ${ring ? 'ring-2 ring-[var(--v2-surface-solid)]' : ''}`}
+    />
+  )
 }
 
-function TokenCircle({
-  symbol,
-  logoUri,
-  size = 20,
-  ring = false,
-}: {
-  symbol: string
-  logoUri?: string | null
-  size?: number
-  ring?: boolean
-}) {
-  const icon = resolveAssetIcon(symbol, logoUri)
-  const sizeClass = size === 34 ? 'w-[34px] h-[34px]' : 'w-5 h-5'
-  const ringClass = ring ? 'ring-2 ring-[var(--v2-surface-solid)]' : ''
-  if (icon) {
-    return (
-      <img
-        src={icon}
-        alt={symbol}
-        className={`${sizeClass} rounded-full bg-[var(--v2-surface-subtle)] object-contain shrink-0 ${ringClass}`}
-      />
-    )
-  }
+function TokenContract({ token }: { token: TokenRef }) {
   return (
-    <span
-      className={`inline-flex items-center justify-center ${sizeClass} rounded-full font-semibold shrink-0 bg-[var(--v2-accent-soft)] text-[var(--v2-accent-hover)] ${ringClass}`}
-      style={{
-        fontSize: size === 34 ? 11 : 8,
-        fontFamily: 'var(--v2-font-mono)',
-      }}
-    >
-      {symbol.slice(0, 2).toUpperCase()}
+    <span className="inline-flex items-center gap-1.5">
+      {token.address ? (
+        <a
+          href={getExplorerAddressUrl('Arc', token.address, 'mainnet')}
+          target="_blank"
+          rel="noreferrer"
+          title={token.address}
+          className="inline-flex items-center gap-1 text-[var(--v2-accent-hover)] hover:underline rounded-sm v2-focus-ring"
+          style={{ fontFamily: 'var(--v2-font-mono)' }}
+        >
+          <span>{token.symbol} {shortAddress(token.address)}</span>
+          <ExternalLink size={11} />
+        </a>
+      ) : (
+        <span>{token.symbol} · address unavailable</span>
+      )}
+      <UnverifiedTokenNote token={token} />
     </span>
   )
 }
@@ -237,6 +225,7 @@ export function buildBorrowBroadcastDetails(params: {
   collateralSymbol: string
   loanSymbol: string
   tokenSymbol: string
+  token?: TokenRef
   amount: string
   protocol?: string
   txHash?: string
@@ -246,7 +235,7 @@ export function buildBorrowBroadcastDetails(params: {
   return {
     amount: params.amount,
     tokenSymbol: params.tokenSymbol,
-    tokenIcon: resolveAssetIcon(params.tokenSymbol) ?? UsdcIcon,
+    tokenIcon: params.token && resolveTokenIcon(params.token),
     network: 'Arc',
     networkMode: 'mainnet' as const,
     poolName: `${params.collateralSymbol} / ${params.loanSymbol} (${protocolLabel})`,
@@ -329,6 +318,7 @@ export default function BorrowActionModal({
   const [copiedId, setCopiedId] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [receipt, setReceipt] = useState<PoolReceipt | null>(null)
+  const [acceptedCautions, setAcceptedCautions] = useState('')
   const activeAaveCollateral =
     targetIsAave && aaveCollateralList.length > 0
       ? (aaveCollateralList[aaveCollateralIdx] ?? aaveCollateralList[defaultAaveCollateralIdx] ?? aaveCollateralList[0])
@@ -491,8 +481,8 @@ export default function BorrowActionModal({
 
   const aaveBorrowQuote = useMemo(() => {
     if (!target || !targetIsAave || !target.market || awaitingCollateral || target.market.loanAsset.decimals < 0) return null
-    const colPrice = resolveUsdAmount(1, aaveCollateralSymbol, activeAaveCollateral?.priceUsd, tokenPrices)
-    const loanPrice = resolveUsdAmount(1, target.market.loanAsset.symbol, target.market.loanAsset.priceUsd, tokenPrices)
+    const colPrice = resolveUsdAmount(1, activeAaveCollateral?.address, activeAaveCollateral?.priceUsd, tokenPrices)
+    const loanPrice = resolveUsdAmount(1, target.market.loanAsset.address, target.market.loanAsset.priceUsd, tokenPrices)
     const enteredCol = aaveSuppliedStep ? Number.parseFloat(aaveSuppliedStep.amount) || 0 : Number.parseFloat(amount) || 0
     if (target.market.canBorrow === false || !aaveUserReserveState || !loanPrice || !target.market.loanAsset.priceUsd ||
         (!aaveSuppliedStep && enteredCol > 0 && !activeAaveCollateral?.priceUsd)) return null
@@ -514,7 +504,7 @@ export default function BorrowActionModal({
   }, [
     target,
     targetIsAave,
-    aaveCollateralSymbol,
+    activeAaveCollateral?.address,
     activeAaveCollateral?.priceUsd,
     aaveCollateralFactor,
     aaveExistingBorrowable,
@@ -537,14 +527,14 @@ export default function BorrowActionModal({
       const colNum = aaveSuppliedStep ? 0 : Number.parseFloat(amount) || 0
       const borrowNum = aaveBorrowQuote?.borrowNum ?? 0
       if (borrowNum <= 0) return null
-      const loanUsd = resolveUsdAmount(borrowNum, target.market.loanAsset.symbol, target.market.loanAsset.priceUsd, tokenPrices)
-      const colUsd = resolveUsdAmount(colNum, aaveCollateralSymbol, activeAaveCollateral?.priceUsd, tokenPrices)
+      const loanUsd = resolveUsdAmount(borrowNum, target.market.loanAsset.address, target.market.loanAsset.priceUsd, tokenPrices)
+      const colUsd = resolveUsdAmount(colNum, activeAaveCollateral?.address, activeAaveCollateral?.priceUsd, tokenPrices)
       const total = (aaveSpokePosition?.totalCollateralUsd ?? 0) + (colUsd ?? 0)
       if (!loanUsd || total <= 0) return null
       return ((loanUsd + (aaveSpokePosition?.totalDebtUsd ?? 0)) / total) * 100
     }
     return current?.data.ltv != null ? current.data.ltv * 100 : null
-  }, [target, current, aaveSpokePosition, targetIsAave, amount, aaveSuppliedStep, aaveBorrowQuote, aaveCollateralSymbol, activeAaveCollateral?.priceUsd, borrowEstimate, tokenPrices])
+  }, [target, current, aaveSpokePosition, targetIsAave, amount, aaveSuppliedStep, aaveBorrowQuote, activeAaveCollateral?.address, activeAaveCollateral?.priceUsd, borrowEstimate, tokenPrices])
 
   if (!target) return null
 
@@ -592,15 +582,24 @@ export default function BorrowActionModal({
       : loanAction === 'collateral'
         ? collateralSymbol
         : loanSymbol
-  const activeTokenLogo = isAave
-    ? aaveAction === 'borrow'
-      ? collateralLogo
-      : loanLogo
-    : isMarketMode
-      ? collateralLogo
-      : loanAction === 'collateral'
-        ? collateralLogo
-        : loanLogo
+  const loanToken: TokenRef = {
+    symbol: loanSymbol, address: activeMarket?.loanAsset.address ?? activeLoan?.loanAssetAddress, logoUri: loanLogo,
+  }
+  const collateralToken: TokenRef & { priceUsd?: number | null } = {
+    symbol: collateralSymbol,
+    address: isAave ? activeAaveCollateral?.address : activeMarket?.collateralAsset.address ?? activeLoan?.collateralAssetAddress,
+    logoUri: collateralLogo,
+    priceUsd: isAave ? activeAaveCollateral?.priceUsd : activeMarket?.collateralAsset.priceUsd,
+  }
+  const spendsCollateral = isAave ? aaveAction === 'borrow' : isMarketMode || loanAction === 'collateral'
+  const activeToken = spendsCollateral ? collateralToken : loanToken
+  // Only a new loan is gated: repaying, adding collateral and closing must work in any market.
+  const opensLoan = isAave ? aaveAction === 'borrow' : isMarketMode
+  const trust = opensLoan && activeMarket
+    ? marketTrust(activeMarket, isAave && !activeAaveCollateral ? activeMarket.loanAsset : collateralToken)
+    : null
+  const cautionKey = trust?.cautions.length ? JSON.stringify([targetKey, trust.cautions]) : ''
+  const trustReady = !trust?.blocked && (!cautionKey || acceptedCautions === cautionKey)
 
   const numericAmount = Number.parseFloat(amount) || 0
   const isAaveBorrowMode = isAave && aaveAction === 'borrow'
@@ -638,40 +637,36 @@ export default function BorrowActionModal({
   const trustedBy = activeMarket?.trustedBy ?? []
   const outstandingUsd = resolveUsdAmount(
     activeMarket?.totalBorrowedAmount,
-    loanSymbol,
+    loanToken.address,
     activeMarket?.loanAsset.priceUsd,
     tokenPrices
   )
   const totalLiquidityUsd = resolveUsdAmount(
     activeMarket?.totalLiquidityAmount,
-    loanSymbol,
+    loanToken.address,
     activeMarket?.loanAsset.priceUsd,
     tokenPrices
   )
   const marketLiquidityUsd = resolveUsdAmount(
     activeMarket?.liquidityAmount,
-    loanSymbol,
+    loanToken.address,
     activeMarket?.loanAsset.priceUsd,
     tokenPrices
   )
   const totalCollateralUsd =
     activeMarket?.reserveSupplyUsd ?? activeMarket?.totalCollateralUsd ??
-    (isAave ? resolveUsdAmount(activeMarket?.reserveSupplyAmount, loanSymbol, activeMarket?.loanAsset.priceUsd, tokenPrices)
-      : resolveUsdAmount(activeMarket?.totalCollateralAmount, collateralSymbol, activeMarket?.collateralAsset.priceUsd, tokenPrices))
+    (isAave ? resolveUsdAmount(activeMarket?.reserveSupplyAmount, loanToken.address, activeMarket?.loanAsset.priceUsd, tokenPrices)
+      : resolveUsdAmount(activeMarket?.totalCollateralAmount, collateralToken.address, activeMarket?.collateralAsset.priceUsd, tokenPrices))
 
   const inputUsd = resolveUsdAmount(
     numericAmount,
-    activeTokenSymbol,
-    isAaveBorrowMode
-      ? activeAaveCollateral?.priceUsd
-      : activeTokenSymbol === collateralSymbol
-        ? activeMarket?.collateralAsset.priceUsd
-        : activeMarket?.loanAsset.priceUsd,
+    activeToken.address,
+    spendsCollateral ? collateralToken.priceUsd : activeMarket?.loanAsset.priceUsd,
     tokenPrices
   )
   const borrowPreviewUsd = resolveUsdAmount(
     computedBorrowNum,
-    loanSymbol,
+    loanToken.address,
     activeMarket?.loanAsset.priceUsd,
     tokenPrices
   )
@@ -712,6 +707,14 @@ export default function BorrowActionModal({
 
     if (!isEvmSignerReady) {
       setError('Connect an EVM browser wallet (MetaMask, Rabby, or Coinbase) to sign Borrow transactions.')
+      return
+    }
+    if (trust?.blocked) {
+      setError(trust.blocked)
+      return
+    }
+    if (!trustReady) {
+      setError('Confirm the market warnings before borrowing.')
       return
     }
     if (!consent.ready || !validSpend || !spendingAsset) return
@@ -756,6 +759,7 @@ export default function BorrowActionModal({
             collateralSymbol,
             loanSymbol,
             tokenSymbol: loanSymbol,
+            token: loanToken,
             amount: aaveComputedBorrowStr,
             protocol: 'AAVE',
           }),
@@ -831,6 +835,7 @@ export default function BorrowActionModal({
               collateralSymbol,
               loanSymbol,
               tokenSymbol: loanSymbol,
+            token: loanToken,
               amount: result.amount,
               protocol: 'AAVE',
               txHash: result.txHash,
@@ -871,6 +876,7 @@ export default function BorrowActionModal({
               collateralSymbol,
               loanSymbol,
               tokenSymbol: loanSymbol,
+            token: loanToken,
               amount: aaveComputedBorrowStr,
               protocol: 'AAVE',
             }),
@@ -902,6 +908,7 @@ export default function BorrowActionModal({
           collateralSymbol: aaveCollaterals[0]?.symbol || 'Spoke',
           loanSymbol,
           tokenSymbol: loanSymbol,
+            token: loanToken,
           amount: displayAmt,
           protocol: 'AAVE',
         }),
@@ -937,6 +944,7 @@ export default function BorrowActionModal({
             collateralSymbol: aaveCollaterals[0]?.symbol || 'Spoke',
             loanSymbol,
             tokenSymbol: loanSymbol,
+            token: loanToken,
             amount: result.amount,
             protocol: 'AAVE',
             txHash: result.txHash,
@@ -977,6 +985,7 @@ export default function BorrowActionModal({
             collateralSymbol: aaveCollaterals[0]?.symbol || 'Spoke',
             loanSymbol,
             tokenSymbol: loanSymbol,
+            token: loanToken,
             amount: displayAmt,
             protocol: 'AAVE',
           }),
@@ -1033,6 +1042,7 @@ export default function BorrowActionModal({
         collateralSymbol,
         loanSymbol,
         tokenSymbol: broadcastTokenSymbol,
+        token: isMarketMode ? loanToken : activeToken,
         amount: pendingAmount,
         protocol: marketProtocol,
       }),
@@ -1131,6 +1141,7 @@ export default function BorrowActionModal({
           collateralSymbol,
           loanSymbol,
           tokenSymbol: broadcastTokenSymbol,
+        token: isMarketMode ? loanToken : activeToken,
           amount: confirmedResult.amount,
           protocol: marketProtocol,
           txHash: confirmedResult.txHash,
@@ -1175,6 +1186,7 @@ export default function BorrowActionModal({
           collateralSymbol,
           loanSymbol,
           tokenSymbol: broadcastTokenSymbol,
+        token: isMarketMode ? loanToken : activeToken,
           amount: pendingAmount,
           protocol: marketProtocol,
         }),
@@ -1208,7 +1220,7 @@ export default function BorrowActionModal({
           <div className="min-w-0 space-y-2">
             <h3 className="flex items-center gap-2.5 flex-wrap text-xl sm:text-2xl font-semibold text-[var(--v2-ink)] tracking-[-0.02em] leading-none">
               <span className="inline-flex items-center gap-2 min-w-0">
-                <TokenCircle symbol={loanSymbol} logoUri={loanLogo} size={34} />
+                <TokenCircle token={loanToken} size={34} />
                 <span>{loanSymbol}</span>
               </span>
               {isAave ? (
@@ -1221,7 +1233,7 @@ export default function BorrowActionModal({
                     <span className="inline-flex items-center gap-2 min-w-0">
                       <span className="inline-flex items-center -space-x-2">
                         {aaveCollaterals.slice(0, 3).map((c) => (
-                          <TokenCircle key={c.reserveId ?? c.symbol} symbol={c.symbol} logoUri={c.logoUri} size={34} ring />
+                          <TokenCircle key={c.reserveId ?? c.symbol} token={c} size={34} ring />
                         ))}
                       </span>
                       <span className="truncate">
@@ -1237,7 +1249,7 @@ export default function BorrowActionModal({
                     className="inline-block w-px h-5 sm:h-6 shrink-0 bg-[var(--v2-border-strong)]"
                   />
                   <span className="inline-flex items-center gap-2 min-w-0">
-                    <TokenCircle symbol={collateralSymbol} logoUri={collateralLogo} size={34} />
+                    <TokenCircle token={collateralToken} size={34} />
                     <span>{collateralSymbol}</span>
                   </span>
                 </>
@@ -1256,6 +1268,9 @@ export default function BorrowActionModal({
                   {copiedId ? <Check size={12} className="text-[var(--v2-mainnet-text)]" /> : <Copy size={12} />}
                 </button>
               )}
+
+              <TokenContract token={loanToken} />
+              {(!isAave || activeAaveCollateral) && <TokenContract token={collateralToken} />}
 
               <span className="inline-flex items-center gap-1.5 font-medium text-[var(--v2-ink)]">
                 <ChainIcon chainKeyOrIconId={networkName} name={networkName} size={15} />
@@ -1578,7 +1593,7 @@ export default function BorrowActionModal({
                                   key={c.reserveId ?? c.symbol}
                                   className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium text-[var(--v2-ink)] bg-[var(--v2-surface-solid)] border border-[var(--v2-border)]"
                                 >
-                                  <TokenCircle symbol={c.symbol} logoUri={c.logoUri} size={20} />
+                                  <TokenCircle token={c} size={20} />
                                   <span>{c.symbol}</span>
                                   {c.collateralFactor != null && (
                                     <span className="v2-tabular text-[var(--v2-accent-hover)]">
@@ -1795,7 +1810,7 @@ export default function BorrowActionModal({
                             border: active ? '1px solid rgba(11, 83, 191, 0.28)' : '1px solid var(--v2-border)',
                           }}
                         >
-                          <TokenCircle symbol={c.symbol} logoUri={c.logoUri} size={20} />
+                          <TokenCircle token={c} size={20} />
                           <span>{c.symbol}</span>
                         </button>
                       )
@@ -1888,7 +1903,7 @@ export default function BorrowActionModal({
                   maxDecimals={inputDecimals}
                   placeholder="0.00"
                   tokenSymbol={activeTokenSymbol}
-                  tokenIcon={resolveAssetIcon(activeTokenSymbol, activeTokenLogo)}
+                  tokenIcon={resolveTokenIcon(activeToken)}
                   tokenListAvailable={false}
                   balance={!walletConnected ? undefined : primaryBalanceUnavailable ? '—' : cap.max}
                   onMaxClick={walletConnected && !primaryBalanceUnavailable && cap.cap > 0n && !aaveSuppliedStep ? () => handleQuickPercentage(100) : undefined}
@@ -1942,7 +1957,7 @@ export default function BorrowActionModal({
                     isLoading={!isAave && isLoadingPreview}
                     placeholder="0.00"
                     tokenSymbol={loanSymbol}
-                    tokenIcon={resolveAssetIcon(loanSymbol, loanLogo)}
+                    tokenIcon={resolveTokenIcon(loanToken)}
                     tokenListAvailable={false}
                     headerRight={
                       <div
@@ -2228,12 +2243,38 @@ export default function BorrowActionModal({
                 </div>
               )}
 
+              {trust?.blocked && (
+                <div
+                  role="alert"
+                  className="flex items-start gap-2 p-3 rounded-xl text-xs bg-[var(--v2-danger-soft)] border border-[var(--v2-danger)]/25 text-[var(--v2-danger)]"
+                >
+                  <ShieldAlert size={14} className="shrink-0 mt-0.5" />
+                  <span>{trust.blocked}</span>
+                </div>
+              )}
+              {cautionKey && (
+                <div className="p-3 rounded-xl text-xs space-y-2 bg-[var(--v2-testnet-soft)] border border-[var(--v2-testnet)]/25 text-[var(--v2-testnet)]">
+                  <ul className="space-y-1 list-disc pl-4">
+                    {trust!.cautions.map((caution) => <li key={caution}>{caution}</li>)}
+                  </ul>
+                  <label className="flex items-start gap-2 font-semibold cursor-pointer">
+                    <input
+                      type="checkbox"
+                      className="mt-0.5 v2-focus-ring"
+                      checked={acceptedCautions === cautionKey}
+                      disabled={isSubmitting}
+                      onChange={(e) => setAcceptedCautions(e.target.checked ? cautionKey : '')}
+                    />
+                    <span>I checked both token addresses and accept this risk.</span>
+                  </label>
+                </div>
+              )}
               {consent.notice}
               <FintechActionButton
                 surface="light"
                 type="submit"
                 disabled={
-                  !consent.ready || !isEvmSignerReady ||
+                  !trustReady || !consent.ready || !isEvmSignerReady ||
                   isSubmitting || !validSpend ||
                   (isAave
                     ? !aaveReserveId || (aaveAction === "repay" && (!aaveDebt || aaveBorrowPosition?.canRepay === false)) ||
@@ -2253,6 +2294,8 @@ export default function BorrowActionModal({
                   ? 'Connect EVM Wallet'
                   : !isEvmSignerReady
                     ? 'EVM Browser Wallet Required'
+                    : trust?.blocked
+                    ? 'New Loans Blocked'
                     : isAave
                       ? !aaveReserveId
                         ? 'Market Unavailable'

@@ -19,14 +19,11 @@ import {
   XCircle,
 } from 'lucide-react'
 import NetworkArc from '@web3icons/react/icons/networks/NetworkArc'
-import UsdcIcon from '../../../assets/Token-Icon/USDC Token.svg'
-import EurcIcon from '../../../assets/Token-Icon/EURC Token.svg'
-import CirBtcIcon from '../../../assets/Token-Icon/cirBTC Token.svg'
 import { getExplorerAddressUrl } from '../../../config/networks/networkRegistry'
-import { getTokenIcon } from '../../../config/tokenIcons'
 import { classifyHealthFactor, type HealthFactorTier, type PendingLoanNotice } from '../../../services/borrowService'
 import { Tooltip } from '../../common/Tooltip'
 import { ProtocolIcon } from './ProtocolIcon'
+import { TokenIcon, UnverifiedTokenNote } from './TokenIcon'
 import {
   formatApyPct,
   formatAssetAmount,
@@ -143,14 +140,6 @@ function savePositionsOpenPreference(open: boolean): void {
   } catch {
     // Ignore storage errors (private mode / quota).
   }
-}
-
-function resolveBorrowTokenIcon(symbol: string, logoUri?: string | null): string {
-  if (logoUri) return logoUri
-  const upper = symbol.trim().toUpperCase()
-  if (upper === 'EURC') return EurcIcon
-  if (upper === 'CIRBTC' || upper === 'BTC') return CirBtcIcon
-  return getTokenIcon(symbol) ?? UsdcIcon
 }
 
 export default function BorrowPositionsTable({
@@ -519,9 +508,9 @@ export default function BorrowPositionsTable({
                   : 1
                 const isSharedSpoke = spokeShareCount > 1
                 const isRowIndexing = pendingMarketSet.has(row.marketId.toLowerCase())
-                const loanIcon = resolveBorrowTokenIcon(row.loanSymbol, row.loanLogoUri)
-                const collateralIcon = row.collateralSymbol
-                  ? resolveBorrowTokenIcon(row.collateralSymbol, row.collateralLogoUri)
+                const loanToken = { symbol: row.loanSymbol, address: row.loanAddress, logoUri: row.loanLogoUri }
+                const collateralToken = row.collateralSymbol
+                  ? { symbol: row.collateralSymbol, address: row.collateralAddress, logoUri: row.collateralLogoUri }
                   : null
                 const loanUsdLabel = formatUsdValue(row.loanUsd)
                 const collateralUsdLabel = formatUsdValue(row.collateralUsd)
@@ -665,9 +654,8 @@ export default function BorrowPositionsTable({
                         <div className="flex items-center gap-3.5 min-w-0">
                           <div className="relative inline-flex shrink-0">
                             <ProtocolIcon protocol={row.protocol} size={24} />
-                            <img
-                              src={loanIcon}
-                              alt={row.loanSymbol}
+                            <TokenIcon
+                              token={loanToken}
                               className="absolute -bottom-1 -right-1 w-[17px] h-[17px] rounded-full bg-[var(--v2-surface-solid)] ring-2 ring-[var(--v2-surface-solid)] object-contain"
                             />
                           </div>
@@ -675,6 +663,7 @@ export default function BorrowPositionsTable({
                             <span className="text-sm font-semibold text-[var(--v2-ink)] whitespace-nowrap">
                               {formatAssetAmount(row.loanAmount, row.loanSymbol, { mode: 'position' })}
                             </span>
+                            {loanToken.address && <UnverifiedTokenNote token={loanToken} />}
                             <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
                               {loanUsdLabel ? (
                                 <span
@@ -750,9 +739,8 @@ export default function BorrowPositionsTable({
                             <div>
                               {items.length === 1 ? (
                                 <div className="inline-flex items-center gap-2 whitespace-nowrap">
-                                  <img
-                                    src={resolveBorrowTokenIcon(items[0].symbol, items[0].logoUri)}
-                                    alt={items[0].symbol}
+                                  <TokenIcon
+                                    token={items[0]}
                                     className="w-4 h-4 rounded-full bg-[var(--v2-surface-subtle)] shrink-0 object-contain"
                                   />
                                   <span className="text-sm font-medium text-[var(--v2-ink)]">
@@ -763,10 +751,9 @@ export default function BorrowPositionsTable({
                                 <div className="inline-flex items-center gap-2 whitespace-nowrap">
                                   <span className="inline-flex items-center -space-x-1.5 shrink-0">
                                     {items.slice(0, 3).map((item) => (
-                                      <img
+                                      <TokenIcon
                                         key={item.reserveId ?? item.symbol}
-                                        src={resolveBorrowTokenIcon(item.symbol, item.logoUri)}
-                                        alt={item.symbol}
+                                        token={item}
                                         className="w-4 h-4 rounded-full bg-[var(--v2-surface-solid)] ring-1 ring-[var(--v2-surface-solid)] object-contain"
                                       />
                                     ))}
@@ -813,16 +800,16 @@ export default function BorrowPositionsTable({
                         <Tooltip surface="light" portal content={collateralTooltip} position="top" align="start" maxWidth={260}>
                           <div>
                             <div className="inline-flex items-center gap-2 whitespace-nowrap">
-                              {collateralIcon && (
-                                <img
-                                  src={collateralIcon}
-                                  alt={row.collateralSymbol}
+                              {collateralToken && (
+                                <TokenIcon
+                                  token={collateralToken}
                                   className="w-4 h-4 rounded-full bg-[var(--v2-surface-subtle)] shrink-0 object-contain"
                                 />
                               )}
                               <span className="text-sm font-medium text-[var(--v2-ink)]">
                                 {formatPositionAmount(row.collateralAmount)} {row.collateralSymbol}
                               </span>
+                              {collateralToken?.address && <UnverifiedTokenNote token={collateralToken} />}
                             </div>
                             {collateralUsdLabel ? (
                               <span
@@ -917,9 +904,8 @@ export default function BorrowPositionsTable({
                         >
                           <div>
                             <div className="inline-flex items-center gap-2 whitespace-nowrap">
-                              <img
-                                src={loanIcon}
-                                alt={row.loanSymbol}
+                              <TokenIcon
+                                token={loanToken}
                                 className="w-4 h-4 rounded-full bg-[var(--v2-surface-subtle)] shrink-0 object-contain"
                               />
                               <span className="text-sm font-medium text-[var(--v2-ink)]">

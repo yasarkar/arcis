@@ -1,4 +1,5 @@
-import type { EarnVault } from '../../../services/earnService'
+import type { EarnVault, EarnVaultCollateral } from '../../../services/earnService'
+import { isIdleAllocation, registeredTokenPrice, type TokenRef } from '../../../config/tokenIdentity'
 import type { TokenPriceMap } from '../../../services/tokenPriceService'
 export {
   formatApyPct,
@@ -156,9 +157,9 @@ function getSortValue(vault: EarnVault, field: EarnSortField, prices?: TokenPric
     case 'vault':
       return vault.name.toLowerCase()
     case 'deposits':
-      return resolveUsdValue(vault.totalDeposits, vault.asset, prices, vault.assetPriceUsd)
+      return resolveUsdValue(vault.totalDeposits, vault.assetAddress, prices, vault.assetPriceUsd)
     case 'liquidity':
-      return resolveUsdValue(vault.availableLiquidity, vault.asset, prices, vault.assetPriceUsd)
+      return resolveUsdValue(vault.availableLiquidity, vault.assetAddress, prices, vault.assetPriceUsd)
     case 'apy7d':
       return vault.apy7d
     case 'performanceFee':
@@ -220,7 +221,7 @@ export function filterAndSortEarnVaults(
 
     if (q) {
       const collateralText = v.collateral
-        .filter((c) => c.asset.toLowerCase() !== 'idle')
+        .filter((c) => !isIdleAllocation(c))
         .map((c) => c.asset)
         .join(' ')
       const haystack = `${v.name} ${v.curatorName} ${v.protocol} ${v.asset} ${collateralText}`.toLowerCase()
@@ -333,18 +334,25 @@ export function withinUsdRange(value: string | number | null, min: number | null
   return typeof value === 'number' && Number.isFinite(value) && (min === null || value >= min) && (max === null || value <= max)
 }
 
+export const vaultToken = (vault: Pick<EarnVault, 'asset' | 'assetAddress' | 'assetLogoUri'>): TokenRef => ({
+  symbol: vault.asset, address: vault.assetAddress, logoUri: vault.assetLogoUri,
+})
+export const collateralToken = (entry: Pick<EarnVaultCollateral, 'asset' | 'assetAddress' | 'logoUri'>): TokenRef => ({
+  symbol: entry.asset, address: entry.assetAddress, logoUri: entry.logoUri,
+})
+
+/** Takes the token address, not its symbol: a live symbol price belongs to the registered contract only. */
 export function resolveUsdValue(
   amount: number,
-  asset: string,
+  tokenAddress: string | null | undefined,
   prices?: TokenPriceMap | null,
   unitPriceUsd?: number | null
 ): number | null {
   if (!Number.isFinite(amount) || amount === 0) return amount === 0 ? 0 : null
-  const upper = asset.trim().toUpperCase()
   const unit =
     typeof unitPriceUsd === 'number' && Number.isFinite(unitPriceUsd) && unitPriceUsd > 0
       ? unitPriceUsd
-      : prices?.[asset] ?? prices?.[upper] ?? (upper === 'EURC' ? prices?.EUR : undefined)
+      : registeredTokenPrice(tokenAddress, prices)
   if (typeof unit !== 'number' || !Number.isFinite(unit) || unit <= 0) return null
   return amount * unit
 }

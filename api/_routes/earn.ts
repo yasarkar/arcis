@@ -591,7 +591,6 @@ export async function enrichVaultsWithMorpho(
     if (morphoExps.length > 0) {
       const seenAddrs = new Set(
         mergedCollateral
-          .filter((c) => String(c?.asset || '').toLowerCase() !== 'idle')
           .map((c) => String(c?.assetAddress || '').trim().toLowerCase())
           .filter(Boolean)
       )
@@ -601,16 +600,17 @@ export async function enrichVaultsWithMorpho(
         if (seenAddrs.has(exp.assetAddress)) continue
         seenAddrs.add(exp.assetAddress)
         const tok = tokenInfoByAddr.get(exp.assetAddress)
-        if (!tok) continue
+        // An unreadable token is still a risk of the vault: show it with its address and share.
+        if (!tok) incomplete('Morpho token')
         const pct = totalDenom > 0n ? Number((exp.allocatedAssets * 10_000n) / totalDenom) / 10_000 : null
         extras.push({
-          asset: tok.symbol,
+          asset: tok?.symbol ?? 'Unknown',
           assetAddress: exp.assetAddress,
           lltv: 0,
           supplyUsd: 0,
           allocatedAmount: assetScale !== null ? Number(exp.allocatedAssets) / assetScale : null,
           allocationPct: pct,
-          logoUri: tok.logoUri,
+          logoUri: tok?.logoUri ?? null,
         })
       }
       if (extras.length > 0) {

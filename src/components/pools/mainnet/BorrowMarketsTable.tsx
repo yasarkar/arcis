@@ -19,14 +19,13 @@ import {
   X,
 } from 'lucide-react'
 import NetworkArc from '@web3icons/react/icons/networks/NetworkArc'
-import UsdcIcon from '../../../assets/Token-Icon/USDC Token.svg'
-import EurcIcon from '../../../assets/Token-Icon/EURC Token.svg'
 import ArcIcon from '../../../assets/Arc-Icon.svg'
-import { getTokenIcon } from '../../../config/tokenIcons'
 import type { BorrowMarket } from '../../../services/borrowService'
 import type { TokenPriceMap } from '../../../services/tokenPriceService'
 import { Tooltip } from '../../common/Tooltip'
 import { ProtocolIcon } from './ProtocolIcon'
+import { TokenIcon, UnverifiedTokenNote } from './TokenIcon'
+import { preferVerifiedToken, type TokenRef } from '../../../config/tokenIdentity'
 import {
   BORROW_TABLE_COLUMNS,
   DEFAULT_BORROW_COLUMN_ORDER,
@@ -64,14 +63,6 @@ export interface BorrowMarketsTableProps extends CatalogNoticeProps {
   onSelectMarket: (market: BorrowMarket) => void
 }
 
-function resolveTokenIcon(symbol: string, logoUri?: string | null): string | undefined {
-  if (logoUri) return logoUri
-  const upper = symbol.trim().toUpperCase()
-  if (upper === 'USDC') return UsdcIcon
-  if (upper === 'EURC') return EurcIcon
-  return getTokenIcon(symbol)
-}
-
 function toggleStringItem(list: string[], value: string): string[] {
   return list.includes(value) ? list.filter((item) => item !== value) : [...list, value]
 }
@@ -89,28 +80,16 @@ const USD_BADGE_STYLE: React.CSSProperties = {
 }
 
 function TokenBadge({
-  symbol,
-  logoUri,
+  token,
   size = 20,
   showArcBadge = false,
 }: {
-  symbol: string
-  logoUri?: string | null
+  token: TokenRef
   size?: number
   showArcBadge?: boolean
 }) {
-  const icon = resolveTokenIcon(symbol, logoUri)
   const dimClass = size === 24 ? 'w-6 h-6' : 'w-5 h-5'
-  const inner = icon ? (
-    <img src={icon} alt={symbol} className={`${dimClass} rounded-full bg-[var(--v2-surface-subtle)] object-contain shrink-0`} />
-  ) : (
-    <span
-      className={`inline-flex items-center justify-center ${dimClass} rounded-full text-[8px] font-semibold shrink-0 bg-[var(--v2-accent-soft)] text-[var(--v2-accent-hover)]`}
-      style={{ fontFamily: 'var(--v2-font-mono)' }}
-    >
-      {symbol.slice(0, 2).toUpperCase()}
-    </span>
-  )
+  const inner = <TokenIcon token={token} className={`${dimClass} rounded-full bg-[var(--v2-surface-subtle)] object-contain shrink-0`} />
 
   if (!showArcBadge) return inner
   return (
@@ -263,8 +242,8 @@ export default function BorrowMarketsTable({
     const collateralSet = new Set<string>()
     const loanCounts = new Map<string, number>()
     const collateralCounts = new Map<string, number>()
-    const loanLogoBySymbol = new Map<string, string | null>()
-    const collateralLogoBySymbol = new Map<string, string | null>()
+    const loanTokenBySymbol = new Map<string, TokenRef>()
+    const collateralTokenBySymbol = new Map<string, TokenRef>()
 
     for (const m of markets) {
       protocolSet.add(m.protocol.toUpperCase())
@@ -276,11 +255,9 @@ export default function BorrowMarketsTable({
         if (!colSym) continue
         collateralSet.add(colSym)
         collateralCounts.set(colSym, (collateralCounts.get(colSym) ?? 0) + 1)
-        if (!collateralLogoBySymbol.get(colSym) && asset.logoUri) collateralLogoBySymbol.set(colSym, asset.logoUri)
+        collateralTokenBySymbol.set(colSym, preferVerifiedToken(collateralTokenBySymbol.get(colSym), asset))
       }
-      if (!loanLogoBySymbol.get(loanSym) && m.loanAsset.logoUri) {
-        loanLogoBySymbol.set(loanSym, m.loanAsset.logoUri)
-      }
+      loanTokenBySymbol.set(loanSym, preferVerifiedToken(loanTokenBySymbol.get(loanSym), m.loanAsset))
     }
 
     return {
@@ -289,8 +266,8 @@ export default function BorrowMarketsTable({
       collaterals: [...collateralSet].sort((a, b) => a.localeCompare(b)),
       loanCounts,
       collateralCounts,
-      loanLogoBySymbol,
-      collateralLogoBySymbol,
+      loanTokenBySymbol,
+      collateralTokenBySymbol,
     }
   }, [markets])
 
@@ -528,7 +505,7 @@ export default function BorrowMarketsTable({
                               >
                                 {checked ? '✓' : ''}
                               </span>
-                              <TokenBadge symbol={asset} logoUri={facets.loanLogoBySymbol.get(asset)} showArcBadge />
+                              <TokenBadge token={facets.loanTokenBySymbol.get(asset) ?? { symbol: asset }} showArcBadge />
                               <span className="truncate font-medium">{asset}</span>
                             </span>
                             <span className="text-xs v2-tabular shrink-0 text-[var(--v2-ink-muted)]">
@@ -645,7 +622,7 @@ export default function BorrowMarketsTable({
                               >
                                 {checked ? '✓' : ''}
                               </span>
-                              <TokenBadge symbol={sym} logoUri={facets.collateralLogoBySymbol.get(sym)} showArcBadge />
+                              <TokenBadge token={facets.collateralTokenBySymbol.get(sym) ?? { symbol: sym }} showArcBadge />
                               <span className="truncate font-medium">{sym}</span>
                             </span>
                             <span className="text-xs v2-tabular shrink-0 text-[var(--v2-ink-muted)]">
@@ -830,7 +807,7 @@ export default function BorrowMarketsTable({
                                   >
                                     {checked ? '✓' : ''}
                                   </span>
-                                  <TokenBadge symbol={sym} logoUri={facets.collateralLogoBySymbol.get(sym)} />
+                                  <TokenBadge token={facets.collateralTokenBySymbol.get(sym) ?? { symbol: sym }} />
                                   <span className="truncate">{sym}</span>
                                 </span>
                                 <span className="v2-tabular text-[var(--v2-ink-muted)]">
@@ -1317,26 +1294,15 @@ export default function BorrowMarketsTable({
 
                       if (col.id === 'loan') {
                         const isAave = market.protocol.toUpperCase() === 'AAVE'
-                        const loanIcon = resolveTokenIcon(market.loanAsset.symbol, market.loanAsset.logoUri)
                         return (
                           <td key={col.id} className={cellBase}>
                             <div className="flex items-center gap-3.5 min-w-0">
                               <div className="relative inline-flex shrink-0">
                                 <ProtocolIcon protocol={market.protocol} size={24} />
-                                {loanIcon ? (
-                                  <img
-                                    src={loanIcon}
-                                    alt={market.loanAsset.symbol}
-                                    className="absolute -bottom-1 -right-1 w-[17px] h-[17px] rounded-full bg-[var(--v2-surface-solid)] ring-2 ring-[var(--v2-surface-solid)] object-contain"
-                                  />
-                                ) : (
-                                  <span
-                                    className="absolute -bottom-1 -right-1 inline-flex items-center justify-center w-[17px] h-[17px] rounded-full text-[7px] font-semibold ring-2 ring-[var(--v2-surface-solid)] bg-[var(--v2-accent-soft)] text-[var(--v2-accent-hover)]"
-                                    style={{ fontFamily: 'var(--v2-font-mono)' }}
-                                  >
-                                    {market.loanAsset.symbol.slice(0, 2).toUpperCase()}
-                                  </span>
-                                )}
+                                <TokenIcon
+                                  token={market.loanAsset}
+                                  className="absolute -bottom-1 -right-1 w-[17px] h-[17px] rounded-full bg-[var(--v2-surface-solid)] ring-2 ring-[var(--v2-surface-solid)] object-contain"
+                                />
                               </div>
                               <div className="flex flex-col min-w-0">
                                 <div className="flex items-center gap-1.5 min-w-0">
@@ -1352,6 +1318,10 @@ export default function BorrowMarketsTable({
                                     </span>
                                   )}
                                 </div>
+                                <UnverifiedTokenNote token={market.loanAsset} />
+                                {market.listed === false && (
+                                  <span className="text-[10px] font-semibold text-[var(--v2-danger)]">Not listed by Morpho</span>
+                                )}
                                 {isAave && market.spokeName && (
                                   <span
                                     className="text-[10px] text-[var(--v2-ink-muted)] truncate"
@@ -1388,8 +1358,9 @@ export default function BorrowMarketsTable({
                               {multiCollaterals.map((c) => (
                                 <div key={`${market.marketId}-${c.reserveId ?? c.symbol}`} className="flex items-center justify-between gap-3">
                                   <span className="inline-flex items-center gap-1.5 text-[var(--v2-ink)]">
-                                    <TokenBadge symbol={c.symbol} logoUri={c.logoUri} size={20} />
+                                    <TokenBadge token={c} size={20} />
                                     <span>{c.symbol}</span>
+                                    <UnverifiedTokenNote token={c} />
                                   </span>
                                   <span className="v2-tabular text-[var(--v2-accent-hover)] font-medium">
                                     {c.collateralFactor != null ? `${formatPct(c.collateralFactor, 2)} CF` : '—'}
@@ -1406,8 +1377,7 @@ export default function BorrowMarketsTable({
                                     {multiCollaterals.slice(0, 3).map((c) => (
                                       <TokenBadge
                                         key={`${market.marketId}-ic-${c.reserveId ?? c.symbol}`}
-                                        symbol={c.symbol}
-                                        logoUri={c.logoUri}
+                                        token={c}
                                         size={24}
                                       />
                                     ))}
@@ -1464,12 +1434,14 @@ export default function BorrowMarketsTable({
                             <Tooltip surface="light" portal content={collateralTooltip} position="top" maxWidth={260}>
                               <div className="inline-flex items-center gap-2 min-w-0 max-w-full">
                                 <TokenBadge
-                                  symbol={market.collateralAsset.symbol}
-                                  logoUri={market.collateralAsset.logoUri}
+                                  token={market.collateralAsset}
                                   size={24}
                                 />
-                                <span className="text-sm font-semibold text-[var(--v2-ink)] truncate">
+                                <span className="flex flex-col gap-0.5 min-w-0">
+                                  <span className="text-sm font-semibold text-[var(--v2-ink)] truncate">
                                   {market.collateralAsset.symbol}
+                                </span>
+                                  <UnverifiedTokenNote token={market.collateralAsset} />
                                 </span>
                               </div>
                             </Tooltip>

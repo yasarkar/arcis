@@ -1,5 +1,7 @@
 import { usePoolDialog, usePoolTabs } from './poolAccessibility'
-import { resolveUsdValue as resolveUsdAmount } from './earnTableConfig'
+import { collateralToken, resolveUsdValue as resolveUsdAmount, vaultToken } from './earnTableConfig'
+import { TokenIcon, UnverifiedTokenNote } from './TokenIcon'
+import { impersonatesToken, isIdleAllocation, resolveTokenIcon, shortTokenAddress } from '../../../config/tokenIdentity'
 import {
   formatAssetAmount,
   formatCompactAmount,
@@ -22,14 +24,10 @@ import {
 } from 'lucide-react'
 import { createElement, useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
-import EurcIcon from '../../../assets/Token-Icon/EURC Token.svg'
-import UsdcIcon from '../../../assets/Token-Icon/USDC Token.svg'
-import CirBtcIcon from '../../../assets/Token-Icon/cirBTC Token.svg'
 import aaveIcon from '../../../assets/protocols/aave.svg'
 import vedaIcon from '../../../assets/protocols/veda.svg'
 import CircleIcon from '../../../assets/swap-routers/circle.svg'
 import { getExplorerAddressUrl, getExplorerTxUrl } from '../../../config/networks/networkRegistry'
-import { getTokenIcon } from '../../../config/tokenIcons'
 import { useBodyScrollLock } from '../../../hooks/useBodyScrollLock'
 import { useLiveTokenPrices } from '../../../hooks/useLiveTokenPrices'
 import { useWalletTestnetBalances } from '../../../hooks/useWalletTestnetBalances'
@@ -75,14 +73,7 @@ export interface EarnActionModalProps {
 
 type InfoTab = 'overview' | 'exposure' | 'risk'
 
-function resolveAssetIcon(symbol: string, logoUri?: string | null): string | undefined {
-  if (logoUri) return logoUri
-  const upper = symbol.trim().toUpperCase()
-  if (upper === 'USDC') return UsdcIcon
-  if (upper === 'EURC') return EurcIcon
-  if (upper === 'CIRBTC' || upper === 'BTC') return CirBtcIcon
-  return getTokenIcon(symbol)
-}
+const TOKEN_ROW_ICON = 'w-5 h-5 rounded-full bg-[var(--v2-surface-subtle)] object-contain shrink-0'
 
 const MORPHO_BADGE_SCRIPT_SRC = 'https://brand.morpho.org/snippet.js'
 function PoweredByMorphoBadge() {
@@ -204,39 +195,6 @@ export function PoweredByProtocolBadge({ protocol }: { protocol: string }) {
   )
 }
 
-function TokenCircle({
-  symbol,
-  logoUri,
-  size = 20,
-}: {
-  symbol: string
-  logoUri?: string | null
-  size?: number
-}) {
-  const icon = resolveAssetIcon(symbol, logoUri)
-  const sizeClass = size === 34 ? 'w-[34px] h-[34px]' : 'w-5 h-5'
-  if (icon) {
-    return (
-      <img
-        src={icon}
-        alt={symbol}
-        className={`${sizeClass} rounded-full bg-[var(--v2-surface-subtle)] object-contain shrink-0`}
-      />
-    )
-  }
-  return (
-    <span
-      className={`inline-flex items-center justify-center ${sizeClass} rounded-full font-semibold shrink-0 bg-[var(--v2-accent-soft)] text-[var(--v2-accent-hover)]`}
-      style={{
-        fontSize: size === 34 ? 11 : 8,
-        fontFamily: 'var(--v2-font-mono)',
-      }}
-    >
-      {symbol.slice(0, 2).toUpperCase()}
-    </span>
-  )
-}
-
 function formatUtcDate(unixSeconds: number | null | undefined): string {
   if (unixSeconds === null || unixSeconds === undefined || !Number.isFinite(unixSeconds) || unixSeconds <= 0) return '—'
   return new Date(unixSeconds * 1000).toLocaleDateString('en-US', {
@@ -262,7 +220,7 @@ function shortAddress(value: string): string {
 }
 
 export function buildEarnBroadcastDetails(
-  vault: Pick<EarnVault, 'name' | 'protocol' | 'asset' | 'currentApy'> & { assetLogoUri?: string | null },
+  vault: Pick<EarnVault, 'name' | 'protocol' | 'asset' | 'assetAddress' | 'currentApy'> & { assetLogoUri?: string | null },
   action: 'deposit' | 'withdraw',
   amount: string,
   extra?: { txHash?: string; explorerUrl?: string }
@@ -270,7 +228,7 @@ export function buildEarnBroadcastDetails(
   return {
     amount,
     tokenSymbol: vault.asset,
-    tokenIcon: resolveAssetIcon(vault.asset, vault.assetLogoUri) ?? UsdcIcon,
+    tokenIcon: resolveTokenIcon(vaultToken(vault)),
     network: 'Arc',
     networkMode: 'mainnet' as const,
     poolName: `${vault.name} (${formatProtocolLabel(vault.protocol)})`,
@@ -363,7 +321,7 @@ export default function EarnActionModal({
   const sortedCollateral = useMemo(() => {
     if (!vault) return []
     return vault.collateral
-      .filter((c) => c.asset.trim().toLowerCase() !== 'idle')
+      .filter((c) => !isIdleAllocation(c))
       .slice()
       .sort((a, b) => ((b.allocationPct ?? -1) - (a.allocationPct ?? -1)) || (b.supplyUsd - a.supplyUsd))
   }, [vault])
@@ -402,7 +360,10 @@ export default function EarnActionModal({
   const rawStatus = String(vault.status || vault.liquidityStatus || '').trim().toLowerCase()
   const isVaultActive = ['', 'active', 'low_liquidity'].includes(rawStatus)
   const isEvmSignerReady = Boolean(walletConnected && provider && authSource !== 'passkey' && authSource !== 'ucw')
-  const assetIcon = resolveAssetIcon(vault.asset, vault.assetLogoUri) ?? UsdcIcon
+  // Withdrawing stays possible: only new money is kept away from a token that borrows a known name.
+  const fakeAsset = action === 'deposit' && impersonatesToken(vaultToken(vault))
+    ? `The token named ${vault.asset} in this vault (${shortTokenAddress(vault.assetAddress)}) is not the ${vault.asset} registered on Arc. Deposits are blocked.`
+    : null
   const isSentinelGuarded = Boolean(vault.circleGuarded || vault.circleSentinel)
 
   const assetDec = Math.max(0, vault.assetDecimals)
@@ -426,9 +387,11 @@ export default function EarnActionModal({
       (!requiresHealthPreview || withdrawal.before !== null))
   const canSubmitAmount = vault.assetDecimals >= 0 && permitted && !(action === 'withdraw' && unknownBalance) &&
     cap.accepts(amount) && Boolean(spending.data && !spending.data.gasShort)
-  const isSubmitDisabled = !consent.ready || !isVaultActive || !hasReserveId || !isEvmSignerReady || isSubmitting || !canSubmitAmount
+  const isSubmitDisabled = fakeAsset !== null || !consent.ready || !isVaultActive || !hasReserveId || !isEvmSignerReady || isSubmitting || !canSubmitAmount
   const submitDisabledReason = isSubmitting || !isSubmitDisabled
     ? null
+    : fakeAsset
+    ? fakeAsset
     : !isVaultActive
       ? 'This vault is currently not active.'
       : !hasReserveId
@@ -465,14 +428,14 @@ export default function EarnActionModal({
                                     ? 'Collateral health factor is unavailable for this Aave V4 withdrawal.'
                                     : 'Complete the required fields to continue.'
 
-  const totalDepositsUsd = resolveUsdAmount(vault.totalDeposits, vault.asset, tokenPrices, vault.assetPriceUsd)
-  const availableLiquidityUsd = resolveUsdAmount(vault.availableLiquidity, vault.asset, tokenPrices, vault.assetPriceUsd)
+  const totalDepositsUsd = resolveUsdAmount(vault.totalDeposits, vault.assetAddress, tokenPrices, vault.assetPriceUsd)
+  const availableLiquidityUsd = resolveUsdAmount(vault.availableLiquidity, vault.assetAddress, tokenPrices, vault.assetPriceUsd)
   const positionUsd = walletConnected
     ? (isAave && aaveSupplyPosition?.balanceUsd != null
         ? aaveSupplyPosition.balanceUsd
-        : resolveUsdAmount(depositedBalance, vault.asset, tokenPrices, vault.assetPriceUsd))
+        : resolveUsdAmount(depositedBalance, vault.assetAddress, tokenPrices, vault.assetPriceUsd))
     : null
-  const inputUsd = resolveUsdAmount(numericAmount, vault.asset, tokenPrices, vault.assetPriceUsd)
+  const inputUsd = resolveUsdAmount(numericAmount, vault.assetAddress, tokenPrices, vault.assetPriceUsd)
   const nativeApy = isAave ? vault.currentApy : vault.nativeApy
   const hasNativeApy = nativeApy != null && Number.isFinite(nativeApy)
   const yieldRate = hasNativeApy ? nativeApy : (Number.isFinite(vault.currentApy) ? vault.currentApy : null)
@@ -487,7 +450,7 @@ export default function EarnActionModal({
         : Math.max(0, depositedBalance - numericAmount)
       : null
 
-  const idleEntryFromCollateral = vault.collateral.find((c) => c.asset.trim().toLowerCase() === 'idle')
+  const idleEntryFromCollateral = vault.collateral.find(isIdleAllocation)
   const idlePct =
     vault.idleAllocationPct !== null
       ? vault.idleAllocationPct
@@ -497,7 +460,7 @@ export default function EarnActionModal({
   const idleAmount = vault.idleAssets
   const idleUsd =
     idleAmount !== null && idleAmount > 0
-      ? resolveUsdAmount(idleAmount, vault.asset, tokenPrices, vault.assetPriceUsd)
+      ? resolveUsdAmount(idleAmount, vault.assetAddress, tokenPrices, vault.assetPriceUsd)
       : idleEntryFromCollateral && idleEntryFromCollateral.supplyUsd > 0
         ? idleEntryFromCollateral.supplyUsd
         : null
@@ -555,6 +518,10 @@ export default function EarnActionModal({
     setError(null)
     setReceipt(null)
 
+    if (fakeAsset) {
+      setError(fakeAsset)
+      return
+    }
     if (!consent.ready || vault.assetDecimals < 0 || !permitted || !spending.data || spending.data.gasShort) return
     if (!isVaultActive) {
       setError('Vault is not active.')
@@ -747,9 +714,8 @@ export default function EarnActionModal({
             <h3 className="flex items-center gap-3.5 flex-wrap text-xl sm:text-2xl font-semibold text-[var(--v2-ink)] tracking-[-0.02em] leading-none">
               <span className="relative inline-flex shrink-0">
                 <ProtocolIcon protocol={vault.protocol} size={28} />
-                <img
-                  src={assetIcon}
-                  alt={vault.asset}
+                <TokenIcon
+                  token={vaultToken(vault)}
                   className="absolute -bottom-1 -right-1 w-[19px] h-[19px] rounded-full bg-[var(--v2-surface-solid)] ring-2 ring-[var(--v2-surface-solid)] object-contain"
                 />
               </span>
@@ -792,6 +758,8 @@ export default function EarnActionModal({
                   <ExternalLink size={12} />
                 </a>
               </span>
+
+              <UnverifiedTokenNote token={vaultToken(vault)} />
 
               <span className="inline-flex items-center gap-1.5 font-medium text-[var(--v2-ink)]">
                 <ChainIcon chainKeyOrIconId={networkName} name={networkName} size={15} />
@@ -1082,7 +1050,7 @@ export default function EarnActionModal({
                         {sortedCollateral.map((c, idx) => {
                           const cUsd =
                             c.allocatedAmount != null && c.allocatedAmount > 0
-                              ? resolveUsdAmount(c.allocatedAmount, vault.asset, tokenPrices, vault.assetPriceUsd)
+                              ? resolveUsdAmount(c.allocatedAmount, vault.assetAddress, tokenPrices, vault.assetPriceUsd)
                               : c.supplyUsd > 0
                                 ? c.supplyUsd
                                 : null
@@ -1095,8 +1063,9 @@ export default function EarnActionModal({
                           return (
                             <div key={`${c.assetAddress || c.asset}-${c.lltv}-${idx}`} className="flex items-center justify-between gap-2">
                               <div className="inline-flex items-center gap-2 min-w-0">
-                                <TokenCircle symbol={c.asset} logoUri={c.logoUri} size={20} />
+                                <TokenIcon token={collateralToken(c)} className={TOKEN_ROW_ICON} />
                                 <span className="font-medium text-[var(--v2-ink)] truncate">{c.asset}</span>
+                                <UnverifiedTokenNote token={collateralToken(c)} />
                                 {c.lltv > 0 && (
                                   <span
                                     className="px-1.5 py-0.5 rounded-full text-[9px] font-semibold v2-tabular shrink-0 bg-[var(--v2-accent-soft)] text-[var(--v2-accent-hover)]"
@@ -1116,7 +1085,7 @@ export default function EarnActionModal({
                         {hasIdle && (
                           <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--v2-border)]">
                             <div className="inline-flex items-center gap-2 min-w-0">
-                              <TokenCircle symbol={vault.asset} logoUri={vault.assetLogoUri} size={20} />
+                              <TokenIcon token={vaultToken(vault)} className={TOKEN_ROW_ICON} />
                               <span className="font-medium text-[var(--v2-ink)] truncate">Idle ({vault.asset})</span>
                             </div>
                             <div className="inline-flex items-center gap-2 shrink-0 v2-tabular">
@@ -1236,6 +1205,11 @@ export default function EarnActionModal({
                   Connect an EVM browser wallet to sign on Arc. Passkey and Circle wallets cannot sign here.
                 </p>
               )}
+              {fakeAsset && (
+                <p role="alert" className="text-xs px-3 py-2 rounded-lg border bg-[var(--v2-danger-soft)] border-[var(--v2-danger)]/25 text-[var(--v2-danger)]">
+                  {fakeAsset}
+                </p>
+              )}
               {/* Deposit / Withdraw Switch */}
               <div className="grid grid-cols-2 p-1 rounded-full bg-[var(--v2-surface-subtle)] border border-[var(--v2-border)]">
                 {(['deposit', 'withdraw'] as const).map((tab) => {
@@ -1274,7 +1248,7 @@ export default function EarnActionModal({
                 maxDecimals={assetDec}
                 placeholder="0.00"
                 tokenSymbol={vault.asset}
-                tokenIcon={resolveAssetIcon(vault.asset, vault.assetLogoUri)}
+                tokenIcon={resolveTokenIcon(vaultToken(vault))}
                 tokenListAvailable={false}
                 balance={walletConnected ? (balanceUnavailable ? '—' : cap.max) : undefined}
                 onMaxClick={walletConnected && !balanceUnavailable && maxAvailable > 0 ? () => handleQuickPercentage(100) : undefined}

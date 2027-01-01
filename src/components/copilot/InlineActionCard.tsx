@@ -2111,7 +2111,7 @@ export default function InlineActionCard({
         const earnAmountNum = amountStr ? Number(amountStr) : Number.NaN
         const earnFiatUsd =
           Number.isFinite(earnAmountNum) && earnAmountNum > 0
-            ? resolveUsdValue(earnAmountNum, asset, earnUnitPrice === null ? tokenPrices : null, earnUnitPrice)
+            ? resolveUsdValue(earnAmountNum, data.assetAddress, earnUnitPrice === null ? tokenPrices : null, earnUnitPrice)
             : null
         const fiat =
           earnFiatUsd !== null

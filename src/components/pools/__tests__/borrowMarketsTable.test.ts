@@ -145,7 +145,11 @@ describe('borrowTableConfig — Morpho 14-column filtering and sorting', () => {
   })
 
   it('prices each asset and counts a shared Aave Hub only once', () => {
-    const [usdc, eurc] = all.map(m => ({ ...m, totalLiquidityAmount: 100, protocol: 'AAVE', hubAddress: '0x1' }))
+    const registered: Record<string, string> = { USDC: '0x3600000000000000000000000000000000000000', EURC: '0xbEf5f6d51CB62b58e6A8f77868681825C6fe21c1' }
+    const [usdc, eurc] = all.map(m => ({
+      ...m, totalLiquidityAmount: 100, protocol: 'AAVE', hubAddress: '0x1',
+      loanAsset: { ...m.loanAsset, address: registered[m.loanAsset.symbol] },
+    }))
     expect(stableLiquidity([usdc, eurc, { ...eurc, marketId: 'second-spoke' }]).total).toBeCloseTo(210)
     expect(stableLiquidity([{ ...eurc, loanAsset: { ...eurc.loanAsset, priceUsd: null } }])).toEqual({ total: null, missing: 1 })
   })

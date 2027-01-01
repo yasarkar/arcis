@@ -17,13 +17,17 @@ import { attachMainnetPoolsPreview } from '../copilotMainnetPoolsPreview'
 const WALLET = '0x1111111111111111111111111111111111111111'
 const MAIN = '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
 const FOREX = '0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
+// The registered Arc Mainnet contracts: a token with one of these names at another address is refused.
+const ADDRESS: Record<string, string> = {
+  USDC: '0x3600000000000000000000000000000000000000', EURC: '0xbEf5f6d51CB62b58e6A8f77868681825C6fe21c1', WETH: '0x128cC466B61f542da60c70e3aA11c10e19B84EDB', cirBTC: '0x171A4217b86A807A64eB94757Db6849fb4bDbAA0',
+}
 const vault = (asset: string, currentApy: number, protocol = 'AAVE') => ({
   id: `v-${protocol}-${asset}`, vaultAddress: '0x' + (protocol + asset).split('').map((c) => c.charCodeAt(0).toString(16)).join('').padEnd(40, '0').slice(0, 40),
-  aaveReserveId: protocol === 'AAVE' ? `r-${asset}` : null, name: `Core ${asset}`, protocol, asset, currentApy, totalDeposits: 1000, availableLiquidity: 500, status: 'active',
+  aaveReserveId: protocol === 'AAVE' ? `r-${asset}` : null, name: `Core ${asset}`, protocol, asset, assetAddress: ADDRESS[asset], currentApy, totalDeposits: 1000, availableLiquidity: 500, status: 'active',
 })
 const market = (loan: string, collateral: string[], spokeName: string, spokeAddress: string, borrowApy: number) => ({
-  marketId: `m-${spokeName}-${loan}`, protocol: 'AAVE', spokeName, spokeAddress, loanAsset: { symbol: loan }, borrowApy, lltv: 0.8, liquidityFormatted: '1',
-  collateralAsset: { symbol: collateral[0] }, collateralAssets: collateral.map((symbol) => ({ symbol, reserveId: `r-${symbol}`, canSupply: true })),
+  marketId: `m-${spokeName}-${loan}`, protocol: 'AAVE', spokeName, spokeAddress, loanAsset: { symbol: loan, address: ADDRESS[loan] }, borrowApy, lltv: 0.8, liquidityFormatted: '1',
+  collateralAsset: { symbol: collateral[0], address: ADDRESS[collateral[0]] }, collateralAssets: collateral.map((symbol) => ({ symbol, address: ADDRESS[symbol], reserveId: `r-${symbol}`, canSupply: true })),
 })
 const supply = (symbol: string, spokeName = 'Main', isCollateral = false) => ({ symbol, spokeName, reserveId: `r-${spokeName}-${symbol}`, balance: 60, balanceFormatted: '60', isCollateral })
 const loan = (symbol: string, spokeName: string, spokeAddress: string) => ({ symbol, spokeName, spokeAddress, marketId: `m-${spokeName}-${symbol}`, debt: 5 })
