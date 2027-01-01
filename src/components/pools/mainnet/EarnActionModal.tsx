@@ -5,6 +5,7 @@ import { poolWallet } from '../../../services/poolWallet'
 // Minimal 2-column Morpho-inspired Deposit / Withdraw / Claim Rewards modal for all Arc Mainnet Earn vaults (Morpho, Veda, Aave V4).
 import {
   AlertTriangle,
+  CheckCircle2,
   ExternalLink,
   Gift,
   Lock,
@@ -18,7 +19,7 @@ import CirBtcIcon from '../../../assets/Token-Icon/cirBTC Token.svg'
 import aaveIcon from '../../../assets/protocols/aave.svg'
 import vedaIcon from '../../../assets/protocols/veda.svg'
 import CircleIcon from '../../../assets/swap-routers/circle.svg'
-import { getExplorerAddressUrl } from '../../../config/networks/networkRegistry'
+import { getExplorerAddressUrl, getExplorerTxUrl } from '../../../config/networks/networkRegistry'
 import { getTokenIcon } from '../../../config/tokenIcons'
 import { useBodyScrollLock } from '../../../hooks/useBodyScrollLock'
 import { useLiveTokenPrices } from '../../../hooks/useLiveTokenPrices'
@@ -26,8 +27,7 @@ import { useWalletTestnetBalances } from '../../../hooks/useWalletTestnetBalance
 import { previewAaveWithdrawal, type AaveSpokePosition, type AaveUserReserveState, PreviousTransaction, PendingTransaction, executeAaveAction, type AaveUserSupply } from '../../../services/aaveV4Service'
 import { useMorphoConsent } from './MorphoConsent'
 import { usePoolBalance } from '../../../hooks/usePoolBalance'
-import { assertPoolBalance, decimalText, limitAmount } from '../../../services/poolAmounts'
-import { formatGasReserveNotice } from '../../../services/gasReserve'
+import { assertPoolBalance, decimalText, limitAmount, poolGasReserveNotice } from '../../../services/poolAmounts'
 import {
   executeEarnClaimRewards,
   executeEarnDeposit,
@@ -40,13 +40,11 @@ import {
 import type { TokenPriceMap } from '../../../services/tokenPriceService'
 import { formatBroadcastErrorMessage, normalizeAppError } from '../../../utils/errorNormalizer'
 import { recordPoolAction, recordRewardClaim, type PoolReceipt } from '../../../services/poolReceipt'
-import { poolActionLabels } from '../../../utils/poolAction'
 import { useBroadcast } from '../../BroadcastNotification'
 import { ChainIcon } from '../../common/ChainIcon'
 import { Tooltip } from '../../common/Tooltip'
 import { AssetInputPanel } from '../../fintech/AssetInputPanel'
 import { FintechActionButton } from '../../fintech/FintechActionButton'
-import { UnifiedSuccessReceipt } from '../../fintech/UnifiedSuccessReceipt'
 import { ProtocolIcon } from './ProtocolIcon'
 
 export interface EarnActionModalProps {
@@ -272,6 +270,15 @@ function formatUtcDate(unixSeconds: number | null | undefined): string {
   })
 }
 
+function formatUtcDateTime(value: string): string {
+  const ms = Date.parse(value)
+  if (!Number.isFinite(ms)) return value
+  const d = new Date(ms)
+  const date = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
+  const time = d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'UTC' })
+  return `${date}, ${time} UTC`
+}
+
 function shortAddress(value: string): string {
   if (!value || value.length < 12) return value
   return `${value.slice(0, 6)}…${value.slice(-4)}`
@@ -386,6 +393,7 @@ export default function EarnActionModal({
   const [preview, setPreview] = useState<{
     key: string
     data?: Awaited<ReturnType<typeof previewAaveWithdrawal>>
+    error?: string
   } | null>(null)
   const needsPreview = isAaveVault && action === 'withdraw' && walletConnected && Boolean(vault?.aaveReserveId) &&
     withdrawableBalance > 0 && (useMax || Number(amount) > 0)
@@ -396,7 +404,7 @@ export default function EarnActionModal({
     const timer = setTimeout(() => {
       previewAaveWithdrawal({ sender: walletAddress, reserveId: vault.aaveReserveId!, amount, max: useMax })
         .then(data => { if (active) setPreview({ key: previewKey, data }) })
-        .catch(() => { if (active) setPreview({ key: previewKey }) })
+        .catch(err => { if (active) setPreview({ key: previewKey, error: err instanceof Error ? err.message : undefined }) })
     }, 300)
     return () => { active = false; clearTimeout(timer) }
   }, [previewKey, needsPreview, vault?.aaveReserveId, walletAddress, amount, useMax])
@@ -429,9 +437,9 @@ export default function EarnActionModal({
   const isUsingAaveMaxWithdraw = isAave && action === 'withdraw' && useMax && amount === cap.max &&
     aaveSupplyPosition?.balanceFormatted === aaveSupplyPosition?.withdrawableFormatted
   const isExceeding = amount !== '' && !cap.accepts(amount)
-  const maxReserveNotice = spending.data && action === 'deposit' ? formatGasReserveNotice({
-    reserveUnits: spending.data.reserve, nativeDecimals: 18, nativeSymbol: 'USDC', chainLabel: 'Arc',
-  }) : null
+  const maxReserveNotice = action === 'deposit'
+    ? poolGasReserveNotice(spending.data, amount, assetDec)
+    : null
   const requiresHealthPreview = Boolean(aaveSupplyPosition?.isCollateral && aaveSpokePosition?.totalDebtUsd !== 0)
   const permitted = !isAave || (action === 'deposit'
     ? vault.canSupply !== false && aaveReserveState != null
@@ -439,6 +447,44 @@ export default function EarnActionModal({
       (!requiresHealthPreview || withdrawal.before !== null))
   const canSubmitAmount = vault.assetDecimals >= 0 && permitted && !(action === 'withdraw' && unknownBalance) &&
     cap.accepts(amount) && Boolean(spending.data && !spending.data.gasShort)
+  const isSubmitDisabled = !consent.ready || !isVaultActive || !hasReserveId || !isEvmSignerReady || isSubmitting || !canSubmitAmount
+  const submitDisabledReason = isSubmitting || !isSubmitDisabled
+    ? null
+    : !isVaultActive
+      ? 'This vault is currently not active.'
+      : !hasReserveId
+        ? 'This Aave V4 market is missing its reserve identifier.'
+        : !walletConnected
+          ? 'Connect an EVM browser wallet to continue.'
+          : !isEvmSignerReady
+            ? 'Switch to an EVM browser wallet (MetaMask, Rabby, or Coinbase) to sign on Arc.'
+            : !consent.ready
+              ? 'Accept the Morpho terms above before continuing.'
+              : vault.assetDecimals < 0
+                ? 'Asset decimals are unavailable for this vault.'
+                : action === 'withdraw' && unknownBalance
+                  ? 'Your vault position could not be read. Refresh and try again.'
+                  : !spending.data
+                    ? (spending.loading ? 'Checking wallet balance and Arc USDC gas reserve…' : 'Unable to read wallet balance or Arc USDC gas reserve.')
+                    : spending.data.gasShort
+                      ? 'Insufficient native USDC on Arc Mainnet for gas fees.'
+                      : isAave && action === 'deposit' && vault.canSupply === false
+                        ? 'Deposits are currently disabled for this Aave V4 reserve.'
+                        : isAave && action === 'deposit' && aaveReserveState == null
+                          ? 'Aave V4 reserve limits are still loading or unavailable.'
+                          : isAave && action === 'withdraw' && vault.canWithdraw === false
+                            ? 'Withdrawals are currently disabled for this Aave V4 reserve.'
+                            : amount.trim() === '' || numericAmount <= 0
+                              ? (action === 'deposit' ? `Enter a ${vault.asset} amount to deposit.` : `Enter a ${vault.asset} amount to withdraw.`)
+                              : !cap.accepts(amount)
+                                ? (action === 'deposit'
+                                    ? (cap.cap <= 0n ? `No spendable ${vault.asset} available after gas reserve.` : `Amount exceeds your available limit (${cap.max} ${vault.asset}).`)
+                                    : (cap.cap <= 0n ? `No withdrawable ${vault.asset} balance available.` : `Amount exceeds your withdrawable limit (${cap.max} ${vault.asset}).`))
+                                : isAave && action === 'withdraw' && withdrawal == null
+                                  ? (preview?.key === previewKey ? (preview.error || 'Aave V4 withdrawal risk preview failed or would leave an unsafe health factor.') : 'Checking Aave V4 withdrawal risk preview…')
+                                  : isAave && action === 'withdraw' && requiresHealthPreview && withdrawal?.before === null
+                                    ? 'Collateral health factor is unavailable for this Aave V4 withdrawal.'
+                                    : 'Complete the required fields to continue.'
 
   const totalDepositsUsd = resolveUsdAmount(vault.totalDeposits, vault.asset, tokenPrices, vault.assetPriceUsd)
   const availableLiquidityUsd = resolveUsdAmount(vault.availableLiquidity, vault.asset, tokenPrices, vault.assetPriceUsd)
@@ -502,6 +548,7 @@ export default function EarnActionModal({
     e.preventDefault()
     if (isSubmitting) return
     setError(null)
+    setReceipt(null)
 
     if (!consent.ready || vault.assetDecimals < 0 || !permitted || !spending.data || spending.data.gasShort) return
     if (!isVaultActive) {
@@ -638,6 +685,7 @@ export default function EarnActionModal({
     if (!consent.ready || isClaiming || !isEvmSignerReady) return
     setIsClaiming(true)
     setError(null)
+    setReceipt(null)
     try {
       const res = await executeEarnClaimRewards({
         provider: poolWallet(provider, walletAddress, vault.protocol),
@@ -680,7 +728,7 @@ export default function EarnActionModal({
         aria-hidden="true"
       />
 
-      <div className="pool-dialog modal-unzoom-100 relative w-full max-w-[820px] my-auto max-h-[calc(100vh-2rem)] overflow-y-auto rounded-2xl p-5 sm:p-6 z-10">
+      <div className="pool-dialog modal-unzoom-100 relative w-full max-w-[880px] my-auto max-h-[calc(100vh-2rem)] overflow-y-auto rounded-2xl p-5 sm:p-6 z-10">
         {/* ── Header (Minimal Hero) ── */}
         <div className="flex items-start justify-between gap-3 pb-4 border-b border-[var(--v2-border)]">
           <div className="min-w-0 space-y-2">
@@ -751,28 +799,7 @@ export default function EarnActionModal({
           </button>
         </div>
 
-        {receipt ? (
-          <div className="pt-5 max-w-[460px] mx-auto">
-            <UnifiedSuccessReceipt
-              surface="light"
-              type="pool_action"
-              poolReceipt={receipt}
-              title={poolActionLabels[receipt.action.action]}
-              subtitle={`${vault.name} · Arc · Confirmed`}
-              method={receipt.action.protocol}
-              networkFee={receipt.networkFee}
-              actionButtonText="Back to vault"
-              network="Arc"
-              networkIconId="arc"
-              txHash={receipt.txHash || undefined}
-              explorerUrl={receipt.explorerUrl || undefined}
-              isInline
-              onActionAgain={() => setReceipt(null)}
-              onClose={onClose}
-            />
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_366px] gap-5 pt-5 items-start">
+        <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_396px] gap-5 pt-5 items-start">
             {/* ── LEFT COLUMN: Compact Vault Context ── */}
             <div className="space-y-3.5 min-w-0">
               {/* 2×2 KPI Grid */}
@@ -926,16 +953,18 @@ export default function EarnActionModal({
                         </span>
                       </Tooltip>
                     </div>
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[var(--v2-ink-muted)]">Idle Liquidity</span>
-                      <span className="v2-tabular font-semibold text-[var(--v2-accent-hover)]">
-                        {idleAmount !== null
-                          ? `${formatCompactAmount(idleAmount)} ${vault.asset}${idlePct !== null ? ` (${formatSmartPct(idlePct)})` : ''}`
-                          : idlePct !== null
-                            ? formatSmartPct(idlePct)
-                            : '—'}
-                      </span>
-                    </div>
+                    {!isVeda && !isAave && (
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[var(--v2-ink-muted)]">Idle Liquidity</span>
+                        <span className="v2-tabular font-semibold text-[var(--v2-accent-hover)]">
+                          {idleAmount !== null
+                            ? `${formatCompactAmount(idleAmount)} ${vault.asset}${idlePct !== null ? ` (${formatSmartPct(idlePct)})` : ''}`
+                            : idlePct !== null
+                              ? formatSmartPct(idlePct)
+                              : '—'}
+                        </span>
+                      </div>
+                    )}
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-[var(--v2-ink-muted)]">Created On</span>
                       <span className="v2-tabular font-semibold text-[var(--v2-ink)]">
@@ -1145,69 +1174,99 @@ export default function EarnActionModal({
                 fiatEstimate={inputUsd !== null ? `≈ ${formatCompactUsd(inputUsd)} USD` : ''}
                 disabled={isSubmitting || spending.loading}
                 error={isExceeding && numericAmount > 0}
-                gasReserveNotice={amount ? maxReserveNotice : null}
+                gasReserveNotice={maxReserveNotice}
               />
 
-              {/* Morpho-Style Summary Rows */}
+              {/* Summary Rows (unique to the action form; vault-level metrics live in the KPI grid & Overview tab) */}
+              {(unknownBalance ||
+                projectedPosition !== null ||
+                vault.warnings.length > 0 ||
+                !isAave ||
+                Boolean(vault.asOf) ||
+                estYearlyYield !== null ||
+                (isAave && walletConnected)) && (
               <div className="rounded-xl p-3.5 space-y-2 text-xs bg-[#F7FAFF] border border-[var(--v2-border)] text-[var(--v2-ink-muted)]">
-                <div className="flex items-center justify-between gap-2">
-                  <span>Your Position</span>
-                  <span className="v2-tabular font-semibold text-[var(--v2-ink)]">
-                    {unknownBalance ? 'Asset value unavailable' : projectedPosition !== null
-                      ? `${formatCompactAmount(depositedBalance)} → ${formatCompactAmount(projectedPosition)} ${vault.asset}`
-                      : walletConnected
-                        ? `${formatCompactAmount(depositedBalance)} ${vault.asset}`
-                        : '—'}
-                  </span>
-                </div>
+                {(unknownBalance || projectedPosition !== null) && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span>Your Position</span>
+                    <span className="v2-tabular font-semibold text-right text-[var(--v2-ink)]">
+                      {unknownBalance
+                        ? 'Asset value unavailable'
+                        : `${formatCompactAmount(depositedBalance)} → ${formatCompactAmount(projectedPosition)} ${vault.asset}`}
+                    </span>
+                  </div>
+                )}
                 {vault.warnings.map(w => <p key={w} role="status" className="text-[var(--v2-testnet)]">{w}</p>)}
-                <div>Variable APY · Current {formatPct(vault.currentApy)}</div>
-                <div>Native APY {formatPct(nativeApy)} · Reward share {formatSmartPct(vault.rewardShare)}</div>
-                <div>7d average {formatPct(vault.apy7d)} · 30d average {formatPct(vault.apy30d)}</div>
-                {vault.asOf && <div>As of {vault.asOf}</div>}
-                <div>Management fee {formatSmartPct(vault.managementFee)}</div>
+                {!isAave && (
+                  <>
+                    <div className="flex items-center justify-between gap-2">
+                      <span>Native APY</span>
+                      <span className="v2-tabular font-semibold text-right text-[var(--v2-ink)]">
+                        {formatPct(nativeApy)}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span>Reward share</span>
+                      <span className="v2-tabular font-semibold text-right text-[var(--v2-ink)]">
+                        {formatSmartPct(vault.rewardShare)}
+                      </span>
+                    </div>
+                  </>
+                )}
+                {vault.asOf && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span>As of</span>
+                    <span className="v2-tabular font-semibold text-right text-[var(--v2-ink)]">
+                      {formatUtcDateTime(vault.asOf)}
+                    </span>
+                  </div>
+                )}
                 {estYearlyYield !== null && (
                   <div className="flex items-center justify-between gap-2">
                     <span>Est. yearly native yield</span>
-                    <span className="v2-tabular font-semibold text-[var(--v2-mainnet-text)]">
+                    <span className="v2-tabular font-semibold text-right text-[var(--v2-mainnet-text)]">
                       {formatCompactAmount(estYearlyYield)} {vault.asset}
                     </span>
                   </div>
                 )}
-                <div className="flex items-center justify-between gap-2">
-                  <span>{feeLabel}</span>
-                  <span className="v2-tabular font-semibold text-[var(--v2-ink)]">
-                    {formatSmartPct(vault.performanceFee)}
-                  </span>
-                </div>
                 {isAave && walletConnected && action === 'deposit' && (
-                  <div>Supply limit {aaveReserveState?.suppliable ?? '—'} {vault.asset}</div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span>Supply limit</span>
+                    <span className="v2-tabular font-semibold text-right text-[var(--v2-ink)]">
+                      {aaveReserveState?.suppliable ?? '—'} {vault.asset}
+                    </span>
+                  </div>
                 )}
                 {isAave && action === 'withdraw' && walletConnected && (
-                  <div role="status" className="space-y-1 v2-tabular text-[var(--v2-ink)]">
+                  <div role="status" className="space-y-2 v2-tabular">
                     {withdrawal ? <>
-                      <div>Health factor {withdrawal.before ?? '—'} → {withdrawal.after ?? '—'}</div>
-                      <div>Risk premium {formatSmartPct(withdrawal.premiumBefore)} → {formatSmartPct(withdrawal.premiumAfter)}</div>
-                    </> : needsPreview ? (preview?.key === previewKey ? 'Withdrawal preview unavailable' : 'Checking withdrawal risk…') : null}
+                      <div className="flex items-center justify-between gap-2">
+                        <span>Health factor</span>
+                        <span className="font-semibold text-right text-[var(--v2-ink)]">
+                          {withdrawal.before ?? '—'} → {withdrawal.after ?? '—'}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span>Risk premium</span>
+                        <span className="font-semibold text-right text-[var(--v2-ink)]">
+                          {formatSmartPct(withdrawal.premiumBefore)} → {formatSmartPct(withdrawal.premiumAfter)}
+                        </span>
+                      </div>
+                    </> : needsPreview ? (preview?.key === previewKey ? (
+                      <div className="text-[var(--v2-danger)] font-medium">{preview.error || 'Withdrawal preview unavailable'}</div>
+                    ) : 'Checking withdrawal risk…') : null}
                   </div>
                 )}
                 {isAave && action === 'withdraw' && walletConnected && (
                   <div className="flex items-center justify-between gap-2">
                     <span>Withdrawable</span>
-                    <span className="v2-tabular font-semibold text-[var(--v2-ink)]">
+                    <span className="v2-tabular font-semibold text-right text-[var(--v2-ink)]">
                       {formatCompactAmount(withdrawableBalance)} {vault.asset}
                     </span>
                   </div>
                 )}
-                {action === 'withdraw' && (
-                  <div className="flex items-center justify-between gap-2">
-                    <span>Available Liquidity</span>
-                    <span className="v2-tabular font-semibold text-[var(--v2-accent-hover)]">
-                      {formatCompactAmount(vault.availableLiquidity)} {vault.asset}
-                    </span>
-                  </div>
-                )}
               </div>
+              )}
 
               {/* Veda Protocol Specific Disclosure */}
               {isVeda && (
@@ -1240,6 +1299,35 @@ export default function EarnActionModal({
                 </div>
               )}
 
+              {receipt && (
+                <div
+                  role="status"
+                  className="flex items-start gap-2.5 p-3 rounded-xl text-xs bg-[var(--v2-mainnet-soft)] border border-[var(--v2-mainnet)]/25 text-[var(--v2-mainnet-text)]"
+                >
+                  <CheckCircle2 size={14} className="shrink-0 mt-0.5" aria-hidden="true" />
+                  <div className="min-w-0 space-y-1">
+                    <p className="font-medium leading-snug">
+                      {receipt.action.action === 'claim_rewards'
+                        ? 'Rewards claimed successfully.'
+                        : receipt.action.action === 'earn_withdraw'
+                          ? (receipt.action.gross ? `Withdrew ${receipt.action.gross} ${receipt.symbol} successfully.` : 'Withdrawal confirmed.')
+                          : (receipt.action.gross ? `Deposited ${receipt.action.gross} ${receipt.symbol} successfully.` : 'Deposit confirmed.')}
+                    </p>
+                    {(receipt.explorerUrl || receipt.txHash) && (
+                      <a
+                        href={receipt.explorerUrl || getExplorerTxUrl('Arc', receipt.txHash)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 font-semibold underline underline-offset-2 text-[var(--v2-mainnet-text)] hover:opacity-80 v2-focus-ring rounded"
+                      >
+                        <span>View on Explorer</span>
+                        <ExternalLink size={12} aria-hidden="true" />
+                      </a>
+                    )}
+                  </div>
+                </div>
+              )}
+
               {error && (
                 <div
                   role="alert"
@@ -1250,35 +1338,46 @@ export default function EarnActionModal({
                 </div>
               )}
 
-              <FintechActionButton
-                surface="light"
-                type="submit"
-                disabled={!consent.ready || !isVaultActive || !hasReserveId || !isEvmSignerReady || isSubmitting || !canSubmitAmount}
-                loading={isSubmitting}
-                loadingText={
-                  isAave && stepText
-                    ? stepText
-                    : action === 'deposit'
-                      ? 'Signing & Depositing…'
-                      : 'Signing & Withdrawing…'
-                }
+              <Tooltip
+                content={submitDisabledReason}
+                disabled={!submitDisabledReason}
+                position="top"
+                align="center"
+                maxWidth={300}
+                className="w-full"
               >
-                {!isVaultActive
-                  ? 'Vault is not active'
-                  : !hasReserveId
-                    ? 'Market Unavailable'
-                    : !walletConnected
-                      ? 'Connect EVM Wallet'
-                      : !isEvmSignerReady
-                        ? 'EVM Browser Wallet Required'
-                        : isExceeding
-                          ? `Insufficient ${vault.asset} Balance`
-                          : action === 'deposit'
-                            ? `Deposit ${numericAmount > 0 ? `${amount} ` : ''}${vault.asset}`
-                            : isUsingAaveMaxWithdraw
-                              ? `Withdraw MAX ${vault.asset}`
-                              : `Withdraw ${numericAmount > 0 ? `${amount} ` : ''}${vault.asset}`}
-              </FintechActionButton>
+                <div className="w-full">
+                  <FintechActionButton
+                    surface="light"
+                    type="submit"
+                    disabled={isSubmitDisabled}
+                    loading={isSubmitting}
+                    loadingText={
+                      isAave && stepText
+                        ? stepText
+                        : action === 'deposit'
+                          ? 'Signing & Depositing…'
+                          : 'Signing & Withdrawing…'
+                    }
+                  >
+                    {!isVaultActive
+                      ? 'Vault is not active'
+                      : !hasReserveId
+                        ? 'Market Unavailable'
+                        : !walletConnected
+                          ? 'Connect EVM Wallet'
+                          : !isEvmSignerReady
+                            ? 'EVM Browser Wallet Required'
+                            : isExceeding
+                              ? `Insufficient ${vault.asset} Balance`
+                              : action === 'deposit'
+                                ? `Deposit ${numericAmount > 0 ? `${amount} ` : ''}${vault.asset}`
+                                : isUsingAaveMaxWithdraw
+                                  ? `Withdraw MAX ${vault.asset}`
+                                  : `Withdraw ${numericAmount > 0 ? `${amount} ` : ''}${vault.asset}`}
+                  </FintechActionButton>
+                </div>
+              </Tooltip>
 
               {(isMorpho || isAave || isVeda) && (
                 <div className="w-full pt-0.5">
@@ -1287,7 +1386,6 @@ export default function EarnActionModal({
               )}
             </form>
           </div>
-        )}
       </div>
     </div>,
     document.body

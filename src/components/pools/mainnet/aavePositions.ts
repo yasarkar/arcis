@@ -3,9 +3,16 @@ import type { EarnVault } from '../../../services/earnService'
 import type { BorrowMarket } from '../../../services/borrowService'
 
 export function aaveSupplyVault(aavePos: AaveUserSupply, vaults: EarnVault[]): EarnVault {
+  const assetLower = aavePos.assetAddress.toLowerCase()
+  const spokeLower = aavePos.spokeAddress.toLowerCase()
+  const hubLower = aavePos.hubAddress?.toLowerCase()
+  // Secondary spokes (e.g. Forex EURC) share Hub metrics with the primary Hub catalog vault.
   const catalog = vaults.find(v => v.aaveReserveId === aavePos.reserveId &&
-    v.spokeAddress?.toLowerCase() === aavePos.spokeAddress.toLowerCase() &&
-    v.assetAddress.toLowerCase() === aavePos.assetAddress.toLowerCase())
+    v.spokeAddress?.toLowerCase() === spokeLower &&
+    v.assetAddress.toLowerCase() === assetLower) ??
+    (hubLower ? vaults.find(v => v.protocol.toUpperCase() === 'AAVE' &&
+      v.vaultAddress.toLowerCase() === hubLower &&
+      v.assetAddress.toLowerCase() === assetLower) : undefined)
   return {
     ...catalog,
     id: `aave:5042:${aavePos.reserveId}`,
@@ -19,7 +26,8 @@ export function aaveSupplyVault(aavePos: AaveUserSupply, vaults: EarnVault[]): E
     liquidityStatus: catalog?.liquidityStatus ?? 'unknown', performanceFee: catalog?.performanceFee ?? null,
     managementFee: catalog?.managementFee ?? null, curatorName: 'Aave DAO', curatorImage: null,
     curatorVerified: true, circleGuarded: false, circleSentinel: false, warnings: [], collateral: catalog?.collateral ?? [],
-    status: 'active', asOf: null, creationTimestamp: null, idleAssets: null, idleAllocationPct: null,
+    status: 'active', asOf: catalog?.asOf ?? null, creationTimestamp: catalog?.creationTimestamp ?? null,
+    idleAssets: catalog?.idleAssets ?? null, idleAllocationPct: catalog?.idleAllocationPct ?? null,
   }
 }
 

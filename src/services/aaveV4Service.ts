@@ -16,6 +16,7 @@ export interface AaveUserSupply {
   reserveId: string
   spokeName: string
   spokeAddress: string
+  hubAddress?: string
   symbol: string
   assetAddress: string
   decimals: number
@@ -108,10 +109,11 @@ export async function previewAaveWithdrawal(params: { sender: string; reserveId:
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ ...params, action: 'preview-withdraw' }), signal: AbortSignal.timeout(12000),
   })
-  const { preview } = await res.json()
-  if (!res.ok || !preview || !Number.isFinite(preview.premiumBefore) || !Number.isFinite(preview.premiumAfter) ||
+  const json = await res.json().catch(() => null)
+  const preview = json?.preview
+  if (!res.ok || !preview || preview.errorReason || !Number.isFinite(preview.premiumBefore) || !Number.isFinite(preview.premiumAfter) ||
       (preview.before !== null && (!Number.isFinite(preview.after) || preview.after <= 1))) {
-    throw new Error('Withdrawal risk preview unavailable or unsafe.')
+    throw new Error(preview?.errorReason || json?.error || 'Withdrawal risk preview unavailable or unsafe.')
   }
   return preview as { before: number | null; after: number | null; premiumBefore: number; premiumAfter: number }
 }
@@ -126,7 +128,7 @@ export async function requestAaveExecutionPlan(params: AaveIntent): Promise<Aave
       action: params.action,
       reserveId: params.reserveId,
       sender: params.sender,
-      ...(params.max ? { max: true } : { amount: params.amount }),
+      ...(params.max ? { max: true, ...(params.amount ? { amount: params.amount } : {}) } : { amount: params.amount }),
       ...(typeof params.useAsCollateral === 'boolean' ? { useAsCollateral: params.useAsCollateral } : {}),
     }),
     signal: AbortSignal.timeout(15_000),

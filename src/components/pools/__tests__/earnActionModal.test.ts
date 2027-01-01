@@ -22,7 +22,7 @@ const mockArcBalance = vi.hoisted(() => ({
 }))
 
 vi.mock('../../../hooks/usePoolBalance', () => ({
-  usePoolBalance: () => ({ data: { balance: 59000n, spendable: 9000n, gasShort: false, reserve: 50000000000000000n } }),
+  usePoolBalance: () => ({ data: { balance: 59000n, spendable: 9000n, gasShort: false, paysGasFromAsset: true, reserve: 50000000000000000n } }),
 }))
 vi.mock('../../../hooks/useWalletTestnetBalances', () => ({
   useWalletTestnetBalances: () => ({
@@ -233,6 +233,8 @@ describe('EarnActionModal minimal 2-column Morpho layout', () => {
     expect(html).toContain('10%')
     expect(html).toContain('5.20M USDC (5%)')
     expect(html).toContain('Jun 12, 2026')
+    expect(html).toContain('Dec 22, 2026, 10:00 UTC')
+    expect(html).not.toContain('2026-12-22T10:00:00Z')
 
     // Right column form, rewards strip, and Morpho badge below CTA
     expect(html).toContain('deposit')
@@ -266,6 +268,7 @@ describe('EarnActionModal minimal 2-column Morpho layout', () => {
     expect(html).toContain('aria-label="Powered by Veda"')
     expect(html).toContain('https://veda.tech/')
     expect(html).not.toContain('Claimable:')
+    expect(html).not.toContain('Idle Liquidity')
   })
 
   it('disables the action button and shows Vault is not active when status is inactive', () => {
@@ -319,6 +322,66 @@ describe('EarnActionModal minimal 2-column Morpho layout', () => {
     expect(html).toContain('https://aave.com/legal')
     expect(html).not.toContain('1.25K') // must not fall back to Arc USDC balance for cirBTC
     expect(html).toContain('Deposit cirBTC')
+    expect(html).not.toContain('Idle Liquidity')
+    expect(html).not.toContain('Native APY')
+    expect(html).not.toContain('Reward share')
+    expect(html).not.toContain('30d average')
+  })
+
+  it('does not duplicate KPI or Overview metrics inside the action summary box', () => {
+    const countMatches = (html: string, pattern: RegExp) => (html.match(pattern) ?? []).length
+
+    const morphoHtml = renderToStaticMarkup(
+      React.createElement(EarnActionModal, {
+        vault: MORPHO_VAULT,
+        position: TEST_POSITION,
+        walletAddress: '0xAbCd000000000000000000000000000000001234',
+        walletConnected: true,
+        authSource: 'evm',
+        provider: {},
+        onClose: vi.fn(),
+        onSuccess: vi.fn(),
+      })
+    )
+    expect(countMatches(morphoHtml, /Variable APY · Current/g)).toBe(1)
+    expect(countMatches(morphoHtml, /Management [Ff]ee/g)).toBe(1)
+    expect(countMatches(morphoHtml, /Performance Fee/g)).toBe(1)
+    expect(countMatches(morphoHtml, /Your Position/g)).toBe(1)
+    expect(morphoHtml).not.toContain('7d average')
+    expect(morphoHtml).not.toContain('30d average')
+
+    const unknownBalanceHtml = renderToStaticMarkup(
+      React.createElement(EarnActionModal, {
+        vault: MORPHO_VAULT,
+        position: { ...TEST_POSITION, assetsNumber: null },
+        walletAddress: '0xAbCd000000000000000000000000000000001234',
+        walletConnected: true,
+        authSource: 'evm',
+        provider: {},
+        onClose: vi.fn(),
+        onSuccess: vi.fn(),
+      })
+    )
+    expect(countMatches(unknownBalanceHtml, /Available Liquidity/g)).toBe(1)
+    expect(unknownBalanceHtml).toContain('Asset value unavailable')
+    expect(countMatches(unknownBalanceHtml, /Your Position/g)).toBe(2) // KPI + unavailable-balance warning
+
+    const aaveDisconnectedHtml = renderToStaticMarkup(
+      React.createElement(EarnActionModal, {
+        vault: AAVE_VAULT,
+        walletAddress: '',
+        walletConnected: false,
+        authSource: 'evm',
+        provider: {},
+        onClose: vi.fn(),
+        onSuccess: vi.fn(),
+      })
+    )
+    expect(countMatches(aaveDisconnectedHtml, /Variable APY · Current/g)).toBe(1)
+    expect(countMatches(aaveDisconnectedHtml, /Management [Ff]ee/g)).toBe(1)
+    expect(countMatches(aaveDisconnectedHtml, /Liquidity Fee/g)).toBe(1)
+    expect(aaveDisconnectedHtml).not.toContain('Supply limit')
+    expect(aaveDisconnectedHtml).not.toContain('rounded-xl p-3.5 space-y-2')
   })
 
   it('disables Aave V4 vaults when aaveReserveId is missing', () => {

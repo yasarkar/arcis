@@ -31,6 +31,8 @@ interface AssetInputPanelProps {
   onMaxClick?: () => void
   quickPercentages?: number[]
   onSelectPercentage?: (pct: number) => void
+  /** Optional control rendered on the right side of the label row (when quickPercentages is omitted). */
+  headerRight?: React.ReactNode
   fiatEstimate?: string
   priceImpact?: {
     value: string
@@ -66,6 +68,7 @@ export const AssetInputPanel: React.FC<AssetInputPanelProps> = ({
   onMaxClick,
   quickPercentages,
   onSelectPercentage,
+  headerRight,
   fiatEstimate,
   priceImpact,
   isLoading = false,
@@ -208,7 +211,7 @@ export const AssetInputPanel: React.FC<AssetInputPanelProps> = ({
         >
           {label}
         </span>
-        {quickPercentagesEl}
+        {quickPercentagesEl || headerRight}
       </div>
 
       {/* Middle Row: Large Numeric Input & Token Pill */}

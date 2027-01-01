@@ -1,6 +1,6 @@
 import { erc20Abi, formatUnits, parseUnits, type Address } from 'viem'
 import { getTokenAddress } from '../config/networks/networkRegistry'
-import { computeGasReserveBarrier, estimateNativeGasReserveWei, GAS_RESERVE_POLICIES, parseFlooredUnits } from './gasReserve'
+import { computeGasReserveBarrier, estimateNativeGasReserveWei, formatGasReserveNotice, GAS_RESERVE_POLICIES, parseFlooredUnits } from './gasReserve'
 import { getResilientPublicClient } from './rpc'
 
 export function amountUnits(text: string, decimals: number) {
@@ -34,7 +34,24 @@ export interface PoolBalance {
   balance: bigint
   spendable: bigint
   reserve: bigint
+  paysGasFromAsset: boolean
   gasShort: boolean
+}
+
+export function poolGasReserveNotice(
+  spending: PoolBalance | null | undefined,
+  amount: string,
+  decimals: number
+): string | null {
+  if (!spending?.paysGasFromAsset || spending.reserve <= 0n || spending.balance <= 0n) return null
+  const entered = amountUnits(amount.trim(), decimals)
+  if (entered === null || entered <= 0n || entered < spending.spendable) return null
+  return formatGasReserveNotice({
+    reserveUnits: spending.reserve,
+    nativeDecimals: 18,
+    nativeSymbol: 'USDC',
+    chainLabel: 'Arc',
+  })
 }
 
 export async function readPoolBalance(wallet: string, token: string, decimals: number, flow: 'earnDeposit' | 'borrowAction') {
@@ -48,13 +65,20 @@ export async function readPoolBalance(wallet: string, token: string, decimals: n
     client.getBalance({ address: wallet as Address }),
     estimateNativeGasReserveWei({ chainKey: 'Arc', speedTier: 'standard', gasLimit: flow === 'earnDeposit' ? 240000n : 260000n }),
   ])
+  const paysGasFromAsset = token.toLowerCase() === usdc.toLowerCase()
   const barrier = computeGasReserveBarrier({
     balanceUnits: balance, decimals, nativeBalanceUnits, nativeDecimals: 18,
-    paysGasFromAsset: token.toLowerCase() === usdc.toLowerCase(),
+    paysGasFromAsset,
     gasReserveUnits: estimate?.reserveWei ?? parseFlooredUnits('0.05', 18),
     marginBps: estimate ? GAS_RESERVE_POLICIES[flow].marginBps : 0,
   })
-  return { balance, spendable: barrier.maxSpendableUnits, reserve: barrier.effectiveReserveUnits, gasShort: barrier.isShortNativeGas }
+  return {
+    balance,
+    spendable: barrier.maxSpendableUnits,
+    reserve: paysGasFromAsset ? barrier.effectiveReserveUnits : 0n,
+    paysGasFromAsset,
+    gasShort: barrier.isShortNativeGas,
+  }
 }
 
 export async function assertPoolBalance(wallet: string, token: string, decimals: number, flow: 'earnDeposit' | 'borrowAction', amount: string) {

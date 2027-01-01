@@ -5,6 +5,7 @@ import {
   mapAaveHubAssetsToEarnVaults,
   mapAaveReservesToBorrowMarkets,
   normalizeAaveExecutionPlan,
+  previewWithdrawal,
   type AaveHubAssetRaw,
   type AaveReserveRaw,
 } from '../_utils/aaveV4'
@@ -16,6 +17,26 @@ import { morphoRisk } from '../_routes/borrow'
 import { computeAaveBorrowQuote } from '../../src/components/pools/mainnet/BorrowActionModal'
 
 describe('aaveV4 adapter', () => {
+  it('surfaces HealthFactorError reason from Aave V4 withdrawal preview', async () => {
+    vi.stubGlobal('fetch', async () => Response.json({
+      data: {
+        preview: {
+          healthFactor: { __typename: 'HealthFactorError', reason: 'Withdrawing this amount would reduce the health factor below 1' },
+          riskPremium: { current: { value: '0' }, after: { value: '0' } },
+        },
+      },
+    }))
+    try {
+      await expect(previewWithdrawal('reserve-id', '0x' + '1'.repeat(40), '1', false)).resolves.toMatchObject({
+        before: null,
+        after: null,
+        errorReason: 'Withdrawing this amount would reduce the health factor below 1',
+      })
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('rejects partial GraphQL responses instead of treating missing debt as zero', async () => {
     vi.stubGlobal('fetch', async () => Response.json({
       data: { supplies: [], borrows: [], positions: [], reserveStates: [] },
@@ -143,7 +164,8 @@ describe('aaveV4 adapter', () => {
     const rates = new Map([
       ['res-usdc', { borrowRate6h: 0.024, borrowRate7d: 0.022, lendRate6h: 0.015, lendRate7d: 0.014 }],
     ])
-    const mapped = mapAaveReservesToBorrowMarkets(reserves, rates, 'Arc')
+    const creationTs = new Map([['ha-usdc', 1781222400]])
+    const mapped = mapAaveReservesToBorrowMarkets(reserves, rates, 'Arc', creationTs)
     expect(mapped).toHaveLength(1)
     const [market] = normalizeBorrowMarkets(mapped)
     expect(market).toMatchObject({
@@ -162,7 +184,10 @@ describe('aaveV4 adapter', () => {
       borrowRate7d: 0.022,
       lendRate6h: 0.015,
       trustedBy: [],
+      creationTimestamp: 1781222400,
     })
+    const [withoutCreation] = normalizeBorrowMarkets(mapAaveReservesToBorrowMarkets(reserves, rates, 'Arc'))
+    expect(withoutCreation.creationTimestamp).toBeNull()
     expect(market.collateralAssets?.map((c) => c.symbol)).toEqual(['cirBTC'])
     expect(market.collateralAssets?.[0]).toMatchObject({ reserveId: 'res-btc', canSupply: true, collateralFactor: 0.78 })
   })

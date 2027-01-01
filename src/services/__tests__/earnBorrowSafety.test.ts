@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { limitAmount } from '../poolAmounts'
+import { limitAmount, poolGasReserveNotice, readPoolBalance } from '../poolAmounts'
 import { acceptMorphoTerms, hasMorphoConsent } from '../../utils/morphoConsent'
 import { poolWallet } from '../poolWallet'
 import { parsePoolAction, poolDirection } from '../../utils/poolAction'
 import { settledAaveAmount } from '../aaveV4Service'
-import { encodeAbiParameters, encodeEventTopics, encodeFunctionData, parseAbi } from 'viem'
+import { verifyAavePlan } from '../aavePlan'
+import { encodeAbiParameters, encodeEventTopics, encodeFunctionData, maxInt256, maxUint256, parseAbi } from 'viem'
 import { fetchAaveUserPositions, executeAaveAction, PendingTransaction } from '../aaveV4Service'
 import { computeAaveBorrowQuote } from '../../components/pools/mainnet/BorrowActionModal'
 import { aaveSupplyVault, aaveDebtMarket } from '../../components/pools/mainnet/aavePositions'
@@ -16,9 +17,19 @@ import { executeEarnClaimRewards, fetchEarnPositionsOnchain, normalizeEarnVaults
 
 const mocks = vi.hoisted(() => ({
   receipt: vi.fn(), lookup: vi.fn(), multi: vi.fn(), quote: vi.fn(), position: vi.fn(), claim: vi.fn(),
+  readContract: vi.fn(), getBalance: vi.fn(), getGasPrice: vi.fn(), getBlock: vi.fn(), estimateFeesPerGas: vi.fn(),
 }))
 vi.mock('../rpc', () => ({
-  getResilientPublicClient: () => ({ chain: { id: 5042 }, waitForTransactionReceipt: mocks.receipt, getTransactionReceipt: mocks.lookup }),
+  getResilientPublicClient: () => ({
+    chain: { id: 5042 },
+    waitForTransactionReceipt: mocks.receipt,
+    getTransactionReceipt: mocks.lookup,
+    readContract: mocks.readContract,
+    getBalance: mocks.getBalance,
+    getGasPrice: mocks.getGasPrice,
+    getBlock: mocks.getBlock,
+    estimateFeesPerGas: mocks.estimateFeesPerGas,
+  }),
   resilientMulticall: mocks.multi,
 }))
 vi.mock('../sendService', () => ({ createViemAdapter: async () => ({}) }))
@@ -40,8 +51,8 @@ const provider = { request: async ({ method }: { method: string }) => {
   if (method === 'eth_sendTransaction') return send()
   throw new Error(method)
 } }
-const spoke = '0xB843bdC3a87A05E77E07Df9FE48928b3A34b134d'
-const token = '0x3600000000000000000000000000000000000000'
+const spoke: `0x${string}` = '0xB843bdC3a87A05E77E07Df9FE48928b3A34b134d'
+const token: `0x${string}` = '0x3600000000000000000000000000000000000000'
 const tx = { chainId: 5042, from: sender, to: spoke, value: '0', data: '0x' }
 const approval = { ...tx, to: token, data: encodeFunctionData({
   abi: parseAbi(['function approve(address,uint256)']), args: [spoke, 1000000n],
@@ -82,6 +93,37 @@ describe('Arc Mainnet transaction safety', () => {
     expect(precise.max).toBe('0.004000000000000001')
     expect(precise.percent(50)).toBe('0.002')
     expect(precise.accepts('0.004000000000000002')).toBe(false)
+  })
+  it('shows the Arc gas reserve notice only for native USDC at MAX / full spendable balance', async () => {
+    mocks.readContract.mockResolvedValue(1_000_000n)
+    mocks.getBalance.mockResolvedValue(1_000_000_000_000_000_000n)
+    mocks.getGasPrice.mockRejectedValue(new Error('offline'))
+    mocks.getBlock.mockRejectedValue(new Error('offline'))
+    mocks.estimateFeesPerGas.mockRejectedValue(new Error('offline'))
+
+    const usdcBal = await readPoolBalance(sender, token, 6, 'earnDeposit')
+    expect(usdcBal.paysGasFromAsset).toBe(true)
+    expect(usdcBal.reserve).toBe(7_200_000_000_000_000n)
+    expect(usdcBal.spendable).toBe(992_800n)
+    expect(poolGasReserveNotice(usdcBal, '', 6)).toBeNull()
+    expect(poolGasReserveNotice(usdcBal, '0.5', 6)).toBeNull()
+    expect(poolGasReserveNotice(usdcBal, '0.9928', 6)).toBe('0.0072 USDC reserved automatically for gas on Arc.')
+    expect(poolGasReserveNotice(usdcBal, '1', 6)).toBe('0.0072 USDC reserved automatically for gas on Arc.')
+
+    const weth = '0x128cc466b61f542da60c70e3aa11c10e19b84edb'
+    mocks.readContract.mockResolvedValue(2_000_000_000_000_000_000n)
+    const wethBal = await readPoolBalance(sender, weth, 18, 'earnDeposit')
+    expect(wethBal.paysGasFromAsset).toBe(false)
+    expect(wethBal.reserve).toBe(0n)
+    expect(wethBal.spendable).toBe(2_000_000_000_000_000_000n)
+    expect(wethBal.gasShort).toBe(false)
+    expect(poolGasReserveNotice(wethBal, '2', 18)).toBeNull()
+
+    // Non-native tokens still flag gasShort when native USDC cannot cover gas
+    mocks.getBalance.mockResolvedValue(1_000_000_000_000_000n)
+    const wethGasShort = await readPoolBalance(sender, weth, 18, 'borrowAction')
+    expect(wethGasShort.gasShort).toBe(true)
+    expect(poolGasReserveNotice(wethGasShort, '2', 18)).toBeNull()
   })
   it('preserves structured warnings, native yield and missing allocations', () => {
     const [vault] = normalizeEarnVaults([{
@@ -129,6 +171,13 @@ describe('Arc Mainnet transaction safety', () => {
     const other = aaveSupplyVault(forex, [main])
     expect(other.id).not.toEqual(main.id)
     expect(other).toMatchObject({ spokeAddress: sender, canWithdraw: true, aaveReserveId: 'forex-usdc' })
+    const hubAddr = '0x17288dfc86205301064577b98B02b81017e6F79C'
+    const hubVault = { ...main, vaultAddress: hubAddr as typeof main.vaultAddress, currentApy: 0.04, apy7d: 0.035, totalDeposits: 5000, availableLiquidity: 2000, performanceFee: 0.1 }
+    const forexWithHub = aaveSupplyVault({ ...forex, hubAddress: hubAddr }, [hubVault])
+    expect(forexWithHub).toMatchObject({
+      id: 'aave:5042:forex-usdc', spokeAddress: sender, aaveReserveId: 'forex-usdc', spokeName: 'Forex',
+      currentApy: 0.04, apy7d: 0.035, totalDeposits: 5000, availableLiquidity: 2000, performanceFee: 0.1,
+    })
     const debt = aaveDebtMarket({
       ...forex, marketId: 'aave:5042:forex-usdc', debt: 5, debtFormatted: '5', debtUsd: 5,
       principal: 5, interest: 0, borrowApy: null, canRepay: true, canBorrow: false,
@@ -163,6 +212,51 @@ describe('Arc Mainnet transaction safety', () => {
   it.each(['supply', 'withdraw', 'borrow', 'repay'] as const)('routes %s through the real viem client on 5042', async action => {
     await expect(executeAaveAction({ ...params, provider, action })).resolves.toMatchObject({ txHash: hash })
     expect(send).toHaveBeenCalledTimes(1)
+  })
+  it.each([false, true])('verifies supply multicall calldata when useAsCollateral is %s', async useAsCollateral => {
+    const multicall = (flag: boolean) => ({
+      ...tx,
+      data: encodeFunctionData({
+        abi: parseAbi(['function multicall(bytes[])']),
+        args: [[
+          actionTx('supply').data,
+          encodeFunctionData({
+            abi: parseAbi(['function setUsingAsCollateral(uint256,bool,address)']),
+            args: [0n, flag, sender],
+          }),
+        ]],
+      }),
+    })
+    plan([approval, multicall(useAsCollateral)])
+    await expect(executeAaveAction({ ...params, provider, action: 'supply', useAsCollateral })).resolves.toMatchObject({ txHash: hash })
+    expect(send).toHaveBeenCalledTimes(2)
+    send.mockClear()
+    plan([approval, multicall(!useAsCollateral)])
+    await expect(executeAaveAction({ ...params, provider, action: 'supply', useAsCollateral })).rejects.toThrow('does not match')
+    plan([actionTx('supply')])
+    await expect(executeAaveAction({ ...params, provider, action: 'supply', useAsCollateral })).rejects.toThrow('does not match')
+    expect(send).not.toHaveBeenCalled()
+  })
+  it('accepts Aave V4 maxInt256 and maxUint256 sentinels for max withdraw and rejects exact amounts', () => {
+    const intent = { ...params, action: 'withdraw' as const, max: true }
+    expect(() => verifyAavePlan({ kind: 'ready', transactions: [actionTx('withdraw', maxInt256)] }, intent)).not.toThrow()
+    expect(() => verifyAavePlan({ kind: 'ready', transactions: [actionTx('withdraw', maxUint256)] }, intent)).not.toThrow()
+    expect(() => verifyAavePlan({ kind: 'ready', transactions: [actionTx('withdraw', 1000000n)] }, intent)).toThrow('does not match')
+    expect(() => verifyAavePlan({ kind: 'ready', transactions: [actionTx('withdraw', maxInt256 - 1n)] }, intent)).toThrow('does not match')
+  })
+  it('accepts bounded buffered max repay with matching approval and rejects inflated or unlimited approvals', () => {
+    const intent = { ...params, action: 'repay' as const, amount: '1', max: true }
+    const approveFor = (amt: bigint) => ({
+      ...tx, to: token, data: encodeFunctionData({ abi: parseAbi(['function approve(address,uint256)']), args: [spoke, amt] }),
+    })
+    // Aave V4 max repay buffers debt by ~1% (1.01 USDC) in both approve and repay
+    expect(() => verifyAavePlan({ kind: 'approval_required', reason: 'Approve', transactions: [approveFor(1010000n), actionTx('repay', 1010000n)] }, intent)).not.toThrow()
+    expect(() => verifyAavePlan({ kind: 'ready', transactions: [actionTx('repay', 1010000n)] }, intent)).not.toThrow()
+    expect(() => verifyAavePlan({ kind: 'ready', transactions: [actionTx('repay', maxInt256)] }, intent)).not.toThrow()
+    // Rejects >5% buffer inflation, mismatched approval, and unlimited sentinel approval
+    expect(() => verifyAavePlan({ kind: 'approval_required', reason: 'Approve', transactions: [approveFor(1060000n), actionTx('repay', 1060000n)] }, intent)).toThrow('does not match')
+    expect(() => verifyAavePlan({ kind: 'approval_required', reason: 'Approve', transactions: [approveFor(1020000n), actionTx('repay', 1010000n)] }, intent)).toThrow('does not match')
+    expect(() => verifyAavePlan({ kind: 'approval_required', reason: 'Approve', transactions: [approveFor(maxUint256), actionTx('repay', maxUint256)] }, intent)).toThrow('does not match')
   })
   it.each([1, 2])('stops at a reverted receipt with %i planned steps', async n => {
     plan(n === 2 ? [approval, actionTx('supply')] : [actionTx('supply')])

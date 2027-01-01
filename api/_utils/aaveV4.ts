@@ -40,6 +40,7 @@ export interface AaveUserSupply {
   reserveId: string
   spokeName: string
   spokeAddress: string
+  hubAddress?: string
   symbol: string
   assetAddress: string
   decimals: number
@@ -353,7 +354,8 @@ export function mapAaveHubAssetsToEarnVaults(
 export function mapAaveReservesToBorrowMarkets(
   reserves: readonly AaveReserveRaw[],
   rateHistoryByReserveId: ReadonlyMap<string, AaveRateAverages>,
-  chain = 'Arc'
+  chain = 'Arc',
+  creationTsByHubAsset?: ReadonlyMap<string, number>
 ): unknown[] {
   // Group collateral-eligible reserves by spoke so each borrow row reflects the pooled spoke model.
   const collateralsBySpoke = new Map<
@@ -463,7 +465,7 @@ export function mapAaveReservesToBorrowMarkets(
       lendRate30d: null,
       trustedBy: [],
       oracleAddress: null,
-      creationTimestamp: null,
+      creationTimestamp: creationTsByHubAsset?.get(r.asset.id) ?? null,
     })
   }
   return out
@@ -636,18 +638,19 @@ export async function previewWithdrawal(reserve: string, sender: string, amount:
       (!max && (!POSITIVE_DECIMAL_RE.test(amount) || !(Number(amount) > 0)))) throw new Error('Invalid withdrawal preview.')
   const input = max ? '{ max: true }' : `{ exact: "${amount}" }`
   const { data, errorMessage } = await queryAaveGraphQLRaw<{
-    preview: { healthFactor: { __typename: string; current?: string; after?: string }
+    preview: { healthFactor: { __typename: string; current?: string; after?: string; reason?: string }
       riskPremium: { current: { value: string }; after: { value: string } } }
   }>(`{ preview(request: { action: { withdraw: { reserve: "${reserve}", sender: "${sender}",
     amount: { erc20: ${input} } } } }) {
-    healthFactor { __typename ... on HealthFactorVariation { current after } }
+    healthFactor { __typename ... on HealthFactorVariation { current after } ... on HealthFactorError { reason current after } }
     riskPremium { current { value } after { value } }
   } }`, 10000)
   const hf = data?.preview?.healthFactor
   const premium = data?.preview?.riskPremium
   if (errorMessage || !hf || !premium) throw new Error(errorMessage || 'Withdrawal preview unavailable.')
   return { before: toNullableNum(hf.current), after: toNullableNum(hf.after),
-    premiumBefore: toNullableNum(premium.current?.value), premiumAfter: toNullableNum(premium.after?.value) }
+    premiumBefore: toNullableNum(premium.current?.value), premiumAfter: toNullableNum(premium.after?.value),
+    ...(hf.__typename === 'HealthFactorError' ? { errorReason: String(hf.reason || 'Withdrawing this amount would make your health factor unsafe.') } : {}) }
 }
 
 /** Requests an official Aave V4 ExecutionPlan for supply / withdraw / borrow / repay on Arc Mainnet. */
@@ -732,7 +735,7 @@ export async function fetchAaveUserPositions(
         canBorrow?: boolean
         status?: { active: boolean; paused: boolean }
         spoke: { name?: string; displayName?: string | null; address?: string }
-        asset: { underlying: { address?: string; info?: { symbol?: string; decimals?: number } } }
+        asset: { hub?: { address?: string | null } | null; underlying: { address?: string; info?: { symbol?: string; decimals?: number } } }
       }
       balance?: { amount?: { value?: string | null }; exchange?: { value?: string | null } }
       withdrawable?: { amount?: { value?: string | null } }
@@ -777,7 +780,7 @@ export async function fetchAaveUserPositions(
         id
         canSupply canBorrow status { active paused }
         spoke { name displayName address }
-        asset { underlying { address info { symbol decimals } } }
+        asset { hub { address } underlying { address info { symbol decimals } } }
       }
       balance { amount { value } exchange { value } }
       withdrawable { amount { value } }
@@ -827,6 +830,7 @@ export async function fetchAaveUserPositions(
       reserveId: s.reserve.id,
       spokeName: String(s.reserve.spoke?.displayName || s.reserve.spoke?.name || 'Main'),
       spokeAddress: String(s.reserve.spoke?.address || ''),
+      ...(s.reserve.asset?.hub?.address ? { hubAddress: String(s.reserve.asset.hub.address) } : {}),
       symbol: String(s.reserve.asset?.underlying?.info?.symbol || ''),
       assetAddress: String(s.reserve.asset?.underlying?.address || ''),
       decimals: Number.isInteger(s.reserve.asset?.underlying?.info?.decimals)
@@ -916,7 +920,8 @@ async function fetchAaveCreationTimestamps(
     return cached.byHubAssetId
   }
 
-  const safeIds = hubAssetIds.filter((id) => SAFE_RESERVE_ID_RE.test(id))
+  // Deduplicate because multiple Spoke reserves can share the same Hub Asset ID.
+  const safeIds = Array.from(new Set(hubAssetIds.filter((id) => SAFE_RESERVE_ID_RE.test(id))))
   if (safeIds.length === 0) return new Map()
 
   // Batch up to 8 aliases per call to stay under Aave V4's 10-alias GraphQL limit.
@@ -1135,11 +1140,16 @@ export async function fetchAaveBorrowMarkets(chain: string, forceRefresh = false
 
   if (!data?.reserves) throw new Error('Aave market catalog unavailable.')
 
-  const borrowableIds = data.reserves
+  const borrowableReserves = data.reserves
     .filter((r) => r?.status?.active && !r?.status?.paused && r?.canBorrow)
-    .map((r) => r.id)
-  const rates = baseOnly ? new Map() : await fetchAaveRateHistories(chain, borrowableIds, forceRefresh)
-  const markets = mapAaveReservesToBorrowMarkets(data.reserves, rates, chain)
+  const borrowableIds = borrowableReserves.map((r) => r.id)
+  const [rates, creationTsByHubAsset] = baseOnly
+    ? [new Map<string, AaveRateAverages>(), new Map<string, number>()]
+    : await Promise.all([
+        fetchAaveRateHistories(chain, borrowableIds, forceRefresh),
+        fetchAaveCreationTimestamps(chain, borrowableReserves.map((r) => r.asset.id), forceRefresh),
+      ])
+  const markets = mapAaveReservesToBorrowMarkets(data.reserves, rates, chain, creationTsByHubAsset)
   if (!baseOnly && !isIncomplete()) borrowCache.set(chain, { markets, fetchedAt: now })
   return markets
 }

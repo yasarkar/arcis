@@ -97,6 +97,7 @@ describe('BorrowActionModal minimal 2-column Morpho layout', () => {
     expect(html.indexOf('>Market Liquidity<')).toBeLessThan(html.indexOf('>Reallocatable Liquidity<'))
     expect(html.indexOf('>Reallocatable Liquidity<')).toBeLessThan(html.indexOf('>Total Collateral<'))
     expect(html.indexOf('>Total Collateral<')).toBeLessThan(html.indexOf('>Oracle Contract<'))
+    expect(html).toContain('2.91K cirBTC ($131.78M)')
     expect(html.indexOf('>Oracle Contract<')).toBeLessThan(html.indexOf('>Created On<'))
     expect(html).not.toContain('Trusted by')
     expect(html).not.toContain('title="Galaxy"')
@@ -119,6 +120,9 @@ describe('BorrowActionModal minimal 2-column Morpho layout', () => {
     expect(html).toContain('Safe 2.0x')
     expect(html).toContain('Balanced 1.5x')
     expect(html).toContain('Risk 1.25x')
+    expect(html).toMatch(/data-visible="false"[^>]*aria-pressed="true"[^>]*>Balanced 1\.5x/)
+    expect(html.indexOf('>Borrow<')).toBeLessThan(html.indexOf('Safe 2.0x'))
+    expect(html).not.toContain('Target HF:')
     expect(html).toContain('Est. LTV / Liq. LTV')
     expect(html).toContain('https://cdn.morpho.org/assets/logos/cirbtc.svg')
     expect(html).toContain('https://cdn.morpho.org/assets/logos/usdc.svg')
@@ -169,6 +173,8 @@ describe('BorrowActionModal minimal 2-column Morpho layout', () => {
     expect(html).toContain('Close Loan')
     expect(html).toContain('66.00%')
     expect(html).toContain('34883.72 USDC')
+    expect(html).not.toContain('<span>Collateral (cirBTC)</span>')
+    expect(html).not.toContain('<span>Loan (USDC)</span>')
   })
 
   it('renders Aave V4 markets in the same uniform 2-column Morpho layout with Spoke details and Aave badge', () => {
@@ -180,7 +186,7 @@ describe('BorrowActionModal minimal 2-column Morpho layout', () => {
       spokeName: 'Main',
       spokeAddress: '0xB843bdC3a87A05E77E07Df9FE48928b3A34b134d',
       oracleAddress: null,
-      creationTimestamp: null,
+      creationTimestamp: 1781222400,
       reallocatableLiquidityAmount: null,
       trustedBy: [],
       lltv: 0.83,
@@ -219,7 +225,8 @@ describe('BorrowActionModal minimal 2-column Morpho layout', () => {
     )
 
     expect(html).toContain('0xB843…134d')
-    expect(html).toContain('Main Spoke')
+    expect(html).not.toContain('>Main Spoke</span>')
+    expect(html).not.toContain('Main · 0xB843…134d')
     expect(html).toContain('cirBTC · WETH')
     expect(html).toContain('Outstanding Loans')
     expect(html).toContain('Hub liquidity')
@@ -228,13 +235,17 @@ describe('BorrowActionModal minimal 2-column Morpho layout', () => {
     expect(html).toContain('Overview')
     expect(html).toContain('Rates')
     expect(html).toContain('Risk')
-    expect(html).toContain('Weighted CF')
-    expect(html).toContain('83%')
+    expect(html).toContain('Collateral Factor')
+    expect(html).toContain('78% – 83%')
+    expect(html).not.toContain('Weighted CF')
     expect(html).toContain('Spoke Contract')
+    expect(html).toContain('Jun 12, 2026')
+    expect(html).toContain('decoration-dotted')
     expect(html).toContain('Supply Collateral')
     expect(html).toContain('Collateral Asset')
     expect(html).toContain('Safe 2.0x')
     expect(html).toContain('Reserve borrowable')
+    expect((html.match(/Reserve borrowable/g) ?? []).length).toBe(1)
     expect(html).toContain('Enter cirBTC Collateral')
     expect(html).toContain('aria-label="Powered by Aave V4"')
     expect(html).not.toContain('<powered-by-morpho')
@@ -268,5 +279,109 @@ describe('BorrowActionModal minimal 2-column Morpho layout', () => {
     )
     expect(repayHtml).toContain('Your Debt')
     expect(repayHtml).toContain('500 USDC')
+    expect(repayHtml).not.toContain('<span>Weighted Collateral Factor</span>')
+  })
+
+  it('places HF presets on the Borrow label row, selects Balanced by default, and reveals them when borrow > 0', () => {
+    const emptyHtml = renderToStaticMarkup(
+      React.createElement(BorrowActionModal, {
+        target: { kind: 'market', market: TEST_MARKET },
+        walletAddress: '0xAbCd000000000000000000000000000000001234',
+        walletConnected: true,
+        authSource: 'evm',
+        provider: {},
+        onClose: vi.fn(),
+        onSuccess: vi.fn(),
+      })
+    )
+    expect(emptyHtml.indexOf('>Borrow<')).toBeLessThan(emptyHtml.indexOf('Safe 2.0x'))
+    expect(emptyHtml).not.toContain('Target HF:')
+    expect(emptyHtml).toMatch(/data-visible="false"[^>]*aria-pressed="true"[^>]*>Balanced 1\.5x/)
+    expect(emptyHtml).toMatch(/data-visible="false"[^>]*aria-pressed="false"[^>]*>Safe 2\.0x/)
+    expect(emptyHtml).toMatch(/data-visible="false"[^>]*aria-pressed="false"[^>]*>Risk 1\.25x/)
+    expect(emptyHtml).toContain('<span>Collateral (cirBTC)</span><span class="v2-tabular font-semibold text-[var(--v2-ink)]">0.00</span>')
+    expect(emptyHtml).toContain('<span>Loan (USDC)</span><span class="v2-tabular font-semibold text-[var(--v2-ink)]">0.00</span>')
+
+    const aaveMarket: BorrowMarket = {
+      ...TEST_MARKET,
+      marketId: 'aave:5042:reserve-usdc-main',
+      aaveReserveId: 'reserve-usdc-main',
+      protocol: 'AAVE',
+      spokeName: 'Main',
+      spokeAddress: '0xB843bdC3a87A05E77E07Df9FE48928b3A34b134d',
+      canBorrow: true,
+    }
+    const quotedHtml = renderToStaticMarkup(
+      React.createElement(BorrowActionModal, {
+        target: { kind: 'market', market: aaveMarket },
+        aaveUserReserveState: {
+          borrowable: 100,
+          suppliable: 1000,
+          balance: 1000,
+        },
+        aaveSpokePosition: {
+          spokeAddress: '0xB843bdC3a87A05E77E07Df9FE48928b3A34b134d',
+          spokeName: 'Main',
+          totalCollateralUsd: 500,
+          totalDebtUsd: 0,
+          maxBorrowingPowerUsd: 350,
+          remainingBorrowingPowerUsd: 350,
+          healthFactor: null,
+          averageCollateralFactor: 0.7,
+        },
+        walletAddress: '0xAbCd000000000000000000000000000000001234',
+        walletConnected: true,
+        authSource: 'evm',
+        provider: {},
+        onClose: vi.fn(),
+        onSuccess: vi.fn(),
+      })
+    )
+    expect(quotedHtml).toMatch(/data-visible="true"[^>]*aria-pressed="true"[^>]*>Balanced 1\.5x/)
+    expect(quotedHtml).toContain('Weighted CF')
+    expect(quotedHtml).toContain('70.00%')
+    expect(quotedHtml).toContain('<span>Collateral (cirBTC)</span><span class="v2-tabular font-semibold text-[var(--v2-ink)]">0.00</span>')
+    expect(quotedHtml).toContain('<span>Loan (USDC)</span><span class="v2-tabular font-semibold text-[var(--v2-ink)]">100</span>')
+  })
+
+  it('falls back to CF range/single value on Aave V4 when no Spoke position exists and — when no positive CF exists', () => {
+    const baseAave: BorrowMarket = {
+      ...TEST_MARKET,
+      marketId: 'aave:5042:reserve-usdc-main',
+      aaveReserveId: 'reserve-usdc-main',
+      protocol: 'AAVE',
+      spokeName: 'Main',
+      spokeAddress: '0xB843bdC3a87A05E77E07Df9FE48928b3A34b134d',
+    }
+    const render = (collateralAssets: BorrowMarket['collateralAssets']) =>
+      renderToStaticMarkup(
+        React.createElement(BorrowActionModal, {
+          target: { kind: 'market', market: { ...baseAave, collateralAssets } },
+          walletAddress: '0xAbCd000000000000000000000000000000001234',
+          walletConnected: true,
+          authSource: 'evm',
+          provider: {},
+          onClose: vi.fn(),
+          onSuccess: vi.fn(),
+        })
+      )
+
+    const single = render([
+      { symbol: 'cirBTC', address: '0x171a4217b86a807a64eb94757db6849fb4bdbaa0', decimals: 8, collateralFactor: 0.78 },
+    ])
+    expect(single).toContain('Collateral Factor')
+    expect(single).toContain('78.00%')
+
+    const mixedWithZero = render([
+      { symbol: 'cirBTC', address: '0x171a4217b86a807a64eb94757db6849fb4bdbaa0', decimals: 8, collateralFactor: 0.78 },
+      { symbol: 'WETH', address: '0x128cc466b61f542da60c70e3aa11c10e19b84edb', decimals: 18, collateralFactor: 0.83 },
+      { symbol: 'USDC', address: '0x3600000000000000000000000000000000000000', decimals: 6, collateralFactor: 0 },
+    ])
+    expect(mixedWithZero).toContain('78% – 83%')
+
+    const none = render([
+      { symbol: 'USDC', address: '0x3600000000000000000000000000000000000000', decimals: 6, collateralFactor: 0 },
+    ])
+    expect(none).toContain('Collateral Factor</span><span class="v2-tabular font-semibold text-[var(--v2-accent-hover)]">—</span>')
   })
 })
