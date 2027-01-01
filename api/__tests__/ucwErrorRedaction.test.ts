@@ -10,8 +10,6 @@ import { circleErrorForLog, redactCircleErrorPayload } from '../_utils/circleErr
 
 vi.mock('../_utils/rateLimiter', () => ({
   checkRateLimit: async () => ({ allowed: true, retryAfterSeconds: 0 }),
-  getRedisInstance: async () => null,
-  isRedisConnected: () => false,
 }))
 
 const sdkFailure = {

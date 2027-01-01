@@ -32,13 +32,16 @@ import * as circleSwapHandler from './api/_routes/circle-swap'
 import * as swapRoutesHandler from './api/_routes/swap-routes'
 import { startVaultKeeper } from './api/_utils/vaultKeeper'
 import { startX402Reconciler } from './api/_utils/x402Reconciler'
-import { signInternalClientIpHeaders } from './api/_utils/trustedIp'
+import { expressTrustProxy, signInternalClientIpHeaders } from './api/_utils/trustedIp'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
 
 const app = express()
 const PORT = process.env.PORT || 3000
+
+// Behind a declared proxy, `req.ip` and `req.protocol` come from the headers that proxy wrote.
+app.set('trust proxy', expressTrustProxy())
 
 // ─────────────────────────────────────────────────────────────
 // 1. GLOBAL MIDDLEWARE

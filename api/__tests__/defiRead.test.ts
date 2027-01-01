@@ -6,6 +6,7 @@ vi.mock('../_utils/redisStorage.js', () => ({
   kvGet: async (key: string) => storage.get(key) ?? null,
   kvSet: async (key: string, value: string) => storage.set(key, value),
   kvSetIfAbsent: async () => 'acquired',
+  kvEval: async () => null,
   getStorageDriver: () => 'redis',
 }))
 
@@ -60,7 +61,7 @@ describe('Public pool data', () => {
     const request = () => new Request('https://local/api/borrow?refresh=true&stage=base')
     const Circle = vi.fn(async () => [{ marketId: 'a', total: 123n }])
     const Aave = vi.fn(async () => [{ marketId: 'b' }])
-    const read = () => catalog(request(), 'Arc', 'markets', '', { Circle, Aave })
+    const read = () => catalog(request(), 'Arc', 'markets', { Circle, Aave })
     const [first, second] = await Promise.all([read(), read()])
     const original = await first.json()
     expect(await second.json()).toMatchObject({ markets: original.markets })
@@ -118,7 +119,6 @@ describe('Public pool data', () => {
       new Request('https://local/api/borrow?stage=details'),
       'Arc',
       'markets',
-      '',
       {
         Circle: async () => {
           incomplete('Morpho price')
@@ -180,7 +180,6 @@ describe('Public pool data', () => {
       new Request('https://local/api/earn?stage=details'),
       'Arc',
       'vaults',
-      '',
       {
         Circle: async () => [
           { vaultAddress: '0x' + 'a'.repeat(40), protocol: 'MORPHO', asset: 'WETH', assetPriceUsd: 3200, priceExpiresAt: freshUntil },

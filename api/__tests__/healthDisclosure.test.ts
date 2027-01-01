@@ -10,10 +10,7 @@ vi.mock('../../src/services/rpc/index.js', () => ({
   resilientReadContract: vi.fn(async () => 0n),
 }))
 
-vi.mock('../_utils/rateLimiter', () => ({
-  getRedisInstance: async () => null,
-  isRedisConnected: () => false,
-}))
+vi.mock('../_utils/redisStorage', () => ({ kvEval: async () => null }))
 
 import { GET } from '../_routes/health'
 

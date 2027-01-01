@@ -1,21 +1,48 @@
 import { apiError, apiSuccess } from './apiResponse.js'
 import { sharedRead, withinBudget, type Snapshot } from './defiRead.js'
+import { checkRateLimit } from './rateLimiter.js'
+import { extractTrustedClientIp } from './trustedIp.js'
 
 type Provider = (baseOnly: boolean) => Promise<unknown[]>
 
-export async function catalog(req: Request, chain: string, field: 'markets' | 'vaults', filters: string, providers: Record<string, Provider>) {
+/** Requests per minute and client. One open Earn or Borrow tab makes about 10. */
+const CATALOG_PER_MINUTE = 180
+const READS_PER_MINUTE = 120
+/** These ask the provider several times per position or vault and are not shared between users. */
+const COSTLY_ACTIONS: Record<string, number> = { loans: 30, 'morpho-performance': 30 }
+
+/** The 429 answer when this client asks too often, otherwise null. Runs before any provider call. */
+export async function limitPoolRequest(req: Request, product: 'earn' | 'borrow', action: string) {
+  const isCatalog = action === 'vaults' || action === 'markets'
+  // Unknown actions share one counter, so a made-up name opens no new one.
+  const bucket = isCatalog ? 'catalog' : Object.hasOwn(COSTLY_ACTIONS, action) ? action : 'read'
+  const max = isCatalog ? CATALOG_PER_MINUTE : COSTLY_ACTIONS[bucket] ?? READS_PER_MINUTE
+  const rate = await checkRateLimit(`${product}:${bucket}:${extractTrustedClientIp(req)}`, max, 60_000)
+  if (rate.allowed) return null
+  const response = apiError('Too many pool requests. Try again shortly.', 'RATE_LIMITED', 429)
+  response.headers.set('Retry-After', String(rate.retryAfterSeconds))
+  response.headers.set('Cache-Control', 'private, no-store')
+  return response
+}
+
+/**
+ * Reads each provider's whole list once for everyone. `keep` narrows one response in memory: a filter
+ * in the cache key would let any caller start a new provider read with every new value.
+ */
+export async function catalog(req: Request, chain: string, field: 'markets' | 'vaults',
+  providers: Record<string, Provider>, keep: (row: Record<string, any>) => boolean = () => true) {
   const params = new URL(req.url).searchParams
   const baseOnly = params.get('stage') === 'base'
   const force = params.get('refresh') === 'true'
   const chainId = chain === 'Arc' ? 5042 : 5042002
   const product = field === 'markets' ? 'borrow' : 'earn'
-  const prefix = `arcis:defi:v1:${chainId}:${product}:${field}:${filters}`
+  const prefix = `arcis:defi:v1:${chainId}:${product}:${field}`
   const started = Date.now()
   const entries = Object.entries(providers)
   const work = entries.map(async ([name, provider]) => {
     const load = (base: boolean) => sharedRead(`${prefix}:${name}:${base ? 'base' : 'details'}`, force, async () => {
       const rows = await provider(base)
-      if (!rows.length && (!filters || name === 'Circle')) throw new Error('Empty catalog.')
+      if (!rows.length) throw new Error('Empty catalog.')
       return rows
     }, { budget: base ? 2500 : 6500 })
     let snapshot: Snapshot<unknown[]>
@@ -36,6 +63,7 @@ export async function catalog(req: Request, chain: string, field: 'markets' | 'v
     const { data, attemptedAt, fetchedAt, missing } = result.value
     for (const item of data) {
       const row = item as Record<string, any>
+      if (!keep(row)) continue
       const fallbackExpiresAt = fetchedAt && !missing.length ? fetchedAt + 300000 : 0
       const hasRowExpiry = typeof row.priceExpiresAt === 'number'
       if (field === 'vaults') {

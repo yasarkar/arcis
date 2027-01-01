@@ -10,7 +10,7 @@ import { getCircleApiKey } from '../_utils/circleCredentials.js'
 import { formatUnits } from 'viem'
 import { arcActiveChain, ARC_TOKENS, APP_ENV, IS_TESTNET, ARC_METADATA } from '../../src/config/arcChain.js'
 import { getArcPublicClient, resilientReadContract } from '../../src/services/rpc/index.js'
-import { isRedisConnected, getRedisInstance } from '../_utils/rateLimiter.js'
+import { kvEval } from '../_utils/redisStorage.js'
 import { getServerSignerAccount } from '../_utils/serverSigner.js'
 import { hasOperatorToken } from '../_utils/operatorToken.js'
 
@@ -110,10 +110,10 @@ export async function GET(req: Request) {
     }
 
     // 3. Check Redis Connection
-    await getRedisInstance().catch((err) => {
+    redisConnected = (await kvEval('return 1', [], []).catch((err) => {
       console.warn('[Health API] Redis probe failed:', err)
-    })
-    redisConnected = isRedisConnected()
+      return null
+    })) !== null
 
     // 4. Check Circle API Key Configuration
     circleConfigured = getCircleApiKey(APP_ENV) !== ''

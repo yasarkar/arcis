@@ -7,6 +7,7 @@ import { currentUsd, readPoolCatalog } from './poolCatalog'
 import { AppKit } from '@circle-fin/app-kit'
 import { formatUnits, type Address } from 'viem'
 import { amountUnits } from './poolAmounts'
+import { poolImageUrl } from '../utils/poolImageUrl'
 import { createViemAdapter } from './sendService'
 import { getResilientPublicClient, resilientMulticall } from './rpc'
 import { getExplorerTxUrl } from '../config/networks/networkRegistry'
@@ -200,7 +201,7 @@ export function normalizeEarnVaults(rawList: unknown[]): EarnVault[] {
             supplyUsd: toFiniteNumber(c.supplyUsd, 0),
             allocationPct: toNullableFiniteNumber(c.allocationPct),
             allocatedAmount: toNullableFiniteNumber(c.allocatedAmount),
-            logoUri: typeof c.logoUri === 'string' && c.logoUri.startsWith('https://') ? c.logoUri : null,
+            logoUri: poolImageUrl(c.logoUri),
           }))
       : []
 
@@ -224,8 +225,7 @@ export function normalizeEarnVaults(rawList: unknown[]): EarnVault[] {
         typeof v.assetDecimals === 'number' && Number.isInteger(v.assetDecimals) && v.assetDecimals >= 0
           ? v.assetDecimals
           : ['USDC', 'EURC'].includes(asset) ? 6 : -1,
-      assetLogoUri:
-        typeof v.assetLogoUri === 'string' && v.assetLogoUri.startsWith('https://') ? v.assetLogoUri : null,
+      assetLogoUri: poolImageUrl(v.assetLogoUri),
       assetPriceUsd,
       aaveReserveId: typeof v.aaveReserveId === 'string' && v.aaveReserveId.trim() ? v.aaveReserveId.trim() : null,
       spokeName: typeof v.spokeName === 'string' && v.spokeName.trim() ? v.spokeName.trim() : null,
@@ -248,8 +248,7 @@ export function normalizeEarnVaults(rawList: unknown[]): EarnVault[] {
           v.manager?.name ||
           (String(v.protocol).toUpperCase() === 'VEDA' ? 'Veda Curator' : 'Morpho Curator')
       ),
-      curatorImage:
-        typeof v.curatorImage === 'string' && v.curatorImage.startsWith('https://') ? v.curatorImage : null,
+      curatorImage: poolImageUrl(v.curatorImage),
       curatorVerified: Boolean(v.curatorVerified),
       circleGuarded: Boolean(v.circleGuarded),
       circleSentinel: Boolean(v.riskSignals?.circleSentinel ?? v.circleGuarded),

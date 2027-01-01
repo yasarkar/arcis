@@ -1,3 +1,4 @@
+import { poolImageUrl } from '../utils/poolImageUrl'
 import { currentUsd, readPoolCatalog } from './poolCatalog'
 // src/services/borrowService.ts
 // Circle App Kit Borrow integration for Arc Mainnet (Morpho credit markets).
@@ -191,7 +192,7 @@ export function normalizeBorrowMarkets(rawList: unknown[]): BorrowMarket[] {
           .filter((c: any) => c && typeof c === 'object' && typeof c.name === 'string' && c.name.trim())
           .map((c: any) => ({
             name: String(c.name).trim(),
-            imageUrl: typeof c.imageUrl === 'string' && c.imageUrl.startsWith('https://') ? c.imageUrl : null,
+            imageUrl: poolImageUrl(c.imageUrl),
             verified: Boolean(c.verified),
             vaultCount: toFinite(c.vaultCount, 1),
             allocatedAmount: toNullableFinite(c.allocatedAmount),
@@ -210,9 +211,7 @@ export function normalizeBorrowMarkets(rawList: unknown[]): BorrowMarket[] {
         symbol: collateralSymbol,
         address: String(m.collateralAsset?.address || ''),
         decimals: toNullableFinite(m.collateralAsset?.decimals) ?? -1,
-        logoUri: typeof m.collateralAsset?.logoUri === 'string' && m.collateralAsset.logoUri.startsWith('https://')
-          ? m.collateralAsset.logoUri
-          : null,
+        logoUri: poolImageUrl(m.collateralAsset?.logoUri),
         priceUsd: currentUsd(toNullableFinite(m.collateralAsset?.priceUsd), m.collateralAsset?.priceExpiresAt),
       },
       collateralAssets: Array.isArray(m.collateralAssets)
@@ -224,7 +223,7 @@ export function normalizeBorrowMarkets(rawList: unknown[]): BorrowMarket[] {
               symbol: String(c.symbol).trim(),
               address: String(c.address || ''),
               decimals: toFinite(c.decimals, 18),
-              logoUri: typeof c.logoUri === 'string' && c.logoUri.startsWith('https://') ? c.logoUri : null,
+              logoUri: poolImageUrl(c.logoUri),
               priceUsd: currentUsd(toNullableFinite(c.priceUsd), c.priceExpiresAt),
               collateralFactor: toNullableFinite(c.collateralFactor),
             }))
@@ -233,9 +232,7 @@ export function normalizeBorrowMarkets(rawList: unknown[]): BorrowMarket[] {
         symbol: loanSymbol,
         address: String(m.loanAsset?.address || m.liquidity?.tokenAddress || ''),
         decimals: toNullableFinite(m.loanAsset?.decimals) ?? -1,
-        logoUri: typeof m.loanAsset?.logoUri === 'string' && m.loanAsset.logoUri.startsWith('https://')
-          ? m.loanAsset.logoUri
-          : null,
+        logoUri: poolImageUrl(m.loanAsset?.logoUri),
         priceUsd: currentUsd(toNullableFinite(m.loanAsset?.priceUsd), m.loanAsset?.priceExpiresAt),
       },
       lltv: toNullableFinite(m.lltv),

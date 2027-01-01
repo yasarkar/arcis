@@ -3,9 +3,13 @@
 // These pin the three postures — internal signature, sanitizing edge, and nothing — so a future
 // refactor cannot quietly hand rate-limit buckets to a spoofed header.
 
+import { once } from 'node:events'
+import type { AddressInfo } from 'node:net'
+import express from 'express'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   UNRESOLVED_CLIENT_IP,
+  expressTrustProxy,
   extractTrustedClientIp,
   readTrustedProtocol,
   signInternalClientIpHeaders,
@@ -119,7 +123,52 @@ describe('sanitizing edge', () => {
   it('normalizes ports and accepts IPv6 literals', () => {
     vi.stubEnv('VERCEL', '1')
     expect(extractTrustedClientIp(requestWith({ 'x-forwarded-for': '198.51.100.12:4711' }))).toBe('198.51.100.12')
-    expect(extractTrustedClientIp(requestWith({ 'x-forwarded-for': '[2001:db8::1]:4711' }))).toBe('2001:db8::1')
-    expect(extractTrustedClientIp(requestWith({ 'x-forwarded-for': '::1' }))).toBe('::1')
+    expect(extractTrustedClientIp(requestWith({ 'x-forwarded-for': '[2001:db8::1]:4711' }))).toBe('2001:db8:0:0::/64')
+    expect(extractTrustedClientIp(requestWith({ 'x-forwarded-for': '::1' }))).toBe('0:0:0:0::/64')
+  })
+})
+
+describe('IPv6 clients', () => {
+  const ip = (value: string) => extractTrustedClientIp(signedRequest(value))
+
+  it('counts a whole /64 as one client, however the address is written', () => {
+    const key = ip('2001:db8:1:2::1')
+    expect(key).toBe('2001:db8:1:2::/64')
+    for (const same of ['2001:db8:1:2:ffff:ffff:ffff:ffff', '2001:0DB8:0001:0002:0:0:0:9', '2001:db8:1:2::10.0.0.1']) expect(ip(same)).toBe(key)
+    expect(ip('2001:db8:1:3::1')).not.toBe(key)
+    expect(ip('fe80::1%eth0')).toBe('fe80:0:0:0::/64')
+  })
+
+  it('reads an IPv4-mapped address as the IPv4 client', () => {
+    for (const mapped of ['::ffff:203.0.113.9', '::FFFF:cb00:7109', '0:0:0:0:0:ffff:203.0.113.9']) expect(ip(mapped)).toBe('203.0.113.9')
+  })
+})
+
+describe('Express trust proxy', () => {
+  async function seen(headers: Record<string, string>) {
+    const app = express()
+    app.set('trust proxy', expressTrustProxy())
+    app.get('/', (req, res) => { res.json({ ip: req.ip, protocol: req.protocol }) })
+    const server = app.listen(0, '127.0.0.1')
+    try {
+      await once(server, 'listening')
+      return await (await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/`, { headers })).json()
+    } finally {
+      server.close()
+    }
+  }
+  const headers = { 'x-forwarded-for': '6.6.6.6, 198.51.100.7', 'x-forwarded-proto': 'https' }
+
+  it('ignores forwarding headers unless the operator declared a proxy', async () => {
+    vi.stubEnv('VERCEL', '')
+    vi.stubEnv('TRUST_PROXY_HEADERS', 'false')
+    expect(expressTrustProxy()).toBe(false)
+    expect(await seen(headers)).toEqual({ ip: '127.0.0.1', protocol: 'http' })
+  })
+
+  it('takes the entry the declared proxy wrote, not the one the caller prepended', async () => {
+    vi.stubEnv('TRUST_PROXY_HEADERS', 'true')
+    vi.stubEnv('TRUSTED_PROXY_HOPS', '1')
+    expect(await seen(headers)).toEqual({ ip: '198.51.100.7', protocol: 'https' })
   })
 })

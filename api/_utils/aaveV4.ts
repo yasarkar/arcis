@@ -1,3 +1,4 @@
+import { poolImageUrl } from '../../src/utils/poolImageUrl.js'
 import { BoundedMap, defiFetch, incomplete, isIncomplete } from './defiRead.js'
 // api/_utils/aaveV4.ts
 // Server-side adapter for Aave V4 on Arc Mainnet (chainId 5042) via AaveKit GraphQL.
@@ -179,18 +180,6 @@ const borrowCache = new BoundedMap<string, { markets: unknown[]; fetchedAt: numb
 const rateHistoryCache = new BoundedMap<string, { byReserveId: Map<string, AaveRateAverages>; fetchedAt: number }>()
 const creationDateCache = new BoundedMap<string, { byHubAssetId: Map<string, number>; fetchedAt: number }>()
 
-function safeHttpsUrl(raw: unknown): string | null {
-  if (typeof raw !== 'string') return null
-  const trimmed = raw.trim()
-  if (!trimmed.startsWith('https://')) return null
-  try {
-    const parsed = new URL(trimmed)
-    return parsed.protocol === 'https:' ? parsed.toString() : null
-  } catch {
-    return null
-  }
-}
-
 function toNum(raw: unknown, fallback = 0): number {
   const n = typeof raw === 'number' ? raw : Number.parseFloat(String(raw ?? ''))
   return Number.isFinite(n) ? n : fallback
@@ -298,7 +287,7 @@ export function mapAaveHubAssetsToEarnVaults(
           supplyUsd: toNum(item?.value?.value, 0),
           allocationPct: toNullableNum(item?.share?.value),
           allocatedAmount: null,
-          logoUri: safeHttpsUrl(item?.asset?.underlying?.info?.icon),
+          logoUri: poolImageUrl(item?.asset?.underlying?.info?.icon),
         }
       })
       .filter((c): c is NonNullable<typeof c> => c !== null)
@@ -312,7 +301,7 @@ export function mapAaveHubAssetsToEarnVaults(
       asset: symbol,
       assetAddress: String(ha?.underlying?.address || ''),
       assetDecimals: decimals,
-      assetLogoUri: safeHttpsUrl(ha?.underlying?.info?.icon),
+      assetLogoUri: poolImageUrl(ha?.underlying?.info?.icon),
       assetPriceUsd,
       ...(priceFetchedAt !== undefined
         ? { priceExpiresAt: assetPriceUsd !== null ? priceFetchedAt + 300_000 : 0 }
@@ -396,7 +385,7 @@ export function mapAaveReservesToBorrowMarkets(
       symbol: sym,
       address: String(r.asset.underlying.address || ''),
       decimals: Number.isInteger(r.asset.underlying.info.decimals) ? r.asset.underlying.info.decimals : 18,
-      logoUri: safeHttpsUrl(r.asset.underlying.info.icon),
+      logoUri: poolImageUrl(r.asset.underlying.info.icon),
       priceUsd: colPriceUsd,
       ...priceExpiry(colPriceUsd),
       collateralFactor: toNullableNum(r.settings?.collateralFactor?.value),
@@ -437,7 +426,7 @@ export function mapAaveReservesToBorrowMarkets(
         symbol: loanSymbol,
         address: String(r.asset.underlying.address || ''),
         decimals: Number.isInteger(r.asset.underlying.info.decimals) ? r.asset.underlying.info.decimals : 6,
-        logoUri: safeHttpsUrl(r.asset.underlying.info.icon),
+        logoUri: poolImageUrl(r.asset.underlying.info.icon),
         priceUsd: loanPriceUsd,
         ...priceExpiry(loanPriceUsd),
       },
