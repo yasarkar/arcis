@@ -19,9 +19,8 @@ contract SessionKeyModuleTest is Test {
     event SessionKeyRevoked(address indexed sessionKey);
 
     function setUp() public {
-        vm.prank(msca);
-        module = new SessionKeyModule(msca, owner);
         token = new MockERC20("USD Coin", "USDC", 6);
+        module = new SessionKeyModule(msca, owner, address(token));
         token.mint(address(module), 1_000_000 * 1e6);
     }
 
@@ -34,12 +33,12 @@ contract SessionKeyModuleTest is Test {
 
     function test_RevertZeroMsca() public {
         vm.expectRevert(SessionKeyModule.ZeroAddress.selector);
-        new SessionKeyModule(address(0), owner);
+        new SessionKeyModule(address(0), owner, address(token));
     }
 
     function test_RevertZeroOwner() public {
         vm.expectRevert(SessionKeyModule.ZeroAddress.selector);
-        new SessionKeyModule(msca, address(0));
+        new SessionKeyModule(msca, address(0), address(token));
     }
 
     // ── Registration ──
@@ -80,216 +79,205 @@ contract SessionKeyModuleTest is Test {
         assertFalse(active);
     }
 
-    // ── Execution ──
-    function test_ExecuteFromSessionKey() public {
-        uint48 expiry = uint48(block.timestamp + 1 days);
-        vm.prank(owner);
-        module.registerSessionKey(sessionKey, expiry, 100_000_000, 10_000_000);
+    // ── Execution: every call needs the signature of its key ──
+    uint256 constant SK_PK = 0xB0B0B0B0B0B0B0B0B0B0B0B0B0B0B0B0B0B0B0B0B0B0B0B0B0B0B0B0B0B0B0B;
+    uint256 constant OTHER_PK = 0xCAFE_CAFE;
 
-        // Simple ETH transfer (no revert expected on zero target — just an example)
-        vm.prank(owner);
-        module.setApprovedTarget(address(token), true);
-        bytes memory transferCalldata = abi.encodeWithSelector(IERC20.transfer.selector, stranger, 0);
+    function _registerRealKey(uint128 maxSpend, uint128 maxPerTx) internal returns (address key) {
+        key = vm.addr(SK_PK);
+        vm.startPrank(owner);
+        module.registerSessionKey(key, uint48(block.timestamp + 1 days), maxSpend, maxPerTx);
+        module.setApprovedCall(address(token), IERC20.transfer.selector, true);
+        vm.stopPrank();
+    }
+
+    function _sign(uint256 pk, bytes32 digest) internal pure returns (bytes memory) {
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(pk, digest);
+        return abi.encodePacked(r, s, v);
+    }
+
+    function _signCall(uint256 pk, address key, address target, uint256 value, bytes memory data) internal view returns (bytes memory) {
+        return _sign(pk, keccak256(abi.encode(
+            block.chainid, address(module), key, target, value, keccak256(data), module.nonce(key)
+        )));
+    }
+
+    function _transfer(uint256 amount) internal view returns (bytes memory) {
+        return abi.encodeWithSelector(IERC20.transfer.selector, stranger, amount);
+    }
+
+    /// Runs a correctly signed call; `reason` is the expected revert, or 0 for success.
+    function _run(address key, address target, uint256 value, bytes memory data, bytes4 reason) internal {
+        bytes memory signature = _signCall(SK_PK, key, target, value, data);
+        if (reason != 0) vm.expectRevert(reason);
         vm.prank(msca);
-        module.executeFromSessionKey(sessionKey, address(token), 0, transferCalldata);
+        module.executeFromSessionKeySigned(key, target, value, data, signature);
+    }
+
+    function test_SignedTransferSpendsTheBudget() public {
+        address key = _registerRealKey(50_000_000, 20_000_000);
+        _run(key, address(token), 0, _transfer(5_000_000), 0);
+
+        (bool active,, uint128 remaining,) = module.getSessionStatus(key);
+        assertTrue(active);
+        assertEq(remaining, 45_000_000);
+        assertEq(token.balanceOf(stranger), 5_000_000);
+    }
+
+    function test_SignedTransferFromSpendsTheBudget() public {
+        address key = _registerRealKey(50_000_000, 20_000_000);
+        address payer = makeAddr("payer");
+        token.mint(payer, 30_000_000);
+        vm.prank(payer);
+        token.approve(address(module), 30_000_000);
+        bytes memory data = abi.encodeWithSelector(IERC20.transferFrom.selector, payer, stranger, 5_000_000);
+
+        _run(key, address(token), 0, data, SessionKeyModule.CallNotApproved.selector);
+        vm.prank(owner);
+        module.setApprovedCall(address(token), IERC20.transferFrom.selector, true);
+        _run(key, address(token), 0, data, 0);
+        (,, uint128 remaining,) = module.getSessionStatus(key);
+        assertEq(remaining, 45_000_000);
     }
 
     function test_RevertExpiredKeyExecution() public {
-        uint48 expiry = uint48(block.timestamp + 10);
-        vm.prank(owner);
-        module.registerSessionKey(sessionKey, expiry, 100, 10);
+        address key = _registerRealKey(100, 10);
+        vm.warp(block.timestamp + 1 days + 1);
+        _run(key, address(token), 0, _transfer(1), SessionKeyModule.SessionKeyExpired.selector);
+    }
 
+    function test_RevertRevokedKeyExecution() public {
+        address key = _registerRealKey(100, 10);
         vm.prank(owner);
-        module.setApprovedTarget(address(token), true);
-        vm.warp(block.timestamp + 11);
-        vm.expectRevert(SessionKeyModule.SessionKeyExpired.selector);
-        vm.prank(msca);
-        module.executeFromSessionKey(sessionKey, address(token), 0, "");
+        module.revokeSessionKey(key);
+        _run(key, address(token), 0, _transfer(1), SessionKeyModule.SessionKeyNotActive.selector);
     }
 
     function test_RevertExceedsMaxPerTx() public {
-        uint48 expiry = uint48(block.timestamp + 1 days);
-        vm.prank(owner);
-        module.registerSessionKey(sessionKey, expiry, 100, 10); // max 10 per tx
+        address key = _registerRealKey(100_000_000, 10_000_000);
+        _run(key, address(token), 0, _transfer(10_000_001), SessionKeyModule.ExceedsMaxPerTx.selector);
+    }
 
-        vm.prank(owner);
-        module.setApprovedTarget(address(token), true);
-        vm.expectRevert(SessionKeyModule.ExceedsMaxPerTx.selector);
-        vm.prank(msca);
-        module.executeFromSessionKey(sessionKey, address(token), 20, "");
+    function test_RevertExceedsMaxSpend() public {
+        address key = _registerRealKey(15_000_000, 10_000_000);
+        _run(key, address(token), 0, _transfer(9_000_000), 0);
+        _run(key, address(token), 0, _transfer(9_000_000), SessionKeyModule.ExceedsMaxSpend.selector);
     }
 
     function test_RevertNonMSCAExecution() public {
-        uint48 expiry = uint48(block.timestamp + 1 days);
-        vm.prank(owner);
-        module.registerSessionKey(sessionKey, expiry, 100, 10);
-
+        address key = _registerRealKey(100, 10);
+        bytes memory signature = _signCall(SK_PK, key, address(token), 0, _transfer(1));
         vm.expectRevert(SessionKeyModule.NotMSCA.selector);
         vm.prank(stranger);
-        module.executeFromSessionKey(sessionKey, address(0), 0, "");
+        module.executeFromSessionKeySigned(key, address(token), 0, _transfer(1), signature);
     }
 
-    // ── ERC-20 Calldata Security Tests ──
-    function test_RevertERC20ExceedsMaxPerTx() public {
-        uint48 expiry = uint48(block.timestamp + 1 days);
-        vm.prank(owner);
-        module.registerSessionKey(sessionKey, expiry, 100_000_000, 10_000_000); // 100 max, 10 per tx
+    // ── A correct signature does not widen what a key may call ──
+    function test_RevertUnlistedTarget() public {
+        address key = _registerRealKey(100_000_000, 10_000_000);
+        MockERC20 other = new MockERC20("Other", "OTH", 18);
+        other.mint(address(module), 1e18);
+        _run(key, address(other), 0, _transfer(1), SessionKeyModule.CallNotApproved.selector);
+    }
 
-        bytes memory transferCalldata = abi.encodeWithSelector(
-            IERC20.transfer.selector,
-            stranger,
-            25_000_000 // 25 USDC > 10 USDC per tx limit
-        );
-        vm.prank(owner);
-        module.setApprovedTarget(address(token), true);
+    function test_RevertAllowanceAndUnknownFunctions() public {
+        address key = _registerRealKey(100_000_000, 10_000_000);
+        bytes4 refused = SessionKeyModule.CallNotApproved.selector;
+        _run(key, address(token), 0, abi.encodeWithSelector(IERC20.approve.selector, stranger, 1), refused);
+        _run(key, address(token), 0, abi.encodeWithSignature("increaseAllowance(address,uint256)", stranger, 1), refused);
+        _run(key, address(token), 0, "", refused);
+    }
 
-        vm.expectRevert(SessionKeyModule.ExceedsMaxPerTx.selector);
+    function test_RevertNativeValue() public {
+        address key = _registerRealKey(100_000_000, 10_000_000);
+        _run(key, address(token), 1, _transfer(1), SessionKeyModule.NativeValueNotAllowed.selector);
+    }
+
+    function test_RevertTruncatedCalldata() public {
+        address key = _registerRealKey(100_000_000, 10_000_000);
+        bytes memory data = abi.encodePacked(IERC20.transfer.selector, bytes32(uint256(uint160(stranger))));
+        bytes memory signature = _signCall(SK_PK, key, address(token), 0, data);
+        vm.expectRevert();
         vm.prank(msca);
-        module.executeFromSessionKey(sessionKey, address(token), 0, transferCalldata);
+        module.executeFromSessionKeySigned(key, address(token), 0, data, signature);
     }
 
-    function test_RevertERC20ExceedsMaxSpend() public {
-        uint48 expiry = uint48(block.timestamp + 1 days);
-        vm.prank(owner);
-        module.registerSessionKey(sessionKey, expiry, 15_000_000, 10_000_000); // 15 total budget, 10 per tx
-
-        bytes memory transferCalldata = abi.encodeWithSelector(
-            IERC20.transfer.selector,
-            stranger,
-            9_000_000 // 9 USDC
-        );
-        vm.prank(owner);
-        module.setApprovedTarget(address(token), true);
-
-        vm.prank(msca);
-        module.executeFromSessionKey(sessionKey, address(token), 0, transferCalldata);
-
-        // Second call: 9 + 9 = 18 USDC > 15 USDC total budget
-        vm.expectRevert(SessionKeyModule.ExceedsMaxSpend.selector);
-        vm.prank(msca);
-        module.executeFromSessionKey(sessionKey, address(token), 0, transferCalldata);
+    /// Only calls whose cost is counted in the budget token can be listed at all.
+    function test_OnlyMeasurableCallsCanBeListed() public {
+        bytes4 reason = SessionKeyModule.SpendNotMeasurable.selector;
+        vm.startPrank(owner);
+        vm.expectRevert(reason);
+        module.setApprovedCall(makeAddr("another token"), IERC20.transfer.selector, true);
+        vm.expectRevert(reason);
+        module.setApprovedCall(address(token), IERC20.approve.selector, true);
+        vm.expectRevert(reason);
+        module.setApprovedCall(address(token), bytes4(keccak256("increaseAllowance(address,uint256)")), true);
+        vm.stopPrank();
+        vm.expectRevert(SessionKeyModule.NotOwner.selector);
+        vm.prank(stranger);
+        module.setApprovedCall(address(token), IERC20.transfer.selector, true);
     }
 
-    function test_ERC20TransferWithinLimitSucceeds() public {
-        uint48 expiry = uint48(block.timestamp + 1 days);
-        vm.prank(owner);
-        module.registerSessionKey(sessionKey, expiry, 50_000_000, 20_000_000);
-
-        bytes memory transferCalldata = abi.encodeWithSelector(
-            IERC20.transfer.selector,
-            stranger,
-            5_000_000 // 5 USDC
-        );
-        vm.prank(owner);
-        module.setApprovedTarget(address(token), true);
-
-        vm.prank(msca);
-        module.executeFromSessionKey(sessionKey, address(token), 0, transferCalldata);
-
-        (bool active,, uint128 remaining,) = module.getSessionStatus(sessionKey);
-        assertTrue(active);
-        assertEq(remaining, 45_000_000, "Remaining budget should be 45 USDC");
-        assertEq(token.balanceOf(stranger), 5_000_000, "Stranger should have received 5 USDC");
-    }
-
-    // ── Validation ──
-    function test_ValidateInvalidKey() public view {
-        uint256 result = module.validateSessionKeySignature(sessionKey, keccak256("test"), hex"");
-        assertEq(result, 1); // SIG_VALIDATION_FAILED
-    }
-
-    // ─────────────────────────────────────────────────────────
-    //  M-3 / M-4: Signed execution path (executeFromSessionKeySigned)
-    //  M-3: v-normalization so modern 0/1 y-parity recovers correctly.
-    //  M-4: valid signature is REQUIRED; invalid signatures are rejected.
-    // ─────────────────────────────────────────────────────────
-    uint256 constant SK_PK = 0xB0B0B0B0B0B0B0B0B0B0B0B0B0B0B0B0B0B0B0B0B0B0B0B0B0B0B0B0B0B0B0B;
-
-    function _encodeSig(uint8 v, bytes32 r, bytes32 s) internal pure returns (bytes memory) {
-        return abi.encodePacked(r, s, v); // 65 bytes: r(32) || s(32) || v(1)
-    }
-
-    function _signedOperationHash(
-        address skAddr,
-        address target,
-        uint256 value,
-        bytes memory data,
-        uint256 currentNonce
-    ) internal view returns (bytes32) {
-        return keccak256(abi.encode(
-            block.chainid, address(module), skAddr, target, value, keccak256(data), currentNonce
-        ));
-    }
-
-    function _registerRealKey() internal returns (address skAddr) {
-        skAddr = vm.addr(SK_PK);
-        uint48 expiry = uint48(block.timestamp + 1 days);
-        vm.prank(owner);
-        module.registerSessionKey(skAddr, expiry, 1_000_000_000, 500_000_000);
-    }
-
-    /// @notice M-4 positive: a session key signed with its own private key (v = 0/1 modern
-    ///         convention, normalized by M-3) can execute an ERC-20 transfer within budget.
-    function test_ExecuteSignedValidSignatureSucceeds() public {
-        address skAddr = _registerRealKey();
-
-        bytes memory transferCalldata = abi.encodeWithSelector(
-            IERC20.transfer.selector,
-            stranger,
-            5_000_000 // 5 USDC
-        );
-        vm.prank(owner);
-        module.setApprovedTarget(address(token), true);
-        bytes32 userOpHash = _signedOperationHash(skAddr, address(token), 0, transferCalldata, 0);
-        (uint8 v, bytes32 r, bytes32 s) = vm.sign(SK_PK, userOpHash);
-        bytes memory signature = _encodeSig(v, r, s);
-
-        vm.prank(msca);
-        module.executeFromSessionKeySigned(skAddr, address(token), 0, transferCalldata, signature);
-
-        assertEq(token.balanceOf(stranger), 5_000_000, "signed transfer must succeed");
-    }
-
-    /// @notice M-4 negative: an unsigned/empty signature must be rejected by InvalidSignature.
-    function test_ExecuteSignedRevertsInvalidSignature() public {
-        address skAddr = _registerRealKey();
-        bytes memory transferCalldata = abi.encodeWithSelector(
-            IERC20.transfer.selector,
-            stranger,
-            1_000_000
-        );
-        bytes memory badSignature = hex"00"; // < 65 bytes
-
+    // ── Signatures ──
+    function test_RevertInvalidSignature() public {
+        address key = _registerRealKey(100, 10);
         vm.expectRevert(SessionKeyModule.InvalidSignature.selector);
         vm.prank(msca);
-        module.executeFromSessionKeySigned(skAddr, address(token), 0, transferCalldata, badSignature);
+        module.executeFromSessionKeySigned(key, address(token), 0, _transfer(1), hex"00");
     }
 
-    /// @notice M-4 negative: a signature from a DIFFERENT key must be rejected.
-    function test_ExecuteSignedRevertsWrongSigner() public {
-        address skAddr = _registerRealKey();
-        bytes memory transferCalldata = abi.encodeWithSelector(
-            IERC20.transfer.selector,
-            stranger,
-            1_000_000
-        );
-        bytes32 userOpHash = _signedOperationHash(skAddr, address(token), 0, transferCalldata, 0);
-        (uint8 v, bytes32 r, bytes32 s) = vm.sign(0xCAFE_CAFE, userOpHash); // different key
-        bytes memory signature = _encodeSig(v, r, s);
-
+    /// One key cannot spend the budget of another.
+    function test_RevertWrongSigner() public {
+        address key = _registerRealKey(100, 10);
+        bytes memory signature = _signCall(OTHER_PK, key, address(token), 0, _transfer(1));
         vm.expectRevert(SessionKeyModule.InvalidSignature.selector);
         vm.prank(msca);
-        module.executeFromSessionKeySigned(skAddr, address(token), 0, transferCalldata, signature);
+        module.executeFromSessionKeySigned(key, address(token), 0, _transfer(1), signature);
     }
 
-    /// @notice M-3: validateSessionKeySignature recovers the signer with a modern v=0/1
-    ///         signature (it must normalize to 27/28 internally).
-    function test_ValidateSignatureWithModernV() public {
-        address skAddr = _registerRealKey();
-        bytes32 userOpHash = keccak256("sample-op");
-        (uint8 v, bytes32 r, bytes32 s) = vm.sign(SK_PK, userOpHash);
-        bytes memory signature = _encodeSig(v, r, s);
-        uint256 result = module.validateSessionKeySignature(skAddr, userOpHash, signature);
-        assertEq(result, 0, "modern v/y-parity signature must validate after M-3 normalization");
+    function test_RevertReplay() public {
+        address key = _registerRealKey(100, 10);
+        bytes memory signature = _signCall(SK_PK, key, address(token), 0, _transfer(1));
+        vm.startPrank(msca);
+        module.executeFromSessionKeySigned(key, address(token), 0, _transfer(1), signature);
+        vm.expectRevert(SessionKeyModule.InvalidSignature.selector);
+        module.executeFromSessionKeySigned(key, address(token), 0, _transfer(1), signature);
+        vm.stopPrank();
+    }
+
+    // ── User operation validation ──
+    bytes32 constant OP_HASH = keccak256("user operation");
+
+    function _accountCall(address target, uint256 value, bytes memory inner) internal pure returns (bytes memory) {
+        return abi.encodeWithSignature("execute(address,uint256,bytes)", target, value, inner);
+    }
+
+    function _moduleCall(address key) internal view returns (bytes memory) {
+        return abi.encodeCall(module.executeFromSessionKeySigned, (key, address(token), 0, _transfer(1), hex"00"));
+    }
+
+    function _validate(address key, bytes memory callData, uint256 pk) internal view returns (uint256) {
+        return module.validateSessionKeyOperation(key, callData, OP_HASH, _sign(pk, OP_HASH));
+    }
+
+    function test_ValidateOwnExecutionReturnsTheKeyWindow() public {
+        address key = _registerRealKey(100, 10);
+        uint256 result = _validate(key, _accountCall(address(module), 0, _moduleCall(key)), SK_PK);
+        assertEq(address(uint160(result)), address(0), "no failure flag");
+        assertEq(uint48(result >> 160), uint48(block.timestamp + 1 days));
+        assertEq(uint48(result >> 208), uint48(block.timestamp));
+    }
+
+    function test_ValidateRefusesEveryOtherOperation() public {
+        address key = _registerRealKey(100, 10);
+        bytes memory own = _moduleCall(key);
+        assertEq(_validate(key, _accountCall(address(token), 0, _transfer(1)), SK_PK), 1, "direct token call");
+        assertEq(_validate(key, _accountCall(address(module), 1, own), SK_PK), 1, "with native value");
+        assertEq(_validate(key, _accountCall(address(module), 0, _moduleCall(stranger)), SK_PK), 1, "another key");
+        assertEq(_validate(key, _accountCall(address(module), 0, abi.encodeCall(module.revokeSessionKey, (key))), SK_PK), 1, "another function");
+        assertEq(_validate(key, own, SK_PK), 1, "not an account execution");
+        assertEq(_validate(key, "", SK_PK), 1, "empty call");
+        assertEq(_validate(key, _accountCall(address(module), 0, own), OTHER_PK), 1, "another signer");
+        assertEq(_validate(stranger, _accountCall(address(module), 0, _moduleCall(stranger)), SK_PK), 1, "unknown key");
     }
 }

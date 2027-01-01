@@ -1,7 +1,7 @@
 // src/components/marketplace/SessionBudgetModal.tsx
 // Session Budget & Enclave Manager for Arcis x402 AI Services
 // Styled with the USDC Liquid Meridian daylight design system (`--v2-*` tokens).
-// Creates and manages an ephemeral Session Enclave EOA in client memory.
+// Creates and manages a session account whose key stays in this browser.
 // Enables zero-click autonomous payments signed by the enclave key on Arc Testnet.
 import {
   AlertTriangle,
@@ -30,20 +30,20 @@ import { getStoredMscaAddress, sendModularUserOperation } from '../../services/m
 import { getResilientPublicClient } from '../../services/rpc'
 import {
   activateSessionKey,
+  closeSession,
   fetchEnclaveUsdcBalance,
-  generateEphemeralSessionAccount,
-  getEphemeralSessionAccount,
   getSessionKeyConfig,
   getSessionTimeRemaining,
   MARKETPLACE_SESSION_UPDATED_EVENT,
-  revokeSessionKey,
+  markSessionKeyActivated,
+  prepareSessionKey,
   SESSION_KEY_UPDATED_EVENT,
-  sweepEnclaveUsdc,
   toggleSessionAutoExecute,
 } from '../../services/sessionKeyService'
 import { soundService } from '../../services/soundService'
 import { formatErrorMessage, isUserCanceledError } from '../../utils/errorNormalizer'
 import { useBroadcast } from '../BroadcastNotification'
+import { EndedSessionAccounts, LostSessionKeyNotice, type LostSessionKey } from '../common/SessionAccountNotices'
 
 function formatFriendlyFundingError(err: unknown): string {
   if (isUserCanceledError(err)) {
@@ -89,13 +89,19 @@ export default function SessionBudgetModal({
     return initial.autoExecute ?? false
   })
   const [copiedKey, setCopiedKey] = useState<boolean>(false)
-  const [enclaveBalance, setEnclaveBalance] = useState<number>(0)
+  /** null while the balance is unknown; it is never shown or counted as zero. */
+  const [enclaveBalance, setEnclaveBalance] = useState<number | null>(null)
+  const refreshEnclaveBalance = (address?: string) =>
+    fetchEnclaveUsdcBalance(address).then(setEnclaveBalance).catch((err) => {
+      console.warn('The session balance could not be read:', err)
+      setEnclaveBalance(null)
+    })
   const [isFunding, setIsFunding] = useState<boolean>(false)
   const [isSaving, setIsSaving] = useState<boolean>(false)
   const [savedSuccess, setSavedSuccess] = useState<boolean>(false)
   const [resetSuccessNotice, setResetSuccessNotice] = useState<boolean>(false)
   const [isSweeping, setIsSweeping] = useState<boolean>(false)
-  const [showForceReset, setShowForceReset] = useState<boolean>(false)
+  const [lostKey, setLostKey] = useState<LostSessionKey | null>(null)
 
   // Listen for marketplace session key updates
   useEffect(() => {
@@ -140,7 +146,7 @@ export default function SessionBudgetModal({
   // Sync on modal open and query live enclave balance
   useEffect(() => {
     if (isOpen) {
-      setShowForceReset(false)
+      setLostKey(null)
       const conf = getSessionKeyConfig(walletAddress, 'marketplace')
       setConfig(conf)
       setAutoExecute(conf.autoExecute ?? false)
@@ -148,9 +154,7 @@ export default function SessionBudgetModal({
       setCustomBudget(currentMax.toString())
       setIsCustomBudget(![1, 2, 5, 10].includes(currentMax))
       if (conf.sessionPublicKey) {
-        fetchEnclaveUsdcBalance(conf.sessionPublicKey).then((bal) => {
-          setEnclaveBalance(bal)
-        })
+        void refreshEnclaveBalance(conf.sessionPublicKey)
       } else {
         setEnclaveBalance(0)
       }
@@ -185,25 +189,30 @@ export default function SessionBudgetModal({
     if (isFunding || isSweeping || isSaving) return
 
     // 1. Resolve or generate ephemeral account for marketplace scope
-    let account = getEphemeralSessionAccount(walletAddress, 'marketplace')
-    if (!account && walletAddress) {
-      try {
-        const gen = generateEphemeralSessionAccount(walletAddress, 'marketplace')
-        account = gen.account
-      } catch (genErr) {
-        console.error('Failed to generate ephemeral marketplace account:', genErr)
+    setIsFunding(true)
+    let pubKey = ''
+    let currentBalance = 0
+    let setupError = 'Connect a wallet before you start a session.'
+    try {
+      if (walletAddress) {
+        pubKey = (await prepareSessionKey(walletAddress, 'marketplace', isSessionActive ? config.sessionPublicKey : undefined)).address
+        setupError = 'The balance of the session account could not be read, so no funds were moved. Try again.'
+        currentBalance = await fetchEnclaveUsdcBalance(pubKey)
       }
+    } catch (keyErr) {
+      console.error('The session account could not be prepared:', keyErr)
+      if (!pubKey) setupError = (keyErr as Error).message
+      pubKey = ''
+    } finally {
+      setIsFunding(false)
     }
-
-    const pubKey = account?.address || config.sessionPublicKey
     if (!pubKey || !walletAddress) {
-      const errMsg = 'Error: Wallet address or temporary session wallet not available.'
       addBroadcast({
         type: 'session',
         title: 'Enclave Setup Failed',
         status: 'failed',
         badgeText: 'Failed',
-        message: errMsg,
+        message: setupError,
         details: {
           sessionAction: 'fund',
           network: 'Arc_Testnet',
@@ -216,9 +225,7 @@ export default function SessionBudgetModal({
     }
 
     const targetAmount = budgetUsdc
-    const amountToFund = !isSessionActive || enclaveBalance <= 0
-      ? targetAmount
-      : Math.max(0, targetAmount - enclaveBalance)
+    const amountToFund = Math.max(0, Math.round((targetAmount - currentBalance) * 1e6) / 1e6)
 
     let broadcastId: string | null = null
     let fundingTxHash: string | undefined = undefined
@@ -373,12 +380,13 @@ export default function SessionBudgetModal({
           }
         }
 
-        const updatedBal = await fetchEnclaveUsdcBalance(pubKey)
-        setEnclaveBalance(updatedBal)
+        await refreshEnclaveBalance(pubKey)
       } catch (err: any) {
         soundService.play('error')
         const friendlyMsg = formatFriendlyFundingError(err)
         const isCancel = isUserCanceledError(err)
+        // The transfer may still arrive, so the account is listed as one whose funds can be returned.
+        if (!isCancel && !isSessionActive) markSessionKeyActivated(walletAddress, 'marketplace', pubKey, Date.now())
         setIsFunding(false)
         if (broadcastId) {
           updateBroadcast(broadcastId, {
@@ -428,6 +436,7 @@ export default function SessionBudgetModal({
         durationHours,
         autoExecute,
         enableEnclave: true,
+        sessionPublicKey: pubKey,
         allowedActions: ['ai_service'],
         mscaAddress: walletAddress || getStoredMscaAddress() || undefined,
         walletAddress,
@@ -467,16 +476,13 @@ export default function SessionBudgetModal({
           onTxResolved:
             amountToFund > 0 && !fundingTxHash && fundingChallengeId && ucwHandlers?.pollChallengeTx
               ? () => {
-                  void fetchEnclaveUsdcBalance(updated.sessionPublicKey || pubKey)
-                    .then((bal) => setEnclaveBalance(bal))
-                    .catch((err) => console.warn('Failed to refresh session balance after funding:', err))
+                  void refreshEnclaveBalance(updated.sessionPublicKey || pubKey)
                 }
               : undefined,
         })
       }
 
-      const bal = await fetchEnclaveUsdcBalance(updated.sessionPublicKey)
-      setEnclaveBalance(bal)
+      await refreshEnclaveBalance(updated.sessionPublicKey)
 
       setTimeout(() => {
         setSavedSuccess(false)
@@ -495,6 +501,14 @@ export default function SessionBudgetModal({
     } finally {
       setIsSaving(false)
     }
+  }
+
+  const resetSessionView = () => {
+    const fresh = getSessionKeyConfig(walletAddress, 'marketplace')
+    setConfig(fresh)
+    setAutoExecute(fresh.autoExecute ?? false)
+    setEnclaveBalance(fresh.sessionPublicKey ? null : 0)
+    setLostKey(null)
   }
 
   const handleRevoke = async () => {
@@ -516,6 +530,9 @@ export default function SessionBudgetModal({
       return
     }
 
+    const address = config.sessionPublicKey
+    if (!address) return
+
     const broadcastId = addBroadcast({
       type: 'session',
       title: 'Revoking Session Enclave',
@@ -532,89 +549,50 @@ export default function SessionBudgetModal({
     })
 
     setIsSweeping(true)
+    const details = {
+      sessionAction: 'sweep' as const,
+      enclaveAddress: address,
+      userAddress: walletAddress,
+      network: 'Arc_Testnet',
+      networkMode: 'testnet' as const,
+      sessionScope: 'marketplace' as const,
+    }
     try {
-      const sweepRes = await sweepEnclaveUsdc(walletAddress, walletAddress, 'marketplace', config.sessionPublicKey)
-      if (sweepRes.success) {
+      const result = await closeSession(walletAddress, 'marketplace', address)
+      if (result.status === 'closed') {
         soundService.play('success')
-        setEnclaveBalance(0)
-        const hasSweptFunds = sweepRes.sweptAmountUsdc > 0
-
         updateBroadcast(broadcastId, {
           status: 'success',
-          title: hasSweptFunds ? 'Enclave Funds Swept' : 'Session Revoked',
+          title: result.sweptUsdc > 0 ? 'Enclave Funds Swept' : 'Session Revoked',
           badgeText: 'Success',
-          details: {
-            sessionAction: 'sweep',
-            amount: hasSweptFunds ? sweepRes.sweptAmountUsdc.toFixed(2) : '0.00',
-            tokenSymbol: 'USDC',
-            enclaveAddress: config.sessionPublicKey,
-            userAddress: walletAddress,
-            network: 'Arc_Testnet',
-            networkMode: 'testnet',
-            sessionScope: 'marketplace',
-            txHash: sweepRes.txHash,
-          },
+          details: { ...details, amount: result.sweptUsdc.toFixed(2), tokenSymbol: 'USDC', txHash: result.txHash },
         })
       } else {
         soundService.play('error')
-        const failMsg = `Sweep failed: ${sweepRes.error || 'Transaction rejected'}`
-        setIsSweeping(false)
-        setShowForceReset(true)
-
         updateBroadcast(broadcastId, {
           status: 'failed',
           badgeText: 'Failed',
-          message: failMsg,
+          message: result.status === 'kept'
+            ? `The session ended, but its account is not empty yet. ${result.error} You can return the funds in this window.`
+            : 'The key of this session is not available, so its funds could not be returned.',
         })
-        return
+        if (result.status === 'key_missing') {
+          setLostKey({ ...result, address: address })
+          return
+        }
       }
+      resetSessionView()
     } catch (err: any) {
-      console.error('Sweep before revoke failed', err)
+      console.error('Closing the session failed:', err)
       soundService.play('error')
-      const errMsg = `Sweep error: ${err?.message || 'Sweep failed'}`
-      setIsSweeping(false)
-      setShowForceReset(true)
-
       updateBroadcast(broadcastId, {
         status: 'failed',
         badgeText: 'Failed',
-        message: errMsg,
+        message: `The session could not be closed: ${err?.message || 'unknown error'} Nothing was deleted; try again.`,
       })
-      return
     } finally {
       setIsSweeping(false)
     }
-
-    setShowForceReset(false)
-    const revoked = revokeSessionKey(walletAddress, 'marketplace', config.sessionPublicKey)
-    setConfig(revoked)
-    setAutoExecute(revoked.autoExecute ?? false)
-    setEnclaveBalance(0)
-  }
-
-  const handleForceReset = () => {
-    soundService.play('cancel')
-    const revoked = revokeSessionKey(walletAddress, 'marketplace', config.sessionPublicKey)
-    setConfig(revoked)
-    setAutoExecute(revoked.autoExecute ?? false)
-    setEnclaveBalance(0)
-    setShowForceReset(false)
-
-    addBroadcast({
-      type: 'session',
-      title: 'Session Policy Reset',
-      status: 'canceled',
-      badgeText: 'Reset',
-      details: {
-        sessionAction: 'reset',
-        enclaveAddress: config.sessionPublicKey,
-        userAddress: walletAddress,
-        network: 'Arc_Testnet',
-        networkMode: 'testnet',
-        sessionScope: 'marketplace',
-      },
-      message: 'Local session policy was force-reset. Enclave key was cleared from memory.',
-    })
   }
 
   const handleToggleAuto = () => {
@@ -650,9 +628,7 @@ export default function SessionBudgetModal({
   const isSessionActive = Boolean(config.isActive && !isExpired)
   const spentPercent = config.maxSpendUsdc > 0 ? Math.min(100, Math.round((config.spentUsdc / config.maxSpendUsdc) * 100)) : 0
   const targetBudget = parseFloat(customBudget) || 1.0
-  const amountToFund = !isSessionActive || enclaveBalance <= 0
-    ? targetBudget
-    : Math.max(0, targetBudget - enclaveBalance)
+  const amountToFund = !isSessionActive ? targetBudget : enclaveBalance === null ? 0 : Math.max(0, targetBudget - enclaveBalance)
 
   return createPortal(
     <div
@@ -867,7 +843,11 @@ export default function SessionBudgetModal({
                   >
                     Session enclave
                   </span>
-                  {enclaveBalance > 0 ? (
+                  {enclaveBalance === null ? (
+                    <span className="text-[11px] text-[var(--v2-ink-muted)]" style={{ fontFamily: 'var(--v2-font-mono)' }}>
+                      Balance —
+                    </span>
+                  ) : enclaveBalance > 0 ? (
                     <span
                       className="px-2.5 py-0.5 rounded-full border border-[rgba(12,138,97,0.24)] bg-[var(--v2-mainnet-soft)] text-[10px] font-semibold uppercase text-[var(--v2-mainnet-text)] flex items-center gap-1.5"
                       style={{ fontFamily: 'var(--v2-font-mono)' }}
@@ -920,7 +900,7 @@ export default function SessionBudgetModal({
               </div>
 
               <p className="text-xs text-[var(--v2-ink-muted)] leading-relaxed">
-                The ephemeral private key resides strictly in client memory. When revoked, remaining funds are automatically swept back to your wallet.
+                The key of this account is stored only in this browser. When you revoke the session, or when it ends and the app is open, the remaining funds go back to your wallet.
               </p>
             </div>
           )}
@@ -1093,31 +1073,16 @@ export default function SessionBudgetModal({
             </div>
           </div>
 
-          {showForceReset && (
-            <div
-              role="alert"
-              className="p-3.5 my-3 rounded-xl border text-center space-y-2 animate-fade-in"
-              style={{
-                backgroundColor: 'var(--v2-danger-soft)',
-                borderColor: 'rgba(200, 30, 30, 0.24)',
-              }}
-            >
-              <div className="flex items-center justify-center gap-1.5 text-xs font-semibold text-[var(--v2-danger)]">
-                <AlertTriangle className="w-4 h-4 flex-shrink-0 text-[var(--v2-danger)]" />
-                <span>Signing key not found in client storage</span>
-              </div>
-              <p className="text-[11px] text-[var(--v2-ink-muted)] leading-relaxed">
-                The ephemeral key for this session cannot be located in storage (likely created before multi-tab storage was enabled, or cleared). You can force-reset the local session policy to unlock this window and start fresh.
-              </p>
-              <button
-                type="button"
-                onClick={handleForceReset}
-                className="v2-focus-ring mt-1 px-4 py-1.5 rounded-full border border-[rgba(200,30,30,0.28)] bg-[var(--v2-surface-solid)] text-[var(--v2-danger)] hover:bg-[var(--v2-danger-soft)] text-xs font-semibold transition-colors cursor-pointer"
-              >
-                Force reset session policy
-              </button>
-            </div>
+          {lostKey && walletAddress && (
+            <LostSessionKeyNotice
+              lost={lostKey}
+              walletAddress={walletAddress}
+              scope="marketplace"
+              onRetry={() => (lostKey.address === config.sessionPublicKey ? void handleRevoke() : setLostKey(null))}
+              onRemoved={resetSessionView}
+            />
           )}
+          {!isSweeping && !isFunding && <EndedSessionAccounts walletAddress={walletAddress} scope="marketplace" onLostKey={setLostKey} />}
 
           <div className="pt-2 flex items-center justify-between gap-3">
             {isSessionActive && config.sessionPublicKey ? (

@@ -12,8 +12,9 @@ import { numberToExactDecimal } from '../../utils/copilotAmount.js'
 import { availableTokenBalance, type PortfolioPromptInput } from '../../utils/portfolioPrompt.js'
 import { estimateNativeGasReserveWei, formatBarrierUnits } from '../gasReserve.js'
 import { getResilientPublicClient } from '../rpc/index.js'
-import { fetchEnclaveUsdcBalance, getEphemeralSessionAccount } from '../sessionEnclaveService.js'
-import { verifySessionLimits } from '../sessionKeyService.js'
+import { autonomousSessionAccount } from '../autonomousSession.js'
+import { fetchEnclaveUsdcBalance } from '../sessionEnclaveService.js'
+import { getSessionKeyConfig, verifySessionLimits } from '../sessionKeyService.js'
 import { readCopilotBridgeCosts, walletBridgeFees } from './copilotBridgeCosts.js'
 
 const READ_TIMEOUT_MS = 6_000
@@ -47,9 +48,14 @@ function spendOf(payload: CopilotActionPayload) {
 
 /** Ask Arco spends from a funded session account before it asks the wallet, so that balance counts too. */
 async function sessionAccountCovers(action: SessionActionType, amount: number, wallet: string, total = amount): Promise<boolean> {
-  const account = getEphemeralSessionAccount(wallet, 'copilot')
+  const account = autonomousSessionAccount(getSessionKeyConfig(wallet, 'copilot'), wallet)
   if (!account || !verifySessionLimits(action, amount, wallet, 'copilot').allowed) return false
-  return (await fetchEnclaveUsdcBalance(account.address)) >= total
+  try {
+    return (await fetchEnclaveUsdcBalance(account.address)) >= total
+  } catch (error) {
+    console.warn('[copilotSpendCheck] The session balance is unavailable:', error)
+    return false
+  }
 }
 
 /**

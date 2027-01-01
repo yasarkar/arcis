@@ -95,7 +95,7 @@ describe('the fee shown on the card is the fee that is charged', () => {
     executeCopilotBridgeAction({
       actionPayload: { type: 'interactive_bridge', title: '', data: { amount, fromChain, toChain } },
       activeWallet: WALLET, provider: { request: vi.fn() }, startTime: 0, networkMode, ucwHandlers,
-    } as any, { isActive: true } as any)
+    } as any, { isActive: true, autoExecute: true, sessionPublicKey: ENCLAVE_ADDR } as any)
 
   it.each([
     ['testnet', 'Arc Testnet', 'Base Sepolia', 10, '0.10'], ['testnet', 'Base Sepolia', 'Arc Testnet', 1000, '0.50'],
@@ -217,7 +217,7 @@ describe('executeCopilotBridgeAction Session Enclave (zero-popup)', () => {
         provider: fakeProvider,
         startTime: Date.now(),
       },
-      { isActive: true }
+      { isActive: true, autoExecute: true, sessionPublicKey: ENCLAVE_ADDR }
     )
 
     expect(receipt.status).toBe('SUCCESS')
@@ -250,7 +250,7 @@ describe('executeCopilotBridgeAction Session Enclave (zero-popup)', () => {
         provider: fakeProvider,
         startTime: Date.now(),
       },
-      { isActive: true }
+      { isActive: true, autoExecute: true, sessionPublicKey: ENCLAVE_ADDR }
     )
 
     expect(receipt.status).toBe('SUCCESS')
@@ -272,7 +272,7 @@ describe('executeCopilotBridgeAction Session Enclave (zero-popup)', () => {
         provider: fakeProvider,
         startTime: Date.now(),
       },
-      { isActive: true }
+      { isActive: true, autoExecute: true, sessionPublicKey: ENCLAVE_ADDR }
     )
 
     expect(createHeadlessSessionAdapter).not.toHaveBeenCalled()

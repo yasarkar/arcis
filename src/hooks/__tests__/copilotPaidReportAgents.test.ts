@@ -485,7 +485,7 @@ describe('approval before a paid report (bulgu 13)', () => {
   it('asks again when a different account would pay', async () => {
     await query('Run a portfolio risk analysis on my wallet.')
     const ENCLAVE = '0x9999999999999999999999999999999999999999'
-    harness.states = harness.states.map((state) => (state === harness.sessionConfig ? { isActive: true, expiresAt: Date.now() + 3_600_000, sessionPublicKey: ENCLAVE } : state))
+    harness.states = harness.states.map((state) => (state === harness.sessionConfig ? { isActive: true, autoExecute: true, expiresAt: Date.now() + 3_600_000, sessionPublicKey: ENCLAVE } : state))
     harness.enclaveAccount = { address: ENCLAVE }
     harness.enclaveGatewayBalance = '5'
     await answer('buy')
@@ -553,7 +553,7 @@ describe('session enclave payment fallback (ARCO-09)', () => {
     harness.sessionConfig = {
       isActive: true,
       expiresAt: Date.now() + 3_600_000,
-      autoExecute: false,
+      autoExecute: true,
       sessionPublicKey: ENCLAVE_ADDR,
     }
     harness.enclaveAccount = { address: ENCLAVE_ADDR }
@@ -580,7 +580,7 @@ describe('session enclave payment fallback (ARCO-09)', () => {
     harness.sessionConfig = {
       isActive: true,
       expiresAt: Date.now() + 3_600_000,
-      autoExecute: false,
+      autoExecute: true,
       sessionPublicKey: ENCLAVE_ADDR,
     }
     harness.enclaveAccount = { address: ENCLAVE_ADDR }
@@ -600,6 +600,16 @@ describe('session enclave payment fallback (ARCO-09)', () => {
     await buy('Run a portfolio risk analysis on my wallet.', WALLET, 'passkey' as any)
     expect(vi.mocked(executeX402Call)).toHaveBeenCalledTimes(1)
     expect(vi.mocked(executeX402Call).mock.calls[0][4]).toBe('session_eoa')
+  })
+
+  it('lets the connected wallet pay while Autonomous Mode is off, even with a funded session', async () => {
+    const ENCLAVE_ADDR = '0x9999999999999999999999999999999999999999'
+    harness.sessionConfig = { isActive: true, expiresAt: Date.now() + 3_600_000, autoExecute: false, sessionPublicKey: ENCLAVE_ADDR }
+    harness.enclaveAccount = { address: ENCLAVE_ADDR }
+    harness.enclaveGatewayBalance = '5.000000'
+    await buy('Run a portfolio risk analysis on my wallet.', WALLET, 'evm')
+    expect(vi.mocked(executeX402Call).mock.calls[0][4]).toBe('external_eoa')
+    expect(render(WALLET, 'passkey' as any).canPayForCalls).toBe(false)
   })
 
   it('extracts 24h and 7d timeWindow from Gateway flow queries and defaults to 1h', async () => {

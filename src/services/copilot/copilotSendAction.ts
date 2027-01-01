@@ -21,9 +21,9 @@ import {
   deductSessionSpend,
 } from '../sessionKeyService'
 import {
-  getEphemeralSessionAccount,
   fetchEnclaveUsdcBalance,
 } from '../sessionEnclaveService'
+import { autonomousSessionAccount, type AutonomousSessionConfig } from '../autonomousSession'
 import { tokenAmountToUsd } from '../tokenPriceService'
 import { createViemAdapter, sendToken } from '../sendService'
 import { buildMemoCall, sendTokenWithMemo } from '../memoService'
@@ -59,7 +59,7 @@ const log = logger.createScope('copilotSendAction')
 
 export async function executeCopilotSendAction(
   context: CopilotActionContext,
-  sessionConfig: { isActive: boolean }
+  sessionConfig: AutonomousSessionConfig
 ): Promise<InlineExecutionReceipt> {
   const {
     actionPayload,
@@ -191,7 +191,7 @@ export async function executeCopilotSendAction(
   }
 
   // ── 0. AUTONOMOUS SESSION ENCLAVE DIRECT EXECUTION (ZERO-POPUP, ARC TESTNET ONLY) ──
-  const ephemeralAccount = !isMainnetMode && sendChainKey === 'Arc_Testnet' ? getEphemeralSessionAccount(activeWallet, 'copilot') : null
+  const ephemeralAccount = !isMainnetMode && sendChainKey === 'Arc_Testnet' ? autonomousSessionAccount(sessionConfig, activeWallet) : null
   if (ephemeralAccount && tokenSymbol === 'USDC') {
     const limitCheck = verifySessionLimits('send', spendUsdc, activeWallet, 'copilot')
     if (limitCheck.allowed || budgetManaged) {

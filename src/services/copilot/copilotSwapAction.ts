@@ -13,9 +13,9 @@ import {
   deductSessionSpend,
 } from '../sessionKeyService'
 import {
-  getEphemeralSessionAccount,
   fetchEnclaveUsdcBalance,
 } from '../sessionEnclaveService'
+import { autonomousSessionAccount, type AutonomousSessionConfig } from '../autonomousSession'
 import { createViemAdapter } from '../sendService'
 import { getSwapEstimate, executeSwap, resolveArcNativeRoute } from '../swapService'
 import { walletSettingsService } from '../walletSettingsService'
@@ -354,7 +354,7 @@ export async function attachMainnetSwapPreviewQuote(
 
 export async function executeCopilotSwapAction(
   context: CopilotActionContext,
-  sessionConfig: { isActive: boolean }
+  sessionConfig: AutonomousSessionConfig
 ): Promise<InlineExecutionReceipt> {
   const effectiveMode = context.networkMode ?? (IS_TESTNET ? 'testnet' : 'mainnet')
   if (effectiveMode === 'mainnet') {
@@ -406,7 +406,7 @@ export async function executeCopilotSwapAction(
   // ─────────────────────────────────────────────────────────────
   // 0. AUTONOMOUS SESSION ENCLAVE EXECUTION (ZERO-POPUP)
   // ─────────────────────────────────────────────────────────────
-  const ephemeralAccount = getEphemeralSessionAccount(activeWallet, 'copilot')
+  const ephemeralAccount = autonomousSessionAccount(sessionConfig, activeWallet)
   if (ephemeralAccount && fromTok === 'USDC' && swapRoute) {
     const limitCheck = verifySessionLimits('swap', spendUsdc, activeWallet, 'copilot')
     if (limitCheck.allowed || budgetManaged) {
@@ -460,6 +460,7 @@ export async function executeCopilotSwapAction(
 
       const session = createSessionSigner(ephemeralAccount)
       const outputInSession: SessionCustody = {
+        ownerAddress: activeWallet,
         sessionAddress: ephemeralAccount.address,
         tokenAddress: swapRoute.tokenOutAddr,
         tokenSymbol: toTok,

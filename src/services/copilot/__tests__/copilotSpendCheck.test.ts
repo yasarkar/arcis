@@ -4,7 +4,7 @@ const { readContract, getBalance, clientFor, session } = vi.hoisted(() => ({
   readContract: vi.fn(),
   getBalance: vi.fn(),
   clientFor: vi.fn(),
-  session: { account: null as null | { address: string }, allowed: true, balance: 0 },
+  session: { account: null as null | { address: string }, allowed: true, autoExecute: true, balance: 0 },
 }))
 vi.mock('../../rpc/index.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../rpc/index.js')>()),
@@ -18,6 +18,7 @@ vi.mock('../../sessionEnclaveService.js', async (importOriginal) => ({
 vi.mock('../../sessionKeyService.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../sessionKeyService.js')>()),
   verifySessionLimits: () => ({ allowed: session.allowed }),
+  getSessionKeyConfig: () => ({ isActive: Boolean(session.account), autoExecute: session.autoExecute, sessionPublicKey: session.account?.address }),
 }))
 
 // The approval and the burn cost 0.0108 USDC on Arc; other chains keep the real estimate.
@@ -46,7 +47,7 @@ const quote = (prompt: string, liquidUsdc: number) =>
 beforeEach(() => {
   readContract.mockReset()
   clientFor.mockClear()
-  Object.assign(session, { account: null, allowed: true, balance: 0 })
+  Object.assign(session, { account: null, allowed: true, autoExecute: true, balance: 0 })
 })
 
 describe('15. a transfer is checked on the chain it leaves from', () => {

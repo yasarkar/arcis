@@ -64,6 +64,7 @@ describe('Copilot Autonomous Enclave Execution (Zero-Popup)', () => {
   const MOCK_RECIPIENT = '0x2222222222222222222222222222222222222222'
   const MOCK_ENCLAVE_PUB = '0x3333333333333333333333333333333333333333'
   const MOCK_TX_HASH = '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+  const AUTONOMOUS = { isActive: true, autoExecute: true, sessionPublicKey: MOCK_ENCLAVE_PUB }
 
   beforeEach(() => {
     vi.clearAllMocks()
@@ -125,7 +126,7 @@ describe('Copilot Autonomous Enclave Execution (Zero-Popup)', () => {
     } as any)
     vi.spyOn(copilotCommon, 'verifyArcTokenTransferReceipt').mockReturnValue(true)
 
-    const receipt = await executeCopilotSendAction(context, { isActive: true })
+    const receipt = await executeCopilotSendAction(context, AUTONOMOUS)
 
     expect(receipt.status).toBe('SUCCESS')
     expect(receipt.title).toBe('Send Completed Successfully')
@@ -133,6 +134,24 @@ describe('Copilot Autonomous Enclave Execution (Zero-Popup)', () => {
     expect(receipt.amountIn).toBe(5)
     // Critical: provider.request (MetaMask popup) was NEVER called
     expect(mockProvider.request).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['Autonomous Mode is off', { isActive: true, autoExecute: false, sessionPublicKey: MOCK_ENCLAVE_PUB }],
+    ['the session ended', { isActive: false, autoExecute: true, sessionPublicKey: MOCK_ENCLAVE_PUB }],
+    ['the session has expired', { isActive: true, autoExecute: true, sessionPublicKey: MOCK_ENCLAVE_PUB, expiresAt: 1 }],
+    ['the session names no account', { isActive: true, autoExecute: true, sessionPublicKey: '' }],
+  ])('never signs with the session key when %s', async (_name, config) => {
+    vi.spyOn(sessionEnclaveService, 'fetchEnclaveUsdcBalance').mockResolvedValue(50)
+    const copilotCommon = await import('../copilotCommon')
+    vi.spyOn(copilotCommon, 'readArcSendBalance').mockResolvedValue(0n)
+    const context = (type: string, data: Record<string, unknown>) =>
+      ({ actionPayload: { type, title: 'Test', data }, activeWallet: MOCK_WALLET, budgetManaged: true, startTime: Date.now() }) as CopilotActionContext
+
+    await executeCopilotSendAction(context('send', { token: 'USDC', amount: 5, recipient: MOCK_RECIPIENT }), config)
+    await executeCopilotDepositAction(context('interactive_deposit', { amount: 5 }), config)
+    await executeCopilotSwapAction(context('trade', { fromToken: 'USDC', toToken: 'EURC', amount: 5, minReceived: '4.9' }), config)
+    expect(mockSendTransaction).not.toHaveBeenCalled()
   })
 
   it('falls back to wallet provider if enclave balance is insufficient', async () => {
@@ -175,7 +194,7 @@ describe('Copilot Autonomous Enclave Execution (Zero-Popup)', () => {
       txHash: MOCK_TX_HASH,
     } as any)
 
-    const receipt = await executeCopilotSendAction(context, { isActive: true })
+    const receipt = await executeCopilotSendAction(context, AUTONOMOUS)
 
     expect(receipt.status).toBe('SUCCESS')
     // Subtitle does not say Zero-Popup because it fell back to provider
@@ -204,7 +223,7 @@ describe('Copilot Autonomous Enclave Execution (Zero-Popup)', () => {
       startTime: Date.now(),
     }
 
-    const receipt = await executeCopilotSwapAction(context, { isActive: true })
+    const receipt = await executeCopilotSwapAction(context, AUTONOMOUS)
     if (receipt.status === 'FAILED') {
       console.log('SWAP FAILED RECEIPT:', receipt)
     }
@@ -246,7 +265,7 @@ describe('Copilot Autonomous Enclave Execution (Zero-Popup)', () => {
       startTime: Date.now(),
     }
 
-    const receipt = await executeCopilotSwapAction(context, { isActive: true })
+    const receipt = await executeCopilotSwapAction(context, AUTONOMOUS)
 
     expect(receipt.status).toBe('FAILED')
     expect(receipt.title).toBe('Quote Requires Confirmation')
@@ -278,7 +297,7 @@ describe('Copilot Autonomous Enclave Execution (Zero-Popup)', () => {
       startTime: Date.now(),
     }
 
-    const receipt = await executeCopilotSwapAction(context, { isActive: true })
+    const receipt = await executeCopilotSwapAction(context, AUTONOMOUS)
 
     expect(receipt.status).toBe('FAILED')
     expect(receipt.title).toBe('Quote Requires Confirmation')
@@ -311,7 +330,7 @@ describe('Copilot Autonomous Enclave Execution (Zero-Popup)', () => {
       startTime: Date.now(),
     }
 
-    const failedQuoteReceipt = await executeCopilotSwapAction(context, { isActive: true })
+    const failedQuoteReceipt = await executeCopilotSwapAction(context, AUTONOMOUS)
     expect(failedQuoteReceipt.status).toBe('FAILED')
     expect(mockSendTransaction).not.toHaveBeenCalled()
     expect(mockProvider.request).not.toHaveBeenCalled()
@@ -320,7 +339,7 @@ describe('Copilot Autonomous Enclave Execution (Zero-Popup)', () => {
       estimatedOutput: '0',
     } as any)
 
-    const invalidQuoteReceipt = await executeCopilotSwapAction(context, { isActive: true })
+    const invalidQuoteReceipt = await executeCopilotSwapAction(context, AUTONOMOUS)
     expect(invalidQuoteReceipt.status).toBe('FAILED')
     expect(invalidQuoteReceipt.title).toBe('Invalid Swap Quote')
     expect(mockSendTransaction).not.toHaveBeenCalled()
@@ -353,7 +372,7 @@ describe('Copilot Autonomous Enclave Execution (Zero-Popup)', () => {
       logs: [],
     } as any)
 
-    const receipt = await executeCopilotDepositAction(context, { isActive: true })
+    const receipt = await executeCopilotDepositAction(context, AUTONOMOUS)
 
     expect(receipt.status).toBe('SUCCESS')
     expect(receipt.title).toBe('Deposit Completed Successfully')
@@ -402,7 +421,7 @@ describe('Copilot Autonomous Enclave Execution (Zero-Popup)', () => {
       txHash: MOCK_TX_HASH,
     } as any)
 
-    const receipt = await executeCopilotSendAction(context, { isActive: true })
+    const receipt = await executeCopilotSendAction(context, AUTONOMOUS)
 
     expect(receipt.status).toBe('SUCCESS')
     expect(sendTokenSpy).toHaveBeenCalled()
@@ -436,7 +455,7 @@ describe('Copilot Autonomous Enclave Execution (Zero-Popup)', () => {
     vi.spyOn(copilotCommon, 'getVerifiedArcReceipt').mockResolvedValue({ status: 'success', logs: [] } as any)
     vi.spyOn(copilotCommon, 'verifyArcTokenTransferReceipt').mockReturnValue(true)
 
-    const receipt = await executeCopilotSendAction(context, { isActive: true })
+    const receipt = await executeCopilotSendAction(context, AUTONOMOUS)
 
     expect(receipt.status).toBe('SUCCESS')
     expect(receipt.memo).toBe('Invoice #42')
@@ -458,9 +477,9 @@ describe('Copilot Autonomous Enclave Execution (Zero-Popup)', () => {
       startTime: Date.now(),
     })
     const cases: Array<[string, (context: CopilotActionContext) => Promise<any>, CopilotActionContext]> = [
-      ['send', (c) => executeCopilotSendAction(c, { isActive: true }), contextFor('send', { token: 'USDC', amount: 5, recipient: MOCK_RECIPIENT })],
-      ['deposit', (c) => executeCopilotDepositAction(c, { isActive: true }), contextFor('interactive_deposit', { amount: 5 })],
-      ['swap', (c) => executeCopilotSwapAction(c, { isActive: true }), contextFor('trade', { fromToken: 'USDC', toToken: 'EURC', amount: 5, minReceived: '4.9' })],
+      ['send', (c) => executeCopilotSendAction(c, AUTONOMOUS), contextFor('send', { token: 'USDC', amount: 5, recipient: MOCK_RECIPIENT })],
+      ['deposit', (c) => executeCopilotDepositAction(c, AUTONOMOUS), contextFor('interactive_deposit', { amount: 5 })],
+      ['swap', (c) => executeCopilotSwapAction(c, AUTONOMOUS), contextFor('trade', { fromToken: 'USDC', toToken: 'EURC', amount: 5, minReceived: '4.9' })],
     ]
 
     beforeEach(async () => {
@@ -496,7 +515,7 @@ describe('Copilot Autonomous Enclave Execution (Zero-Popup)', () => {
     const swap = () => executeCopilotSwapAction({
       actionPayload: { type: 'trade', title: '', data: { fromToken: 'USDC', toToken: 'EURC', amount: 10, minReceived: '9.90' } },
       activeWallet: MOCK_WALLET, provider: { request: vi.fn() }, budgetManaged: true, startTime: Date.now(),
-    }, { isActive: true })
+    }, AUTONOMOUS)
 
     beforeEach(() => {
       vi.spyOn(sessionEnclaveService, 'fetchEnclaveUsdcBalance').mockResolvedValue(50)
@@ -525,7 +544,10 @@ describe('Copilot Autonomous Enclave Execution (Zero-Popup)', () => {
       vi.spyOn(copilotCommon, 'getVerifiedArcReceipt').mockResolvedValue({ status: 'success', logs: [] } as any)
       const custody = { sessionAddress: MOCK_ENCLAVE_PUB, tokenAddress: '0x3611111111111111111111111111111111111111', tokenSymbol: 'EURC' }
 
-      expect(await recoverSessionToken(MOCK_WALLET, custody)).toBe('moved')
+      await expect(recoverSessionToken(MOCK_RECIPIENT, { ...custody, ownerAddress: MOCK_WALLET })).rejects.toThrow('belong to another wallet')
+      expect(mockSendTransaction).not.toHaveBeenCalled()
+
+      expect(await recoverSessionToken(MOCK_WALLET, { ...custody, ownerAddress: MOCK_WALLET })).toBe('moved')
       const { data } = (mockSendTransaction.mock.calls as any[][])[0][0]
       expect(String(data).toLowerCase()).toContain(MOCK_WALLET.slice(2))
 

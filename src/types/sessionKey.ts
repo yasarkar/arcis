@@ -43,6 +43,8 @@ export type ExecutionProgressState =
 
 /** Tokens a session-key action left in the session account because the transfer to the owner did not confirm. */
 export interface SessionCustody {
+  /** The wallet that opened the session; only it may receive the tokens. Missing on older receipts. */
+  ownerAddress?: string
   sessionAddress: string
   tokenAddress: string
   tokenSymbol: string

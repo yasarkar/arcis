@@ -33,17 +33,19 @@ import { getResilientPublicClient } from '../../services/rpc'
 import {
   COPILOT_SESSION_UPDATED_EVENT,
   SESSION_KEY_UPDATED_EVENT,
+  closeSession,
   fetchEnclaveUsdcBalance,
-  generateEphemeralSessionAccount,
   getEphemeralSessionAccount,
   getSessionKeyConfig,
   getSessionTimeRemaining,
-  sweepEnclaveUsdc,
+  markSessionKeyActivated,
+  prepareSessionKey,
 } from '../../services/sessionKeyService'
 import { soundService } from '../../services/soundService'
 import type { SessionActionType, SessionKeyConfig } from '../../types/sessionKey'
 import { formatErrorMessage, isUserCanceledError } from '../../utils/errorNormalizer'
 import { useBroadcast } from '../BroadcastNotification'
+import { EndedSessionAccounts, LostSessionKeyNotice, type LostSessionKey } from '../common/SessionAccountNotices'
 
 const BUDGET_PRESETS = [25, 50, 100, 250] as const
 
@@ -129,6 +131,7 @@ export interface SessionKeyModalProps {
     allowedActions?: SessionActionType[]
     walletAddress?: string
     enableEnclave?: boolean
+    sessionPublicKey?: string
     scope?: 'copilot' | 'marketplace'
   }) => Promise<SessionKeyConfig>
   onRevokeSession: () => void
@@ -197,7 +200,7 @@ export default function SessionKeyModal({
   const [copiedKey, setCopiedKey] = useState<boolean>(false)
   const [isFunding, setIsFunding] = useState<boolean>(false)
   const [isSweeping, setIsSweeping] = useState<boolean>(false)
-  const [showForceReset, setShowForceReset] = useState<boolean>(false)
+  const [lostKey, setLostKey] = useState<LostSessionKey | null>(null)
 
   // Standard body scroll lock
   useBodyScrollLock(isOpen)
@@ -207,7 +210,7 @@ export default function SessionKeyModal({
     if (!isOpen) return
 
     const syncSessionState = () => {
-      setShowForceReset(false)
+      setLostKey(null)
       const fresh = getSessionKeyConfig(walletAddress, 'copilot')
       const isFreshActive = Boolean(fresh.isActive && Date.now() <= fresh.expiresAt)
       const resolvedBudget = resolveInitialBudgetInput(fresh.maxSpendUsdc, isFreshActive)
@@ -215,11 +218,8 @@ export default function SessionKeyModal({
       setMaxPerTx(
         snapToNearestSingleTxPreset(fresh.maxPerTxUsdc, resolvedBudget.budgetUsdc)
       )
-      if (Array.isArray(fresh.allowedActions) && fresh.allowedActions.length > 0) {
-        setAllowedActions(fresh.allowedActions)
-      } else {
-        setAllowedActions(['swap', 'deposit', 'bridge', 'send'])
-      }
+      // An active session may forbid every action; the defaults are only for a session that does not exist yet.
+      setAllowedActions(isFreshActive ? fresh.allowedActions : ['swap', 'deposit', 'bridge', 'send'])
       setAutoExecute(fresh.autoExecute ?? false)
       setIsConfirmOpen(false)
       setIsCustomBudget(resolvedBudget.isCustom)
@@ -312,29 +312,29 @@ export default function SessionKeyModal({
   }
 
   const performSave = async () => {
-    let account = getEphemeralSessionAccount(walletAddress, 'copilot')
-    if (!account && walletAddress) {
-      try {
-        const gen = generateEphemeralSessionAccount(walletAddress, 'copilot')
-        account = gen.account
-      } catch (genErr) {
-        console.error('Failed to generate ephemeral session account:', genErr)
+    setIsFunding(true)
+    let pubKey = ''
+    let setupError = 'Connect a wallet before you start a session.'
+    try {
+      if (walletAddress) {
+        const running = hasOngoingSession() ? getSessionKeyConfig(walletAddress, 'copilot').sessionPublicKey : undefined
+        pubKey = (await prepareSessionKey(walletAddress, 'copilot', running)).address
+        setEphemeralAddress(pubKey)
       }
-    }
-
-    const pubKey = account?.address || ephemeralAddress
-    if (pubKey) {
-      setEphemeralAddress(pubKey)
+    } catch (keyErr) {
+      console.error('The session key could not be prepared:', keyErr)
+      setupError = (keyErr as Error).message
+    } finally {
+      setIsFunding(false)
     }
 
     if (!pubKey || !walletAddress) {
-      const errMsg = 'Error: Wallet address or temporary session wallet not available.'
       addBroadcast({
         type: 'session',
         title: 'Enclave Setup Failed',
         status: 'failed',
         badgeText: 'Failed',
-        message: errMsg,
+        message: setupError,
         details: {
           sessionAction: 'fund',
           network: 'Arc_Testnet',
@@ -497,12 +497,19 @@ export default function SessionKeyModal({
           }
         }
 
-        liveBal = await fetchEnclaveUsdcBalance(pubKey)
-        setEnclaveBalance(liveBal)
+        try {
+          liveBal = await fetchEnclaveUsdcBalance(pubKey)
+          setEnclaveBalance(liveBal)
+        } catch (balErr) {
+          // The funding went through: a failed read must not report it as failed.
+          console.warn('The session balance could not be read after funding:', balErr)
+        }
       } catch (err: any) {
         soundService.play('error')
         const friendlyMsg = formatFriendlyFundingError(err)
         const isCancel = isUserCanceledError(err)
+        // The transfer may still arrive, so the account is listed as one whose funds can be returned.
+        if (!isCancel && !isCurrentlyActive) markSessionKeyActivated(walletAddress, 'copilot', pubKey, Date.now())
         setIsFunding(false)
         if (broadcastId) {
           updateBroadcast(broadcastId, {
@@ -559,6 +566,7 @@ export default function SessionKeyModal({
         allowedActions,
         walletAddress,
         enableEnclave: true,
+        sessionPublicKey: pubKey,
         scope: 'copilot',
       })
       onToggleAutoExecute(autoExecute)
@@ -616,70 +624,12 @@ export default function SessionKeyModal({
     }
   }
 
-  const handleSweepVault = async () => {
-    if (!walletAddress || enclaveBalance <= 0) return
-    const targetPubKey = ephemeralAddress || sessionConfig?.sessionPublicKey
-    setIsSweeping(true)
-    soundService.play('pop')
-
-    const broadcastId = addBroadcast({
-      type: 'session',
-      title: 'Sweeping Enclave Vault',
-      status: 'pending',
-      badgeText: 'Sweeping',
-      details: {
-        sessionAction: 'sweep',
-        amount: enclaveBalance.toFixed(2),
-        tokenSymbol: 'USDC',
-        enclaveAddress: targetPubKey,
-        userAddress: walletAddress,
-        network: 'Arc_Testnet',
-        networkMode: 'testnet',
-        sessionScope: 'copilot',
-      },
-    })
-
-    try {
-      const res = await sweepEnclaveUsdc(walletAddress, walletAddress, 'copilot', targetPubKey)
-      if (res.success) {
-        soundService.play('success')
-        setEnclaveBalance(0)
-        const sweptAmount = res.sweptAmountUsdc > 0 ? res.sweptAmountUsdc.toFixed(2) : enclaveBalance.toFixed(2)
-        updateBroadcast(broadcastId, {
-          status: 'success',
-          title: 'Enclave Funds Swept',
-          badgeText: 'Success',
-          details: {
-            sessionAction: 'sweep',
-            amount: sweptAmount,
-            tokenSymbol: 'USDC',
-            enclaveAddress: targetPubKey,
-            userAddress: walletAddress,
-            network: 'Arc_Testnet',
-            networkMode: 'testnet',
-            sessionScope: 'copilot',
-            txHash: res.txHash,
-          },
-        })
-      } else {
-        soundService.play('error')
-        updateBroadcast(broadcastId, {
-          status: 'failed',
-          badgeText: 'Failed',
-          message: res.error || 'Failed to sweep enclave vault funds.',
-        })
-      }
-    } catch (err: any) {
-      console.error('Sweep failed:', err)
-      soundService.play('error')
-      updateBroadcast(broadcastId, {
-        status: 'failed',
-        badgeText: 'Failed',
-        message: err?.message || 'Failed to sweep enclave vault funds.',
-      })
-    } finally {
-      setIsSweeping(false)
-    }
+  const resetSessionView = () => {
+    setEphemeralAddress('')
+    setEnclaveBalance(0)
+    setIsConfirmOpen(false)
+    setLostKey(null)
+    onRevokeSession()
   }
 
   const handleRevokeClick = async () => {
@@ -702,6 +652,8 @@ export default function SessionKeyModal({
       return
     }
 
+    if (!targetPubKey) return resetSessionView() // A session without an account holds nothing.
+
     const broadcastId = addBroadcast({
       type: 'session',
       title: 'Revoking Session Enclave',
@@ -718,91 +670,50 @@ export default function SessionKeyModal({
     })
 
     setIsSweeping(true)
+    const details = {
+      sessionAction: 'sweep' as const,
+      enclaveAddress: targetPubKey,
+      userAddress: walletAddress,
+      network: 'Arc_Testnet',
+      networkMode: 'testnet' as const,
+      sessionScope: 'copilot' as const,
+    }
     try {
-      const sweepRes = await sweepEnclaveUsdc(walletAddress, walletAddress, 'copilot', targetPubKey)
-      if (sweepRes.success) {
+      const result = await closeSession(walletAddress, 'copilot', targetPubKey)
+      if (result.status === 'closed') {
         soundService.play('success')
-        setEnclaveBalance(0)
-        setEphemeralAddress('')
-        const hasSweptFunds = sweepRes.sweptAmountUsdc > 0
-
         updateBroadcast(broadcastId, {
           status: 'success',
-          title: hasSweptFunds ? 'Enclave Funds Swept' : 'Session Revoked',
+          title: result.sweptUsdc > 0 ? 'Enclave Funds Swept' : 'Session Revoked',
           badgeText: 'Success',
-          details: {
-            sessionAction: 'sweep',
-            amount: hasSweptFunds ? sweepRes.sweptAmountUsdc.toFixed(2) : '0.00',
-            tokenSymbol: 'USDC',
-            enclaveAddress: targetPubKey,
-            userAddress: walletAddress,
-            network: 'Arc_Testnet',
-            networkMode: 'testnet',
-            sessionScope: 'copilot',
-            txHash: sweepRes.txHash,
-          },
+          details: { ...details, amount: result.sweptUsdc.toFixed(2), tokenSymbol: 'USDC', txHash: result.txHash },
         })
       } else {
         soundService.play('error')
-        const failMsg = `Sweep failed: ${sweepRes.error || 'Transaction rejected'}`
-        setIsSweeping(false)
-        setShowForceReset(true)
-
         updateBroadcast(broadcastId, {
           status: 'failed',
           badgeText: 'Failed',
-          message: failMsg,
+          message: result.status === 'kept'
+            ? `The session ended, but its account is not empty yet. ${result.error} You can return the funds in this window.`
+            : 'The key of this session is not available, so its funds could not be returned.',
         })
-        return
+        if (result.status === 'key_missing') {
+          setLostKey({ ...result, address: targetPubKey })
+          return
+        }
       }
+      resetSessionView()
     } catch (err: any) {
-      console.error('Sweep before revoke failed:', err)
+      console.error('Closing the session failed:', err)
       soundService.play('error')
-      const friendlyMsg = formatFriendlyFundingError(err)
-      setIsSweeping(false)
-      setShowForceReset(true)
-
       updateBroadcast(broadcastId, {
         status: 'failed',
         badgeText: 'Failed',
-        message: friendlyMsg,
+        message: `The session could not be closed: ${err?.message || 'unknown error'} Nothing was deleted; try again.`,
       })
-      return
     } finally {
       setIsSweeping(false)
     }
-
-    setEphemeralAddress('')
-    setEnclaveBalance(0)
-    setIsConfirmOpen(false)
-    setShowForceReset(false)
-    onRevokeSession()
-  }
-
-  const handleForceReset = () => {
-    soundService.play('cancel')
-    const targetPubKey = ephemeralAddress || sessionConfig?.sessionPublicKey
-    setEphemeralAddress('')
-    setEnclaveBalance(0)
-    setIsConfirmOpen(false)
-    setShowForceReset(false)
-    onRevokeSession()
-
-    addBroadcast({
-      type: 'session',
-      title: 'Session Policy Reset',
-      status: 'canceled',
-      badgeText: 'Reset',
-      details: {
-        sessionAction: 'reset',
-        enclaveAddress: targetPubKey,
-        userAddress: walletAddress,
-        network: 'Arc_Testnet',
-        networkMode: 'testnet',
-        sessionScope: 'copilot',
-      },
-      message: 'Local session policy was force-reset. Enclave key cleared from memory.',
-    })
   }
 
   const handleSaveClick = () => {
@@ -1377,7 +1288,9 @@ export default function SessionKeyModal({
                   </span>
                 </div>
                 <p className="text-[10px] truncate text-[var(--v2-ink-muted)]">
-                  Execute authorized transactions within caps without pop-up prompts
+                  {autoExecute
+                    ? 'Execute authorized transactions within caps without pop-up prompts'
+                    : 'Off: your wallet confirms every action and the session balance is not used'}
                 </p>
               </div>
             </div>
@@ -1395,24 +1308,17 @@ export default function SessionKeyModal({
           </div>
         </div>
 
-        {showForceReset && (
-          <div className="p-3.5 my-3 rounded-xl border text-center space-y-2 animate-fade-in bg-[var(--v2-danger-soft)] border-[var(--v2-danger)]/25">
-            <div className="flex items-center justify-center gap-1.5 text-xs font-semibold text-[var(--v2-danger)]">
-              <AlertTriangle className="w-4 h-4 flex-shrink-0 text-[var(--v2-danger)]" />
-              <span>Signing Key Not Found in Client Storage</span>
-            </div>
-            <p className="text-[11px] leading-relaxed font-sans text-[var(--v2-ink-muted)]">
-              The ephemeral key for this session cannot be located in storage (likely created before multi-tab storage was enabled, or cleared). You can force-reset the local session policy to unlock this window and start fresh.
-            </p>
-            <button
-              type="button"
-              onClick={handleForceReset}
-              className="mt-1 px-4 py-1.5 rounded-full bg-[var(--v2-surface-solid)] hover:bg-[var(--v2-danger-soft)] text-[var(--v2-danger)] border border-[var(--v2-danger)]/35 text-xs font-semibold font-mono transition-colors cursor-pointer v2-focus-ring"
-            >
-              Force Reset Session Policy
-            </button>
-          </div>
+        {lostKey && walletAddress && (
+          <LostSessionKeyNotice
+            lost={lostKey}
+            walletAddress={walletAddress}
+            scope="copilot"
+            // The lost key may belong to an earlier session; that must not touch the running one.
+            onRetry={() => (lostKey.address === ephemeralAddress ? void handleRevokeClick() : setLostKey(null))}
+            onRemoved={() => (lostKey.address === ephemeralAddress ? resetSessionView() : setLostKey(null))}
+          />
         )}
+        {!isSweeping && !isFunding && <EndedSessionAccounts walletAddress={walletAddress} scope="copilot" onLostKey={setLostKey} />}
 
         {/* Modal Actions Footer */}
         <div className="shrink-0 flex items-center justify-between pt-3 border-t relative z-10 border-[var(--v2-border)]">

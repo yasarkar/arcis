@@ -324,6 +324,19 @@ export default function App() {
 
   const walletConnected = Boolean(walletAddress)
 
+  // Opens this wallet's session keys and returns the funds of sessions that ended, also when no session view is open.
+  useEffect(() => {
+    if (!walletAddress) return
+    const settle = () => {
+      import('./services/sessionKeyService')
+        .then(({ settleEndedSessions }) => settleEndedSessions(walletAddress))
+        .catch((err) => console.warn('[App] Ended sessions could not be settled:', err))
+    }
+    settle()
+    const timer = setInterval(settle, 5 * 60_000)
+    return () => clearInterval(timer)
+  }, [walletAddress])
+
   // P06: leading-edge throttle for the central refresh. A single tx success can
   // fan out here from several sources on the same tick (modal onSuccess plus
   // hook-level refetches); the first call sweeps immediately so balances never

@@ -1,5 +1,7 @@
-// Client-side session limits remain wallet-scoped metadata; no local key is authorized for signing.
+// Session rules per wallet and scope: budget, allowed actions, expiry, and how a session ends.
+// The record holds no key material; sessionEnclaveService owns the keys.
 import type { SessionKeyConfig, SessionActionType, SessionTimeRemaining, SessionScope } from '../types/sessionKey.js'
+import { SESSION_KEY_STORAGE_PREFIX, SESSION_META_PREFIXES } from '../config/sessionStorageKeys.js'
 import { getStoredMscaAddress } from './modularWalletService.js'
 import { sessionSpendSnapshot } from './sessionSpendLedger.js'
 import { logger } from '../utils/logger.js'
@@ -7,8 +9,16 @@ import {
   generateEphemeralSessionAccount,
   getEphemeralSessionAccount,
   clearEphemeralSessionAccount,
+  describeHoldings,
+  dropOpenedSessionKey,
   fetchEnclaveUsdcBalance,
+  listSessionKeys,
+  markSessionKeyActivated,
+  markSessionKeySettled,
+  prepareSessionKey,
+  readSessionHoldings,
   sweepEnclaveUsdc,
+  unlockSessionKeys,
 } from './sessionEnclaveService.js'
 
 export {
@@ -16,14 +26,17 @@ export {
   generateEphemeralSessionAccount,
   clearEphemeralSessionAccount,
   fetchEnclaveUsdcBalance,
+  listSessionKeys,
+  markSessionKeyActivated,
+  prepareSessionKey,
   sweepEnclaveUsdc,
 }
 
 /** Scoped logger: falling back to the 'default' session bucket must be visible. */
 const log = logger.createScope('sessionKeyService')
 
-const COPILOT_SESSION_STORAGE_PREFIX = 'arcis_session_meta_v3_'
-const MARKETPLACE_SESSION_STORAGE_PREFIX = 'arcis_marketplace_session_v1_'
+const COPILOT_SESSION_STORAGE_PREFIX = SESSION_META_PREFIXES.copilot
+const MARKETPLACE_SESSION_STORAGE_PREFIX = SESSION_META_PREFIXES.marketplace
 const LEGACY_STORAGE_KEY = 'arcis_autonomous_session_meta_v2'
 
 export const COPILOT_SESSION_UPDATED_EVENT = 'arcis_copilot_session_updated'
@@ -127,6 +140,12 @@ function dispatchSessionUpdateEvent(config: SessionKeyConfig, scope: SessionScop
 if (typeof window !== 'undefined') {
   window.addEventListener('storage', (e) => {
     if (!e.key) return
+    if (e.key.startsWith(SESSION_KEY_STORAGE_PREFIX)) {
+      // A key that another tab deleted must not sign here; a key that it created must be usable here.
+      if (e.newValue === null) dropOpenedSessionKey(e.key)
+      else void restoreSessionKeys()
+      return
+    }
     if (
       e.key.startsWith(MARKETPLACE_SESSION_STORAGE_PREFIX) ||
       e.key.startsWith(COPILOT_SESSION_STORAGE_PREFIX)
@@ -137,6 +156,16 @@ if (typeof window !== 'undefined') {
       dispatchSessionUpdateEvent(conf, scope)
     }
   })
+}
+
+/** Opens the stored session keys and tells the open views when one became available. Never rejects. */
+export async function restoreSessionKeys(): Promise<void> {
+  try {
+    const hasNewKeys = await unlockSessionKeys()
+    if (hasNewKeys && typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(SESSION_KEY_UPDATED_EVENT))
+  } catch (err) {
+    log.warn('Stored session keys could not be opened.', err)
+  }
 }
 
 function createInitialSessionConfig(walletKey: string, scope: SessionScope = 'copilot'): SessionKeyConfig {
@@ -175,8 +204,9 @@ export function getSessionKeyConfig(walletAddress?: string, scope: SessionScope 
       
       // Migration fallback: check legacy v2 storage if not yet initialized
       if (!raw && scope === 'copilot') {
+        // The old record was shared by all wallets: it counts only for the wallet that it names.
         const legacyV2Raw = localStorage.getItem(LEGACY_STORAGE_KEY)
-        if (legacyV2Raw) {
+        if (legacyV2Raw && normalizeWalletAddress(JSON.parse(legacyV2Raw)?.walletAddress) === walletKey) {
           raw = legacyV2Raw
         }
       }
@@ -188,18 +218,13 @@ export function getSessionKeyConfig(walletAddress?: string, scope: SessionScope 
       const parsed: SessionKeyConfig = JSON.parse(raw)
       parsed.scope = scope
       
-      // Ensure allowedActions is populated and appropriate for scope
-      if (!parsed.allowedActions || !Array.isArray(parsed.allowedActions)) {
+      // Only records older than the action list lack the field. An empty list forbids every action.
+      if (parsed.allowedActions === undefined) {
         parsed.allowedActions = scope === 'marketplace'
           ? [...DEFAULT_MARKETPLACE_ACTIONS]
           : [...DEFAULT_COPILOT_ACTIONS]
-      } else if (scope === 'copilot') {
-        const hasCopilotAction = parsed.allowedActions.some((a) =>
-          ['swap', 'deposit', 'bridge', 'send'].includes(a)
-        )
-        if (!hasCopilotAction) {
-          parsed.allowedActions = [...DEFAULT_COPILOT_ACTIONS]
-        }
+      } else if (!Array.isArray(parsed.allowedActions)) {
+        parsed.allowedActions = []
       }
 
       parsed.walletAddress = walletKey !== 'default' ? walletKey : parsed.walletAddress
@@ -296,13 +321,15 @@ export async function activateSessionKey(params: {
   mscaAddress?: string
   walletAddress?: string
   enableEnclave?: boolean
+  /** The account that was funded for this session (from prepareSessionKey). */
+  sessionPublicKey?: string
   scope?: SessionScope
 }): Promise<SessionKeyConfig> {
   const scope: SessionScope = params.scope || 'copilot'
   const walletKey = resolveTargetWallet(params.walletAddress)
 
   if (!params.userApproved) {
-    clearEphemeralSessionAccount(walletKey, scope)
+    // The key stays: the account of an earlier session may still hold funds.
     const unapproved = createInitialSessionConfig(walletKey, scope)
     saveSessionKeyConfig(unapproved, true, walletKey, scope)
     return unapproved
@@ -319,14 +346,14 @@ export async function activateSessionKey(params: {
 
   let sessionPublicKey = ''
   if (params.enableEnclave) {
-    const existing = getEphemeralSessionAccount(walletKey, scope)
-    if (existing) {
-      sessionPublicKey = existing.address
-    } else {
-      const generated = generateEphemeralSessionAccount(walletKey, scope)
-      sessionPublicKey = generated.sessionPublicKey
-    }
+    const running = getSessionKeyConfig(walletKey, scope)
+    const account = params.sessionPublicKey
+      ? getEphemeralSessionAccount(walletKey, scope, params.sessionPublicKey)
+      : await prepareSessionKey(walletKey, scope, running.isActive ? running.sessionPublicKey : undefined)
+    if (!account) throw new Error('The key of the funded session account is not available. Reload the page and try again.')
+    sessionPublicKey = account.address
   }
+  const expiresAt = Date.now() + durationHours * 3600 * 1000
 
   const newConfig: SessionKeyConfig = {
     sessionId: `sess_${scope}_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`,
@@ -334,7 +361,7 @@ export async function activateSessionKey(params: {
     walletAddress: walletKey !== 'default' ? walletKey : undefined,
     mscaAddress: msca || undefined,
     delegationType: msca ? 'msca' : 'headless',
-    expiresAt: Date.now() + durationHours * 3600 * 1000,
+    expiresAt,
     maxSpendUsdc,
     spentUsdc: 0.0,
     maxPerTxUsdc,
@@ -345,6 +372,7 @@ export async function activateSessionKey(params: {
     scope,
   }
 
+  if (sessionPublicKey) markSessionKeyActivated(walletKey, scope, sessionPublicKey, expiresAt)
   saveSessionKeyConfig(newConfig, true, walletKey, scope)
   return newConfig
 }
@@ -465,15 +493,11 @@ export function elevateSessionPerTxCap(newCap: number, walletAddress?: string, s
 }
 
 /**
- * Revokes and cleans up session metadata for this wallet and scope, removing it from storage.
+ * Ends the session: from now on nothing is signed without the wallet. The key stays, because the account
+ * may still hold funds; closeSession returns them and then deletes the key.
  */
-export function revokeSessionKey(
-  walletAddress?: string,
-  scope: SessionScope = 'copilot',
-  targetPublicKey?: string
-): SessionKeyConfig {
+export function revokeSessionKey(walletAddress?: string, scope: SessionScope = 'copilot'): SessionKeyConfig {
   const walletKey = resolveTargetWallet(walletAddress)
-  clearEphemeralSessionAccount(walletKey, scope, targetPublicKey)
   const storageKey = getStorageKeyForWallet(walletKey, scope)
   try {
     if (typeof localStorage !== 'undefined') {
@@ -485,6 +509,107 @@ export function revokeSessionKey(
   const empty = createInitialSessionConfig(walletKey, scope)
   dispatchSessionUpdateEvent(empty, scope)
   return empty
+}
+
+export type CloseSessionResult =
+  | { status: 'closed'; sweptUsdc: number; txHash?: string }
+  /** The session ended, but its account still holds something, or that could not be ruled out. The key is kept. */
+  | { status: 'kept'; sweptUsdc: number; txHash?: string; error: string }
+  /** This browser has no usable key. `remaining` names what the account holds; undefined when it is unknown. */
+  | { status: 'key_missing'; isLocked: boolean; remaining?: string }
+
+/** One close per account at a time, in every tab. */
+async function withCloseLock<T>(address: string, work: () => Promise<T>): Promise<T> {
+  if (typeof navigator === 'undefined' || !navigator.locks?.request) return work()
+  return await navigator.locks.request(`arcis_session_close_${address.toLowerCase()}`, work)
+}
+
+/** The record belongs to this account, so it may be removed together with it. */
+function endSessionOf(walletKey: string, scope: SessionScope, address: string): void {
+  if (getSessionKeyConfig(walletKey, scope).sessionPublicKey?.toLowerCase() === address.toLowerCase()) revokeSessionKey(walletKey, scope)
+}
+
+/** A funding transfer, for example from a Circle Wallet, can arrive this late. The key waits for it. */
+const LATE_FUNDING_MS = 60 * 60 * 1000
+
+/**
+ * Ends a session, returns what its account holds to the wallet, and deletes the key only after the chain
+ * and Circle Gateway showed that nothing is left and no funding transfer can still be on its way.
+ */
+export async function closeSession(walletAddress: string, scope: SessionScope, address: string): Promise<CloseSessionResult> {
+  const walletKey = normalizeWalletAddress(walletAddress)
+  await restoreSessionKeys()
+  return withCloseLock(address, async () => {
+    const readRemaining = () => readSessionHoldings(address).then(describeHoldings).catch((err) => {
+      log.warn(`The balance of session account ${address} is unknown:`, err)
+      return undefined
+    })
+    const forget = () => {
+      clearEphemeralSessionAccount(walletKey, scope, address)
+      endSessionOf(walletKey, scope, address)
+    }
+
+    if (!getEphemeralSessionAccount(walletKey, scope, address)) {
+      const remaining = await readRemaining()
+      const isLocked = listSessionKeys(walletKey, scope).some((key) => key.address.toLowerCase() === address.toLowerCase())
+      if (remaining !== '') return { status: 'key_missing', isLocked, remaining }
+      forget()
+      return { status: 'closed', sweptUsdc: 0 }
+    }
+
+    endSessionOf(walletKey, scope, address)
+    markSessionKeySettled(walletKey, scope, address, null)
+    const sweep = await sweepEnclaveUsdc(walletKey, walletKey, scope, address)
+    const moved = { sweptUsdc: sweep.sweptAmountUsdc, txHash: sweep.txHash }
+    if (!sweep.success) return { status: 'kept', ...moved, error: sweep.error || 'The funds could not be returned to your wallet.' }
+    const remaining = await readRemaining()
+    if (remaining === undefined) return { status: 'kept', ...moved, error: 'The remaining balance could not be read.' }
+    if (remaining) return { status: 'kept', ...moved, error: `The session account still holds ${remaining}.` }
+    const fundedAt = listSessionKeys(walletKey, scope).find((key) => key.address.toLowerCase() === address.toLowerCase())?.fundedAt ?? 0
+    const waitUntil = fundedAt + LATE_FUNDING_MS
+    if (waitUntil > Date.now()) markSessionKeySettled(walletKey, scope, address, waitUntil)
+    else forget()
+    return { status: 'closed', ...moved }
+  })
+}
+
+/** Removes a session whose key is gone. Call it only after the user accepted that its funds are lost. */
+export function forgetLostSession(walletAddress: string, scope: SessionScope, address: string): SessionKeyConfig {
+  const walletKey = normalizeWalletAddress(walletAddress)
+  clearEphemeralSessionAccount(walletKey, scope, address)
+  endSessionOf(walletKey, scope, address)
+  const empty = getSessionKeyConfig(walletKey, scope)
+  dispatchSessionUpdateEvent(empty, scope)
+  return empty
+}
+
+/** Accounts of earlier sessions whose key is still here, so their funds can still be returned. */
+export function listEndedSessionKeys(walletAddress: string | undefined, scope: SessionScope) {
+  const walletKey = normalizeWalletAddress(walletAddress)
+  const used = listSessionKeys(walletKey, scope).filter((key) => key.activated && !key.isSettled)
+  if (used.length === 0) return []
+  const config = getSessionKeyConfig(walletKey, scope)
+  const running = config.isActive ? config.sessionPublicKey?.toLowerCase() : undefined
+  return used.filter((key) => key.address.toLowerCase() !== running)
+}
+
+/** A bridge or swap that started just before the end may still bring its result to the session account. */
+const END_GRACE_MS = 5 * 60 * 1000
+
+/** Returns the funds of this wallet's ended sessions to it. A failure leaves the key for the next run. */
+export async function settleEndedSessions(walletAddress: string): Promise<void> {
+  await restoreSessionKeys()
+  const walletKey = normalizeWalletAddress(walletAddress)
+  for (const scope of ['copilot', 'marketplace'] as const) {
+    for (const key of listSessionKeys(walletKey, scope)) {
+      const config = getSessionKeyConfig(walletKey, scope)
+      const isRunning = config.isActive && config.sessionPublicKey?.toLowerCase() === key.address.toLowerCase()
+      if (!key.isOpen || isRunning || key.endsAt + END_GRACE_MS > Date.now()) continue
+      const result = await closeSession(walletKey, scope, key.address)
+      if (result.status !== 'closed') log.info(`Session account ${key.address} is not settled yet.`, result)
+      else if (result.sweptUsdc > 0 && typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('arcis_portfolio_updated'))
+    }
+  }
 }
 
 /**

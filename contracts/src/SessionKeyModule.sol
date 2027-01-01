@@ -4,6 +4,11 @@ pragma solidity ^0.8.24;
 /// @title SessionKeyModule — ERC-6900 Executor Module for Circle MSCA
 /// @notice Stores on-chain session keys with USDC spend limits and validates
 ///         user operations signed by authorized session keys.
+///
+/// A session key can do one thing: move the budget token (USDC) with `transfer` or
+/// `transferFrom`, through `executeFromSessionKeySigned`, within its own limits. Any other
+/// token, function or native value is refused, because its cost cannot be counted in the budget.
+/// Gas that the account pays for an operation is not part of the budget.
 /// @dev Designed for Arcis / Circle Modular Smart Contract Accounts (MSCA)
 ///      on Arc Testnet (5042002). Implements IERC6900Executor and IERC6900Module.
 ///
@@ -32,12 +37,18 @@ contract SessionKeyModule {
     ///         the current nonce and include it in the signed payload (M-2/M-4 fix).
     mapping(address => uint256) public nonce;
 
-    /// @notice Whitelist of callable targets for the trusted (MSCA) execution path.
-    ///         The signed path additionally binds consent to the session key itself.
-    mapping(address => bool) public approvedTargets;
+    /// @notice Calls a session key may make: target => function selector => approved.
+    mapping(address => mapping(bytes4 => bool)) public approvedCalls;
 
     address public immutable msca;
     address public immutable owner;
+    /// @notice The only token a session key can move. All limits are in its smallest unit.
+    address public immutable spendToken;
+
+    bytes4 private constant TRANSFER = 0xa9059cbb; // transfer(address,uint256)
+    bytes4 private constant TRANSFER_FROM = 0x23b872dd; // transferFrom(address,address,uint256)
+    bytes4 private constant ACCOUNT_EXECUTE = 0xb61d27f6; // execute(address,uint256,bytes)
+    uint256 private constant SIG_VALIDATION_FAILED = 1;
 
     // ─────────────────────────────────────────────────────────
     //  EVENTS
@@ -45,6 +56,7 @@ contract SessionKeyModule {
     event SessionKeyRegistered(address indexed sessionKey, uint48 validUntil, uint128 maxSpendWei, uint128 maxPerTxWei);
     event SessionKeyRevoked(address indexed sessionKey);
     event SessionSpent(address indexed sessionKey, uint128 amountWei);
+    event CallApprovalChanged(address indexed target, bytes4 indexed selector, bool approved);
     event ModuleExecuted(address indexed sessionKey, address target, bytes data);
 
     // ─────────────────────────────────────────────────────────
@@ -62,8 +74,9 @@ contract SessionKeyModule {
     error InvalidParameters();
     error InvalidSignature();
     error HighSValue();
-    error ApproveNotAllowed();
-    error TargetNotApproved();
+    error CallNotApproved();
+    error SpendNotMeasurable();
+    error NativeValueNotAllowed();
     error SessionKeyNotYetValid();
 
     modifier onlyOwner() { if (msg.sender != owner) revert NotOwner(); _; }
@@ -93,10 +106,12 @@ contract SessionKeyModule {
         return recovered;
     }
 
-    constructor(address _msca, address _owner) {
-        if (_msca == address(0) || _owner == address(0)) revert ZeroAddress();
+    /// @param _owner Registers and revokes keys. Pass the MSCA itself, so that its passkey decides.
+    constructor(address _msca, address _owner, address _spendToken) {
+        if (_msca == address(0) || _owner == address(0) || _spendToken == address(0)) revert ZeroAddress();
         msca = _msca;
         owner = _owner;
+        spendToken = _spendToken;
     }
 
     // ─────────────────────────────────────────────────────────
@@ -150,28 +165,18 @@ contract SessionKeyModule {
 
     function registeredKeyCount() external view returns (uint256) { return registeredKeys.length; }
 
-    function setApprovedTarget(address target, bool approved) external onlyOwner {
-        if (target == address(0)) revert ZeroAddress();
-        approvedTargets[target] = approved;
+    /// @notice Lists a call. Only calls whose cost the budget can count may be listed.
+    function setApprovedCall(address target, bytes4 selector, bool approved) external onlyOwner {
+        if (target != spendToken || (selector != TRANSFER && selector != TRANSFER_FROM)) revert SpendNotMeasurable();
+        approvedCalls[target][selector] = approved;
+        emit CallApprovalChanged(target, selector, approved);
     }
 
     // ─────────────────────────────────────────────────────────
     //  EXECUTION (via ERC-6900 executor interface)
     //  ────────────────────────────────────────────────────────
-    /// @notice Trusted (MSCA) path — restricted to the whitelisted targets so the
-    ///         budget limits cannot be bypassed with arbitrary calldata (M-2 fix).
-    function executeFromSessionKey(
-        address sessionKey, address target, uint256 value, bytes calldata data
-    ) external onlyMSCA returns (bytes memory) {
-        if (!approvedTargets[target]) revert TargetNotApproved();
-        return _execute(sessionKey, target, value, data);
-    }
-
-    /// @notice Signed execution path — same budget checks as executeFromSessionKey but ALSO
-    ///         requires a secp256k1 signature from the session key over the exact op payload
-    ///         (userOpHash = keccak256(pack(target, value, data))). This closes the M-2/M-4 gap
-    ///         where high-value or non-standard calldata (arbitrary token movers) were only an
-    ///         MSCA-trust decision: this path binds the operation to session-key consent.
+    /// @notice The only execution path. It requires a secp256k1 signature of the session key over the
+    ///         exact call, so nobody can spend the budget of a key that did not sign.
     function executeFromSessionKeySigned(
         address sessionKey, address target, uint256 value, bytes calldata data, bytes calldata signature
     ) external onlyMSCA returns (bytes memory) {
@@ -188,11 +193,7 @@ contract SessionKeyModule {
         return _execute(sessionKey, target, value, data);
     }
 
-    /// @dev Core execution + spend-accounting engine. Shared by the trusted (MSCA) and the
-    ///      signed (M-4) paths. NOTE (M-2): native `value` and the well-known ERC-20 selectors
-    ///      (transfer / approve / transferFrom) are counted toward the budget; arbitrary custom
-    ///      calldata that moves value outside those selectors is NOT auto-counted. Such calls
-    ///      MUST go through executeFromSessionKeySigned so the session key explicitly consents.
+    /// @dev Checks the call against the list and the limits of the key, counts its cost, then runs it.
     function _execute(
         address sessionKey, address target, uint256 value, bytes calldata data
     ) internal returns (bytes memory) {
@@ -201,32 +202,14 @@ contract SessionKeyModule {
         if (block.timestamp < sk.validAfter) revert SessionKeyNotYetValid();
         if (block.timestamp > sk.validUntil) revert SessionKeyExpired();
 
-        uint256 effectiveSpend = value;
+        if (value != 0) revert NativeValueNotAllowed();
+        if (data.length < 4 || !approvedCalls[target][bytes4(data[:4])]) revert CallNotApproved();
 
-        // Decode ERC-20 token transfer / approve amounts from calldata (e.g. USDC on Arc)
-        if (data.length >= 68) {
-            bytes4 selector = bytes4(data[:4]);
-            // transfer(address,uint256) -> 0xa9059cbb
-            if (selector == 0xa9059cbb) {
-                uint256 tokenAmount;
-                assembly {
-                    tokenAmount := calldataload(add(data.offset, 36))
-                }
-                effectiveSpend += tokenAmount;
-            }
-            // approve(address,uint256) -> 0x095ea7b3 — FORBIDDEN: a durable allowance
-            // would let token moves escape the session budget afterwards (M-2 fix).
-            else if (selector == 0x095ea7b3) {
-                revert ApproveNotAllowed();
-            }
-            // transferFrom(address,address,uint256) -> 0x23b872dd
-            else if (selector == 0x23b872dd && data.length >= 100) {
-                uint256 tokenAmount;
-                assembly {
-                    tokenAmount := calldataload(add(data.offset, 68))
-                }
-                effectiveSpend += tokenAmount;
-            }
+        uint256 effectiveSpend;
+        if (bytes4(data[:4]) == TRANSFER) {
+            (, effectiveSpend) = abi.decode(data[4:], (address, uint256));
+        } else {
+            (,, effectiveSpend) = abi.decode(data[4:], (address, address, uint256));
         }
 
         if (effectiveSpend > type(uint128).max || effectiveSpend > sk.maxPerTxWei) revert ExceedsMaxPerTx();
@@ -236,7 +219,7 @@ contract SessionKeyModule {
         sk.spentWei += txValue;
         emit SessionSpent(sessionKey, txValue);
 
-        (bool success, bytes memory result) = target.call{value: value}(data);
+        (bool success, bytes memory result) = target.call(data);
         if (!success) { assembly { revert(add(result, 32), mload(result)) } }
 
         emit ModuleExecuted(sessionKey, target, data);
@@ -246,13 +229,29 @@ contract SessionKeyModule {
     // ─────────────────────────────────────────────────────────
     //  ERC-6900: SIGNATURE VALIDATION
     // ─────────────────────────────────────────────────────────
-    function validateSessionKeySignature(
-        address sessionKey, bytes32 userOpHash, bytes calldata signature
-    ) external view returns (uint256 sigValidation) {
+    /// @notice Validates a user operation signed by a session key. The account passes the `callData` of the
+    ///         same operation that `userOpHash` covers. Only `execute(thisModule, 0, executeFromSessionKeySigned(sessionKey, ...))`
+    ///         is accepted, so a session key can never authorize another call of the account.
+    /// @return ERC-4337 validation data: 1 when refused, else the validity window of the key.
+    function validateSessionKeyOperation(
+        address sessionKey, bytes calldata callData, bytes32 userOpHash, bytes calldata signature
+    ) external view returns (uint256) {
         SessionKeyData storage sk = sessionKeys[sessionKey];
-        if (!sk.active || block.timestamp > sk.validUntil) return 1;
+        if (!sk.active || !_isOwnExecution(sessionKey, callData)) return SIG_VALIDATION_FAILED;
+        if (_recoverSessionKey(userOpHash, signature) != sessionKey) return SIG_VALIDATION_FAILED;
+        return (uint256(sk.validUntil) << 160) | (uint256(sk.validAfter) << 208);
+    }
 
-        address recovered = _recoverSessionKey(userOpHash, signature);
-        return recovered == sessionKey ? 0 : 1;
+    function _isOwnExecution(address sessionKey, bytes calldata callData) internal view returns (bool) {
+        if (callData.length < 4 || bytes4(callData[:4]) != ACCOUNT_EXECUTE) return false;
+        (address target, uint256 value, bytes memory inner) = abi.decode(callData[4:], (address, uint256, bytes));
+        if (target != address(this) || value != 0 || inner.length < 36) return false;
+        bytes4 selector;
+        address innerKey;
+        assembly {
+            selector := mload(add(inner, 32))
+            innerKey := mload(add(inner, 36))
+        }
+        return selector == this.executeFromSessionKeySigned.selector && innerKey == sessionKey;
     }
 }

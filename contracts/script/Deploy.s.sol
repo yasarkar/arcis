@@ -36,7 +36,8 @@ contract Deploy is Script {
         // 2) SessionKeyModule (if MSCA_ADDRESS is provided)
         address mscaAddress = vm.envOr("MSCA_ADDRESS", address(0));
         if (mscaAddress != address(0)) {
-            SessionKeyModule skModule = new SessionKeyModule(mscaAddress, deployer);
+            // The account owns the module: only its passkey can register or revoke session keys.
+            SessionKeyModule skModule = new SessionKeyModule(mscaAddress, mscaAddress, usdc);
             console2.log("SessionKeyModule:", address(skModule));
         }
 

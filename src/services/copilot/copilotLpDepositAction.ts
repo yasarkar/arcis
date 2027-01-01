@@ -43,7 +43,8 @@ import { resolveArcActualFeeUsdc } from '../arcGasService'
 import { getResilientPublicClient } from '../rpc'
 import type { InlineExecutionReceipt } from '../../types/sessionKey'
 import { verifySessionLimits, deductSessionSpend } from '../sessionKeyService'
-import { getEphemeralSessionAccount, fetchEnclaveUsdcBalance } from '../sessionEnclaveService'
+import { autonomousSessionAccount, type AutonomousSessionConfig } from '../autonomousSession'
+import { fetchEnclaveUsdcBalance } from '../sessionEnclaveService'
 import { sendModularUserOperation, arcTestnetChain } from '../modularWalletService'
 import { addTransaction } from '../../utils/history'
 import { formatCopilotError } from '../../utils/errorUtils'
@@ -120,7 +121,7 @@ function isUcwCanceledError(errMsg?: string): boolean {
 
 export async function executeCopilotLpDepositAction(
   context: CopilotActionContext,
-  _sessionConfig: { isActive: boolean }
+  sessionConfig: AutonomousSessionConfig
 ): Promise<InlineExecutionReceipt> {
   const {
     actionPayload,
@@ -292,7 +293,7 @@ export async function executeCopilotLpDepositAction(
   }
 
   // ── 0. AUTONOMOUS SESSION ENCLAVE EXECUTION (ZERO-POPUP, USDC ZAP ONLY) ──
-  const ephemeralAccount = getEphemeralSessionAccount(activeWallet, 'copilot')
+  const ephemeralAccount = autonomousSessionAccount(sessionConfig, activeWallet)
   if (ephemeralAccount && lpMode === 'zap' && tokenA.symbol === 'USDC') {
     const spendUsd = await valueTokenAmountUsd('USDC', amountA)
     const limitCheck = verifySessionLimits('deposit', spendUsd, activeWallet, 'copilot')
@@ -320,7 +321,7 @@ export async function executeCopilotLpDepositAction(
             ),
             txHash,
             fundsMoved: true,
-            sessionCustody: { sessionAddress: ephemeralAccount.address, tokenAddress: tokenBAddress, tokenSymbol: tokenB.symbol },
+            sessionCustody: { ownerAddress: activeWallet, sessionAddress: ephemeralAccount.address, tokenAddress: tokenBAddress, tokenSymbol: tokenB.symbol },
           }
         }
         // 'swapped' = the first half is confirmed on-chain; 'adding' = the second half may be too.
@@ -531,7 +532,7 @@ export async function executeCopilotLpDepositAction(
             poolSharePct,
             ...(forwardedToWallet
               ? {}
-              : { sessionCustody: { sessionAddress: ephemeralAccount.address, tokenAddress: poolAddress, tokenSymbol: pool.lpTokenSymbol || 'LP' } }),
+              : { sessionCustody: { ownerAddress: activeWallet, sessionAddress: ephemeralAccount.address, tokenAddress: poolAddress, tokenSymbol: pool.lpTokenSymbol || 'LP' } }),
             gasUsdc: fee.feeUsdc ?? 0,
             actualGasUsdc: fee.feeUsdc,
             baseFeeUsdc: fee.baseFeeUsdcExact,
@@ -546,7 +547,7 @@ export async function executeCopilotLpDepositAction(
             onProgress?.('pending')
             return unconfirmedSessionSpend({ actionType: 'deposit', txHash: session.spendHash, fromToken: tokenA.symbol, amountIn: amountA, poolId: pool.id, poolName: pool.name, lpMode: 'zap',
               ...(stage === 'adding' && !forwardedToWallet
-                ? { sessionCustody: { sessionAddress: ephemeralAccount.address, tokenAddress: poolAddress, tokenSymbol: pool.lpTokenSymbol || 'LP' } }
+                ? { sessionCustody: { ownerAddress: activeWallet, sessionAddress: ephemeralAccount.address, tokenAddress: poolAddress, tokenSymbol: pool.lpTokenSymbol || 'LP' } }
                 : {}) }, startTime)
           }
           log.warn('Autonomous enclave LP Zap failed, falling back to connected wallet:', enclaveErr)

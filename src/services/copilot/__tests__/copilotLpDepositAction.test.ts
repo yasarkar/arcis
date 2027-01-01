@@ -101,7 +101,7 @@ describe('Zap keeps the approved LP minimum', () => {
       amountA: 100, slippageBps: 50, minLpSharesRaw: minLpSharesRaw.toString(),
     } },
     activeWallet: WALLET, ucwHandlers: { authSource: 'ucw', executeUcwContract: executeUcwContract as never }, startTime: Date.now(),
-  }, { isActive: true })
+  }, { isActive: true, autoExecute: true, sessionPublicKey: '0x3333333333333333333333333333333333333333' })
   let reserveB = 0n
   let counterBalance = 0n
   beforeEach(() => {
@@ -255,7 +255,7 @@ describe('executeCopilotLpDepositAction', () => {
         activeWallet: WALLET,
         startTime: Date.now(),
       },
-      { isActive: true }
+      { isActive: true, autoExecute: true, sessionPublicKey: '0x3333333333333333333333333333333333333333' }
     )
     expect(receipt.status).toBe('FAILED')
     expect(receipt.title).toContain('Slippage Guard Required')
@@ -310,7 +310,7 @@ describe('executeCopilotLpDepositAction', () => {
         provider: { request: vi.fn() },
         startTime: Date.now(),
       },
-      { isActive: true }
+      { isActive: true, autoExecute: true, sessionPublicKey: '0x3333333333333333333333333333333333333333' }
     )
 
     expect(receipt.status).toBe('SUCCESS')
@@ -383,7 +383,7 @@ describe('executeCopilotLpDepositAction', () => {
         activeMsca: WALLET,
         startTime: Date.now(),
       },
-      { isActive: true }
+      { isActive: true, autoExecute: true, sessionPublicKey: '0x3333333333333333333333333333333333333333' }
     )
 
     expect(receipt.status).toBe('SUCCESS')
@@ -455,7 +455,7 @@ describe('executeCopilotLpDepositAction', () => {
         ucwHandlers: { authSource: 'ucw', executeUcwContract },
         startTime: Date.now(),
       },
-      { isActive: true }
+      { isActive: true, autoExecute: true, sessionPublicKey: '0x3333333333333333333333333333333333333333' }
     )
 
     expect(receipt.status).toBe('SUCCESS')
@@ -542,7 +542,7 @@ describe('executeCopilotLpDepositAction', () => {
         budgetManaged: true,
         startTime: Date.now(),
       },
-      { isActive: true }
+      { isActive: true, autoExecute: true, sessionPublicKey: '0x3333333333333333333333333333333333333333' }
     )
 
     expect(receipt.status).toBe('SUCCESS')
@@ -601,7 +601,7 @@ describe('executeCopilotLpDepositAction', () => {
         },
         activeWallet: WALLET, provider, budgetManaged: true, startTime: Date.now(),
       },
-      { isActive: true }
+      { isActive: true, autoExecute: true, sessionPublicKey: '0x3333333333333333333333333333333333333333' }
     )
 
     expect(receipt).toMatchObject({ status, txHash: SWAP_TX })
@@ -688,7 +688,7 @@ describe('executeCopilotLpDepositAction', () => {
         budgetManaged: true,
         startTime: Date.now(),
       },
-      { isActive: true }
+      { isActive: true, autoExecute: true, sessionPublicKey: '0x3333333333333333333333333333333333333333' }
     )
 
     expect(receipt.status).toBe('SUCCESS')
@@ -750,7 +750,7 @@ describe('executeCopilotLpDepositAction', () => {
         provider: { request: vi.fn() },
         startTime: Date.now(),
       },
-      { isActive: true }
+      { isActive: true, autoExecute: true, sessionPublicKey: '0x3333333333333333333333333333333333333333' }
     )
 
     expect(receipt.status).toBe('SUCCESS')

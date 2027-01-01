@@ -23,7 +23,7 @@ import {
 import type { CopilotUcwHandlers } from '../services/copilotExecutionService'
 import { isCopilotActionAllowedInMode } from '../services/copilot/copilotCommon'
 import { resolveX402Payer } from '../services/x402/ucwPaymentSigner'
-import { getEphemeralSessionAccount } from '../services/sessionEnclaveService'
+import { autonomousSessionAccount } from '../services/autonomousSession'
 import { getGatewayTotalBalance } from '../services/gatewayService'
 import { tokenAmountToUsd } from '../services/tokenPriceService'
 import {
@@ -167,20 +167,9 @@ export function useArcCopilot(
   // (created as an EOA) signs through Circle's typed-data challenge. Passkey/MSCA smart
   // accounts cannot produce such a signature, so they require a funded Session Enclave.
   const [sessionConfig, setSessionConfig] = useState<SessionKeyConfig>(() => getSessionKeyConfig(walletAddress, 'copilot'))
-  const nowMs = Date.now()
-  const marketplaceSessionConfig = getSessionKeyConfig(walletAddress, 'marketplace')
-  const activeMarketplaceEnclave =
-    marketplaceSessionConfig.isActive &&
-    marketplaceSessionConfig.sessionPublicKey &&
-    nowMs <= marketplaceSessionConfig.expiresAt
-      ? getEphemeralSessionAccount(walletAddress, 'marketplace')
-      : null
-  const activeCopilotEnclave =
-    sessionConfig.isActive &&
-    sessionConfig.sessionPublicKey &&
-    nowMs <= sessionConfig.expiresAt
-      ? getEphemeralSessionAccount(walletAddress, 'copilot')
-      : null
+  // With Autonomous Mode off the wallet confirms and pays, so the session account is no payer.
+  const activeMarketplaceEnclave = autonomousSessionAccount(getSessionKeyConfig(walletAddress, 'marketplace'), walletAddress, 'marketplace')
+  const activeCopilotEnclave = autonomousSessionAccount(sessionConfig, walletAddress)
   const sessionEnclaveAccount = activeMarketplaceEnclave || activeCopilotEnclave
 
   const paidCallPayer = resolveX402Payer(ucwHandlers?.authSource, ucwHandlers?.signTypedData)
@@ -653,6 +642,7 @@ export function useArcCopilot(
     allowedActions?: SessionActionType[]
     walletAddress?: string
     enableEnclave?: boolean
+    sessionPublicKey?: string
     scope?: 'copilot' | 'marketplace'
   }) => {
     const updated = await activateSessionKeyService({

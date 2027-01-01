@@ -14,7 +14,7 @@ import {
   type SessionBudgetState,
 } from '../services/x402Client'
 import { deductSessionSpend, getSessionKeyConfig } from '../services/sessionKeyService'
-import { getEphemeralSessionAccount } from '../services/sessionEnclaveService'
+import { autonomousSessionAccount } from '../services/autonomousSession'
 import { resolveX402Payer, type UcwTypedDataChallenge } from '../services/x402/ucwPaymentSigner'
 import type { X402PayerKind, X402TypedDataSigner } from '../services/x402/paymentOrchestrator'
 import type {
@@ -185,16 +185,13 @@ export function useMarketplaceServices(
     setExecutionResult(null)
     try {
       // Check if an active Session Enclave is available for zero-click autonomous execution (scoped to 'marketplace')
-      const sessionConfig = getSessionKeyConfig(walletAddress, 'marketplace')
-      const sessionAccount = (sessionConfig.isActive && sessionConfig.sessionPublicKey)
-        ? getEphemeralSessionAccount(walletAddress, 'marketplace')
-        : null
+      const sessionAccount = autonomousSessionAccount(getSessionKeyConfig(walletAddress, 'marketplace'), walletAddress, 'marketplace')
 
       let effectivePayerKind: X402PayerKind = 'external_eoa'
       let effectiveSigner: X402TypedDataSigner | undefined = undefined
       let effectivePayerAddress = walletAddress
 
-      if (sessionAccount && sessionConfig.isActive) {
+      if (sessionAccount) {
         effectivePayerKind = 'session_eoa'
         effectivePayerAddress = sessionAccount.address
       } else {
@@ -203,7 +200,7 @@ export function useMarketplaceServices(
           const result: x402ExecutionResult = {
             statusCode: 503,
             success: false,
-            error: 'Circle Gateway paid calls require a connected external EOA, an active Circle Wallet signing session, or an active Session Enclave. Passkey/MSCA wallets are unsupported.',
+            error: 'Circle Gateway paid calls require a connected external EOA, an active Circle Wallet signing session, or an active Session Enclave with Autonomous Mode on. Passkey/MSCA wallets cannot pay themselves.',
             executionTimeMs: 0,
             costUsdc: 0,
           }

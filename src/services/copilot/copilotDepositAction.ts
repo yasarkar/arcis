@@ -16,9 +16,9 @@ import {
   deductSessionSpend,
 } from '../sessionKeyService'
 import {
-  getEphemeralSessionAccount,
   fetchEnclaveUsdcBalance,
 } from '../sessionEnclaveService'
+import { autonomousSessionAccount, type AutonomousSessionConfig } from '../autonomousSession'
 import {
   sendModularUserOperation,
   arcTestnetChain,
@@ -41,7 +41,7 @@ const log = logger.createScope('copilotDepositAction')
 
 export async function executeCopilotDepositAction(
   context: CopilotActionContext,
-  sessionConfig: { isActive: boolean }
+  sessionConfig: AutonomousSessionConfig
 ): Promise<InlineExecutionReceipt> {
   const {
     actionPayload,
@@ -66,7 +66,7 @@ export async function executeCopilotDepositAction(
   const amountUnits = parseUnits(numberToExactDecimal(amount)!, 6)
 
   // ── 0. AUTONOMOUS SESSION ENCLAVE EXECUTION (ZERO-POPUP) ──
-  const ephemeralAccount = getEphemeralSessionAccount(activeWallet, 'copilot')
+  const ephemeralAccount = autonomousSessionAccount(sessionConfig, activeWallet)
   if (ephemeralAccount) {
     const limitCheck = verifySessionLimits('deposit', amount, activeWallet, 'copilot')
     if (limitCheck.allowed || budgetManaged) {

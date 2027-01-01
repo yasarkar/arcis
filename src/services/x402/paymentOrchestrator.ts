@@ -18,7 +18,8 @@ import {
   X402_SCHEMES,
 } from '../../config/x402/schemes'
 import { usdcToBaseUnits } from '../../config/x402/pricing'
-import { getEphemeralSessionAccount } from '../sessionEnclaveService'
+import { autonomousSessionAccount } from '../autonomousSession'
+import { getSessionKeyConfig } from '../sessionKeyService'
 import { ensureNetwork } from '../chainSwitchService'
 
 export function safeAddress(addr: string): Address {
@@ -125,6 +126,14 @@ async function readTreasuryAddress(): Promise<string | null> {
   }
 }
 
+/** The account of a running session: the one the caller names as payer, else the AI Services session first. */
+function runningSessionAccount(walletAddress?: string, payerAddress?: string) {
+  const accounts = (['marketplace', 'copilot'] as const)
+    .map((scope) => autonomousSessionAccount(getSessionKeyConfig(walletAddress, scope), walletAddress, scope))
+    .filter((account) => account !== null)
+  return accounts.find((account) => account.address.toLowerCase() === payerAddress?.toLowerCase()) ?? accounts[0] ?? null
+}
+
 /** Sign one explicit Circle Gateway payment using the connected EOA and call the paid service. */
 export async function executePaidCall(input: ExecutePaidCallInput): Promise<X402ExecutionReceipt> {
   const startedAt = performance.now()
@@ -140,7 +149,7 @@ export async function executePaidCall(input: ExecutePaidCallInput): Promise<X402
   const payerKind: X402PayerKind = input.payer?.kind || 'external_eoa'
   const ucwSigner = payerKind === 'ucw_eoa' ? input.payer?.signTypedData : undefined
   const sessionAccount = payerKind === 'session_eoa' 
-    ? (getEphemeralSessionAccount(input.walletAddress, 'marketplace') || getEphemeralSessionAccount(input.walletAddress, 'copilot')) 
+    ? runningSessionAccount(input.walletAddress, input.payer?.address)
     : null
 
   let address = ''
@@ -169,7 +178,7 @@ export async function executePaidCall(input: ExecutePaidCallInput): Promise<X402
     } else if (input.payer?.signTypedData) {
       signTypedData = input.payer.signTypedData
     } else {
-      return failure(503, 'Session enclave signer is unavailable in client memory. Please reactivate your session key; no authorization or charge was created.', requirementsFallback)
+      return failure(503, 'The session key is unavailable, or Autonomous Mode is off. Open the session settings; no authorization or charge was created.', requirementsFallback)
     }
   } else if (ucwSigner) {
     // The Circle challenge route selects the ARC-TESTNET wallet itself. A signature made by a

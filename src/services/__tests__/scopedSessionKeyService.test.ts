@@ -3,6 +3,7 @@ if (typeof (globalThis as any).document === 'undefined') {
 }
 
 import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { createFakeIndexedDb, createMemoryStorage } from './helpers/fakeIndexedDb'
 import {
   activateSessionKey,
   getSessionKeyConfig,
@@ -55,28 +56,9 @@ describe('Dual-Scope Session Isolation (Ask Arco Copilot vs Marketplace)', () =>
     for (const key of Object.keys(mockLocalStorage)) delete mockLocalStorage[key]
     for (const key of Object.keys(mockSessionStorage)) delete mockSessionStorage[key]
 
-    vi.stubGlobal('localStorage', {
-      getItem: (key: string) => mockLocalStorage[key] ?? null,
-      setItem: (key: string, val: string) => {
-        mockLocalStorage[key] = val
-      },
-      removeItem: (key: string) => {
-        delete mockLocalStorage[key]
-      },
-      clear: () => {
-        for (const k of Object.keys(mockLocalStorage)) delete mockLocalStorage[k]
-      },
-    })
-
-    vi.stubGlobal('sessionStorage', {
-      getItem: (key: string) => mockSessionStorage[key] ?? null,
-      setItem: (key: string, val: string) => {
-        mockSessionStorage[key] = val
-      },
-      removeItem: (key: string) => {
-        delete mockSessionStorage[key]
-      },
-    })
+    vi.stubGlobal('localStorage', createMemoryStorage(mockLocalStorage))
+    vi.stubGlobal('sessionStorage', createMemoryStorage(mockSessionStorage))
+    vi.stubGlobal('indexedDB', createFakeIndexedDb())
 
     clearEphemeralSessionAccount(WALLET, 'copilot')
     clearEphemeralSessionAccount(WALLET, 'marketplace')

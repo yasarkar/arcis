@@ -13,7 +13,6 @@ contract DeploySessionKey is Script {
 
     function run() external {
         uint256 deployerKey = vm.envUint("PRIVATE_KEY");
-        address deployer = vm.addr(deployerKey);
 
         // The MSCA address must be provided (from Circle registration)
         // For testnet you can read it from localStorage or env
@@ -23,10 +22,10 @@ contract DeploySessionKey is Script {
         vm.startBroadcast(deployerKey);
 
         // Deploy the session key module
-        SessionKeyModule module = new SessionKeyModule(mscaAddress, deployer);
+        // The account owns the module: only its passkey can register or revoke session keys.
+        SessionKeyModule module = new SessionKeyModule(mscaAddress, mscaAddress, USDC);
         console2.log("SessionKeyModule deployed at:", address(module));
-        console2.log("  Owner (passkey admin):", deployer);
-        console2.log("  Target MSCA:", mscaAddress);
+        console2.log("  Owner and target MSCA:", mscaAddress);
 
         vm.stopBroadcast();
     }

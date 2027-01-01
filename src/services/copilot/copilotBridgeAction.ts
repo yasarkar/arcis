@@ -19,10 +19,10 @@ import type { InlineExecutionReceipt } from '../../types/sessionKey'
 import { createHeadlessSessionAdapter, createViemAdapter } from '../sendService'
 import { verifySessionLimits } from '../sessionKeyService'
 import {
-  getEphemeralSessionAccount,
   getEphemeralSessionPrivateKey,
   fetchEnclaveUsdcBalance,
 } from '../sessionEnclaveService'
+import { autonomousSessionAccount, type AutonomousSessionConfig } from '../autonomousSession'
 import { executeBridge } from '../bridgeService'
 import { pollCctpDestinationTx, executeUcwBridgeTransfer } from '../bridgeUcwService'
 import {
@@ -39,7 +39,7 @@ const EVM_ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/
 
 export async function executeCopilotBridgeAction(
   context: CopilotActionContext,
-  sessionConfig: { isActive: boolean }
+  sessionConfig: AutonomousSessionConfig
 ): Promise<InlineExecutionReceipt> {
   const {
     actionPayload,
@@ -121,7 +121,7 @@ export async function executeCopilotBridgeAction(
   // from the enclave via the headless Viem adapter so MetaMask does not pop up.
   let sourceAdapter: any = null
   if (sourceChainKey === 'Arc_Testnet') {
-    const ephemeralAccount = getEphemeralSessionAccount(activeWallet, 'copilot')
+    const ephemeralAccount = autonomousSessionAccount(sessionConfig, activeWallet)
     const ephemeralKey = ephemeralAccount
       ? getEphemeralSessionPrivateKey(activeWallet, 'copilot', ephemeralAccount.address)
       : null

@@ -111,9 +111,12 @@ export async function forwardSessionToken(
 
 /** The "Move to my wallet" button: repeats a forward that did not confirm. Only ever pays the owner. */
 export async function recoverSessionToken(owner: string, custody: SessionCustody): Promise<'moved' | 'empty' | 'unconfirmed'> {
+  if (custody.ownerAddress && custody.ownerAddress.toLowerCase() !== owner.toLowerCase()) {
+    throw new Error('These tokens belong to another wallet. Connect the wallet that opened the session.')
+  }
   const account = getEphemeralSessionAccount(owner, 'copilot', custody.sessionAddress)
   if (!account || account.address.toLowerCase() !== custody.sessionAddress.toLowerCase()) {
-    throw new Error('The key of this session account is not in this browser. Open Ask Arco where the session was created.')
+    throw new Error('The key of this session account is not in this browser for the connected wallet. Open Ask Arco with the wallet and browser that created the session.')
   }
   return forwardSessionToken(createSessionSigner(account), account.address, owner as Address, custody.tokenAddress as Address)
 }
