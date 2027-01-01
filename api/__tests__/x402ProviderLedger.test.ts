@@ -8,7 +8,8 @@ import {
 } from '../_utils/redisStorage'
 
 const PAYER = `0x${'3'.repeat(40)}`
-const TRANSFER_ID = '11111111-1111-4111-8111-111111111111'
+/** Circle names each transfer once, and one transfer can pay only one record. */
+const newTransferId = () => crypto.randomUUID()
 
 function providerKey(address: string): string {
   return `arcis:x402:provider:{${address.toLowerCase()}}`
@@ -99,7 +100,7 @@ describe('GET /api/x402/provider/:address', () => {
     const confirmed = await kvConfirmPendingProviderSettlement(
       providerKey(provider),
       pendingKey(provider, nonce),
-      TRANSFER_ID,
+      newTransferId(),
       undefined
     )
     expect(confirmed).toBe('confirmed')
@@ -134,7 +135,7 @@ describe('GET /api/x402/provider/:address', () => {
     await kvConfirmPendingProviderSettlement(
       providerKey(provider),
       pendingKey(provider, nonce),
-      TRANSFER_ID,
+      newTransferId(),
       undefined
     )
 

@@ -6,10 +6,15 @@
 // records stay `pending` forever. The sweep is intentionally independent of
 // GATEWAY_TESTNET_SETTLE_ENABLED: turning new payments off must not strand already-accepted ones.
 
-import { kvScanKeys, kvSetIfAbsent } from './redisStorage.js'
+import {
+  kvBackfillOpenSettlements,
+  kvCloseOpenSettlement,
+  kvListOpenSettlements,
+  kvPostponeOpenSettlement,
+  kvSetIfAbsent,
+} from './redisStorage.js'
 import { reconcileSettlementByNonce } from './x402Settlement.js'
 
-const PENDING_KEY_PATTERN = 'arcis:x402:pending:{*}'
 const PENDING_KEY_SHAPE = /^arcis:x402:pending:\{(0x[0-9a-f]{40})\}:(0x[0-9a-f]{64})$/
 
 export interface ReconcileSweepSummary {
@@ -47,7 +52,8 @@ function getBatchSize(): number {
 }
 
 /**
- * Reconciles up to X402_TESTNET_RECONCILE_BATCH_SIZE pending settlements.
+ * Reconciles up to X402_TESTNET_RECONCILE_BATCH_SIZE open settlements, the one checked longest ago
+ * first. A record that stays open goes to the end of the queue, so it cannot block the others.
  * Never throws: a driver or Circle failure is counted in `errors` so the scheduler keeps running.
  */
 export async function runReconcileSweep(): Promise<ReconcileSweepSummary> {
@@ -70,9 +76,10 @@ export async function runReconcileSweep(): Promise<ReconcileSweepSummary> {
 
   let keys: string[]
   try {
-    keys = await kvScanKeys(PENDING_KEY_PATTERN, getBatchSize())
+    await kvBackfillOpenSettlements()
+    keys = await kvListOpenSettlements(getBatchSize())
   } catch (err) {
-    console.error('[x402-reconciler] Could not scan pending settlements:', err)
+    console.error('[x402-reconciler] Could not read the open settlements:', err)
     summary.errors += 1
     summary.durationMs = Date.now() - startedAt
     return summary
@@ -83,6 +90,7 @@ export async function runReconcileSweep(): Promise<ReconcileSweepSummary> {
   for (const key of keys) {
     const match = key.match(PENDING_KEY_SHAPE)
     if (!match) {
+      await kvCloseOpenSettlement(key)
       summary.skipped += 1
       continue
     }
@@ -96,6 +104,7 @@ export async function runReconcileSweep(): Promise<ReconcileSweepSummary> {
       throttle = 'unavailable'
     }
     if (throttle !== 'acquired') {
+      if (throttle === 'exists') await kvPostponeOpenSettlement(key)
       summary.skipped += 1
       continue
     }
@@ -107,9 +116,14 @@ export async function runReconcileSweep(): Promise<ReconcileSweepSummary> {
       if (status === 'confirmed') summary.confirmed += 1
       else if (status === 'failed') summary.failed += 1
       else if (status === 'pending' || status === 'settling') summary.pending += 1
+      else if (result.status === 404) summary.skipped += 1
       else summary.errors += 1
+      // A 404 is a record that expired: nothing is left to reconcile.
+      if (status === 'confirmed' || status === 'failed' || result.status === 404) await kvCloseOpenSettlement(key)
+      else await kvPostponeOpenSettlement(key)
     } catch (err) {
       summary.errors += 1
+      await kvPostponeOpenSettlement(key)
       console.error(`[x402-reconciler] Reconcile failed for nonce ${nonce.slice(0, 12)}…:`, err)
     }
   }

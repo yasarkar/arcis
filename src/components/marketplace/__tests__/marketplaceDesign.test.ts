@@ -241,3 +241,7 @@ describe('marketplaceDesign semantic status & token helpers', () => {
     expect(resolveGatewayFlowRating({ status: 'EXAMPLE' })).toBeNull()
   })
 })
+
+it('finds no preset tokens for an id that is an object property name', () => {
+  expect(Array.isArray(getServiceTokenSymbols({ ...OFFICIAL_MANIFESTS[0], id: 'constructor' } as any))).toBe(true)
+})

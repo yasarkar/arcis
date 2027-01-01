@@ -209,68 +209,75 @@ export async function kvMget(keys: string[]): Promise<(string | null)[]> {
   return Promise.all(keys.map((key) => kvGet(key)))
 }
 
-/** Redis glob (`*`, `?`, `[...]`) to RegExp, used only by the in-memory fallback. */
-function globToRegExp(pattern: string): RegExp {
-  const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')
-  return new RegExp(`^${escaped}$`)
+/**
+ * Like `kvGet`, but a failed read throws instead of looking like a missing key. A caller that
+ * writes back what it read must use this one, or an outage would overwrite the stored value.
+ */
+export async function kvGetStrict(key: string): Promise<string | null> {
+  if (getRestConfig()) {
+    const value = await execRest(['GET', key])
+    return value === null || value === undefined ? null : typeof value === 'string' ? value : JSON.stringify(value)
+  }
+  const client = await getIoredisClient()
+  if (client && ioredisAvailable) return (await client.get(key)) ?? null
+  if (getEnv('NODE_ENV') === 'production') throw new Error('Shared storage is unavailable')
+  const item = memoryStore.get(key)
+  return item && (!item.expiresAt || item.expiresAt > Date.now()) ? item.value : null
 }
 
 /**
- * Returns keys matching a Redis glob pattern, bounded by `limit`.
- *
- * Used by the settlement reconciler to enumerate `arcis:x402:pending:*` records. The scan is
- * read-only and bounded on every driver: Upstash REST and ioredis follow at most 20 cursor pages,
- * and the in-memory fallback stops at `limit`. A driver failure falls through to the next driver
- * rather than returning a partial result as success.
+ * Every settlement that still needs an answer from Circle, scored by the time it was last checked.
+ * A sweep reads the lowest scores first, so no record can be hidden behind other keys.
  */
-export async function kvScanKeys(pattern: string, limit = 200): Promise<string[]> {
-  const safeLimit = Math.max(1, Math.min(1000, Math.floor(limit) || 200))
-  const keys = new Set<string>()
+const OPEN_SETTLEMENTS_KEY = 'arcis:x402:open-settlements'
+const OPEN_SETTLEMENTS_BACKFILL_KEY = 'arcis:x402:open-settlements:backfill'
+const BACKFILL_PAGES_PER_SWEEP = 20
+const memoryOpenSettlements = new Map<string, number>()
 
-  if (getRestConfig()) {
-    try {
-      let cursor = '0'
-      for (let page = 0; page < 20 && keys.size < safeLimit; page += 1) {
-        const result = await execRest(['SCAN', cursor, 'MATCH', pattern, 'COUNT', Math.min(100, safeLimit)])
-        if (!Array.isArray(result) || result.length !== 2) break
-        cursor = String(result[0])
-        if (Array.isArray(result[1])) {
-          for (const key of result[1]) if (typeof key === 'string') keys.add(key)
-        }
-        if (cursor === '0') break
-      }
-      return [...keys].slice(0, safeLimit)
-    } catch (err) {
-      console.warn('[redisStorage] Upstash REST SCAN failed, falling back:', err)
-    }
-  }
+/** The open settlements that were checked longest ago. Throws when shared storage cannot answer. */
+export async function kvListOpenSettlements(limit: number): Promise<string[]> {
+  const safeLimit = Math.max(1, Math.min(1000, Math.floor(limit) || 50))
+  const result = await kvEval("return redis.call('ZRANGE', KEYS[1], 0, ARGV[1])", [OPEN_SETTLEMENTS_KEY], [safeLimit - 1])
+  if (Array.isArray(result)) return result.filter((key): key is string => typeof key === 'string')
+  if (getStorageDriver() !== 'memory') throw new Error('Open settlements could not be read from shared storage')
+  return [...memoryOpenSettlements.entries()]
+    .sort((a, b) => a[1] - b[1])
+    .slice(0, safeLimit)
+    .map(([key]) => key)
+}
 
-  try {
-    const client = await getIoredisClient()
-    if (client && ioredisAvailable) {
-      let cursor = '0'
-      for (let page = 0; page < 20 && keys.size < safeLimit; page += 1) {
-        const [nextCursor, batch] = await client.scan(cursor, 'MATCH', pattern, 'COUNT', Math.min(100, safeLimit))
-        cursor = String(nextCursor)
-        if (Array.isArray(batch)) for (const key of batch) if (typeof key === 'string') keys.add(key)
-        if (cursor === '0') break
-      }
-      return [...keys].slice(0, safeLimit)
-    }
-  } catch (err) {
-    console.warn('[redisStorage] ioredis SCAN failed, falling back:', err)
-  }
+/** Moves a settlement that is still open behind the others, so each one gets its turn. */
+export async function kvPostponeOpenSettlement(pendingKey: string, checkedAt = Date.now()): Promise<void> {
+  await kvEval("return redis.call('ZADD', KEYS[1], 'XX', ARGV[1], ARGV[2])", [OPEN_SETTLEMENTS_KEY], [checkedAt, pendingKey])
+  if (memoryOpenSettlements.has(pendingKey)) memoryOpenSettlements.set(pendingKey, checkedAt)
+}
 
-  const matcher = globToRegExp(pattern)
-  for (const [key, item] of memoryStore.entries()) {
-    if (item.expiresAt && item.expiresAt <= Date.now()) {
-      memoryStore.delete(key)
-      continue
-    }
-    if (matcher.test(key)) keys.add(key)
-    if (keys.size >= safeLimit) break
+/** Removes a settlement that has its final answer, or whose record no longer exists. */
+export async function kvCloseOpenSettlement(pendingKey: string): Promise<void> {
+  await kvEval("return redis.call('ZREM', KEYS[1], ARGV[1])", [OPEN_SETTLEMENTS_KEY], [pendingKey])
+  memoryOpenSettlements.delete(pendingKey)
+}
+
+/**
+ * Adds records that were written without the index (by an older release). Each call walks a bounded
+ * part of the key space and remembers where it stopped; a finished walk is repeated once a day.
+ */
+export async function kvBackfillOpenSettlements(): Promise<void> {
+  const script = `
+    local cursor = redis.call('GET', KEYS[2]) or '0'
+    if cursor == 'done' then return 'done' end
+    local page = redis.call('SCAN', cursor, 'MATCH', 'arcis:x402:pending:*', 'COUNT', 500)
+    for _, key in ipairs(page[2]) do redis.call('ZADD', KEYS[1], 'NX', 0, key) end
+    if page[1] == '0' then
+      redis.call('SET', KEYS[2], 'done', 'EX', 86400)
+      return 'done'
+    end
+    redis.call('SET', KEYS[2], page[1], 'EX', 86400)
+    return 'more'
+  `
+  for (let page = 0; page < BACKFILL_PAGES_PER_SWEEP; page += 1) {
+    if ((await kvEval(script, [OPEN_SETTLEMENTS_KEY, OPEN_SETTLEMENTS_BACKFILL_KEY], [])) !== 'more') return
   }
-  return [...keys]
 }
 
 /**
@@ -490,18 +497,19 @@ export async function kvCreateProviderSettlementIntent(
     if redis.call('EXISTS', KEYS[2]) == 1 or redis.call('EXISTS', KEYS[3]) == 1 then return 'duplicate' end
     redis.call('SET', KEYS[2], ARGV[1], 'EX', 2592000)
     redis.call('SET', KEYS[3], '1', 'EX', 2592000)
+    redis.call('ZADD', KEYS[4], ARGV[2], KEYS[2])
     return 'created'
   `
   if (getRestConfig()) {
     try {
-      const result = await execRest(['EVAL', script, 3, providerKey, pendingKey, nonceKey, JSON.stringify(settlement)])
+      const result = await execRest(['EVAL', script, 4, providerKey, pendingKey, nonceKey, OPEN_SETTLEMENTS_KEY, JSON.stringify(settlement), settlement.createdAt])
       if (result === 'created' || result === 'duplicate') return result
     } catch (err) { console.warn('[redisStorage] Upstash settlement intent creation failed:', err) }
   }
   try {
     const client = await getIoredisClient()
     if (client && ioredisAvailable) {
-      const result = await client.eval(script, 3, providerKey, pendingKey, nonceKey, JSON.stringify(settlement))
+      const result = await client.eval(script, 4, providerKey, pendingKey, nonceKey, OPEN_SETTLEMENTS_KEY, JSON.stringify(settlement), settlement.createdAt)
       if (result === 'created' || result === 'duplicate') return result
     }
   } catch (err) { console.warn('[redisStorage] ioredis settlement intent creation failed:', err) }
@@ -513,6 +521,7 @@ export async function kvCreateProviderSettlementIntent(
   const expiresAt = Date.now() + 30 * 24 * 60 * 60 * 1000
   memoryStoreSet(pendingKey, { value: JSON.stringify(settlement), expiresAt })
   memoryStoreSet(nonceKey, { value: '1', expiresAt })
+  memoryOpenSettlements.set(pendingKey, settlement.createdAt)
   return 'created'
 }
 
@@ -530,18 +539,19 @@ export async function kvRejectProviderSettlementIntent(
     settlement.status = 'failed'
     settlement.failureReason = 'Circle facilitator rejected the payment; no provider earnings credited.'
     redis.call('SET', KEYS[1], cjson.encode(settlement), 'EX', 2592000)
+    redis.call('ZREM', KEYS[2], KEYS[1])
     return 'failed'
   `
   if (getRestConfig()) {
     try {
-      const result = await execRest(['EVAL', script, 1, pendingKey])
+      const result = await execRest(['EVAL', script, 2, pendingKey, OPEN_SETTLEMENTS_KEY])
       if (result === 'failed' || result === 'unavailable') return result
     } catch (err) { console.warn('[redisStorage] Upstash rejected settlement update failed:', err) }
   }
   try {
     const client = await getIoredisClient()
     if (client && ioredisAvailable) {
-      const result = await client.eval(script, 1, pendingKey)
+      const result = await client.eval(script, 2, pendingKey, OPEN_SETTLEMENTS_KEY)
       if (result === 'failed' || result === 'unavailable') return result
     }
   } catch (err) { console.warn('[redisStorage] ioredis rejected settlement update failed:', err) }
@@ -555,6 +565,7 @@ export async function kvRejectProviderSettlementIntent(
     settlement.status = 'failed'
     settlement.failureReason = 'Circle facilitator rejected the payment; no provider earnings credited.'
     memoryStoreSet(pendingKey, { value: JSON.stringify(settlement), expiresAt: pendingItem.expiresAt })
+    memoryOpenSettlements.delete(pendingKey)
     return 'failed'
   } catch { return 'unavailable' }
 }
@@ -699,13 +710,16 @@ export async function kvGetPendingProviderSettlement(key: string): Promise<Pendi
   } catch { return null }
 }
 
+/** One Circle transfer credits one settlement. Kept longer than the 30-day settlement records. */
+const TRANSFER_CLAIM_SECONDS = 60 * 24 * 60 * 60
+
 /** Atomically moves a Gateway payment from pending to available after Circle reports confirmed/completed. */
 export async function kvConfirmPendingProviderSettlement(
   providerKey: string,
   pendingKey: string,
   transferId: string,
   chainTxHash: string | undefined,
-): Promise<'confirmed' | 'already_confirmed' | 'unavailable'> {
+): Promise<'confirmed' | 'already_confirmed' | 'transfer_used' | 'unavailable'> {
   const providerMatch = providerKey.match(/^arcis:x402:provider:[{](0x[0-9a-f]{40})[}]$/)
   const pendingMatch = pendingKey.match(/^arcis:x402:pending:[{](0x[0-9a-f]{40})[}]:0x[0-9a-f]{64}$/)
   if (!providerMatch || !pendingMatch || providerMatch[1] !== pendingMatch[1] || !isCircleTransferId(transferId) || (chainTxHash !== undefined && !/^0x[0-9a-fA-F]{64}$/.test(chainTxHash))) return 'unavailable'
@@ -718,6 +732,8 @@ export async function kvConfirmPendingProviderSettlement(
       return 'unavailable'
     end
     if settlement.status ~= 'pending' then return 'unavailable' end
+    local usedBy = redis.call('GET', KEYS[3])
+    if usedBy and usedBy ~= KEYS[2] then return 'transfer_used' end
     local ledgerRaw = redis.call('GET', KEYS[1])
     if not ledgerRaw then return 'unavailable' end
     local data = cjson.decode(ledgerRaw)
@@ -741,19 +757,22 @@ export async function kvConfirmPendingProviderSettlement(
     settlement.chainTxHash = ARGV[2] ~= '' and ARGV[2] or nil
     redis.call('SET', KEYS[1], cjson.encode(data))
     redis.call('SET', KEYS[2], cjson.encode(settlement), 'EX', 2592000)
+    redis.call('SET', KEYS[3], KEYS[2], 'EX', ${TRANSFER_CLAIM_SECONDS})
+    redis.call('ZREM', KEYS[4], KEYS[2])
     return 'confirmed'
   `
+  const transferKey = `arcis:x402:transfer:${transferId.toLowerCase()}`
   if (getRestConfig()) {
     try {
-      const result = await execRest(['EVAL', script, 2, providerKey, pendingKey, transferId, chainTxHash || ''])
-      if (result === 'confirmed' || result === 'already_confirmed') return result
+      const result = await execRest(['EVAL', script, 4, providerKey, pendingKey, transferKey, OPEN_SETTLEMENTS_KEY, transferId, chainTxHash || ''])
+      if (result === 'confirmed' || result === 'already_confirmed' || result === 'transfer_used') return result
     } catch (err) { console.warn('[redisStorage] Upstash pending settlement confirmation failed:', err) }
   }
   try {
     const client = await getIoredisClient()
     if (client && ioredisAvailable) {
-      const result = await client.eval(script, 2, providerKey, pendingKey, transferId, chainTxHash || '')
-      if (result === 'confirmed' || result === 'already_confirmed') return result
+      const result = await client.eval(script, 4, providerKey, pendingKey, transferKey, OPEN_SETTLEMENTS_KEY, transferId, chainTxHash || '')
+      if (result === 'confirmed' || result === 'already_confirmed' || result === 'transfer_used') return result
     }
   } catch (err) { console.warn('[redisStorage] ioredis pending settlement confirmation failed:', err) }
 
@@ -769,6 +788,8 @@ export async function kvConfirmPendingProviderSettlement(
   } catch { return 'unavailable' }
   if (settlement.status === 'confirmed') return settlement.transferId === transferId ? 'already_confirmed' : 'unavailable'
   if (settlement.status !== 'pending') return 'unavailable'
+  const transferClaim = memoryStore.get(transferKey)
+  if (transferClaim && transferClaim.value !== pendingKey) return 'transfer_used'
   const netMicros = settlement.amountMicros - (settlement.feeMicros ?? 0)
   const amount = netMicros / 1e6
   if (ledger.pendingUsdc + 1e-7 < amount) return 'unavailable'
@@ -786,6 +807,8 @@ export async function kvConfirmPendingProviderSettlement(
   settlement.chainTxHash = chainTxHash
   memoryStoreSet(providerKey, { value: JSON.stringify(ledger) })
   memoryStoreSet(pendingKey, { value: JSON.stringify(settlement), expiresAt: Date.now() + 30 * 24 * 60 * 60 * 1000 })
+  memoryStoreSet(transferKey, { value: pendingKey, expiresAt: Date.now() + TRANSFER_CLAIM_SECONDS * 1000 })
+  memoryOpenSettlements.delete(pendingKey)
   return 'confirmed'
 }
 
@@ -829,18 +852,19 @@ export async function kvFailPendingProviderSettlement(
     settlement.failureReason = 'Circle Gateway reported failed; no provider earnings credited.'
     redis.call('SET', KEYS[1], cjson.encode(data))
     redis.call('SET', KEYS[2], cjson.encode(settlement), 'EX', 2592000)
+    redis.call('ZREM', KEYS[3], KEYS[2])
     return 'failed'
   `
   if (getRestConfig()) {
     try {
-      const result = await execRest(['EVAL', script, 2, providerKey, pendingKey, transferId])
+      const result = await execRest(['EVAL', script, 3, providerKey, pendingKey, OPEN_SETTLEMENTS_KEY, transferId])
       if (result === 'failed' || result === 'already_failed' || result === 'already_confirmed') return result
     } catch (err) { console.warn('[redisStorage] Upstash failed settlement update failed:', err) }
   }
   try {
     const client = await getIoredisClient()
     if (client && ioredisAvailable) {
-      const result = await client.eval(script, 2, providerKey, pendingKey, transferId)
+      const result = await client.eval(script, 3, providerKey, pendingKey, OPEN_SETTLEMENTS_KEY, transferId)
       if (result === 'failed' || result === 'already_failed' || result === 'already_confirmed') return result
     }
   } catch (err) { console.warn('[redisStorage] ioredis failed settlement update failed:', err) }
@@ -869,10 +893,20 @@ export async function kvFailPendingProviderSettlement(
   settlement.failureReason = 'Circle Gateway reported failed; no provider earnings credited.'
   memoryStoreSet(providerKey, { value: JSON.stringify(ledger) })
   memoryStoreSet(pendingKey, { value: JSON.stringify(settlement), expiresAt: Date.now() + 30 * 24 * 60 * 60 * 1000 })
+  memoryOpenSettlements.delete(pendingKey)
   return 'failed'
 }
 
-/** Atomically applies provider earnings/withdrawal deltas to the shared JSON ledger record. */
+const LEDGER_OPERATION_KEY =
+  /^arcis:x402:(?:settlement:\{(0x[0-9a-f]{40})\}:0x[0-9a-f]{64}|ledger-op:\{(0x[0-9a-f]{40})\}:(?:withdraw|refund):[0-9a-f-]{36})$/
+
+/**
+ * Atomically applies provider earnings/withdrawal deltas to the shared JSON ledger record.
+ *
+ * A lost answer does not say whether the change was applied. With an `idempotencyKey` the same
+ * operation is sent once more, and a `duplicate` then proves that the first one arrived. Without a
+ * key, or when both answers are lost, the result is `unavailable`: never a second driver.
+ */
 export async function kvUpdateProviderLedger(
   key: string,
   delta: {
@@ -890,13 +924,14 @@ export async function kvUpdateProviderLedger(
   const refundMicros = Math.max(0, Math.trunc(delta.refundWithdrawMicros || 0))
   const idempotencyKey = delta.idempotencyKey || ''
   if (!calls && !earnedMicros && !withdrawMicros && !refundMicros) return { status: 'unavailable' }
-  if (idempotencyKey && !/^arcis:x402:settlement:\{0x[0-9a-f]{40}\}:0x[0-9a-f]{64}$/.test(idempotencyKey)) {
-    return { status: 'unavailable' }
+  if (idempotencyKey) {
+    const match = idempotencyKey.match(LEDGER_OPERATION_KEY)
+    if (!match || key !== `arcis:x402:provider:{${match[1] || match[2]}}`) return { status: 'unavailable' }
   }
   const script = `
     local raw = redis.call('GET', KEYS[1])
     if KEYS[2] and KEYS[2] ~= '' and KEYS[2] ~= KEYS[1] and redis.call('EXISTS', KEYS[2]) == 1 then
-      return cjson.encode({status='duplicate'})
+      return cjson.encode({status='duplicate', ledger=raw and cjson.decode(raw) or nil})
     end
     local data = raw and cjson.decode(raw) or {}
     local calls = tonumber(data.totalCallsServed) or 0
@@ -928,7 +963,7 @@ export async function kvUpdateProviderLedger(
   const parseResult = (raw: unknown): ProviderLedgerDeltaResult | null => {
     try {
       const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw
-      if (parsed?.status === 'duplicate') return { status: 'duplicate' }
+      if (parsed?.status === 'duplicate') return { status: 'duplicate', ledger: parsed.ledger }
       if (parsed?.status === 'updated' || parsed?.status === 'insufficient') {
         return { status: parsed.status, ledger: parsed.ledger }
       }
@@ -940,36 +975,27 @@ export async function kvUpdateProviderLedger(
     return null
   }
 
-  if (getRestConfig()) {
-    try {
-      const result = parseResult(await execRest([
-        'EVAL', script, idempotencyKey ? 2 : 1, key,
-        ...(idempotencyKey ? [idempotencyKey] : []),
-        calls, earnedMicros, withdrawMicros, refundMicros,
-      ]))
-      if (result) return result
-    } catch (err) {
-      console.warn(`[redisStorage] Upstash atomic provider update failed for "${key}":`, err)
+  const scriptKeys = idempotencyKey ? [key, idempotencyKey] : [key]
+  const scriptArgs = [calls, earnedMicros, withdrawMicros, refundMicros]
+  const client = getRestConfig() ? null : await getIoredisClient().catch((err) => {
+    console.warn('[redisStorage] ioredis connection for the provider ledger failed:', err)
+    return null
+  })
+  if (getRestConfig() || (client && ioredisAvailable)) {
+    for (let attempt = 0; attempt < (idempotencyKey ? 2 : 1); attempt += 1) {
+      try {
+        const result = parseResult(
+          client
+            ? await client.eval(script, scriptKeys.length, ...scriptKeys, ...scriptArgs)
+            : await execRest(['EVAL', script, scriptKeys.length, ...scriptKeys, ...scriptArgs])
+        )
+        if (result?.status === 'duplicate' && attempt > 0 && result.ledger) return { status: 'updated', ledger: result.ledger }
+        if (result) return result
+      } catch (err) {
+        console.warn(`[redisStorage] Atomic provider update got no answer for "${key}":`, err)
+      }
     }
-  }
-
-  try {
-    const client = await getIoredisClient()
-    if (client && ioredisAvailable) {
-      const result = parseResult(await client.eval(
-        script,
-        idempotencyKey ? 2 : 1,
-        key,
-        ...(idempotencyKey ? [idempotencyKey] : []),
-        calls,
-        earnedMicros,
-        withdrawMicros,
-        refundMicros
-      ))
-      if (result) return result
-    }
-  } catch (err) {
-    console.warn(`[redisStorage] ioredis atomic provider update failed for "${key}":`, err)
+    return { status: 'unavailable' }
   }
 
   if (getEnv('NODE_ENV') === 'production') return { status: 'unavailable' }

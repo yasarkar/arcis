@@ -330,6 +330,7 @@ export async function scanArcPoolSpreads(input: {
       return {
         data: {
           status: 'UNAVAILABLE',
+          inputRejected: true,
           timestamp: now,
           pair: rawPair,
           unavailable: ['positive tradeSizeUsdc notional'],
@@ -374,6 +375,7 @@ export async function scanArcPoolSpreads(input: {
       return {
         data: {
           status: 'UNAVAILABLE',
+          inputRejected: true,
           timestamp: now,
           pair: rawPair,
           unavailable: ['active Arc L1 DEX pool for requested pair'],

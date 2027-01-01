@@ -1,14 +1,7 @@
 // src/utils/reportExport.ts
 // Client-side JSON & RFC-4180 CSV export helpers for paid AI Services reports.
 
-function escapeCsvCell(value: unknown): string {
-  if (value === null || value === undefined) return ''
-  const text = typeof value === 'object' ? JSON.stringify(value) : String(value)
-  if (/[",\r\n]/.test(text)) {
-    return `"${text.replace(/"/g, '""')}"`
-  }
-  return text
-}
+import { toCsvCell } from './csv'
 
 /**
  * Converts a structured AI Service response payload into a clean, spreadsheet-friendly CSV
@@ -257,7 +250,7 @@ export function buildReportCsv(serviceId: string, data: Record<string, any>): st
     ])
   }
 
-  return rows.map((row) => row.map(escapeCsvCell).join(',')).join('\r\n')
+  return rows.map((row) => row.map(toCsvCell).join(',')).join('\r\n')
 }
 
 export function triggerFileDownload(filename: string, content: string, mimeType: string): void {

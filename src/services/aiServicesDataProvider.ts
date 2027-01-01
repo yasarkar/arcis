@@ -11,7 +11,7 @@ import {
   buildGatewayFlowServiceData,
   GATEWAY_FLOW_SOURCE,
   GATEWAY_FLOW_WINDOW_SECONDS,
-  readGatewayFlow,
+  readSharedGatewayFlow,
   type GatewayFlowWindow,
 } from './gatewayFlowIndexer.js'
 
@@ -62,7 +62,7 @@ export async function generateLiveServiceData(
     if (normalizedWindow !== '1h' && normalizedWindow !== '24h' && normalizedWindow !== '7d') {
       const readAt = new Date().toISOString()
       return {
-        data: buildGatewayFlowServiceData({
+        data: { inputRejected: true, ...buildGatewayFlowServiceData({
           status: 'UNAVAILABLE',
           source: GATEWAY_FLOW_SOURCE,
           readAt,
@@ -81,13 +81,13 @@ export async function generateLiveServiceData(
           window: null,
           unavailable: ['timeWindow parameter'],
           error: `Unsupported timeWindow "${normalizedWindow}". Supported values are 1h, 24h, and 7d.`,
-        }),
+        }) },
       }
     }
     const timeWindow: GatewayFlowWindow = normalizedWindow
 
     // Real read: Circle Gateway AttestationUsed / GatewayBurned logs on Arc L1.
-    const flow = await readGatewayFlow(timeWindow)
+    const flow = await readSharedGatewayFlow(timeWindow)
     const data = buildGatewayFlowServiceData(flow)
 
     return { data }

@@ -49,7 +49,7 @@ function transferFor(f: ReturnType<typeof fixture>, overrides: Record<string, un
     recipientNetwork: 'eip155:5042002',
     fromAddress: f.payer,
     toAddress: f.provider,
-    amount: '0.005',
+    amount: '5000',
     id: f.transferId,
     txHash: `0x${'a'.repeat(64)}`,
     ...overrides,
@@ -107,7 +107,7 @@ describe('reconcileSettlementByNonce', () => {
   it('refuses an amount mismatch and leaves the pending balance untouched', async () => {
     const f = fixture()
     await seedPending(f)
-    stubCircle([transferFor(f, { amount: '0.006' })])
+    stubCircle([transferFor(f, { amount: '6000' })])
 
     const result = await reconcileSettlementByNonce(f.provider, f.nonce)
     expect(result.status).toBe(409)
@@ -117,6 +117,28 @@ describe('reconcileSettlementByNonce', () => {
     expect(ledger.pendingUsdc).toBe(0.005)
     expect(ledger.unclaimedEarningsUsdc).toBe(0)
     expect(ledger.totalUsdcEarned).toBe(0)
+  })
+
+  it('reads the amount in base units, as Circle sends it', async () => {
+    const f = fixture()
+    await seedPending(f)
+    // "0.005" base units is not an amount of 0.005 USDC, and "5" is 0.000005 USDC.
+    stubCircle([transferFor(f, { amount: '5' })])
+    expect((await reconcileSettlementByNonce(f.provider, f.nonce)).status).toBe(409)
+  })
+
+  it('credits one Circle transfer to one payment only', async () => {
+    const first = fixture()
+    const second = { ...fixture(), nonce: first.nonce, payer: first.payer }
+    second.pendingKey = `arcis:x402:pending:{${second.provider}}:${second.nonce}`
+    second.nonceKey = `arcis:x402:nonce:{${second.provider}}:${second.nonce}`
+    await seedPending(first)
+    await seedPending(second)
+    stubCircle([transferFor(first)])
+    expect((await reconcileSettlementByNonce(first.provider, first.nonce)).status).toBe(200)
+    stubCircle([transferFor(second, { id: first.transferId })])
+    expect((await reconcileSettlementByNonce(second.provider, second.nonce)).status).toBe(409)
+    expect(JSON.parse((await kvGet(second.providerKey)) || '{}').unclaimedEarningsUsdc).toBe(0)
   })
 
   it('refuses a transfer to a different provider', async () => {

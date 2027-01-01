@@ -92,6 +92,8 @@ import {
 import ServiceActionCard from './ServiceActionCard'
 import SpreadScannerTicketReport from './SpreadScannerTicketReport'
 import TradeExecutionTicketReport from './TradeExecutionTicketReport'
+import { arbitrageSentinelManifest } from '../../config/x402/manifests/arbitrageSentinel'
+import { slippageOptimizerManifest } from '../../config/x402/manifests/slippageOptimizer'
 import { classifyPriceImpact } from '../../services/x402/tradeExecutionThresholds'
 
 interface ServicePlaygroundModalProps {
@@ -1058,6 +1060,26 @@ function RiskRegisterCard({
   )
 }
 
+/** Which trade ticket a report may open. The fields alone never decide: the service must match too. */
+function resolveReportTicket(officialServiceId: string | undefined, report: unknown): 'trade' | 'spread' | null {
+  if (!report || typeof report !== 'object') return null
+  const data = report as Record<string, unknown>
+  if (officialServiceId === slippageOptimizerManifest.id) {
+    return data.status === 'ROUTE_OPTIMIZED' && typeof data.inputAmount === 'string' && typeof data.expectedOutput === 'string'
+      ? 'trade'
+      : null
+  }
+  if (officialServiceId === arbitrageSentinelManifest.id) {
+    return (data.status === 'OPPORTUNITY_DETECTED' || data.status === 'SPREAD_BELOW_THRESHOLD') &&
+      Array.isArray(data.scannedPools) &&
+      data.scannedPools.length > 0 &&
+      Boolean(data.bestRoute && typeof data.bestRoute === 'object')
+      ? 'spread'
+      : null
+  }
+  return null
+}
+
 /**
  * Universal Visual Data Dashboard for AI Services
  * Extracts key metrics, holdings, risk flags, routes, and recommendations cleanly
@@ -1065,6 +1087,7 @@ function RiskRegisterCard({
 export function VisualDataDashboard({
   data,
   serviceId,
+  officialServiceId,
   outputViewMode = 'visual',
   onToggleViewMode,
   onCopy,
@@ -1080,6 +1103,11 @@ export function VisualDataDashboard({
 }: {
   data: any
   serviceId?: string
+  /**
+   * The id of an official service. Only its report may open a trade ticket: a community service
+   * chooses its own response, so the same fields from it are shown as plain data.
+   */
+  officialServiceId?: string
   outputViewMode?: 'visual' | 'raw'
   onToggleViewMode?: () => void
   onCopy?: () => void
@@ -1297,10 +1325,8 @@ export function VisualDataDashboard({
     whaleTransferCount: { label: 'Whale Transfers' },
   }
 
-  const hasTradeExecutionSummary =
-    status === 'ROUTE_OPTIMIZED' &&
-    typeof data.inputAmount === 'string' &&
-    typeof data.expectedOutput === 'string'
+  const ticket = resolveReportTicket(officialServiceId, data)
+  const hasTradeExecutionSummary = ticket === 'trade'
 
   const TRADE_SUMMARY_HANDLED_KEYS = new Set([
     'recommendedHops',
@@ -1431,10 +1457,7 @@ export function VisualDataDashboard({
   const routes: any[] = Array.isArray(view.routes) ? view.routes : []
   const routeComparison: any[] = Array.isArray(data.routeComparison) ? data.routeComparison : []
   const scannedPools: any[] = Array.isArray(data.scannedPools) ? data.scannedPools : []
-  const hasSpreadScannerSummary =
-    (status === 'OPPORTUNITY_DETECTED' || status === 'SPREAD_BELOW_THRESHOLD') &&
-    scannedPools.length > 0 &&
-    Boolean(bestRoute)
+  const hasSpreadScannerSummary = ticket === 'spread'
   const defiLpPositions: any[] = Array.isArray(data.lpPositions)
     ? data.lpPositions
     : Array.isArray(data.defiPositions?.lpPools)
@@ -4442,30 +4465,14 @@ export default function ServicePlaygroundModal({
 
         {/* ── STEP 3: INTELLIGENCE REPORT ── */}
         {currentStep === 'result' && (() => {
-          const ticketObj =
-            displayedJson && typeof displayedJson === 'object'
-              ? (displayedJson as Record<string, unknown>)
-              : null
-          const isTradeTicketResult = Boolean(
-            ticketObj &&
-            ticketObj.status === 'ROUTE_OPTIMIZED' &&
-            typeof ticketObj.inputAmount === 'string' &&
-            typeof ticketObj.expectedOutput === 'string'
-          )
-          const isSpreadTicketResult = Boolean(
-            ticketObj &&
-            (ticketObj.status === 'OPPORTUNITY_DETECTED' || ticketObj.status === 'SPREAD_BELOW_THRESHOLD') &&
-            Array.isArray(ticketObj.scannedPools) &&
-            ticketObj.scannedPools.length > 0 &&
-            ticketObj.bestRoute &&
-            typeof ticketObj.bestRoute === 'object'
-          )
-          const isTicketResult = isTradeTicketResult || isSpreadTicketResult
+          const officialServiceId = service.listing.kind === 'official' ? service.id : undefined
+          const ticket = resolveReportTicket(officialServiceId, displayedJson)
+          const actionablePayload = officialServiceId ? executionResult?.actionablePayload : undefined
           const embedActionInTicket = Boolean(
-            isTicketResult &&
+            ticket &&
             outputViewMode === 'visual' &&
             executionResult?.success &&
-            (executionResult.actionablePayload || isSpreadTicketResult)
+            (actionablePayload || ticket === 'spread')
           )
 
           return (
@@ -4475,6 +4482,7 @@ export default function ServicePlaygroundModal({
               <VisualDataDashboard
                 data={displayedJson}
                 serviceId={service.id}
+                officialServiceId={officialServiceId}
                 outputViewMode={outputViewMode}
                 onBackToConfigure={() => {
                   soundService.play('pop')
@@ -4494,7 +4502,7 @@ export default function ServicePlaygroundModal({
                   onClose()
                   if (onNavigateTab) onNavigateTab(tab, options)
                 }}
-                actionablePayload={embedActionInTicket ? executionResult?.actionablePayload : undefined}
+                actionablePayload={embedActionInTicket ? actionablePayload : undefined}
                 walletAddress={walletAddress}
                 walletConnected={Boolean(walletAddress)}
                 ucwHandlers={ucwHandlers}
@@ -4508,10 +4516,10 @@ export default function ServicePlaygroundModal({
             </div>
             )}
 
-            {!embedActionInTicket && executionResult?.success && executionResult.actionablePayload && (
+            {!embedActionInTicket && executionResult?.success && actionablePayload && (
               <div className="animate-fade-in pt-1">
                 <ServiceActionCard
-                  payload={executionResult.actionablePayload}
+                  payload={actionablePayload}
                   walletAddress={walletAddress}
                   walletConnected={Boolean(walletAddress)}
                   ucwHandlers={ucwHandlers}

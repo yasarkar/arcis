@@ -152,12 +152,17 @@ export async function executeX402Call(
 
   // Record live telemetry for execution, including why a voided call returned nothing: the
   // catalog card reads this so the reason is visible without opening the playground.
-  serviceTelemetryService.recordExecution(
-    service.id,
-    res.executionTimeMs,
-    res.success,
-    res.success ? null : summarizeX402Failure(res)
-  )
+  try {
+    serviceTelemetryService.recordExecution(
+      service.id,
+      res.executionTimeMs,
+      res.success,
+      res.success ? null : summarizeX402Failure(res)
+    )
+  } catch (err) {
+    // The user paid for `res`: a local statistic must never replace it with an error.
+    console.warn('[x402Client] Local telemetry could not be recorded:', err)
+  }
 
   if (res.success) {
     notifyPlatformCallRecorded({

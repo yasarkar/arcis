@@ -45,7 +45,8 @@ const PROBE_TIMEOUT_MS = 4500
 type TelemetryListener = (telemetryMap: Record<string, ServiceTelemetryData>) => void
 
 class ServiceTelemetryService {
-  private telemetryMap: Record<string, ServiceTelemetryData> = {}
+  // A Map, because a service id is chosen by its provider and must never name an object property.
+  private telemetryMap = new Map<string, ServiceTelemetryData>()
   private listeners: Set<TelemetryListener> = new Set()
   private autoProbeTimer: any = null
   private isProbingAll: boolean = false
@@ -59,12 +60,16 @@ class ServiceTelemetryService {
    */
   public subscribe(listener: TelemetryListener): () => void {
     this.listeners.add(listener)
-    listener({ ...this.telemetryMap })
+    listener(this.snapshot())
     return () => this.listeners.delete(listener)
   }
 
+  private snapshot(): Record<string, ServiceTelemetryData> {
+    return Object.fromEntries(this.telemetryMap)
+  }
+
   private notify() {
-    const copy = { ...this.telemetryMap }
+    const copy = this.snapshot()
     this.listeners.forEach((listener) => {
       try {
         listener(copy)
@@ -79,16 +84,17 @@ class ServiceTelemetryService {
     try {
       const stored = localStorage.getItem(STORAGE_KEY)
       if (stored) {
-        this.telemetryMap = JSON.parse(stored)
+        const entries = Object.entries(JSON.parse(stored) as Record<string, ServiceTelemetryData>)
+        this.telemetryMap = new Map(entries.filter(([, entry]) => Array.isArray(entry?.history)))
       }
     } catch {
-      this.telemetryMap = {}
+      this.telemetryMap = new Map()
     }
   }
 
   private saveToStorage() {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(this.telemetryMap))
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(this.snapshot()))
     } catch {
       // Ignore quota errors
     }
@@ -102,20 +108,21 @@ class ServiceTelemetryService {
     defaultLatencyMs = 0,
     defaultSuccessRate = 0
   ): ServiceTelemetryData {
-    if (!this.telemetryMap[serviceId]) {
-      this.telemetryMap[serviceId] = {
-        serviceId,
-        latencyMs: defaultLatencyMs,
-        hasMeasuredLatency: false,
-        successRate: defaultSuccessRate,
-        sampleCount: 0,
-        lastProbeTime: Date.now(),
-        status: 'online',
-        isProbing: false,
-        history: [],
-      }
+    const existing = this.telemetryMap.get(serviceId)
+    if (existing) return existing
+    const created: ServiceTelemetryData = {
+      serviceId,
+      latencyMs: defaultLatencyMs,
+      hasMeasuredLatency: false,
+      successRate: defaultSuccessRate,
+      sampleCount: 0,
+      lastProbeTime: Date.now(),
+      status: 'online',
+      isProbing: false,
+      history: [],
     }
-    return this.telemetryMap[serviceId]
+    this.telemetryMap.set(serviceId, created)
+    return created
   }
 
   /**

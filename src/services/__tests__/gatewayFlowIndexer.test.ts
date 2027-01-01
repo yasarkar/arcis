@@ -17,8 +17,10 @@ import {
   MAX_LOG_RANGE_BLOCKS,
   parseExplorerHexBigInt,
   readGatewayFlow,
+  readSharedGatewayFlow,
   WHALE_TRANSFER_USDC,
 } from '../gatewayFlowIndexer'
+import * as rpc from '../rpc'
 import { generateLiveServiceData } from '../aiServicesDataProvider'
 
 const MINTER = String(ACTIVE_GATEWAY_CONTRACTS.gatewayMinter).toLowerCase()
@@ -440,6 +442,38 @@ describe('readGatewayFlow — real Circle Gateway reads on Arc L1', () => {
   })
 })
 
+describe('readSharedGatewayFlow', () => {
+  beforeEach(() => invalidateGatewayFlowCache())
+
+  it('gives parallel callers of one window the same read, and reads again when it is old', async () => {
+    const client = makeClient({ inflow: [{ sourceDomain: 0, value: 5_000_000n }] })
+    const spy = vi.spyOn(rpc, 'getArcPublicClient').mockReturnValue(client as any)
+    const clock = vi.spyOn(Date, 'now')
+    try {
+      const reads = await Promise.all([1, 2, 3].map(() => readSharedGatewayFlow('1h')))
+      expect(reads.every((read) => read.status === 'LIVE')).toBe(true)
+      expect(client.getBlockNumber).toHaveBeenCalledTimes(1)
+      clock.mockReturnValue(Date.now() + 31_000)
+      await readSharedGatewayFlow('1h')
+      expect(client.getBlockNumber).toHaveBeenCalledTimes(2)
+    } finally {
+      clock.mockRestore()
+      spy.mockRestore()
+    }
+  })
+
+  it('does not keep a failed read', async () => {
+    const spy = vi.spyOn(rpc, 'getArcPublicClient').mockReturnValue(makeClient({ inflowFails: true }) as any)
+    try {
+      expect((await readSharedGatewayFlow('1h')).status).toBe('UNAVAILABLE')
+      spy.mockReturnValue(makeClient() as any)
+      expect((await readSharedGatewayFlow('1h')).status).toBe('LIVE')
+    } finally {
+      spy.mockRestore()
+    }
+  })
+})
+
 describe('buildGatewayFlowServiceData', () => {
   it('carries nulls — never numbers — for an unread window', async () => {
     const client = makeClient({ inflowFails: true })
@@ -742,6 +776,21 @@ describe('Gateway Flow audit regressions (#1–#18)', () => {
     expect(read.grossInflowUsdc).toBe(42.5)
     expect(read.inflowTransferCount).toBe(1)
     expect(read.topSourceChains?.[0]?.chain).toBe('Base Sepolia')
+  })
+
+  it('ends a window scan at its request budget and says that it is partial', async () => {
+    const client = makeClient({ secondsPerBlock: 0.5, headBlock: 2_000_000, inflow: [], outflow: [] })
+    const fullPage = Array.from({ length: 1000 }, () => ({}))
+    let logRequests = 0
+    const fetchFn = vi.fn(async (url: string) => {
+      if (url.includes('/api/v2/blocks')) return { ok: true, json: async () => ({ items: [{ height: 2_000_000 }] }) } as any
+      logRequests += 1
+      return { ok: true, json: async () => ({ status: '1', message: 'OK', result: fullPage }) } as any
+    })
+    const read = await readGatewayFlow('7d', client as any, { explorerBaseUrl: 'https://testnet.arcscan.app', fetchFn: fetchFn as any })
+    expect(logRequests).toBeGreaterThan(2)
+    expect(logRequests).toBeLessThanOrEqual(200)
+    expect(read.status === 'LIVE' ? buildGatewayFlowServiceData(read).report.dataQuality.grade : 'none').not.toBe('A')
   })
 
   it('counts burn-only whale outflows properly and never emits NO_GATEWAY_ACTIVITY when burns exist (#3)', async () => {

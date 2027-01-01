@@ -69,10 +69,18 @@ import { gatewayIndexerManifest } from '../../config/x402/manifests/gatewayIndex
 
 
 beforeEach(() => {
+  vi.restoreAllMocks()
   state.rpcFails = false
   state.reserves = { reserveA: 0n, reserveB: 0n }
   invalidateGatewayFlowCache()
 })
+
+/** The next read fails, after the time in which callers share one successful read. */
+function failNextRefresh(): void {
+  const later = Date.now() + 60_000
+  vi.spyOn(Date, 'now').mockReturnValue(later)
+  state.rpcFails = true
+}
 
 /** Exercise the live data provider without bypassing the fail-closed payment boundary. */
 async function readGatewayData(): Promise<Record<string, any>> {
@@ -108,7 +116,7 @@ describe('marketplace playground — live data display independent of payment au
     expect(freshData.status).toBe('LIVE')
 
     // The chain read fails on the next request: the panel must replay the read it did make.
-    state.rpcFails = true
+    failNextRefresh()
     const staleData = await readGatewayData()
 
     expect(staleData.status).toBe('STALE')
@@ -163,7 +171,7 @@ describe('Arco copilot — the rendered report', () => {
     const firstData = await readGatewayData()
     expect(firstData.status).toBe('LIVE')
 
-    state.rpcFails = true
+    failNextRefresh()
     const secondData = await readGatewayData()
     const report = formatGatewayFlowReport(secondData)
 
@@ -204,7 +212,7 @@ describe('both paid surfaces — rendered text for an unreadable source', () => 
     const freshData = await readGatewayData()
     expect(freshData.status).toBe('LIVE')
 
-    state.rpcFails = true
+    failNextRefresh()
     const staleData = await readGatewayData()
     expect(staleData.status).toBe('STALE')
 

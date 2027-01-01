@@ -36,7 +36,7 @@ import { POOL_MIN_SLIPPAGE_BPS, POOL_MAX_SLIPPAGE_BPS } from '../../config/pools
 import { ARC_METADATA } from '../../config/arcChain'
 import { ACTIVE_ARC_KEY, getExplorerTxUrl } from '../../config/networks/networkRegistry'
 import { numberToExactDecimal } from '../../utils/copilotAmount'
-import { swapMinimumUnits, swapPercentToBps } from '../../utils/swapSlippage'
+import { exactSwapOutputUnits, swapMinimumUnits, swapPercentToBps } from '../../utils/swapSlippage'
 import { isUserCanceledMessage, STATUS_TONES } from './marketplaceDesign'
 
 const MIN_ACTION_SLIPPAGE_PCT = POOL_MIN_SLIPPAGE_BPS / 100
@@ -132,6 +132,23 @@ function resolveSwapMinReceived(
   } catch {
     return undefined
   }
+}
+
+/**
+ * The minimum output to sign: the higher of the one the report named and the one a live quote gives
+ * for the chosen slippage. A report can be wrong or old, so its minimum may only be raised.
+ */
+export function resolveSignedMinimum(
+  reportedMinimum: unknown,
+  quotedMinimum: string,
+  toToken: string
+): string {
+  const decimals = TOKEN_DECIMALS[toToken.toUpperCase()]
+  if (decimals === undefined) throw new Error(`${toToken} is not a token this action can swap to.`)
+  const quoted = exactSwapOutputUnits(quotedMinimum, decimals)
+  if (reportedMinimum === undefined) return formatUnits(quoted, decimals)
+  const reported = exactSwapOutputUnits(reportedMinimum, decimals)
+  return formatUnits(reported > quoted ? reported : quoted, decimals)
 }
 
 export function extractActionableNextStep(
@@ -432,6 +449,23 @@ export default function ServiceActionCard({
     soundService.play('pop')
 
     try {
+      if (activePayload.type === 'swap' && actionPayload.data) {
+        const { amount, fromToken, toToken, minReceived } = actionPayload.data
+        const exactAmountIn = numberToExactDecimal(Number(amount))
+        if (!exactAmountIn) throw new Error('The swap amount could not be read. Nothing was signed.')
+        const quote = await getSwapEstimate({
+          fromChain: 'Arc_Testnet',
+          toChain: 'Arc_Testnet',
+          tokenIn: String(fromToken).toUpperCase(),
+          tokenOut: String(toToken).toUpperCase(),
+          amountIn: exactAmountIn,
+          slippageBps: swapPercentToBps(actionSlippagePct),
+          sourceAdapter: null,
+        })
+        if (!quote.stopLimit) throw new Error('No live quote is available for this swap. Nothing was signed.')
+        actionPayload.data.minReceived = resolveSignedMinimum(minReceived, quote.stopLimit, String(toToken))
+      }
+
       const provider =
         typeof window !== 'undefined'
           ? (window as any).ethereum || (window as any).arcProvider

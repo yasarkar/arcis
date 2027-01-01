@@ -80,3 +80,10 @@ describe('serviceTelemetryService.probeService', () => {
     expect(result.status).not.toBe('online')
   })
 })
+
+describe('service ids chosen by a provider', () => {
+  it.each(['constructor', 'toString', '__proto__'])('records a call of "%s" like any other', (id) => {
+    expect(() => serviceTelemetryService.recordExecution(id, 120, true)).not.toThrow()
+    expect(serviceTelemetryService.getOrCreateServiceTelemetry(id)).toMatchObject({ serviceId: id, history: [] })
+  })
+})

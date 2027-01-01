@@ -52,18 +52,20 @@ export interface CopilotActionContext {
   startTime: number
 }
 
+/**
+ * The USD value a spending limit counts. It reads the same aliases as the action that spends
+ * ("Ethereum" is WETH), and a token without a price throws: it must not count as 1 USD.
+ */
 export async function valueTokenAmountUsd(tokenSymbol: string, amount: number): Promise<number> {
   if (!Number.isFinite(amount) || amount <= 0) return 0
-  const norm = normalizeTokenSymbol(tokenSymbol)
+  const norm = normalizeTokenSymbol(resolveCopilotToken(tokenSymbol, 'USDC') ?? tokenSymbol)
   if (norm === 'USDC') return amount
-  try {
-    const prices = await getLiveTokenPrices()
-    const price = prices[norm] || DEFAULT_TOKEN_PRICES[norm] || 1.0
-    return Number((amount * price).toFixed(4))
-  } catch {
-    const fallback = DEFAULT_TOKEN_PRICES[norm] || 1.0
-    return Number((amount * fallback).toFixed(4))
+  const livePrices = await getLiveTokenPrices().catch((): Record<string, number> => ({}))
+  const price = livePrices[norm] || DEFAULT_TOKEN_PRICES[norm]
+  if (!Number.isFinite(price) || price <= 0) {
+    throw new Error(`No price is known for ${tokenSymbol}, so your spending limit cannot be checked. Nothing was sent.`)
   }
+  return Number((amount * price).toFixed(4))
 }
 
 export function isTransactionHash(value: unknown): value is Hex {

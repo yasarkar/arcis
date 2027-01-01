@@ -8,6 +8,7 @@
 // table itself hides.
 
 import type { HistoryItem } from '../../utils/history'
+import { toCsvCell } from '../../utils/csv'
 
 export type HistoryExportFormat = 'csv' | 'json'
 
@@ -140,17 +141,6 @@ export function toHistoryExportRows(
   })
 }
 
-/** RFC-4180 escaping with CSV formula-injection neutralization for spreadsheets. */
-function escapeCsvField(value: string): string {
-  const isPlainNumeric = /^[+-]?\d+(\.\d+)?$/.test(value)
-  // Prefix spreadsheet formula triggers unless the cell is a plain numeric literal.
-  const safe = !isPlainNumeric && /^[=+\-@\t\r]/.test(value) ? `'${value}` : value
-  if (/[",\r\n]/.test(safe)) {
-    return `"${safe.replace(/"/g, '""')}"`
-  }
-  return safe
-}
-
 /**
  * CSV with a header row, CRLF line endings and RFC-4180 escaping.
  * No BOM here — the download helper adds one so Excel reads UTF-8 correctly.
@@ -158,7 +148,7 @@ function escapeCsvField(value: string): string {
 export function historyToCsv(items: HistoryItem[], options: HistoryExportOptions): string {
   const rows = toHistoryExportRows(items, options)
   const lines = rows.map((row) =>
-    HISTORY_EXPORT_COLUMNS.map((column) => escapeCsvField(row[column])).join(',')
+    HISTORY_EXPORT_COLUMNS.map((column) => toCsvCell(row[column])).join(',')
   )
   return [HISTORY_EXPORT_COLUMNS.join(','), ...lines].join('\r\n')
 }
