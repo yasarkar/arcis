@@ -5,7 +5,10 @@ import {
   cleanupCircleIframe,
 } from '../useUserControlledWallet'
 
-const hookSource = readFileSync(new URL('../useUserControlledWallet.ts', import.meta.url), 'utf8')
+const hookSource = [
+  readFileSync(new URL('../useUserControlledWallet.ts', import.meta.url), 'utf8'),
+  readFileSync(new URL('../../services/ucwSessionClient.ts', import.meta.url), 'utf8'),
+].join('\n')
 
 describe('useUserControlledWallet Unit Tests', () => {
   let mockStorage: Record<string, string> = {}

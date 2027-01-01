@@ -9,7 +9,7 @@ import {
   resolveUcwMainnetMawCap,
   type UcwMawBudgetSnapshot,
 } from '../../src/config/ucwBudget.js'
-import { getStorageDriver, kvGet, kvIncr, kvSet, kvSetIfAbsent } from './redisStorage.js'
+import { getStorageDriver, kvClaimQuotaMember, kvGet, kvReleaseQuotaMember } from './redisStorage.js'
 
 const MAW_KEY_PREFIX = 'arcis:ucw:mainnet:maw:v1'
 /** Keep monthly keys for 35 days so full calendar months never expire prematurely. */
@@ -40,9 +40,14 @@ function memberStorageKey(monthKey: string, normalizedWalletKey: string): string
   return `${MAW_KEY_PREFIX}:${monthKey}:w:${normalizedWalletKey}`
 }
 
+/** Member key for a user whose wallet address does not exist yet. */
+const reservationMember = (userId: string) => `user:${userId}`
+
 export interface MainnetMawGuardResult {
   allowed: boolean
   alreadyActive: boolean
+  /** False when no durable store could count the wallet; the caller decides what that means. */
+  counted: boolean
   snapshot: UcwMawBudgetSnapshot
   storageDriver: 'upstash-rest' | 'ioredis' | 'memory'
 }
@@ -50,8 +55,8 @@ export interface MainnetMawGuardResult {
 export interface MainnetMawGuardOptions {
   cap?: number
   monthKey?: string
-  /** When true, only checks whether capacity remains without recording a new MAW. */
-  dryRun?: boolean
+  /** Circle user id of the wallet's owner: a reservation made at creation becomes this wallet's entry. */
+  userId?: string
 }
 
 /** Reads the current UTC month's Mainnet UCW MAW usage snapshot without mutating state. */
@@ -69,72 +74,53 @@ export async function getMainnetMawStatus(
 }
 
 /**
- * Checks whether a Mainnet UCW wallet operation is within the monthly free-tier MAW cap
- * and records the wallet as active for the current UTC month when allowed.
+ * Records a wallet as active for the current UTC month and says whether it is within the cap.
  *
- * - Already active wallets in the current month always pass (`alreadyActive: true`) and never consume extra quota.
- * - New wallets (or pre-creation checks with no walletKey yet) are blocked once `activeWallets >= cap`.
+ * - A wallet already active this month always passes and never consumes extra quota.
+ * - A new wallet is refused once the cap is reached.
+ *
+ * `walletKey` must come from Circle, never from the request: whoever chooses it can spend the quota.
  */
 export async function checkAndRecordMainnetMaw(
-  walletKey?: string | null,
+  walletKey: string,
   options: MainnetMawGuardOptions = {}
 ): Promise<MainnetMawGuardResult> {
   const monthKey = options.monthKey || getCurrentUtcMonthKey()
   const cap = readConfiguredCap(options.cap)
-  const storageDriver = getStorageDriver()
   const normalized = normalizeWalletKey(walletKey)
+  if (!normalized) throw new Error('A wallet key is required to record a monthly active wallet.')
+  const userKey = normalizeWalletKey(options.userId)
 
-  const cKey = countStorageKey(monthKey)
-
-  if (normalized) {
-    const existing = await kvGet(memberStorageKey(monthKey, normalized))
-    if (existing) {
-      const rawCount = await kvGet(cKey)
-      const activeWallets = Number.parseInt(rawCount || '0', 10) || 0
-      return {
-        allowed: true,
-        alreadyActive: true,
-        snapshot: evaluateUcwMawBudget(activeWallets, cap, monthKey),
-        storageDriver,
-      }
-    }
-  }
-
-  const rawCount = await kvGet(cKey)
-  const currentCount = Number.parseInt(rawCount || '0', 10) || 0
-  if (currentCount >= cap) {
-    return {
-      allowed: false,
-      alreadyActive: false,
-      snapshot: evaluateUcwMawBudget(currentCount, cap, monthKey),
-      storageDriver,
-    }
-  }
-
-  if (options.dryRun || !normalized) {
-    return {
-      allowed: true,
-      alreadyActive: false,
-      snapshot: evaluateUcwMawBudget(currentCount, cap, monthKey),
-      storageDriver,
-    }
-  }
-
-  const claimed = await kvSetIfAbsent(memberStorageKey(monthKey, normalized), '1', MAW_TTL_SECONDS)
-  let nextCount = currentCount
-  if (claimed) {
-    const inc = await kvIncr(cKey, MAW_TTL_SECONDS)
-    nextCount = inc.current
-    // In memory fallback mode, kvIncr writes to memoryCounters while kvGet reads memoryStore.
-    if (getStorageDriver() === 'memory') {
-      await kvSet(cKey, String(nextCount), MAW_TTL_SECONDS)
-    }
-  }
-
+  const claim = await kvClaimQuotaMember({
+    memberKey: memberStorageKey(monthKey, normalized),
+    countKey: countStorageKey(monthKey),
+    reservedKey: userKey ? memberStorageKey(monthKey, reservationMember(userKey)) : undefined,
+    cap,
+    ttlSeconds: MAW_TTL_SECONDS,
+  })
+  if (claim.status === 'unavailable') console.warn('[ucwMawGuard] No durable store; a monthly active wallet was not counted.')
   return {
-    allowed: true,
-    alreadyActive: !claimed,
-    snapshot: evaluateUcwMawBudget(nextCount, cap, monthKey),
-    storageDriver,
+    allowed: claim.status !== 'full',
+    alreadyActive: claim.status === 'exists',
+    counted: claim.status !== 'unavailable',
+    snapshot: evaluateUcwMawBudget(claim.status === 'unavailable' ? 0 : claim.count, cap, monthKey),
+    storageDriver: getStorageDriver(),
+  }
+}
+
+/** Takes a place for a wallet that Circle is about to create. `release` gives a new place back. */
+export async function reserveMainnetMaw(
+  userId: string,
+  options: Pick<MainnetMawGuardOptions, 'cap' | 'monthKey'> = {}
+): Promise<MainnetMawGuardResult & { release: () => Promise<void> }> {
+  const monthKey = options.monthKey || getCurrentUtcMonthKey()
+  const member = reservationMember(normalizeWalletKey(userId))
+  const result = await checkAndRecordMainnetMaw(member, { ...options, monthKey })
+  const isNew = result.allowed && result.counted && !result.alreadyActive
+  return {
+    ...result,
+    release: async () => {
+      if (isNew) await kvReleaseQuotaMember(memberStorageKey(monthKey, member), countStorageKey(monthKey))
+    },
   }
 }

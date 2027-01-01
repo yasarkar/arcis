@@ -223,6 +223,8 @@ export default function App() {
     executeTransfer: executeUcwTransfer,
     pollChallengeTx: pollUcwChallengeTx,
     disconnectUcw,
+    isSignOutUnconfirmed,
+    retrySignOut,
     setOtpStep,
   } = useUserControlledWallet()
 
@@ -412,15 +414,14 @@ export default function App() {
     if (isPasskeyConnected) {
       disconnectPasskey()
     }
-    if (isUcwConnected) {
-      disconnectUcw()
-    }
+    // Also when Circle is not the active wallet: the other network mode may hold a session.
+    disconnectUcw()
     if (isConnected) {
       disconnect()
     }
     setPreferredAuthSource(null)
     clearAllAppInputs()
-  }, [isPasskeyConnected, disconnectPasskey, isUcwConnected, disconnectUcw, isConnected, disconnect])
+  }, [isPasskeyConnected, disconnectPasskey, disconnectUcw, isConnected, disconnect])
 
   // P08: single-destination disconnects (stable identity for memoized Header).
   // Declared after the wallet hooks — they close over the disconnect fns.
@@ -458,6 +459,22 @@ export default function App() {
         >
           Skip to main content
         </a>
+
+        {isSignOutUnconfirmed && (
+          <div
+            role="alert"
+            className="relative z-10 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 px-4 py-2 border-b border-[var(--v2-danger)]/25 bg-[var(--v2-danger-soft)] text-[var(--v2-danger)] text-xs"
+          >
+            <span>Sign-out from your Circle wallet is not confirmed. On a shared computer, do not leave before it is.</span>
+            <button
+              type="button"
+              onClick={() => void retrySignOut()}
+              className="v2-focus-ring rounded-full px-3 py-1 font-semibold underline"
+            >
+              Try again
+            </button>
+          </div>
+        )}
 
         {/* Header */}
         <Header
