@@ -253,4 +253,47 @@ describe('EarnPositionsTable SSR markup', () => {
     expect(html).toContain('data-testid="earned-interest-skeleton"')
     expect(html).toContain('animate-pulse')
   })
+
+  it('renders status alerts, unreadable share notices, indexing badges, and blocks stale row actions', () => {
+    const morphoVault = makeVault()
+    const vedaVault = makeVault({
+      vaultAddress: '0x99b24641fcde7a1914e801c64306c0a7e9e68117',
+      name: 'Arc Earn',
+      protocol: 'VEDA',
+    })
+    const html = renderToStaticMarkup(
+      React.createElement(EarnPositionsTable, {
+        rows: [makeRow({ vault: morphoVault })],
+        allVaults: [morphoVault, vedaVault],
+        walletConnected: true,
+        pendingVaultAddresses: [morphoVault.vaultAddress],
+        unreadablePositions: [{ vault: vedaVault, sharesRaw: 123456n }],
+        status: { vaults: 'partial', aave: 'ready', onRetry: vi.fn() },
+        onSelectVault: vi.fn(),
+      })
+    )
+    expect(html).toContain('data-testid="earn-positions-indexing"')
+    expect(html).toContain('Indexing…')
+    expect(html).toContain('Syncing')
+    expect(html).toContain('data-testid="earn-positions-status-alert"')
+    expect(html).toContain('Morpho &amp; Veda positions incomplete')
+    expect(html).toContain('disabled=""')
+    expect(html).toContain('data-testid="earn-positions-unreadable-note"')
+    expect(html).toContain('123456 raw share units')
+    expect(html).not.toContain('Total excludes this position')
+
+    // Keep Your Deposits visible even when rows is empty if a provider failed.
+    const emptyErrHtml = renderToStaticMarkup(
+      React.createElement(EarnPositionsTable, {
+        rows: [],
+        allVaults: [morphoVault],
+        walletConnected: true,
+        status: { vaults: 'ready', aave: 'unavailable', onRetry: vi.fn() },
+        onSelectVault: vi.fn(),
+      })
+    )
+    expect(emptyErrHtml).toContain('Your Deposits')
+    expect(emptyErrHtml).toContain('Aave V4 positions unavailable')
+    expect(emptyErrHtml).not.toContain('data-testid="earn-positions-table"')
+  })
 })

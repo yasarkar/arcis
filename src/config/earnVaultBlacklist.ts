@@ -16,8 +16,15 @@ export const BLACKLISTED_EARN_VAULT_ADDRESSES: ReadonlySet<string> = new Set(
 export function isHiddenEarnVault(
   address: string,
   name: string,
-  totalDeposits: number
+  totalDeposits: number,
+  assetPriceUsd?: number | null
 ): boolean {
   if (BLACKLISTED_EARN_VAULT_ADDRESSES.has(address.trim().toLowerCase())) return true
-  return name.trim().toLowerCase().startsWith('test ') && totalDeposits < TEST_VAULT_MAX_TVL_USD
+  if (!name.trim().toLowerCase().startsWith('test ')) return false
+  if (!Number.isFinite(totalDeposits)) return false
+  const tvl =
+    typeof assetPriceUsd === 'number' && Number.isFinite(assetPriceUsd) && assetPriceUsd > 0
+      ? totalDeposits * assetPriceUsd
+      : totalDeposits
+  return tvl < TEST_VAULT_MAX_TVL_USD
 }

@@ -185,10 +185,12 @@ function AmountWithUsdCell({
   amount,
   symbol,
   usd,
+  subLabel,
 }: {
   amount: number | null | undefined
   symbol: string
   usd: string | null
+  subLabel?: string
 }) {
   if (amount === null || amount === undefined || !Number.isFinite(amount)) {
     return (
@@ -202,13 +204,22 @@ function AmountWithUsdCell({
       <div className="text-sm font-medium text-[var(--v2-ink)] whitespace-nowrap v2-tabular">
         {formatAssetAmount(amount, symbol)}
       </div>
-      {usd && (
-        <span
-          className="inline-block mt-0.5 px-1.5 py-px rounded-full text-[10px] v2-tabular"
-          style={USD_BADGE_STYLE}
-        >
-          {usd}
-        </span>
+      {(usd || subLabel) && (
+        <div className="mt-0.5 flex items-center gap-1.5 flex-wrap">
+          {usd && (
+            <span
+              className="inline-block px-1.5 py-px rounded-full text-[10px] v2-tabular"
+              style={USD_BADGE_STYLE}
+            >
+              {usd}
+            </span>
+          )}
+          {subLabel && (
+            <span className="text-[10px] font-medium text-[var(--v2-ink-muted)] whitespace-nowrap">
+              {subLabel}
+            </span>
+          )}
+        </div>
       )}
     </div>
   )
@@ -850,7 +861,7 @@ export default function BorrowMarketsTable({
                     suffix="$"
                   />
                   <RangeInputPair
-                    label="Market Liquidity"
+                    label="Borrowable / Liquidity"
                     minValue={filters.minMarketLiquidity}
                     maxValue={filters.maxMarketLiquidity}
                     onMinChange={(v) => setFilters((prev) => ({ ...prev, minMarketLiquidity: v }))}
@@ -884,7 +895,7 @@ export default function BorrowMarketsTable({
                     allowNegative
                   />
                   <RangeInputPair
-                    label="Morpho LLTV"
+                    label="CF / LLTV"
                     minValue={filters.minLltv}
                     maxValue={filters.maxLltv}
                     onMinChange={(v) => setFilters((prev) => ({ ...prev, minLltv: v }))}
@@ -950,7 +961,7 @@ export default function BorrowMarketsTable({
             }
           >
             <span className="text-xs font-medium" style={{ color: walletConnected ? 'var(--v2-ink)' : 'var(--v2-ink-muted)' }}>
-              In Wallet:
+              In Wallet
             </span>
             <button
               type="button"
@@ -1210,7 +1221,13 @@ export default function BorrowMarketsTable({
                     <th
                       key={col.id}
                       scope="col"
-                      title={col.sortField ? `Sort by ${col.label}` : undefined}
+                      title={
+                        col.id === 'totalCollateral'
+                          ? 'Aave V4: lender reserve supply. Morpho: borrower collateral locked.'
+                          : col.sortField
+                            ? `Sort by ${col.label}`
+                            : undefined
+                      }
                       aria-sort={
                         col.sortField
                           ? isSorted
@@ -1369,7 +1386,7 @@ export default function BorrowMarketsTable({
                                 {market.spokeName ? `${market.spokeName} Spoke` : 'Accepted'} Collateral
                               </div>
                               {multiCollaterals.map((c) => (
-                                <div key={`${market.marketId}-${c.symbol}`} className="flex items-center justify-between gap-3">
+                                <div key={`${market.marketId}-${c.reserveId ?? c.symbol}`} className="flex items-center justify-between gap-3">
                                   <span className="inline-flex items-center gap-1.5 text-[var(--v2-ink)]">
                                     <TokenBadge symbol={c.symbol} logoUri={c.logoUri} size={20} />
                                     <span>{c.symbol}</span>
@@ -1387,12 +1404,25 @@ export default function BorrowMarketsTable({
                                 <div className="inline-flex items-center gap-2 min-w-0 max-w-full">
                                   <div className="inline-flex items-center -space-x-1.5">
                                     {multiCollaterals.slice(0, 3).map((c) => (
-                                      <TokenBadge key={`${market.marketId}-ic-${c.symbol}`} symbol={c.symbol} logoUri={c.logoUri} size={24} />
+                                      <TokenBadge
+                                        key={`${market.marketId}-ic-${c.reserveId ?? c.symbol}`}
+                                        symbol={c.symbol}
+                                        logoUri={c.logoUri}
+                                        size={24}
+                                      />
                                     ))}
                                   </div>
                                   <span className="text-sm font-semibold text-[var(--v2-ink)] truncate">
                                     {multiCollaterals[0].symbol}
                                   </span>
+                                  {multiCollaterals.length > 1 && (
+                                    <span
+                                      className="px-1.5 py-px rounded-full text-[10px] font-semibold shrink-0 bg-[var(--v2-surface-subtle)] text-[var(--v2-ink-muted)] border border-[var(--v2-border)] v2-tabular"
+                                      style={{ fontFamily: 'var(--v2-font-mono)' }}
+                                    >
+                                      +{multiCollaterals.length - 1}
+                                    </span>
+                                  )}
                                 </div>
                               </Tooltip>
                             </td>
@@ -1448,18 +1478,18 @@ export default function BorrowMarketsTable({
                       }
 
                       if (col.id === 'lltv') {
-                        const isAaveNoCol =
-                          market.protocol.toUpperCase() === 'AAVE' &&
-                          (market.collateralAssets?.length ?? 0) === 0
+                        const isAave = market.protocol.toUpperCase() === 'AAVE'
+                        const aaveEligible = isAave ? eligibleCollateral(market) : null
+                        const isAaveNoCol = aaveEligible !== null && aaveEligible.length === 0
                         return (
                           <td
                             key={col.id}
                             className={`${cellBase} v2-tabular text-sm font-medium whitespace-nowrap`}
                             style={{ color: isAaveNoCol ? 'var(--v2-ink-muted)' : 'var(--v2-accent-hover)' }}
                           >
-                            {market.protocol === 'AAVE'
-                              ? eligibleCollateral(market).length ? eligibleCollateral(market).map(c => (
-                                  <div key={c.reserveId}>{c.symbol} {formatPct(c.collateralFactor, 2)}</div>
+                            {aaveEligible !== null
+                              ? aaveEligible.length ? aaveEligible.map((c) => (
+                                  <div key={c.reserveId ?? c.symbol}>{c.symbol} {formatPct(c.collateralFactor, 2)}</div>
                                 )) : '—'
                               : formatPct(market.lltv, 2)}
                           </td>
@@ -1655,12 +1685,14 @@ export default function BorrowMarketsTable({
                       }
 
                       if (col.id === 'totalCollateral') {
+                        const isAave = market.protocol.toUpperCase() === 'AAVE'
                         return (
                           <td key={col.id} className={cellBase}>
                             <AmountWithUsdCell
-                              amount={market.reserveSupplyAmount ?? market.totalCollateralAmount}
-                              symbol={market.protocol === 'AAVE' ? market.loanAsset.symbol : market.collateralAsset.symbol}
+                              amount={isAave ? market.reserveSupplyAmount : market.totalCollateralAmount}
+                              symbol={isAave ? market.loanAsset.symbol : market.collateralAsset.symbol}
                               usd={totalCollateralUsd}
+                              subLabel={isAave ? 'Reserve supply' : 'Collateral'}
                             />
                           </td>
                         )

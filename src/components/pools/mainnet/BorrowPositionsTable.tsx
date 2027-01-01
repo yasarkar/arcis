@@ -597,7 +597,7 @@ export default function BorrowPositionsTable({
                     )}
                     {row.spokeCollateralItems && row.spokeCollateralItems.length > 0 ? (
                       row.spokeCollateralItems.map((item) => (
-                        <div key={item.symbol} className="flex items-center justify-between gap-4">
+                        <div key={item.reserveId ?? item.symbol} className="flex items-center justify-between gap-4">
                           <span className="text-[var(--v2-ink-muted)]">
                             {formatPositionAmount(item.amount)} {item.symbol}
                           </span>
@@ -738,25 +738,78 @@ export default function BorrowPositionsTable({
 
                     {/* 3. Collateral */}
                     <td className="py-3.5 px-3 v2-tabular">
-                      {row.isSpokeCollateral ? (
-                        <Tooltip surface="light" portal content={collateralTooltip} position="top" align="start" maxWidth={260}>
-                          <div>
-                            <div className="text-sm font-medium text-[var(--v2-ink)] whitespace-nowrap">
-                              {collateralUsdLabel ?? '—'}
+                      {row.isSpokeCollateral ? (() => {
+                        const items = row.spokeCollateralItems ?? []
+                        const spokeTag = row.aaveBorrow?.spokeName
+                          ? `Spoke · ${row.aaveBorrow.spokeName}${isSharedSpoke ? ` · Shared (${spokeShareCount})` : ''}`
+                          : isSharedSpoke
+                            ? `Shared spoke (${spokeShareCount})`
+                            : 'Spoke'
+                        return (
+                          <Tooltip surface="light" portal content={collateralTooltip} position="top" align="start" maxWidth={260}>
+                            <div>
+                              {items.length === 1 ? (
+                                <div className="inline-flex items-center gap-2 whitespace-nowrap">
+                                  <img
+                                    src={resolveBorrowTokenIcon(items[0].symbol, items[0].logoUri)}
+                                    alt={items[0].symbol}
+                                    className="w-4 h-4 rounded-full bg-[var(--v2-surface-subtle)] shrink-0 object-contain"
+                                  />
+                                  <span className="text-sm font-medium text-[var(--v2-ink)]">
+                                    {formatPositionAmount(items[0].amount)} {items[0].symbol}
+                                  </span>
+                                </div>
+                              ) : items.length > 1 ? (
+                                <div className="inline-flex items-center gap-2 whitespace-nowrap">
+                                  <span className="inline-flex items-center -space-x-1.5 shrink-0">
+                                    {items.slice(0, 3).map((item) => (
+                                      <img
+                                        key={item.reserveId ?? item.symbol}
+                                        src={resolveBorrowTokenIcon(item.symbol, item.logoUri)}
+                                        alt={item.symbol}
+                                        className="w-4 h-4 rounded-full bg-[var(--v2-surface-solid)] ring-1 ring-[var(--v2-surface-solid)] object-contain"
+                                      />
+                                    ))}
+                                  </span>
+                                  <span className="text-sm font-medium text-[var(--v2-ink)]">
+                                    {items.slice(0, 2).map((item) => item.symbol).join(' · ')}
+                                    {items.length > 2 ? ` +${items.length - 2}` : ''}
+                                  </span>
+                                </div>
+                              ) : (
+                                <div className="text-sm font-medium text-[var(--v2-ink)] whitespace-nowrap">
+                                  {collateralUsdLabel ?? '—'}
+                                </div>
+                              )}
+                              <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
+                                {items.length > 0 && (
+                                  collateralUsdLabel ? (
+                                    <span
+                                      className="inline-block px-1.5 py-px rounded-full text-[10px]"
+                                      style={USD_BADGE_STYLE}
+                                    >
+                                      {collateralUsdLabel}
+                                    </span>
+                                  ) : (
+                                    <span
+                                      className="text-[11px] text-[var(--v2-ink-muted)] cursor-help"
+                                      title="USD price unavailable"
+                                    >
+                                      —
+                                    </span>
+                                  )
+                                )}
+                                <span
+                                  className="block w-fit px-1.5 py-px rounded-full text-[10px]"
+                                  style={USD_BADGE_STYLE}
+                                >
+                                  {spokeTag}
+                                </span>
+                              </div>
                             </div>
-                            <span
-                              className="block w-fit mt-0.5 px-1.5 py-px rounded-full text-[10px]"
-                              style={USD_BADGE_STYLE}
-                            >
-                              {row.aaveBorrow?.spokeName
-                                ? `Spoke · ${row.aaveBorrow.spokeName}${isSharedSpoke ? ` · Shared (${spokeShareCount})` : ''}`
-                                : isSharedSpoke
-                                  ? `Shared spoke (${spokeShareCount})`
-                                  : 'Spoke'}
-                            </span>
-                          </div>
-                        </Tooltip>
-                      ) : row.collateralAmount !== null && row.collateralSymbol ? (
+                          </Tooltip>
+                        )
+                      })() : row.collateralAmount !== null && row.collateralSymbol ? (
                         <Tooltip surface="light" portal content={collateralTooltip} position="top" align="start" maxWidth={260}>
                           <div>
                             <div className="inline-flex items-center gap-2 whitespace-nowrap">
@@ -857,7 +910,7 @@ export default function BorrowPositionsTable({
                         <Tooltip
                           surface="light"
                           portal
-                          content={`${isAave ? 'Accrued interest' : 'Net borrow cost to date'} · Exact: ${row.accruedInterestFormatted ?? formatPositionAmount(row.accruedInterestAmount)} ${row.loanSymbol}`}
+                          content={`${!isAave && row.loan?.netBorrowCost != null ? 'Net borrow cost to date' : 'Accrued interest'} · Exact: ${row.accruedInterestFormatted ?? formatPositionAmount(row.accruedInterestAmount)} ${row.loanSymbol}`}
                           position="top"
                           align="start"
                           maxWidth={280}

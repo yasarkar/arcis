@@ -15,6 +15,7 @@ import { NetworkModeProvider } from '../../../context/NetworkModeContext'
 import { fetchEarnVaults, normalizeEarnVaults } from '../../../services/earnService'
 import { fetchBorrowMarkets } from '../../../services/borrowService'
 import { earnPositionsQueryKey, earnVaultsQueryKey } from '../../../hooks/useEarnVaults'
+import { CatalogSourcesNotice } from '../mainnet/CatalogNotice'
 
 describe('Mainnet DeFi Step 1: Circle App Kit Earn & PoolsTab Dual-Mode', () => {
   it('normalizes Morpho and Veda Arc Mainnet vaults and filters out zero-TVL test stubs', () => {
@@ -219,5 +220,31 @@ describe('Mainnet DeFi Step 1: Circle App Kit Earn & PoolsTab Dual-Mode', () => 
     } finally {
       vi.unstubAllGlobals()
     }
+  })
+
+  it('shows provider outage notice only for real provider loss or cache degradation, not secondary metadata', () => {
+    const outageHtml = renderToStaticMarkup(
+      React.createElement(CatalogSourcesNotice, {
+        noun: 'vaults',
+        sources: [
+          { name: 'Circle', attemptedAt: 1, fetchedAt: 1, missing: [] },
+          { name: 'Aave', attemptedAt: 1, fetchedAt: null, missing: ['Aave'] },
+        ],
+        onRefresh: vi.fn(),
+      })
+    )
+    expect(outageHtml).toContain('data-testid="catalog-sources-notice"')
+    expect(outageHtml).toContain('Aave V4 vaults are temporarily unavailable.')
+
+    const secondaryOnlyHtml = renderToStaticMarkup(
+      React.createElement(CatalogSourcesNotice, {
+        noun: 'vaults',
+        sources: [
+          { name: 'Aave', attemptedAt: 1, fetchedAt: 1, missing: ['Aave history'] },
+        ],
+        onRefresh: vi.fn(),
+      })
+    )
+    expect(secondaryOnlyHtml).toBe('')
   })
 })

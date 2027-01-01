@@ -1,8 +1,78 @@
+import { AlertTriangle } from 'lucide-react'
+import type { CatalogSource } from '../../../services/poolCatalog'
+
 export interface CatalogNoticeProps {
   walletStatus?: 'disconnected' | 'loading' | 'error' | 'ready'
   catalogError?: boolean
   onRefresh?: () => void
   onRetryBalances?: () => void
+}
+
+function formatProviderName(name: string, noun: 'vaults' | 'markets'): string {
+  if (name === 'Aave') return 'Aave V4'
+  if (name === 'Circle') return noun === 'vaults' ? 'Morpho & Veda' : 'Morpho'
+  return name
+}
+
+export function CatalogSourcesNotice({
+  noun,
+  sources,
+  catalogError,
+  isLoading,
+  onRefresh,
+}: {
+  noun: 'vaults' | 'markets'
+  sources?: readonly CatalogSource[]
+  catalogError?: boolean
+  isLoading?: boolean
+  onRefresh?: () => void
+}) {
+  if (catalogError || isLoading || !sources?.length) return null
+
+  const unavailable = sources
+    .filter((s) => s.missing.includes(s.name))
+    .map((s) => `${formatProviderName(s.name, noun)} ${noun}`)
+  const degraded = sources
+    .filter(
+      (s) =>
+        !s.missing.includes(s.name) &&
+        (s.missing.includes('unavailable') || s.missing.includes('details'))
+    )
+    .map((s) => formatProviderName(s.name, noun))
+
+  if (!unavailable.length && !degraded.length) return null
+
+  const parts: string[] = []
+  if (unavailable.length > 0) {
+    parts.push(`${unavailable.join(' and ')} are temporarily unavailable.`)
+  }
+  if (degraded.length > 0) {
+    parts.push(
+      `Showing cached or basic metrics for ${degraded.join(' and ')} — some details are temporarily unavailable.`
+    )
+  }
+
+  return (
+    <div
+      role="status"
+      data-testid="catalog-sources-notice"
+      className="flex flex-wrap items-center justify-between gap-3 p-4 rounded-xl text-xs bg-[var(--v2-testnet-soft)] border border-[var(--v2-testnet)]/28 text-[var(--v2-testnet)]"
+    >
+      <div className="flex items-center gap-2 min-w-0">
+        <AlertTriangle size={15} className="shrink-0" aria-hidden="true" />
+        <span>{parts.join(' ')}</span>
+      </div>
+      {onRefresh && (
+        <button
+          type="button"
+          onClick={onRefresh}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--v2-surface-solid)] border border-[var(--v2-testnet)]/30 text-[var(--v2-testnet)] hover:opacity-90 text-xs font-semibold transition-opacity cursor-pointer shrink-0 v2-focus-ring"
+        >
+          Retry
+        </button>
+      )}
+    </div>
+  )
 }
 
 export function BalanceNotice({ walletStatus, onRetryBalances }: CatalogNoticeProps) {

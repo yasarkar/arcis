@@ -180,7 +180,8 @@ export function normalizeEarnVaults(rawList: unknown[]): EarnVault[] {
 
     const name = String(v.name || 'Unnamed Vault').trim()
     const totalDeposits = toFiniteNumber(v.totalDeposits ?? v.liquidityProfile?.totalDeposits, NaN)
-    if (isHiddenEarnVault(addr, name, totalDeposits)) continue
+    const assetPriceUsd = currentUsd(toNullableFiniteNumber(v.assetPriceUsd), v.priceExpiresAt)
+    if (isHiddenEarnVault(addr, name, totalDeposits, assetPriceUsd)) continue
 
     const asset = String(v.asset || 'USDC').toUpperCase()
     const currentApy = toFiniteNumber(v.apyProfile?.current ?? v.currentApy, NaN)
@@ -225,7 +226,7 @@ export function normalizeEarnVaults(rawList: unknown[]): EarnVault[] {
           : ['USDC', 'EURC'].includes(asset) ? 6 : -1,
       assetLogoUri:
         typeof v.assetLogoUri === 'string' && v.assetLogoUri.startsWith('https://') ? v.assetLogoUri : null,
-      assetPriceUsd: currentUsd(toNullableFiniteNumber(v.assetPriceUsd), v.priceExpiresAt),
+      assetPriceUsd,
       aaveReserveId: typeof v.aaveReserveId === 'string' && v.aaveReserveId.trim() ? v.aaveReserveId.trim() : null,
       spokeName: typeof v.spokeName === 'string' && v.spokeName.trim() ? v.spokeName.trim() : null,
       spokeAddress: typeof v.spokeAddress === 'string' && v.spokeAddress.trim() ? v.spokeAddress.trim() : null,

@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import type { EarnVault } from '../../../services/earnService'
 import { isHiddenEarnVault } from '../../../config/earnVaultBlacklist'
-import EarnVaultsTable from '../mainnet/EarnVaultsTable'
+import EarnVaultsTable, { resolveEarnAssetIcon } from '../mainnet/EarnVaultsTable'
 import {
   EMPTY_EARN_FILTERS,
   filterAndSortEarnVaults,
@@ -136,6 +136,31 @@ describe('earnTableConfig — filtering, sorting, and formatting', () => {
     expect(perfAsc).toEqual(['Galaxy EURC', 'Arc Earn', 'Galaxy USDC'])
   })
 
+  it('rejects NaN APY values from APY range filters and sorts NaN metrics to the bottom', () => {
+    const nanVault = makeVault({
+      vaultAddress: '0x0000000000000000000000000000000000000099',
+      name: 'Unknown APY Vault',
+      currentApy: Number.NaN,
+      apy7d: Number.NaN,
+    })
+    expect(
+      filterAndSortEarnVaults([v1, nanVault], { ...EMPTY_EARN_FILTERS, minApy: '1' }, { field: 'deposits', direction: 'desc' }).map(
+        (v) => v.name
+      )
+    ).toEqual(['Galaxy USDC'])
+    expect(
+      filterAndSortEarnVaults([v1, nanVault], { ...EMPTY_EARN_FILTERS, maxApy: '10' }, { field: 'deposits', direction: 'desc' }).map(
+        (v) => v.name
+      )
+    ).toEqual(['Galaxy USDC'])
+    expect(
+      filterAndSortEarnVaults([nanVault, v1], EMPTY_EARN_FILTERS, { field: 'apy7d', direction: 'desc' }).map((v) => v.name)
+    ).toEqual(['Galaxy USDC', 'Unknown APY Vault'])
+    expect(
+      filterAndSortEarnVaults([nanVault, v1], EMPTY_EARN_FILTERS, { field: 'apy7d', direction: 'asc' }).map((v) => v.name)
+    ).toEqual(['Galaxy USDC', 'Unknown APY Vault'])
+  })
+
   it('formats UTC creation timestamps and returns dash for null', () => {
     expect(formatCreationDate(1789344000)).toBe('Sep 14, 2026')
     expect(formatCreationDate(null)).toBe('—')
@@ -233,5 +258,17 @@ describe('earnVaultBlacklist', () => {
     expect(isHiddenEarnVault('0x1111111111111111111111111111111111111111', 'Test Arc USDC', 2.39)).toBe(true)
     expect(isHiddenEarnVault('0x1111111111111111111111111111111111111111', 'Test Prod Vault', 5_000)).toBe(false)
     expect(isHiddenEarnVault('0x99b24641fcde7a1914e801c64306c0a7e9e68117', 'Arc Earn', 42_000_000)).toBe(false)
+    // Uses USD value when price is available so high-unit-price assets (e.g. cirBTC) are not falsely hidden.
+    expect(isHiddenEarnVault('0x1111111111111111111111111111111111111111', 'Test cirBTC Vault', 0.5, 85_000)).toBe(false)
+    expect(isHiddenEarnVault('0x1111111111111111111111111111111111111111', 'Test cirBTC Stub', 0.001, 85_000)).toBe(true)
+    // Unknown/NaN TVL must not be coerced to 0 across server/client.
+    expect(isHiddenEarnVault('0x1111111111111111111111111111111111111111', 'Test Unknown TVL', Number.NaN)).toBe(false)
+  })
+
+  it('resolves non-USDC/EURC curator tooltip icons using logoUri or token icon registry', () => {
+    const usdcIcon = resolveEarnAssetIcon('USDC')
+    const cirBtcIcon = resolveEarnAssetIcon('cirBTC')
+    expect(cirBtcIcon).not.toBe(usdcIcon)
+    expect(resolveEarnAssetIcon('cirBTC', 'https://cdn.example.com/cirbtc.svg')).toBe('https://cdn.example.com/cirbtc.svg')
   })
 })

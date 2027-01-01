@@ -13,10 +13,9 @@ import {
   ExternalLink,
   Gift,
   MoreHorizontal,
+  RefreshCw,
 } from 'lucide-react'
 import NetworkArc from '@web3icons/react/icons/networks/NetworkArc'
-import UsdcIcon from '../../../assets/Token-Icon/USDC Token.svg'
-import EurcIcon from '../../../assets/Token-Icon/EURC Token.svg'
 import ArcIcon from '../../../assets/Arc-Icon.svg'
 import CircleIcon from '../../../assets/swap-routers/circle.svg'
 import aaveIcon from '../../../assets/protocols/aave.svg'
@@ -26,7 +25,7 @@ import { getTokenIcon } from '../../../config/tokenIcons'
 import type { EarnVault } from '../../../services/earnService'
 import type { TokenPriceMap } from '../../../services/tokenPriceService'
 import { Tooltip } from '../../common/Tooltip'
-import { EXPOSURE_RING_COLORS, MiniDonutRing } from './EarnVaultsTable'
+import { EXPOSURE_RING_COLORS, MiniDonutRing, resolveEarnAssetIcon } from './EarnVaultsTable'
 import { ProtocolIcon } from './ProtocolIcon'
 import {
   formatApyPct,
@@ -34,6 +33,7 @@ import {
   formatPositionAmount,
   formatRatePct,
   formatSignedUsdBadge,
+  formatTrimmedPct,
   formatUsdValue,
   resolveUsdValue,
   sortEarnPositionRows,
@@ -57,6 +57,20 @@ const USD_BADGE_STYLE: React.CSSProperties = {
   border: '1px solid var(--v2-border)',
 }
 
+export type EarnSourceStatus = 'ready' | 'loading' | 'partial' | 'stale' | 'unavailable'
+
+export interface UnreadableEarnPosition {
+  vault: EarnVault
+  sharesRaw: bigint
+}
+
+function formatEarnSourceIssue(label: string, state: EarnSourceStatus): string | null {
+  if (state === 'unavailable') return `${label} positions unavailable`
+  if (state === 'stale') return `${label} positions stale (cached)`
+  if (state === 'partial') return `${label} positions incomplete`
+  return null
+}
+
 export interface EarnPositionsTableProps {
   rows: readonly EarnPositionRow[]
   allVaults: readonly EarnVault[]
@@ -64,6 +78,13 @@ export interface EarnPositionsTableProps {
   tokenPrices?: TokenPriceMap | null
   isLoadingPerformance?: boolean
   claimingVaultAddress?: string | null
+  pendingVaultAddresses?: readonly string[]
+  unreadablePositions?: readonly UnreadableEarnPosition[]
+  status?: {
+    vaults: EarnSourceStatus
+    aave: EarnSourceStatus
+    onRetry?: () => void
+  }
   onSelectVault: (vault: EarnVault, initialAction: 'deposit' | 'withdraw') => void
   onClaimRewards?: (vault: EarnVault) => void
 }
@@ -101,6 +122,9 @@ export default function EarnPositionsTable({
   tokenPrices,
   isLoadingPerformance = false,
   claimingVaultAddress = null,
+  pendingVaultAddresses = [],
+  unreadablePositions = [],
+  status,
   onSelectVault,
   onClaimRewards,
 }: EarnPositionsTableProps) {
@@ -145,14 +169,15 @@ export default function EarnPositionsTable({
   const curatorSummaryByName = useMemo(() => {
     const map = new Map<
       string,
-      { totalUsd: number; hasUnpriced: boolean; vaults: Array<{ vault: EarnVault; usd: number | null }> }
+      { totalUsd: number; pricedCount: number; hasUnpriced: boolean; vaults: Array<{ vault: EarnVault; usd: number | null }> }
     >()
     for (const v of allVaults) {
       const key = v.curatorName
       const usd = resolveUsdValue(v.totalDeposits, v.asset, tokenPrices, v.assetPriceUsd)
-      const existing = map.get(key) ?? { totalUsd: 0, hasUnpriced: false, vaults: [] }
+      const existing = map.get(key) ?? { totalUsd: 0, pricedCount: 0, hasUnpriced: false, vaults: [] }
       if (usd !== null) {
         existing.totalUsd += usd
+        existing.pricedCount += 1
       } else {
         existing.hasUnpriced = true
       }
@@ -169,9 +194,21 @@ export default function EarnPositionsTable({
     () => sortEarnPositionRows(rows, { field: sortField, direction: sortDirection }),
     [rows, sortField, sortDirection]
   )
+  const pendingVaultSet = useMemo(
+    () => new Set(pendingVaultAddresses.map((addr) => addr.toLowerCase())),
+    [pendingVaultAddresses]
+  )
+  const isIndexing = pendingVaultSet.size > 0
+  const statusIssues = useMemo(() => {
+    if (!status) return []
+    return [
+      formatEarnSourceIssue('Morpho & Veda', status.vaults),
+      formatEarnSourceIssue('Aave V4', status.aave),
+    ].filter((msg): msg is string => Boolean(msg))
+  }, [status])
 
-  // Hide entirely when wallet is disconnected or user has no active vault deposits.
-  if (!walletConnected || rows.length === 0) {
+  // Hide only when wallet is disconnected, or when there are no deposits, errors, or unreadable positions to show.
+  if (!walletConnected || (rows.length === 0 && statusIssues.length === 0 && unreadablePositions.length === 0)) {
     return null
   }
 
@@ -266,8 +303,23 @@ export default function EarnPositionsTable({
             className="inline-flex items-center justify-center min-w-[22px] h-[20px] px-1.5 rounded-full text-[11px] font-semibold v2-tabular shrink-0 bg-[var(--v2-accent-soft)] text-[var(--v2-accent-hover)] border border-[var(--v2-accent)]/20"
             style={{ fontFamily: 'var(--v2-font-mono)' }}
           >
-            {rows.length}
+            {statusIssues.length > 0 && rows.length === 0 ? '—' : rows.length}
           </span>
+          {isIndexing && (
+            <span
+              data-testid="earn-positions-indexing"
+              aria-live="polite"
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold shrink-0"
+              style={{
+                color: 'var(--v2-testnet)',
+                background: 'var(--v2-testnet-soft)',
+                border: '1px solid color-mix(in srgb, var(--v2-testnet) 28%, transparent)',
+              }}
+            >
+              <RefreshCw size={10} className="arcis-spin" aria-hidden="true" />
+              <span>Indexing…</span>
+            </span>
+          )}
         </div>
 
         <div className="flex items-center gap-3 shrink-0">
@@ -282,7 +334,43 @@ export default function EarnPositionsTable({
 
       {/* ── Collapsible Table Panel ── */}
       {isOpen && (
-        <div id="earn-positions-panel" data-testid="earn-positions-table-container" className="overflow-x-auto">
+        <div id="earn-positions-panel">
+          {statusIssues.length > 0 && (
+            <div
+              role="alert"
+              data-testid="earn-positions-status-alert"
+              className={`flex flex-wrap items-center justify-between gap-3 px-5 py-3 text-xs ${
+                rows.length > 0 || unreadablePositions.length > 0 ? 'border-b border-[var(--v2-border)]' : ''
+              }`}
+              style={{
+                color: statusIssues.some((m) => m.includes('unavailable'))
+                  ? 'var(--v2-danger)'
+                  : 'var(--v2-testnet)',
+                background: statusIssues.some((m) => m.includes('unavailable'))
+                  ? 'var(--v2-danger-soft)'
+                  : 'var(--v2-testnet-soft)',
+              }}
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <AlertTriangle size={14} className="shrink-0" aria-hidden="true" />
+                <span>
+                  {statusIssues.join(' · ')}
+                  {rows.length > 0 ? '. Actions are paused until data refreshes.' : '.'}
+                </span>
+              </div>
+              {status?.onRetry && (
+                <button
+                  type="button"
+                  onClick={status.onRetry}
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[var(--v2-surface-solid)] border border-current/25 text-current text-xs font-semibold hover:opacity-90 transition-opacity cursor-pointer shrink-0 v2-focus-ring"
+                >
+                  Retry
+                </button>
+              )}
+            </div>
+          )}
+          {rows.length > 0 && (
+          <div data-testid="earn-positions-table-container" className="overflow-x-auto">
           <table
             data-testid="earn-positions-table"
             className="w-full text-left border-collapse min-w-[860px]"
@@ -311,13 +399,10 @@ export default function EarnPositionsTable({
                 const { vault } = row
                 const isAave = vault.protocol.toUpperCase() === 'AAVE'
                 const isMorpho = vault.protocol.toUpperCase() === 'MORPHO'
-                const assetIcon =
-                  vault.assetLogoUri ??
-                  (vault.asset === 'EURC'
-                    ? EurcIcon
-                    : vault.asset === 'USDC'
-                      ? UsdcIcon
-                      : getTokenIcon(vault.asset) ?? UsdcIcon)
+                const isRowIndexing = pendingVaultSet.has(vault.vaultAddress.toLowerCase())
+                const rowSourceState: EarnSourceStatus = status ? (isAave ? status.aave : status.vaults) : 'ready'
+                const actionsBlocked = rowSourceState !== 'ready'
+                const assetIcon = resolveEarnAssetIcon(vault.asset, vault.assetLogoUri)
                 const exposureAssets = vault.collateral.filter((c) => c.asset.toLowerCase() !== 'idle')
                 const curatorInitial = (vault.curatorName.trim()[0] || '?').toUpperCase()
                 const curatorImgSrc =
@@ -329,7 +414,7 @@ export default function EarnPositionsTable({
                       : null)
                 const cSummary = curatorSummaryByName.get(vault.curatorName)
                 const curatorTotalLabel =
-                  cSummary && (cSummary.totalUsd > 0 || (cSummary.vaults.length > 0 && !cSummary.hasUnpriced))
+                  cSummary && cSummary.pricedCount > 0
                     ? `${cSummary.hasUnpriced ? '≥ ' : ''}${formatUsdValue(cSummary.totalUsd)}`
                     : '—'
 
@@ -365,7 +450,10 @@ export default function EarnPositionsTable({
                     : circleIdle?.allocationPct != null
                       ? circleIdle.allocationPct
                       : null
-                const hasIdle = idleAmt !== null || (idleUsd !== null && idleUsd > 0)
+                const hasIdle =
+                  idleAmt !== null ||
+                  (idleUsd !== null && idleUsd > 0) ||
+                  (idlePct !== null && idlePct > 0)
                 const hasAnyExposure = hasIdle || exposureAssets.length > 0
 
                 const exposureTooltip = hasAnyExposure ? (
@@ -390,9 +478,18 @@ export default function EarnPositionsTable({
                           <span className="v2-tabular font-medium text-[var(--v2-ink)]">
                             {idleUsd !== null
                               ? formatUsdValue(idleUsd)
-                              : formatAssetAmount(idleAmt ?? 0, vault.asset)}
+                              : idleAmt !== null
+                                ? formatAssetAmount(idleAmt, vault.asset)
+                                : '—'}
                           </span>
-                          {idlePct !== null && <MiniDonutRing pct={idlePct} color="var(--v2-accent-mid)" />}
+                          {idlePct !== null && (
+                            <span className="inline-flex items-center gap-1.5">
+                              <span className="v2-tabular text-[11px] text-[var(--v2-ink-muted)]">
+                                {formatTrimmedPct(idlePct)}
+                              </span>
+                              <MiniDonutRing pct={idlePct} color="var(--v2-accent-mid)" />
+                            </span>
+                          )}
                         </div>
                       </div>
                     )}
@@ -413,7 +510,10 @@ export default function EarnPositionsTable({
                               ? `${formatRatePct(c.lltv)} LLTV`
                               : '—'
                       return (
-                        <div key={`${row.rowKey}-tt-${c.asset}`} className="flex items-center justify-between gap-4">
+                        <div
+                          key={`${row.rowKey}-tt-${c.assetAddress || c.asset}-${c.lltv}-${i}`}
+                          className="flex items-center justify-between gap-4"
+                        >
                           <div className="flex items-center gap-2 min-w-0">
                             {icon ? (
                               <img
@@ -435,11 +535,18 @@ export default function EarnPositionsTable({
                             <span className="v2-tabular font-medium text-[var(--v2-ink)]">
                               {amountLabel}
                             </span>
-                            {c.allocationPct == null ? '—' : (
-                              <MiniDonutRing
-                                pct={c.allocationPct}
-                                color={EXPOSURE_RING_COLORS[i % EXPOSURE_RING_COLORS.length]}
-                              />
+                            {c.allocationPct == null ? (
+                              <span className="text-[11px] text-[var(--v2-ink-muted)]">—</span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1.5">
+                                <span className="v2-tabular text-[11px] text-[var(--v2-ink-muted)]">
+                                  {formatTrimmedPct(c.allocationPct)}
+                                </span>
+                                <MiniDonutRing
+                                  pct={c.allocationPct}
+                                  color={EXPOSURE_RING_COLORS[i % EXPOSURE_RING_COLORS.length]}
+                                />
+                              </span>
                             )}
                           </div>
                         </div>
@@ -474,7 +581,7 @@ export default function EarnPositionsTable({
                     </div>
                     <div className="max-h-52 overflow-y-auto space-y-2 pr-0.5">
                       {cSummary.vaults.map(({ vault: cv, usd }) => {
-                        const cvIcon = cv.asset === 'EURC' ? EurcIcon : UsdcIcon
+                        const cvIcon = resolveEarnAssetIcon(cv.asset, cv.assetLogoUri)
                         const cvAmount =
                           usd !== null
                             ? formatUsdValue(usd)
@@ -560,17 +667,21 @@ export default function EarnPositionsTable({
                   <tr
                     key={row.rowKey}
                     data-testid={`earn-position-row-${vault.vaultAddress.toLowerCase()}`}
-                    role="button"
-                    tabIndex={0}
-                    aria-label={`Manage ${vault.name} position`}
-                    onClick={() => onSelectVault(vault, 'withdraw')}
-                    onKeyDown={(e) => {
+                    role={actionsBlocked ? undefined : 'button'}
+                    tabIndex={actionsBlocked ? undefined : 0}
+                    aria-label={actionsBlocked ? undefined : `Manage ${vault.name} position`}
+                    onClick={actionsBlocked ? undefined : () => onSelectVault(vault, 'withdraw')}
+                    onKeyDown={actionsBlocked ? undefined : (e) => {
                       if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
                         e.preventDefault()
                         onSelectVault(vault, 'withdraw')
                       }
                     }}
-                    className="pool-row group border-b border-[var(--v2-border)] last:border-b-0 hover:bg-[var(--v2-surface-subtle)]/65 transition-colors cursor-pointer focus-visible:bg-[var(--v2-accent-soft)]/70"
+                    className={`pool-row group border-b border-[var(--v2-border)] last:border-b-0 transition-colors ${
+                      actionsBlocked
+                        ? 'cursor-default'
+                        : 'hover:bg-[var(--v2-surface-subtle)]/65 cursor-pointer focus-visible:bg-[var(--v2-accent-soft)]/70'
+                    }`}
                   >
                     {/* 1. Network */}
                     <td className="py-3.5 pl-5 pr-3">
@@ -604,6 +715,19 @@ export default function EarnPositionsTable({
                                 alt="Circle Sentinel Guarded"
                                 className="w-3.5 h-3.5 object-contain"
                               />
+                            </span>
+                          )}
+                          {isRowIndexing && (
+                            <span
+                              className="inline-flex items-center gap-1 px-1.5 py-px rounded-full text-[10px] font-semibold whitespace-nowrap shrink-0"
+                              style={{
+                                color: 'var(--v2-testnet)',
+                                background: 'var(--v2-testnet-soft)',
+                                border: '1px solid color-mix(in srgb, var(--v2-testnet) 28%, transparent)',
+                              }}
+                            >
+                              <RefreshCw size={9} className="arcis-spin" aria-hidden="true" />
+                              <span>Syncing</span>
                             </span>
                           )}
                         </div>
@@ -692,18 +816,19 @@ export default function EarnPositionsTable({
                       ) : (
                         <Tooltip surface="light" portal content={exposureTooltip} position="top" maxWidth={300}>
                           <div className="inline-flex items-center -space-x-1.5">
-                            {(exposureAssets.length > 0 ? exposureAssets.slice(0, 4) : []).map((c) => {
+                            {(exposureAssets.length > 0 ? exposureAssets.slice(0, 4) : []).map((c, i) => {
                               const icon = c.logoUri ?? getTokenIcon(c.asset)
+                              const iconKey = `${row.rowKey}-${c.assetAddress || c.asset}-${c.lltv}-${i}`
                               return icon ? (
                                 <img
-                                  key={`${row.rowKey}-${c.asset}`}
+                                  key={iconKey}
                                   src={icon}
                                   alt={c.asset}
                                   className="w-6 h-6 rounded-full bg-[var(--v2-surface-solid)] ring-2 ring-[var(--v2-surface-solid)] object-contain"
                                 />
                               ) : (
                                 <span
-                                  key={`${row.rowKey}-${c.asset}`}
+                                  key={iconKey}
                                   className="inline-flex items-center justify-center w-6 h-6 rounded-full text-[9px] font-semibold ring-2 ring-[var(--v2-surface-solid)] bg-[var(--v2-accent-soft)] text-[var(--v2-accent-hover)]"
                                   style={{ fontFamily: 'var(--v2-font-mono)' }}
                                 >
@@ -803,12 +928,22 @@ export default function EarnPositionsTable({
                           triggerRefs.current[row.rowKey] = el
                         }}
                         type="button"
+                        disabled={actionsBlocked}
                         data-testid="earn-position-manage-button"
                         aria-label="Manage your position"
                         aria-haspopup="menu"
                         aria-expanded={isMenuOpen}
-                        onClick={(e) => handleOpenMenu(row.rowKey, e)}
-                        className="inline-flex items-center justify-center w-8 h-8 rounded-full transition-colors cursor-pointer hover:bg-[var(--v2-surface-subtle)] hover:text-[var(--v2-ink)] v2-focus-ring"
+                        title={
+                          actionsBlocked
+                            ? rowSourceState === 'loading'
+                              ? 'Syncing position…'
+                              : 'Position data is incomplete or stale — retry to manage.'
+                            : undefined
+                        }
+                        onClick={(e) => {
+                          if (!actionsBlocked) handleOpenMenu(row.rowKey, e)
+                        }}
+                        className="inline-flex items-center justify-center w-8 h-8 rounded-full transition-colors cursor-pointer hover:bg-[var(--v2-surface-subtle)] hover:text-[var(--v2-ink)] disabled:opacity-50 disabled:cursor-not-allowed v2-focus-ring"
                         style={{ color: isMenuOpen ? 'var(--v2-ink)' : 'var(--v2-ink-muted)' }}
                       >
                         <MoreHorizontal size={16} />
@@ -819,6 +954,23 @@ export default function EarnPositionsTable({
               })}
             </tbody>
           </table>
+          </div>
+          )}
+          {unreadablePositions.length > 0 && (
+            <div
+              role="status"
+              data-testid="earn-positions-unreadable-note"
+              className={`px-5 py-2.5 space-y-1 text-xs text-[var(--v2-ink-muted)] bg-[var(--v2-surface-subtle)]/55 ${
+                rows.length > 0 || statusIssues.length > 0 ? 'border-t border-[var(--v2-border)]' : ''
+              }`}
+            >
+              {unreadablePositions.map(({ vault, sharesRaw }) => (
+                <p key={vault.vaultAddress}>
+                  {vault.name} · {sharesRaw.toString()} raw share units · Asset value unavailable.
+                </p>
+              ))}
+            </div>
+          )}
         </div>
       )}
 

@@ -197,9 +197,12 @@ export function filterAndSortEarnVaults(
     if (filters.guardedOnly && !v.circleSentinel) return false
     if (!withinUsdRange(getSortValue(v, 'deposits', prices), minDeposits, maxDeposits) ||
         !withinUsdRange(getSortValue(v, 'liquidity', prices), minLiquidity, maxLiquidity)) return false
-    const apyPct = v.currentApy * 100
-    if (minApy !== null && apyPct < minApy) return false
-    if (maxApy !== null && apyPct > maxApy) return false
+    if (minApy !== null || maxApy !== null) {
+      if (!Number.isFinite(v.currentApy)) return false
+      const apyPct = v.currentApy * 100
+      if (minApy !== null && apyPct < minApy) return false
+      if (maxApy !== null && apyPct > maxApy) return false
+    }
 
     if (collateralSet.size > 0) {
       const hasCollateral = v.collateral.some((c) => collateralSet.has(c.asset.toLowerCase()))
@@ -232,10 +235,12 @@ export function filterAndSortEarnVaults(
     const valA = getSortValue(a, sort.field, prices)
     const valB = getSortValue(b, sort.field, prices)
 
-    // Missing/null values always sort last regardless of direction.
-    if (valA === null && valB === null) return 0
-    if (valA === null) return 1
-    if (valB === null) return -1
+    // Missing/null/non-finite values always sort last regardless of direction.
+    const missingA = valA === null || (typeof valA === 'number' && !Number.isFinite(valA))
+    const missingB = valB === null || (typeof valB === 'number' && !Number.isFinite(valB))
+    if (missingA && missingB) return 0
+    if (missingA) return 1
+    if (missingB) return -1
 
     if (typeof valA === 'string' && typeof valB === 'string') {
       return valA.localeCompare(valB) * dir
@@ -325,7 +330,7 @@ export function formatCreationDate(unixSeconds: number | null): string {
 
 export function withinUsdRange(value: string | number | null, min: number | null, max: number | null) {
   if (min === null && max === null) return true
-  return typeof value === 'number' && (min === null || value >= min) && (max === null || value <= max)
+  return typeof value === 'number' && Number.isFinite(value) && (min === null || value >= min) && (max === null || value <= max)
 }
 
 export function resolveUsdValue(
@@ -392,10 +397,12 @@ export function sortEarnPositionRows(
     const valA = getPositionSortValue(a, sort.field)
     const valB = getPositionSortValue(b, sort.field)
 
-    // Unknown/null metrics always sort last regardless of direction.
-    if (valA === null && valB === null) return a.vault.name.localeCompare(b.vault.name)
-    if (valA === null) return 1
-    if (valB === null) return -1
+    // Unknown/null/non-finite metrics always sort last regardless of direction.
+    const missingA = valA === null || (typeof valA === 'number' && !Number.isFinite(valA))
+    const missingB = valB === null || (typeof valB === 'number' && !Number.isFinite(valB))
+    if (missingA && missingB) return a.vault.name.localeCompare(b.vault.name)
+    if (missingA) return 1
+    if (missingB) return -1
 
     if (typeof valA === 'string' && typeof valB === 'string') {
       const cmp = valA.localeCompare(valB)

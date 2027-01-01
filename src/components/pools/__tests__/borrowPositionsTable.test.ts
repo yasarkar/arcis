@@ -452,4 +452,46 @@ describe('BorrowPositionsTable SSR markup', () => {
     expect(readOnlyHtml).toContain('morpho-review-chevron')
     expect(readOnlyHtml).not.toContain('Read only · Open Morpho')
   })
+
+  it('shows Aave spoke collateral symbols alongside USD and spoke label when items are present', () => {
+    const aaveMultiCol = makeRow({
+      rowKey: 'aave-col-items',
+      protocol: 'AAVE',
+      isSpokeCollateral: true,
+      collateralSymbol: null,
+      collateralAmount: null,
+      collateralFormatted: null,
+      collateralUsd: 60_000,
+      spokeCollateralItems: [
+        { reserveId: 'r1', symbol: 'cirBTC', amount: 0.5, usd: 42_500 },
+        { reserveId: 'r2', symbol: 'WETH', amount: 5, usd: 17_500 },
+      ],
+      aaveBorrow: {
+        id: 'aave-col-items',
+        reserveId: 'r-loan',
+        marketId: 'm1',
+        spokeName: 'Main',
+        spokeAddress: '0x1111111111111111111111111111111111111111',
+        symbol: 'USDC',
+        assetAddress: '0x2222222222222222222222222222222222222222',
+        decimals: 6,
+        debt: 10_000,
+        debtFormatted: '10000',
+        debtUsd: 10_000,
+        principal: 10_000,
+        interest: 0,
+        borrowApy: 0.03,
+      },
+    })
+    const html = renderToStaticMarkup(
+      React.createElement(BorrowPositionsTable, {
+        rows: [aaveMultiCol],
+        walletConnected: true,
+        onSelectRow: vi.fn(),
+      })
+    )
+    expect(html).toContain('cirBTC · WETH')
+    expect(html).toContain('$60.00K')
+    expect(html).toContain('Spoke · Main')
+  })
 })

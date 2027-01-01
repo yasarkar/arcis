@@ -159,6 +159,55 @@ describe('borrowTableConfig — Morpho 14-column filtering and sorting', () => {
     expect(totLiqDesc).toEqual(['cirBTC/USDC', 'WETH/EURC', 'syrupUSDC/USDC'])
   })
 
+  it('guards NaN filters and includes Aave eligible collaterals in CF/LLTV and collateral sorting', () => {
+    const aaveMarket = makeMarket({
+      marketId: 'aave-spoke-1',
+      protocol: 'AAVE',
+      lltv: null,
+      collateralAsset: { symbol: 'DISABLED', address: '0x9', decimals: 18 },
+      collateralAssets: [
+        { symbol: 'DISABLED', address: '0x9', decimals: 18, reserveId: 'r0', canSupply: false, collateralFactor: 0.99 },
+        { symbol: 'cirBTC', address: '0x1', decimals: 8, reserveId: 'r1', canSupply: true, collateralFactor: 0.78 },
+        { symbol: 'WETH', address: '0x3', decimals: 18, reserveId: 'r2', canSupply: true, collateralFactor: 0.88 },
+      ],
+    })
+    const nanMarket = makeMarket({
+      marketId: 'nan-mkt',
+      liquidityAmount: Number.NaN,
+      utilization: Number.NaN,
+      borrowRate6h: Number.NaN,
+    })
+
+    // NaN values must not leak through liquidity, utilization, or 6h rate filters.
+    expect(
+      filterAndSortBorrowMarkets([m1, nanMarket], { ...EMPTY_BORROW_FILTERS, hasLiquidityOnly: true }, { field: 'outstandingLoans', direction: 'desc' }).map((m) => m.marketId)
+    ).toEqual(['0x01'])
+    expect(
+      filterAndSortBorrowMarkets([m1, nanMarket], { ...EMPTY_BORROW_FILTERS, minUtilization: '10' }, { field: 'outstandingLoans', direction: 'desc' }).map((m) => m.marketId)
+    ).toEqual(['0x01'])
+    expect(
+      filterAndSortBorrowMarkets([m1, nanMarket], { ...EMPTY_BORROW_FILTERS, minBorrowRate6h: '0' }, { field: 'outstandingLoans', direction: 'desc' }).map((m) => m.marketId)
+    ).toEqual(['0x01'])
+
+    // Aave CF/LLTV sort uses max eligible CF (0.88) between m2 (0.915) and m1 (0.86), ignoring disabled 0.99.
+    expect(
+      filterAndSortBorrowMarkets([m1, m2, aaveMarket], EMPTY_BORROW_FILTERS, { field: 'lltv', direction: 'desc' }).map((m) => m.marketId)
+    ).toEqual(['0x02', 'aave-spoke-1', '0x01'])
+
+    // Aave CF/LLTV range filter matches when any eligible collateral falls inside [minLltv, maxLltv].
+    expect(
+      filterAndSortBorrowMarkets([m1, aaveMarket], { ...EMPTY_BORROW_FILTERS, minLltv: '75', maxLltv: '80' }, { field: 'lltv', direction: 'desc' }).map((m) => m.marketId)
+    ).toEqual(['aave-spoke-1'])
+
+    // Collateral sort & search use eligibleCollateral (ignoring disabled first entry).
+    expect(
+      filterAndSortBorrowMarkets([aaveMarket], { ...EMPTY_BORROW_FILTERS, search: 'disabled' }, { field: 'collateral', direction: 'asc' })
+    ).toEqual([])
+    expect(
+      filterAndSortBorrowMarkets([m2, aaveMarket], EMPTY_BORROW_FILTERS, { field: 'collateral', direction: 'asc' }).map((m) => m.marketId)
+    ).toEqual(['aave-spoke-1', '0x02'])
+  })
+
   it('keeps defaults when window.localStorage is unavailable', () => {
     const cols = loadBorrowVisibleColumns()
     expect(cols.loan).toBe(true)
@@ -237,5 +286,43 @@ describe('BorrowMarketsTable SSR markup', () => {
     expect(html).toContain('$169.74M')
     expect(html).toContain('$131.97M')
     expect(html).toContain('&lt;$0.01')
+    expect(html).toContain('Collateral')
+  })
+
+  it('renders Aave multi-collateral +N badge, Reserve supply sub-label, and muted dash when all collaterals are disabled', () => {
+    const aaveMulti = makeMarket({
+      marketId: 'aave-multi',
+      protocol: 'AAVE',
+      lltv: null,
+      reserveSupplyAmount: 5_200_000,
+      reserveSupplyUsd: 5_200_000,
+      collateralAssets: [
+        { symbol: 'cirBTC', address: '0x1', decimals: 8, reserveId: 'r1', canSupply: true, collateralFactor: 0.785 },
+        { symbol: 'WETH', address: '0x3', decimals: 18, reserveId: 'r2', canSupply: true, collateralFactor: 0.83 },
+      ],
+    })
+    const aaveDisabledCol = makeMarket({
+      marketId: 'aave-no-col',
+      protocol: 'AAVE',
+      lltv: null,
+      collateralAssets: [
+        { symbol: 'cirBTC', address: '0x1', decimals: 8, reserveId: 'r1', canSupply: false, collateralFactor: 0.785 },
+      ],
+    })
+    const html = renderToStaticMarkup(
+      React.createElement(BorrowMarketsTable, {
+        markets: [aaveMulti, aaveDisabledCol],
+        activeLoanMarketIds: new Set<string>(),
+        walletConnected: false,
+        walletAssetBalances: {},
+        tokenPrices: { USDC: 1 },
+        isLoading: false,
+        onSelectMarket: vi.fn(),
+      })
+    )
+    expect(html).toContain('+1')
+    expect(html).toContain('78.50%')
+    expect(html).toContain('Reserve supply')
+    expect(html).toContain('color:var(--v2-ink-muted)')
   })
 })

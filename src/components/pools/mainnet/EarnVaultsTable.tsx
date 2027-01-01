@@ -70,6 +70,14 @@ export interface EarnVaultsTableProps extends CatalogNoticeProps {
   onSelectVault: (vault: EarnVault) => void
 }
 
+export function resolveEarnAssetIcon(asset: string, logoUri?: string | null): string {
+  if (logoUri) return logoUri
+  const upper = asset.trim().toUpperCase()
+  if (upper === 'EURC') return EurcIcon
+  if (upper === 'USDC') return UsdcIcon
+  return getTokenIcon(asset) ?? UsdcIcon
+}
+
 export const EXPOSURE_RING_COLORS = [
   'var(--v2-mainnet)',
   'var(--v2-accent)',
@@ -154,10 +162,15 @@ export default function EarnVaultsTable({
     const assetSet = new Set<string>()
     const curatorSet = new Set<string>()
     const collateralSet = new Set<string>()
+    const assetLogoBySymbol = new Map<string, string | null>()
 
     for (const v of vaults) {
       protocolSet.add(v.protocol.toUpperCase())
-      assetSet.add(v.asset.toUpperCase())
+      const assetKey = v.asset.toUpperCase()
+      assetSet.add(assetKey)
+      if (!assetLogoBySymbol.get(assetKey) && v.assetLogoUri) {
+        assetLogoBySymbol.set(assetKey, v.assetLogoUri)
+      }
       if (v.curatorName) curatorSet.add(v.curatorName)
       for (const c of v.collateral) {
         if (c.asset && c.asset.toLowerCase() !== 'idle') {
@@ -171,6 +184,7 @@ export default function EarnVaultsTable({
       assets: [...assetSet].sort(),
       curators: [...curatorSet].sort((a, b) => a.localeCompare(b)),
       collaterals: [...collateralSet].sort((a, b) => a.localeCompare(b)),
+      assetLogoBySymbol,
     }
   }, [vaults])
 
@@ -195,14 +209,15 @@ export default function EarnVaultsTable({
   const curatorSummaryByName = useMemo(() => {
     const map = new Map<
       string,
-      { totalUsd: number; hasUnpriced: boolean; vaults: Array<{ vault: EarnVault; usd: number | null }> }
+      { totalUsd: number; pricedCount: number; hasUnpriced: boolean; vaults: Array<{ vault: EarnVault; usd: number | null }> }
     >()
     for (const v of vaults) {
       const key = v.curatorName
       const usd = resolveUsdValue(v.totalDeposits, v.asset, tokenPrices, v.assetPriceUsd)
-      const existing = map.get(key) ?? { totalUsd: 0, hasUnpriced: false, vaults: [] }
+      const existing = map.get(key) ?? { totalUsd: 0, pricedCount: 0, hasUnpriced: false, vaults: [] }
       if (usd !== null) {
         existing.totalUsd += usd
+        existing.pricedCount += 1
       } else {
         existing.hasUnpriced = true
       }
@@ -423,7 +438,9 @@ export default function EarnVaultsTable({
                       ) : (
                         visibleAssets.map((asset) => {
                           const checked = filters.assets.includes(asset)
-                          const icon = asset === 'EURC' ? EurcIcon : asset === 'USDC' ? UsdcIcon : getTokenIcon(asset)
+                          const icon =
+                            facets.assetLogoBySymbol.get(asset) ??
+                            (asset === 'EURC' ? EurcIcon : asset === 'USDC' ? UsdcIcon : getTokenIcon(asset))
                           const count = countByAsset.get(asset.toUpperCase()) ?? 0
                           return (
                             <button
@@ -834,13 +851,24 @@ export default function EarnVaultsTable({
 
                     {/* Instant APY Min / Max */}
                     <div className="space-y-1.5">
-                      <span className="text-xs font-medium text-[var(--v2-ink)] block">Instant APY</span>
+                      <Tooltip
+                        surface="light"
+                        portal
+                        position="top"
+                        align="start"
+                        maxWidth={240}
+                        content="Filters by live current APY (shown in the APY tooltip and vault modal)."
+                      >
+                        <span className="inline-block text-xs font-medium text-[var(--v2-ink)] border-b border-dotted border-[var(--v2-control-border)] pb-px cursor-help">
+                          Instant APY
+                        </span>
+                      </Tooltip>
                       <div className="grid grid-cols-2 gap-2">
                         <div className="relative">
                           <input
                             type="number"
                             inputMode="decimal"
-                            aria-label="Minimum APY in percent"
+                            aria-label="Minimum Instant APY in percent"
                             value={filters.minApy}
                             onChange={(e) => setFilters((prev) => ({ ...prev, minApy: e.target.value }))}
                             placeholder="Min"
@@ -852,7 +880,7 @@ export default function EarnVaultsTable({
                           <input
                             type="number"
                             inputMode="decimal"
-                            aria-label="Maximum APY in percent"
+                            aria-label="Maximum Instant APY in percent"
                             value={filters.maxApy}
                             onChange={(e) => setFilters((prev) => ({ ...prev, maxApy: e.target.value }))}
                             placeholder="Max"
@@ -1310,13 +1338,7 @@ export default function EarnVaultsTable({
                   const isAave = vault.protocol.toUpperCase() === 'AAVE'
                   const pos = isAave ? undefined : positions[vault.vaultAddress.toLowerCase()]
                   const userDeposited = pos?.assetsNumber ?? 0
-                  const assetIcon =
-                    vault.assetLogoUri ??
-                    (vault.asset === 'EURC'
-                      ? EurcIcon
-                      : vault.asset === 'USDC'
-                        ? UsdcIcon
-                        : getTokenIcon(vault.asset) ?? UsdcIcon)
+                  const assetIcon = resolveEarnAssetIcon(vault.asset, vault.assetLogoUri)
                   const exposureAssets = vault.collateral.filter((c) => c.asset.toLowerCase() !== 'idle')
                   const curatorInitial = (vault.curatorName.trim()[0] || '?').toUpperCase()
                   const depositsUsd = formatCompactUsdBadge(
@@ -1455,7 +1477,10 @@ export default function EarnVaultsTable({
                               : circleIdle?.allocationPct != null
                                 ? circleIdle.allocationPct
                                 : null
-                          const hasIdle = idleAmt !== null || (idleUsd !== null && idleUsd > 0)
+                          const hasIdle =
+                            idleAmt !== null ||
+                            (idleUsd !== null && idleUsd > 0) ||
+                            (idlePct !== null && idlePct > 0)
                           const hasAnyExposure = hasIdle || exposureAssets.length > 0
 
                           const exposureTooltip = hasAnyExposure ? (
@@ -1480,10 +1505,17 @@ export default function EarnVaultsTable({
                                     <span className="v2-tabular font-medium text-[var(--v2-ink)]">
                                       {idleUsd !== null
                                         ? formatUsdValue(idleUsd)
-                                        : formatAssetAmount(idleAmt ?? 0, vault.asset)}
+                                        : idleAmt !== null
+                                          ? formatAssetAmount(idleAmt, vault.asset)
+                                          : '—'}
                                     </span>
                                     {idlePct !== null && (
-                                      <MiniDonutRing pct={idlePct} color="var(--v2-accent-mid)" />
+                                      <span className="inline-flex items-center gap-1.5">
+                                        <span className="v2-tabular text-[11px] text-[var(--v2-ink-muted)]">
+                                          {formatTrimmedPct(idlePct)}
+                                        </span>
+                                        <MiniDonutRing pct={idlePct} color="var(--v2-accent-mid)" />
+                                      </span>
                                     )}
                                   </div>
                                 </div>
@@ -1506,7 +1538,7 @@ export default function EarnVaultsTable({
                                         : '—'
                                 return (
                                   <div
-                                    key={`${vault.vaultAddress}-tt-${c.asset}`}
+                                    key={`${vault.vaultAddress}-tt-${c.assetAddress || c.asset}-${c.lltv}-${i}`}
                                     className="flex items-center justify-between gap-4"
                                   >
                                     <div className="flex items-center gap-2 min-w-0">
@@ -1530,11 +1562,18 @@ export default function EarnVaultsTable({
                                       <span className="v2-tabular font-medium text-[var(--v2-ink)]">
                                         {amountLabel}
                                       </span>
-                                      {c.allocationPct == null ? '—' : (
-                                        <MiniDonutRing
-                                          pct={c.allocationPct}
-                                          color={EXPOSURE_RING_COLORS[i % EXPOSURE_RING_COLORS.length]}
-                                        />
+                                      {c.allocationPct == null ? (
+                                        <span className="text-[11px] text-[var(--v2-ink-muted)]">—</span>
+                                      ) : (
+                                        <span className="inline-flex items-center gap-1.5">
+                                          <span className="v2-tabular text-[11px] text-[var(--v2-ink-muted)]">
+                                            {formatTrimmedPct(c.allocationPct)}
+                                          </span>
+                                          <MiniDonutRing
+                                            pct={c.allocationPct}
+                                            color={EXPOSURE_RING_COLORS[i % EXPOSURE_RING_COLORS.length]}
+                                          />
+                                        </span>
                                       )}
                                     </div>
                                   </div>
@@ -1562,18 +1601,19 @@ export default function EarnVaultsTable({
                               ) : (
                                 <Tooltip surface="light" portal content={exposureTooltip} position="top" maxWidth={300}>
                                   <div className="inline-flex items-center -space-x-1.5">
-                                    {(exposureAssets.length > 0 ? exposureAssets.slice(0, 4) : []).map((c) => {
+                                    {(exposureAssets.length > 0 ? exposureAssets.slice(0, 4) : []).map((c, i) => {
                                       const icon = c.logoUri ?? getTokenIcon(c.asset)
+                                      const iconKey = `${vault.vaultAddress}-${c.assetAddress || c.asset}-${c.lltv}-${i}`
                                       return icon ? (
                                         <img
-                                          key={`${vault.vaultAddress}-${c.asset}`}
+                                          key={iconKey}
                                           src={icon}
                                           alt={c.asset}
                                           className="w-6 h-6 rounded-full bg-[var(--v2-surface-solid)] ring-2 ring-[var(--v2-surface-solid)] object-contain"
                                         />
                                       ) : (
                                         <span
-                                          key={`${vault.vaultAddress}-${c.asset}`}
+                                          key={iconKey}
                                           className="inline-flex items-center justify-center w-6 h-6 rounded-full text-[9px] font-semibold ring-2 ring-[var(--v2-surface-solid)] bg-[var(--v2-accent-soft)] text-[var(--v2-accent-hover)]"
                                           style={{ fontFamily: 'var(--v2-font-mono)' }}
                                         >
@@ -1613,7 +1653,7 @@ export default function EarnVaultsTable({
                                 ? vedaIcon
                                 : null)
                           const totalLabel =
-                            cSummary && (cSummary.totalUsd > 0 || (cSummary.vaults.length > 0 && !cSummary.hasUnpriced))
+                            cSummary && cSummary.pricedCount > 0
                               ? `${cSummary.hasUnpriced ? '≥ ' : ''}${formatUsdValue(cSummary.totalUsd)}`
                               : '—'
 
@@ -1646,7 +1686,7 @@ export default function EarnVaultsTable({
 
                               <div className="max-h-52 overflow-y-auto space-y-2 pr-0.5">
                                 {cSummary.vaults.map(({ vault: cv, usd }) => {
-                                  const cvIcon = cv.asset === 'EURC' ? EurcIcon : UsdcIcon
+                                  const cvIcon = resolveEarnAssetIcon(cv.asset, cv.assetLogoUri)
                                   const cvAmount =
                                     usd !== null
                                       ? formatUsdValue(usd)

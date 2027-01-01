@@ -13,13 +13,13 @@ import { AlertTriangle, RefreshCw } from 'lucide-react'
 import { useBorrowMarkets } from '../../../hooks/useBorrowMarkets'
 import { useLiveTokenPrices } from '../../../hooks/useLiveTokenPrices'
 import { useCatalogBalances } from '../../../hooks/useCatalogBalances'
-import { eligibleCollateral } from './borrowTableConfig'
+import { eligibleCollateral, marketUsd, stableLiquidity, resolveLoanAssetUsdValue, type BorrowPositionRow } from './borrowTableConfig'
 import { fetchAaveUserPositions, type AaveUserBorrow } from '../../../services/aaveV4Service'
 import type { BorrowMarket } from '../../../services/borrowService'
+import { CatalogSourcesNotice } from './CatalogNotice'
 import BorrowActionModal, { type BorrowModalTarget } from './BorrowActionModal'
 import BorrowMarketsTable from './BorrowMarketsTable'
 import BorrowPositionsTable, { type BorrowRowAction } from './BorrowPositionsTable'
-import { stableLiquidity, resolveLoanAssetUsdValue, type BorrowPositionRow } from './borrowTableConfig'
 import { formatApyPct, formatCompactUsd } from './poolFormatting'
 
 export interface MainnetBorrowViewProps {
@@ -87,6 +87,7 @@ export default function MainnetBorrowView({
     isLoadingMarkets,
     isFetchingMarkets,
     lastUpdatedAt,
+    sources,
     error,
     refresh,
   } = useBorrowMarkets(
@@ -230,6 +231,10 @@ export default function MainnetBorrowView({
         .map((s) => ({
           reserveId: s.reserveId,
           symbol: s.symbol,
+          logoUri:
+            linkedMarket?.collateralAssets?.find(
+              (c) => c.reserveId === s.reserveId || c.symbol.toLowerCase() === s.symbol.toLowerCase()
+            )?.logoUri ?? null,
           amount: s.balance,
           usd:
             s.balanceUsd !== null && Number.isFinite(s.balanceUsd)
@@ -288,15 +293,24 @@ export default function MainnetBorrowView({
 
     for (const loan of activeLoans) {
       const linkedMarket = marketById.get(loan.marketId)
-      const loanUsd = loan.borrowedNumber != null && loan.loanPriceUsd != null
-        ? loan.borrowedNumber * loan.loanPriceUsd : null
-      const collateralUsd = loan.collateralNumber != null && loan.collateralPriceUsd != null
-        ? loan.collateralNumber * loan.collateralPriceUsd : null
-      const rawInterest = loan.netBorrowCost ?? null
+      const loanPriceUsd = loan.loanPriceUsd ?? linkedMarket?.loanAsset.priceUsd
+      const collateralPriceUsd = loan.collateralPriceUsd ?? linkedMarket?.collateralAsset.priceUsd
+      const loanUsd = resolveLoanAssetUsdValue(loan.borrowedNumber, loan.borrowedSymbol, loanPriceUsd, tokenPrices)
+      const collateralUsd = resolveLoanAssetUsdValue(
+        loan.collateralNumber,
+        loan.collateralSymbol,
+        collateralPriceUsd,
+        tokenPrices
+      )
+      const rawInterest = loan.netBorrowCost ?? loan.accruedInterestAmount ?? null
       const parsedInterest = rawInterest !== null ? Number.parseFloat(rawInterest) : Number.NaN
       const accruedInterestAmount = Number.isFinite(parsedInterest) ? parsedInterest : null
-      const accruedInterestUsd = accruedInterestAmount != null && loan.loanPriceUsd != null
-        ? accruedInterestAmount * loan.loanPriceUsd : null
+      const accruedInterestUsd =
+        accruedInterestAmount !== null
+          ? accruedInterestAmount === 0
+            ? 0
+            : resolveLoanAssetUsdValue(accruedInterestAmount, loan.borrowedSymbol, loanPriceUsd, tokenPrices)
+          : null
 
       out.push({
         rowKey: loan.positionKey ?? loan.loanId,
@@ -335,6 +349,7 @@ export default function MainnetBorrowView({
   const personalState = positionState(personal)
   const aaveState = positionState(aavePosQuery)
   const personalReady = personalState === 'ready' && aaveState === 'ready'
+  const isLoadingPersonal = walletConnected && (personalState === 'loading' || aaveState === 'loading')
   const modalTarget = useMemo(() => {
     if (!selection || !walletConnected) return null
     if (selection.kind === 'market') {
@@ -353,7 +368,13 @@ export default function MainnetBorrowView({
     const usdcEurcLiquidity = stableLiquidity(markets, tokenPrices)
     let lowestApy = Number.POSITIVE_INFINITY
     for (const m of markets) {
-      if (m.liquidityAmount >= 1 && m.borrowApy < lowestApy) {
+      if (!Number.isFinite(m.borrowApy)) continue
+      const liqUsd = marketUsd(m, tokenPrices).marketLiquidity
+      const hasUsableLiquidity =
+        liqUsd !== null
+          ? liqUsd >= 100
+          : Number.isFinite(m.liquidityAmount) && m.liquidityAmount > 0
+      if (hasUsableLiquidity && m.borrowApy < lowestApy) {
         lowestApy = m.borrowApy
       }
     }
@@ -408,9 +429,19 @@ export default function MainnetBorrowView({
               Stablecoin liquidity · Hub / market
             </div>
             <div className="text-2xl sm:text-[1.75rem] font-semibold text-[var(--v2-ink)] mt-1 tracking-[-0.025em] v2-tabular">
-              {isLoadingMarkets ? '…' : summary.usdcEurcLiquidity.total === null ? '—' : formatCompactUsd(summary.usdcEurcLiquidity.total)}
+              {isLoadingMarkets
+                ? '…'
+                : summary.usdcEurcLiquidity.total === null
+                  ? '—'
+                  : `${summary.usdcEurcLiquidity.missing > 0 ? '≥ ' : ''}${formatCompactUsd(summary.usdcEurcLiquidity.total)}`}
             </div>
-            {summary.usdcEurcLiquidity.missing > 0 && <small className="text-[11px] text-[var(--v2-ink-muted)] block mt-0.5">Partial · {summary.usdcEurcLiquidity.missing} unavailable</small>}
+            {!isLoadingMarkets && summary.usdcEurcLiquidity.missing > 0 && (
+              <small className="text-[11px] text-[var(--v2-ink-muted)] block mt-0.5">
+                {summary.usdcEurcLiquidity.total === null
+                  ? 'Unavailable'
+                  : `Partial · ${summary.usdcEurcLiquidity.missing} unavailable`}
+              </small>
+            )}
           </div>
 
           <div className="p-4 sm:p-5 max-lg:border-l max-lg:border-[var(--v2-border)]">
@@ -418,8 +449,15 @@ export default function MainnetBorrowView({
               Your Active Loans
             </div>
             <div className="text-2xl sm:text-[1.75rem] font-semibold text-[var(--v2-ink)] mt-1 tracking-[-0.025em] v2-tabular">
-              {walletConnected && personalReady ? summary.activeLoansCount : '—'}
+              {!walletConnected ? '—' : isLoadingPersonal ? '…' : personalReady ? summary.activeLoansCount : '—'}
             </div>
+            {walletConnected && !isLoadingPersonal && !personalReady && (
+              <small className="text-[11px] text-[var(--v2-ink-muted)] block mt-0.5">
+                {personalState === 'unavailable' || aaveState === 'unavailable'
+                  ? 'Positions unavailable'
+                  : 'Position data incomplete'}
+              </small>
+            )}
           </div>
 
           <div className="p-4 sm:p-5">
@@ -461,6 +499,14 @@ export default function MainnetBorrowView({
           </button>
         </div>
       )}
+
+      <CatalogSourcesNotice
+        noun="markets"
+        sources={sources}
+        catalogError={Boolean(error)}
+        isLoading={isLoadingMarkets}
+        onRefresh={() => void refreshAll()}
+      />
 
       {/* Collapsible Active Borrow Positions (shown only when user has >= 1 loan) */}
       <BorrowPositionsTable

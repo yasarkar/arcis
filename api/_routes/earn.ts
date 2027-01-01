@@ -776,8 +776,9 @@ async function handleGet(req: Request): Promise<Response> {
           const addr = String(v.vaultAddress || v.address || '')
           const name = String(v.name || '')
           const lp = (v.liquidityProfile && typeof v.liquidityProfile === 'object' ? v.liquidityProfile : null) as Record<string, unknown> | null
-          const totalDeposits = Number.parseFloat(String(v.totalDeposits ?? lp?.totalDeposits ?? 0))
-          return !isHiddenEarnVault(addr, name, Number.isFinite(totalDeposits) ? totalDeposits : 0)
+          const totalDeposits = Number.parseFloat(String(v.totalDeposits ?? lp?.totalDeposits ?? ''))
+          const rawPrice = Number.parseFloat(String(v.assetPriceUsd ?? ''))
+          return !isHiddenEarnVault(addr, name, totalDeposits, Number.isFinite(rawPrice) ? rawPrice : null)
         })
         if (base) return rawVaults
         const [meta, curators] = await Promise.all([getMorphoVaultMetaMap(chain), getMorphoCuratorsMaps(chain)])

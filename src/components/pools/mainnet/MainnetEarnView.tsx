@@ -1,4 +1,4 @@
-import { usePoolIndexing } from '../../../hooks/usePoolIndexing'
+import { usePoolIndexing, useTransactionBlock } from '../../../hooks/usePoolIndexing'
 import { poolWallet } from '../../../services/poolWallet'
 import { hasMorphoConsent, MorphoConsent } from './MorphoConsent'
 import { aaveSupplyVault } from './aavePositions'
@@ -23,10 +23,11 @@ import {
 import { formatBroadcastErrorMessage, normalizeAppError } from '../../../utils/errorNormalizer'
 import { recordRewardClaim } from '../../../services/poolReceipt'
 import { useBroadcast } from '../../BroadcastNotification'
+import { CatalogSourcesNotice } from './CatalogNotice'
 import EarnActionModal from './EarnActionModal'
 import EarnPositionsTable from './EarnPositionsTable'
 import EarnVaultsTable from './EarnVaultsTable'
-import { formatApyPct, formatCompactUsd, resolveUsdValue, type EarnPositionRow } from './earnTableConfig'
+import { formatApyPct, formatCompactUsd, formatProtocolLabel, resolveUsdValue, type EarnPositionRow } from './earnTableConfig'
 
 export interface MainnetEarnViewProps {
   initialReserve?: string
@@ -41,6 +42,32 @@ function vaultKey(vault: EarnVault) {
   return `${vault.protocol}:${vault.aaveReserveId ?? vault.id ?? vault.vaultAddress}`
 }
 
+function EarnIndexWatcher({
+  txHash,
+  lastIndexedBlock,
+  stale,
+  onIndexed,
+}: {
+  txHash: `0x${string}`
+  lastIndexedBlock?: string | null
+  stale?: boolean
+  onIndexed: () => void
+}) {
+  const txBlock = useTransactionBlock(txHash)
+  useEffect(() => {
+    if (
+      !stale &&
+      txBlock.data &&
+      lastIndexedBlock &&
+      /^\d+$/.test(lastIndexedBlock) &&
+      BigInt(lastIndexedBlock) >= BigInt(txBlock.data)
+    ) {
+      onIndexed()
+    }
+  }, [txBlock.data, lastIndexedBlock, stale, onIndexed])
+  return null
+}
+
 export default function MainnetEarnView({
   initialReserve,
   initialPrefill,
@@ -49,7 +76,7 @@ export default function MainnetEarnView({
   provider,
   authSource,
 }: MainnetEarnViewProps) {
-  const { personal, vaults, positions, isLoadingVaults, isFetchingVaults, lastUpdatedAt, error, refresh } = useEarnVaults(
+  const { personal, vaults, positions, isLoadingVaults, isFetchingVaults, lastUpdatedAt, sources, error, refresh } = useEarnVaults(
     walletAddress,
     true,
     authSource === 'evm' ? provider : undefined
@@ -57,6 +84,7 @@ export default function MainnetEarnView({
   const prices = useLiveTokenPrices('Arc')
   const tokenPrices = prices.data
   const indexing = usePoolIndexing(walletAddress, 'earn')
+  const pendingVaultAddresses = useMemo(() => Object.keys(indexing.pending), [indexing.pending])
   const balances = useCatalogBalances(walletAddress, walletConnected,
     vaults.filter(v => v.chain === 'Arc').map(v => ({ address: v.assetAddress, decimals: v.assetDecimals })))
 
@@ -211,7 +239,7 @@ export default function MainnetEarnView({
         message: rewards,
         details: {
           tokenSymbol: 'Rewards',
-          poolName: `${vault.name} (${vault.protocol})`,
+          poolName: `${vault.name} (${formatProtocolLabel(vault.protocol)})`,
           network: 'Arc',
           networkMode: 'mainnet',
           ...(res.txHash ? { txHash: res.txHash, explorerUrl: res.explorerUrl } : {}),
@@ -306,11 +334,24 @@ export default function MainnetEarnView({
     return out
   }, [walletConnected, vaults, positions, aaveSupplyByReserveId, tokenPrices, morphoPerfQuery.data])
 
-  const personalReady = positionState(personal) === 'ready' && positionState(aaveSuppliesQuery) === 'ready' && !error
+  const personalState = positionState(personal)
+  const aaveState = positionState(aaveSuppliesQuery)
+  const personalReady = personalState === 'ready' && aaveState === 'ready' && !error
+  const isLoadingPersonal = walletConnected && (isLoadingVaults || personalState === 'loading' || aaveState === 'loading')
+  const unreadablePositions = useMemo(
+    () =>
+      walletConnected
+        ? vaults.flatMap((v) => {
+            const pos = positions[v.vaultAddress.toLowerCase()]
+            return pos && pos.assetsNumber === null ? [{ vault: v, sharesRaw: pos.sharesRaw }] : []
+          })
+        : [],
+    [walletConnected, vaults, positions]
+  )
   const selected = positionRows.find(row => vaultKey(row.vault) === selection)?.vault
     ?? vaults.find(v => vaultKey(v) === selection)
   const selectedVault = selected && walletConnected &&
-    positionState(selected.protocol === 'AAVE' ? aaveSuppliesQuery : personal) === 'ready' ? selected : null
+    (selected.protocol === 'AAVE' ? aaveState : personalState) === 'ready' ? selected : null
 
   const summary = useMemo(() => {
     let totalTvl = 0
@@ -399,9 +440,17 @@ export default function MainnetEarnView({
               Total Vault TVL
             </div>
             <div className="text-2xl sm:text-[1.75rem] font-semibold text-[var(--v2-ink)] mt-1 tracking-[-0.025em] v2-tabular">
-              {isLoadingVaults ? '…' : summary.totalTvl === null ? '—' : formatCompactUsd(summary.totalTvl)}
+              {isLoadingVaults
+                ? '…'
+                : summary.totalTvl === null
+                  ? '—'
+                  : `${summary.missingTvl > 0 ? '≥ ' : ''}${formatCompactUsd(summary.totalTvl)}`}
             </div>
-            {summary.missingTvl > 0 && <small className="text-[11px] text-[var(--v2-ink-muted)] block mt-0.5">Partial · {summary.missingTvl} unpriced</small>}
+            {!isLoadingVaults && summary.missingTvl > 0 && (
+              <small className="text-[11px] text-[var(--v2-ink-muted)] block mt-0.5">
+                {summary.totalTvl === null ? 'Price unavailable' : `Partial · ${summary.missingTvl} unpriced`}
+              </small>
+            )}
           </div>
 
           <div className="p-4 sm:p-5 max-lg:border-l max-lg:border-[var(--v2-border)]">
@@ -411,15 +460,31 @@ export default function MainnetEarnView({
             <div className="text-2xl sm:text-[1.75rem] font-semibold text-[var(--v2-ink)] mt-1 tracking-[-0.025em] v2-tabular">
               {!walletConnected
                 ? '—'
-                : !personalReady ? '—'
-                : summary.userHasUnpriced && !summary.hasPricedUserDeposit ? 'Incomplete'
-                : summary.activePositionsCount === 0
-                  ? '$0.00'
-                  : !summary.hasPricedUserDeposit
+                : isLoadingPersonal
+                  ? '…'
+                  : !personalReady
                     ? '—'
-                    : `${summary.userHasUnpriced ? '≥ ' : ''}${formatCompactUsd(summary.userTotalDeposited)}`}
+                    : summary.activePositionsCount === 0
+                      ? '$0.00'
+                      : !summary.hasPricedUserDeposit
+                        ? '—'
+                        : `${summary.userHasUnpriced ? '≥ ' : ''}${formatCompactUsd(summary.userTotalDeposited)}`}
             </div>
-            {summary.missingPositions > 0 && <small className="text-[11px] text-[var(--v2-ink-muted)] block mt-0.5">Partial · {summary.missingPositions} unpriced</small>}
+            {walletConnected && !isLoadingPersonal && (
+              !personalReady ? (
+                <small className="text-[11px] text-[var(--v2-ink-muted)] block mt-0.5">
+                  {error || personalState === 'unavailable' || aaveState === 'unavailable'
+                    ? 'Positions unavailable'
+                    : 'Position data incomplete'}
+                </small>
+              ) : summary.missingPositions > 0 ? (
+                <small className="text-[11px] text-[var(--v2-ink-muted)] block mt-0.5">
+                  {summary.hasPricedUserDeposit
+                    ? `Partial · ${summary.missingPositions} unpriced`
+                    : 'Price unavailable'}
+                </small>
+              ) : null
+            )}
           </div>
 
           <div className="p-4 sm:p-5">
@@ -442,11 +507,6 @@ export default function MainnetEarnView({
         </div>
       </div>
 
-      {vaults.filter(v => positions[v.vaultAddress.toLowerCase()]?.assetsNumber === null).map(v =>
-        <p key={v.vaultAddress} role="status" className="meridian-glass-quiet rounded-2xl p-4 text-xs sm:text-sm text-[var(--v2-ink-muted)]">
-          {v.name} · {positions[v.vaultAddress.toLowerCase()].sharesRaw.toString()} raw share units · Asset value unavailable. Total excludes this position.
-        </p>
-      )}
       {/* Error State */}
       {error && (
         <div
@@ -467,7 +527,15 @@ export default function MainnetEarnView({
         </div>
       )}
 
-      {/* Collapsible Active Vault Positions (shown only when user has >= 1 deposit) */}
+      <CatalogSourcesNotice
+        noun="vaults"
+        sources={sources}
+        catalogError={Boolean(error)}
+        isLoading={isLoadingVaults}
+        onRefresh={() => void refreshAll()}
+      />
+
+      {/* Collapsible Active Vault Positions (shown when user has >= 1 deposit or a position issue) */}
       {claimConsent && walletConnected && (
         <MorphoConsent key={walletAddress} wallet={walletAddress} onAccept={() => setClaimConsent(false)} />
       )}
@@ -478,6 +546,13 @@ export default function MainnetEarnView({
         tokenPrices={tokenPrices}
         isLoadingPerformance={morphoPerfQuery.isLoading}
         claimingVaultAddress={claimingVaultAddress}
+        pendingVaultAddresses={pendingVaultAddresses}
+        unreadablePositions={unreadablePositions}
+        status={{
+          vaults: personalState,
+          aave: aaveState,
+          onRetry: () => void refreshAll(),
+        }}
         onSelectVault={(vault, initialAction) => handleSelectVault(vault, initialAction)}
         onClaimRewards={(vault) => void handleClaimRewards(vault)}
       />
@@ -521,6 +596,18 @@ export default function MainnetEarnView({
           void refreshAll()
         }}
       />
+      {Object.entries(indexing.pending).map(([vaultAddr, txHash]) => {
+        const perf = morphoPerfQuery.data?.[vaultAddr.toLowerCase()]
+        return (
+          <EarnIndexWatcher
+            key={`${vaultAddr}:${txHash}`}
+            txHash={txHash}
+            lastIndexedBlock={perf?.lastIndexedBlock ?? null}
+            stale={perf?.stale}
+            onIndexed={() => indexing.indexed(vaultAddr, txHash)}
+          />
+        )
+      })}
     </div>
   )
 }

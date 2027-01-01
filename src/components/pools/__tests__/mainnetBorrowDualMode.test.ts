@@ -188,4 +188,80 @@ describe('Mainnet DeFi Step 2: Circle App Kit Borrow (Arc Mainnet Morpho)', () =
     expect(failedHtml).toContain('Amount exceeds available balance. Enter a lower amount or top up your wallet.')
     expect(failedHtml).not.toContain('Liquidity Vault')
   })
+
+  it('uses USD liquidity threshold for Lowest Borrow APY and falls back to tokenPrices & accruedInterestAmount for Morpho loans', () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const markets = Object.assign(
+      normalizeBorrowMarkets([
+        {
+          marketId: '0x' + '1'.repeat(64),
+          protocol: 'morpho',
+          chain: 'Arc',
+          collateralAsset: { symbol: 'USDC', address: '0x3600000000000000000000000000000000000000', decimals: 6 },
+          loanAsset: { symbol: 'cirBTC', address: '0x171a4217b86a807a64eb94757db6849fb4bdbaa0', decimals: 8, priceUsd: 85_000 },
+          lltv: 0.86,
+          borrowApy: 0.0111, // 1.11% on 0.5 cirBTC ($42.5K liquidity >= $100)
+          utilization: 0.4,
+          liquidity: { token: 'cirBTC', amount: '0.5' },
+        },
+        {
+          marketId: '0x' + '2'.repeat(64),
+          protocol: 'morpho',
+          chain: 'Arc',
+          collateralAsset: { symbol: 'cirBTC', address: '0x171a4217b86a807a64eb94757db6849fb4bdbaa0', decimals: 8 },
+          loanAsset: { symbol: 'USDC', address: '0x3600000000000000000000000000000000000000', decimals: 6, priceUsd: 1 },
+          lltv: 0.86,
+          borrowApy: 0.005, // 0.50% on 5 USDC ($5 dust < $100) -> excluded from Lowest Borrow APY
+          utilization: 0.2,
+          liquidity: { token: 'USDC', amount: '5' },
+        },
+      ]),
+      {
+        sources: [
+          { name: 'Circle', attemptedAt: 1, fetchedAt: 1, missing: [] },
+          { name: 'Aave', attemptedAt: 1, fetchedAt: null, missing: ['Aave'] },
+        ],
+      }
+    )
+    const loans = normalizeBorrowLoans([
+      {
+        loanId: 'loan-fallback-1',
+        wallet: TEST_WALLET,
+        chain: 'Arc',
+        marketId: '0x' + '2'.repeat(64),
+        dataStatus: 'READY',
+        status: 'active',
+        collateral: { token: 'cirBTC', amount: '0.5' },
+        borrowed: { token: 'USDC', amount: '500' },
+        accruedInterest: { amount: '0' },
+        ltv: 0.2,
+        healthFactor: 2.5,
+      },
+    ])
+
+    queryClient.setQueryData(['liveTokenPrices', 'Arc'], [
+      { symbol: 'USDC', address: '0x3600000000000000000000000000000000000000', chainId: 5042, price: 1, fresh: true, timestamp: Date.now(), source: 'test' },
+      { symbol: 'cirBTC', address: '0x171a4217b86a807a64eb94757db6849fb4bdbaa0', chainId: 5042, price: 85_000, fresh: true, timestamp: Date.now(), source: 'test' },
+    ])
+    queryClient.setQueryData(borrowMarketsQueryKey('Arc'), markets)
+    queryClient.setQueryData(borrowLoansQueryKey(TEST_WALLET, 'Arc'), loans)
+
+    const html = renderToStaticMarkup(
+      React.createElement(
+        QueryClientProvider,
+        { client: queryClient },
+        React.createElement(MainnetBorrowView, {
+          walletAddress: TEST_WALLET,
+          walletConnected: true,
+          authSource: 'evm',
+        })
+      )
+    )
+
+    expect(html).toContain('1.11%')
+    expect(html).toContain('Aave V4 markets are temporarily unavailable.')
+    expect(html).toContain('$500.00')
+    expect(html).toContain('$42.50K')
+    expect(html).toContain('$0.00')
+  })
 })
