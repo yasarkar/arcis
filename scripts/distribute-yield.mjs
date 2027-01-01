@@ -2,8 +2,9 @@
 // Automated & Manual Yield Distribution Script for Arcis USDC Yield Vault (ERC-4626) on Arc Testnet.
 // Usage:
 //   node scripts/distribute-yield.mjs --amount 10
-//   node scripts/distribute-yield.mjs --amount 25 --key 0x...
-//   node scripts/distribute-yield.mjs --transfer-to 0xcb29758C8c2E5E333ec8edB99Dea0F287bf0e804 --key 0x...
+//   node scripts/distribute-yield.mjs --transfer-to 0xcb29758C8c2E5E333ec8edB99Dea0F287bf0e804
+// The signer key comes only from RELAYER_TESTNET_PRIVATE_KEY. A key on the command line would stay in
+// the shell history and be visible in the process list.
 
 import 'dotenv/config'
 import {
@@ -56,7 +57,6 @@ function parseArgs() {
   const args = process.argv.slice(2)
   const parsed = {
     amount: '10', // Default 10 USDC
-    key: null,
     transferTo: null,
     help: false,
   }
@@ -64,8 +64,10 @@ function parseArgs() {
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--amount' || args[i] === '-a') {
       parsed.amount = args[++i]
-    } else if (args[i] === '--key' || args[i] === '-k') {
-      parsed.key = args[++i]
+    } else if (/^(--key|-k)(=|$)/.test(args[i])) {
+      console.error('❌ --key is not supported: a key on the command line stays in the shell history.')
+      console.error('   Set RELAYER_TESTNET_PRIVATE_KEY in .env. If you have just typed a real key, replace it.')
+      process.exit(1)
     } else if (args[i] === '--transfer-to' || args[i] === '-t') {
       parsed.transferTo = args[++i]
     } else if (args[i] === '--help' || args[i] === '-h') {
@@ -84,14 +86,14 @@ Arcis USDC Yield Vault - Yield Distributor CLI
 ────────────────────────────────────────────────
 Options:
   --amount, -a <number>       Gross USDC amount to distribute (default: 10)
-  --key, -k <hex>             Private key of distributor/owner
   --transfer-to, -t <address> Transfer vault ownership to a relayer/bot address
   --help, -h                  Show this help screen
 
+The signer key is read from RELAYER_TESTNET_PRIVATE_KEY (.env).
+
 Examples:
   node scripts/distribute-yield.mjs --amount 10
-  node scripts/distribute-yield.mjs --amount 50 --key 0x...
-  node scripts/distribute-yield.mjs --transfer-to 0xcb29758C8c2E5E333ec8edB99Dea0F287bf0e804 --key 0x...
+  node scripts/distribute-yield.mjs --transfer-to 0xcb29758C8c2E5E333ec8edB99Dea0F287bf0e804
 `)
     process.exit(0)
   }
@@ -124,9 +126,9 @@ Examples:
   // 2. Resolve Signer Account
   // ARC-011: dedicated keys only. PRIVATE_KEY is the Foundry deploy key (contracts/.env) and must
   // not sign fund movement here, exactly as the server-side resolver (api/_utils/serverSigner.ts) does.
-  const rawKey = opts.key || process.env.RELAYER_TESTNET_PRIVATE_KEY
+  const rawKey = process.env.RELAYER_TESTNET_PRIVATE_KEY
   if (!rawKey) {
-    console.error('❌ Error: No private key provided.')
+    console.error('❌ Error: RELAYER_TESTNET_PRIVATE_KEY is not set.')
     console.error('   PRIVATE_KEY is reserved for the Foundry deploy scripts in contracts/.env.')
     process.exit(1)
   }
@@ -170,8 +172,7 @@ Examples:
     console.error(`   • Current Contract Owner : ${vaultOwner}`)
     console.error(`   • Your Signer Address    : ${account.address}\n`)
     console.error('   Solutions:')
-    console.error(`   A. Pass the owner\'s private key via:`)
-    console.error(`      node scripts/distribute-yield.mjs --amount ${opts.amount} --key <OWNER_PRIVATE_KEY>\n`)
+    console.error(`   A. Set RELAYER_TESTNET_PRIVATE_KEY in .env to the key of the vault owner.\n`)
     console.error(`   B. Transfer ownership from ${vaultOwner} to your relayer/bot (${account.address}):`)
     console.error(`      cast send ${YIELD_VAULT} "transferOwnership(address)" ${account.address} --rpc-url https://rpc.testnet.arc.network --interactive\n`)
     console.error(`   C. Or run directly with cast from the owner account:`)

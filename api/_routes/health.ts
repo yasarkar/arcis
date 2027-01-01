@@ -7,12 +7,12 @@ import { getCircleApiKey } from '../_utils/circleCredentials.js'
 // presents HEALTH_CHECK_TOKEN as `x-health-token`. When that secret is unset the diagnostics are
 // never served (fail-closed), and the expensive relayer/Redis probes are not run at all.
 
-import { timingSafeEqual } from 'node:crypto'
 import { formatUnits } from 'viem'
 import { arcActiveChain, ARC_TOKENS, APP_ENV, IS_TESTNET, ARC_METADATA } from '../../src/config/arcChain.js'
 import { getArcPublicClient, resilientReadContract } from '../../src/services/rpc/index.js'
 import { isRedisConnected, getRedisInstance } from '../_utils/rateLimiter.js'
 import { getServerSignerAccount } from '../_utils/serverSigner.js'
+import { hasOperatorToken } from '../_utils/operatorToken.js'
 
 const USDC_ADDRESS = ARC_TOKENS.USDC
 const DETAIL_TOKEN_ENV = 'HEALTH_CHECK_TOKEN'
@@ -31,16 +31,6 @@ function readEnv(name: string): string {
   const globalEnv = (typeof globalThis !== 'undefined' && (globalThis as any).process?.env) || {}
   const localEnv = (typeof process !== 'undefined' && process.env) || {}
   return String(localEnv[name] ?? globalEnv[name] ?? '').trim()
-}
-
-/** Constant-time comparison that also refuses to compare different lengths. */
-function safeTokenEqual(provided: string, expected: string): boolean {
-  if (!provided || !expected || provided.length !== expected.length) return false
-  try {
-    return timingSafeEqual(Buffer.from(provided), Buffer.from(expected))
-  } catch {
-    return false
-  }
 }
 
 export async function GET(req: Request) {
@@ -70,8 +60,7 @@ export async function GET(req: Request) {
     rpcStatus.error = `Failed to connect to ${arcActiveChain.name} RPC endpoint`
   }
 
-  const detailToken = readEnv(DETAIL_TOKEN_ENV)
-  const wantsDetails = safeTokenEqual((req.headers.get('x-health-token') || '').trim(), detailToken)
+  const wantsDetails = hasOperatorToken(req, 'x-health-token', DETAIL_TOKEN_ENV)
 
   // 2. Diagnostics — only for a caller holding HEALTH_CHECK_TOKEN
   let relayerStatus = {

@@ -15,6 +15,7 @@ import {
   getExplorerTxUrl,
 } from '../../src/config/networks/networkRegistry.js'
 import { POOL_CONTRACTS } from '../../src/config/poolsConfig.js'
+import { checkRateLimit } from './rateLimiter.js'
 import { getServerSignerAccount } from './serverSigner.js'
 
 const ARC_USDC = POOL_CONTRACTS.USDC
@@ -35,6 +36,35 @@ const YIELD_VAULT_ABI = parseAbi([
   'function decimals() view returns (uint8)',
   'function distributeYield(uint256 amount) external',
 ])
+
+/**
+ * Hard limits for every distribution, scheduled or requested. They bound the loss when the operator
+ * token leaks or a setting is wrong; the hourly default (5 USDC) stays far below both.
+ */
+export const MAX_DISTRIBUTION_USDC = 25
+export const MAX_DISTRIBUTIONS_PER_DAY = 48
+const DAY_MS = 24 * 60 * 60 * 1000
+
+/** A distribution that was refused before anything was signed. */
+export class DistributionRefusedError extends Error {
+  constructor(message: string, readonly code: string, readonly status: number) {
+    super(message)
+    this.name = 'DistributionRefusedError'
+  }
+}
+
+/** USDC units of a plain decimal amount within the limit. "5abc", "1e3" and a seventh decimal are refused. */
+export function parseDistributionAmount(amount: unknown): bigint {
+  const text = typeof amount === 'number' || typeof amount === 'string' ? String(amount).trim() : ''
+  const units = /^\d{1,9}(\.\d{1,6})?$/.test(text) ? parseUnits(text, 6) : 0n
+  if (units <= 0n) {
+    throw new DistributionRefusedError('Invalid amount. Must be a positive number of USDC.', 'INVALID_AMOUNT', 400)
+  }
+  if (units > parseUnits(String(MAX_DISTRIBUTION_USDC), 6)) {
+    throw new DistributionRefusedError(`Amount exceeds the limit of ${MAX_DISTRIBUTION_USDC} USDC per distribution.`, 'AMOUNT_LIMIT_EXCEEDED', 400)
+  }
+  return units
+}
 
 export interface KeeperStatus {
   enabled: boolean
@@ -59,6 +89,7 @@ const keeperState: KeeperStatus = {
 }
 
 let timerHandle: NodeJS.Timeout | null = null
+let isDistributing = false
 
 function getPublicClient() {
   return createPublicClient({
@@ -74,14 +105,24 @@ function getRelayerAccount() {
 }
 
 /**
- * Execute on-chain yield distribution via the relayer account.
+ * Execute on-chain yield distribution via the relayer account. One runs at a time in this process:
+ * two would share the signer's nonce and allowance.
  */
-export async function executeYieldDistribution(amountUsdc?: number) {
-  const amountToDistribute = amountUsdc ?? keeperState.distributeAmountUsdc
-  if (amountToDistribute <= 0) {
-    throw new Error('Distribution amount must be greater than zero')
+export async function executeYieldDistribution(amountUsdc?: number | string) {
+  const amountUnits = parseDistributionAmount(amountUsdc ?? keeperState.distributeAmountUsdc)
+  if (isDistributing) {
+    throw new DistributionRefusedError('Another distribution is still running.', 'DISTRIBUTION_IN_PROGRESS', 409)
   }
+  isDistributing = true
+  try {
+    return await distribute(amountUnits)
+  } finally {
+    isDistributing = false
+  }
+}
 
+async function distribute(amountUnits: bigint) {
+  const amountToDistribute = formatUnits(amountUnits, 6)
   const client = getPublicClient()
   const relayer = getRelayerAccount()
   if (!relayer) {
@@ -98,8 +139,6 @@ export async function executeYieldDistribution(amountUsdc?: number) {
     throw new Error(`Relayer (${relayer.address}) is not the owner of YieldVault (${vaultOwner})`)
   }
 
-  const amountUnits = parseUnits(amountToDistribute.toString(), 6)
-
   // Verify USDC Balance
   const signerBal = await client.readContract({
     address: ARC_USDC,
@@ -110,6 +149,11 @@ export async function executeYieldDistribution(amountUsdc?: number) {
 
   if (signerBal < amountUnits) {
     throw new Error(`Insufficient relayer USDC. Required: ${amountToDistribute}, Available: ${formatUnits(signerBal, 6)}`)
+  }
+
+  const daily = await checkRateLimit('vaultDistribution', MAX_DISTRIBUTIONS_PER_DAY, DAY_MS)
+  if (!daily.allowed) {
+    throw new DistributionRefusedError(`The limit of ${MAX_DISTRIBUTIONS_PER_DAY} distributions per day is reached.`, 'DISTRIBUTION_LIMIT_REACHED', 429)
   }
 
   const walletClient = createWalletClient({
@@ -134,7 +178,8 @@ export async function executeYieldDistribution(amountUsdc?: number) {
       functionName: 'approve',
       args: [YIELD_VAULT, amountUnits],
     })
-    await client.waitForTransactionReceipt({ hash: approveTx })
+    const approval = await client.waitForTransactionReceipt({ hash: approveTx })
+    if (approval.status !== 'success') throw new Error(`USDC approval reverted (${approveTx})`)
   }
 
   // Execute distributeYield
@@ -147,6 +192,7 @@ export async function executeYieldDistribution(amountUsdc?: number) {
   })
 
   const receipt = await client.waitForTransactionReceipt({ hash: txHash })
+  if (receipt.status !== 'success') throw new Error(`distributeYield reverted (${txHash})`)
 
   const [newAssets, newDistributed] = await Promise.all([
     client.readContract({ address: YIELD_VAULT, abi: YIELD_VAULT_ABI, functionName: 'totalAssets' }),
@@ -163,7 +209,7 @@ export async function executeYieldDistribution(amountUsdc?: number) {
   return {
     txHash,
     status: receipt.status,
-    grossDistributedUsdc: amountToDistribute.toString(),
+    grossDistributedUsdc: amountToDistribute,
     newTotalAssetsUsdc: formatUnits(newAssets, 6),
     newTotalYieldDistributedUsdc: formatUnits(newDistributed, 6),
     explorerUrl: getExplorerTxUrl(undefined, txHash),
