@@ -261,6 +261,26 @@ export function calculateLpTokensToAssets(params: {
 }
 
 /**
+ * LP shares of the first deposit into an empty pool, exactly as the V4 contracts mint them: the
+ * 1000 units of MINIMUM_LIQUIDITY stay locked. Nothing else changes the result, so it is also the
+ * minimum to sign; a pool that someone else filled first then refuses the deposit.
+ */
+export function firstDepositLpShares(poolId: string, amountA: bigint, amountB: bigint): bigint {
+  if (amountA <= 0n || amountB <= 0n) return 0n
+  const scale: Record<string, bigint> = {
+    'usdc-cirbtc-pool': 10n ** 11n,
+    'eurc-cirbtc-pool': 10n ** 11n,
+    'usdc-weth-pool': 10n ** 6n,
+    'eurc-weth-pool': 10n ** 6n,
+    'cirbtc-weth-pool': 10n ** 5n,
+  }
+  const minted = poolId === 'usdc-eurc-stable-pool'
+    ? getStableSwapD(amountA, amountB, STABLE_SWAP_AMP) * 10n ** 12n
+    : sqrtBigInt(amountA * amountB) * (scale[poolId] ?? 0n)
+  return minted > 1_000n ? minted - 1_000n : 0n
+}
+
+/**
  * Estimates the LP shares minted for a two-sided deposit using the pool's own invariant
  * (exact Curve D-delta for the stable pair, min(proportional) for x*y=k).
  * Also handles initial pool seeding when totalLp == 0, locking MINIMUM_LIQUIDITY (1000)

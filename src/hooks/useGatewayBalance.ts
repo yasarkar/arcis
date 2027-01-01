@@ -161,6 +161,9 @@ export async function fetchGatewayBalancesData(
   }
 }
 
+/** One shared list: a new one per render would reset every effect that depends on the balances. */
+const NO_BALANCES: GatewayBalance[] = []
+
 export function useGatewayBalance(
   walletAddress: string,
   modeOverride?: NetworkMode,
@@ -200,7 +203,7 @@ export function useGatewayBalance(
   })
 
   return {
-    balances: data?.balances || [],
+    balances: data?.balances ?? NO_BALANCES,
     totalBalance: data?.totalBalance || '0.00',
     loading: isLoading,
     isFetching,

@@ -23,6 +23,8 @@ import { WethIcon } from '../../config/tokenIcons'
 import { POOL_VERSION_V4, POOL_MAX_SLIPPAGE_BPS, type PoolConfig } from '../../config/poolsConfig'
 import type { UserPoolPosition } from '../../hooks/usePoolsData'
 import { useLiveTokenPrices } from '../../hooks/useLiveTokenPrices'
+import { useVerifiedTokenPrices } from '../../hooks/useVerifiedTokenPrices'
+import { blocksPoolAction, checkPoolPrice, poolSpotPrice, type AcceptedPoolPrice } from '../../services/pools/poolPriceCheck'
 import {
   calculateClammRatio,
   calculateCounterTokenAmount,
@@ -33,6 +35,7 @@ import { useWalletSettings } from '../../hooks/useWalletSettings'
 import type { SlippagePreset } from '../../types/walletSettings'
 import { Tooltip } from '../common/Tooltip'
 import { PoolSlippagePanel } from './actions'
+import { PoolPriceNotice } from './PoolPriceNotice'
 
 interface ConcentratedLiquidityModalProps {
   isOpen: boolean
@@ -60,6 +63,8 @@ export const ConcentratedLiquidityModal: React.FC<ConcentratedLiquidityModalProp
   onExecuteDeposit,
 }) => {
   const { data: tokenPrices } = useLiveTokenPrices()
+  const verifiedPrices = useVerifiedTokenPrices(isOpen)
+  const [acceptedPoolPrice, setAcceptedPoolPrice] = useState<AcceptedPoolPrice | null>(null)
 
   // Standard body scroll lock
   useBodyScrollLock(isOpen)
@@ -386,6 +391,19 @@ export const ConcentratedLiquidityModal: React.FC<ConcentratedLiquidityModalProp
   const isCounterExceeded = (parseFloat(counterAmount) || 0) > userCounterBal
   const isTokenAExceeded = (parseFloat(tokenAAmount) || 0) > userTokenABal
 
+  // The deposit runs at the price of the pool. The first deposit sets it with its own two amounts.
+  const hasPoolReserves = Boolean(pool?.reserves && pool.reserves.tokenA > 0 && pool.reserves.tokenB > 0)
+  const priceCheck = checkPoolPrice({
+    symbolA: tokenASymbol,
+    symbolB: counterSymbol,
+    poolPrice: hasPoolReserves
+      ? poolSpotPrice(pool!.id, pool!.reserves!.tokenA, pool!.reserves!.tokenB)
+      : poolSpotPrice(pool?.id ?? '', parseFloat(tokenAAmount) || 0, parseFloat(counterAmount) || 0),
+    prices: verifiedPrices,
+    reserves: hasPoolReserves ? pool!.reserves : undefined,
+  })
+  const isPriceBlocking = blocksPoolAction(priceCheck, acceptedPoolPrice)
+
   const getButtonText = () => {
     if (!walletAddress) return 'CONNECT WALLET'
     if (isSwitchingClammChain) return 'SWITCHING TO ARC...'
@@ -394,13 +412,14 @@ export const ConcentratedLiquidityModal: React.FC<ConcentratedLiquidityModalProp
     if (isCounterExceeded) return `INSUFFICIENT ${counterSymbol} BALANCE`
     if (isTokenAExceeded) return `INSUFFICIENT ${tokenASymbol} BALANCE`
     if (isSubmitting) return 'DEPOSITING LIQUIDITY...'
+    if (isPriceBlocking) return 'REVIEW THE PRICE'
     return 'PREVIEW & DEPOSIT'
   }
 
   const isButtonDisabled =
     !walletAddress ||
     isSwitchingClammChain ||
-    (!isWrongClammChain && (!hasEnteredAmount || isCounterExceeded || isTokenAExceeded || isSubmitting))
+    (!isWrongClammChain && (!hasEnteredAmount || isCounterExceeded || isTokenAExceeded || isSubmitting || isPriceBlocking))
 
   const handleDeposit = async () => {
     if (isButtonDisabled) return
@@ -412,36 +431,35 @@ export const ConcentratedLiquidityModal: React.FC<ConcentratedLiquidityModalProp
       }
       return
     }
+    if (!onExecuteDeposit || !pool) {
+      setErrorMessage('Deposits are not available for this pool right now. No transaction was sent.')
+      return
+    }
     setIsSubmitting(true)
     setErrorMessage(null)
 
     try {
-      if (onExecuteDeposit && pool) {
-        let finalTokenA = tokenAAmount || '0'
-        let finalCounter = counterAmount || '0'
+      let finalTokenA = tokenAAmount || '0'
+      let finalCounter = counterAmount || '0'
 
-        // Guard against off-ratio donation: snap to pool's live on-chain reserve ratio
-        if (pool.reserves && pool.reserves.tokenA > 0 && pool.reserves.tokenB > 0) {
-          const aNum = parseFloat(finalTokenA) || 0
-          const cNum = parseFloat(finalCounter) || 0
-          if (aNum > 0 && cNum > 0) {
-            const poolRatio = pool.reserves.tokenA / pool.reserves.tokenB
-            const expectedTokenA = cNum * poolRatio
-            if (Math.abs(aNum - expectedTokenA) / aNum > 0.005) {
-              if (aNum / poolRatio <= cNum) {
-                finalCounter = (aNum / poolRatio).toFixed(isWeth ? 6 : 8)
-              } else {
-                finalTokenA = (cNum * poolRatio).toFixed(2)
-              }
+      // Guard against off-ratio donation: snap to pool's live on-chain reserve ratio
+      if (pool.reserves && pool.reserves.tokenA > 0 && pool.reserves.tokenB > 0) {
+        const aNum = parseFloat(finalTokenA) || 0
+        const cNum = parseFloat(finalCounter) || 0
+        if (aNum > 0 && cNum > 0) {
+          const poolRatio = pool.reserves.tokenA / pool.reserves.tokenB
+          const expectedTokenA = cNum * poolRatio
+          if (Math.abs(aNum - expectedTokenA) / aNum > 0.005) {
+            if (aNum / poolRatio <= cNum) {
+              finalCounter = (aNum / poolRatio).toFixed(isWeth ? 6 : 8)
+            } else {
+              finalTokenA = (cNum * poolRatio).toFixed(isTokenACirBtc ? 8 : isTokenAWeth ? 6 : 2)
             }
           }
         }
-
-        await onExecuteDeposit(pool.id, finalTokenA, finalCounter, slippage)
-      } else {
-        // Fallback simulation
-        await new Promise((resolve) => setTimeout(resolve, 1500))
       }
+
+      await onExecuteDeposit(pool.id, finalTokenA, finalCounter, slippage)
 
       if (typeof window !== 'undefined' && walletAddress && pool) {
         try {
@@ -1018,6 +1036,15 @@ export const ConcentratedLiquidityModal: React.FC<ConcentratedLiquidityModalProp
                   <span>{errorMessage}</span>
                 </div>
               )}
+
+              <PoolPriceNotice
+                check={priceCheck}
+                symbolA={tokenASymbol}
+                symbolB={counterSymbol}
+                accepted={acceptedPoolPrice}
+                onAccept={setAcceptedPoolPrice}
+                disabled={isSubmitting}
+              />
 
               {/* Action Button */}
               <button

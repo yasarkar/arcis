@@ -20,11 +20,14 @@ import {
   calculatePoolShare,
   calculateStableSwapExpectedOut,
   DUAL_DEPOSIT_DONATION_BLOCK_PCT,
+  firstDepositLpShares,
   getStableSwapD,
 } from '../../utils/poolMath.js'
 import { isDraftDecimal, numberToExactDecimal } from '../../utils/copilotAmount.js'
 import { getResilientPublicClient } from '../rpc/index.js'
 import { calculateArcGasCostFromFee, getDynamicArcGasOptions } from '../arcGasService.js'
+import { MIN_POOL_SIDE_USD, checkPoolPrice, poolSpotPrice, type PoolPriceCheck } from '../pools/poolPriceCheck.js'
+import { getVerifiedLiveTokenPrices } from '../tokenPriceService.js'
 
 export interface LpQuoteInput {
   pool: PoolConfig
@@ -55,6 +58,8 @@ export interface LpQuoteSuccess {
     slippageBps: number
     estimatedFeeUsdc?: string
     feeEstimateSource?: string
+    /** How the price of this deposit compares with the live market. The card shows it. */
+    priceCheck: PoolPriceCheck | null
     reserveARaw: bigint
     reserveBRaw: bigint
     totalLpRaw: bigint
@@ -102,6 +107,37 @@ function formatMatchedTokenAmount(units: bigint, decimals: number): { amount: nu
   const exact = numberToExactDecimal(amount)
   if (!exact) return null
   return { amount, decimal: exact }
+}
+
+/**
+ * Compares the price of a deposit with the live market: the price of the pool or, for the first
+ * deposit, the price that its own two amounts set.
+ */
+export async function checkLpDepositPrice(
+  pool: PoolConfig,
+  reserveA: bigint,
+  reserveB: bigint,
+  amountA: bigint,
+  amountB: bigint
+): Promise<PoolPriceCheck | null> {
+  const [tokenA, tokenB] = pool.tokens
+  const hasReserves = reserveA > 0n && reserveB > 0n
+  const sideA = Number(formatUnits(hasReserves ? reserveA : amountA, tokenA.decimals))
+  const sideB = Number(formatUnits(hasReserves ? reserveB : amountB, tokenB.decimals))
+  return checkPoolPrice({
+    symbolA: tokenA.symbol,
+    symbolB: tokenB.symbol,
+    poolPrice: poolSpotPrice(pool.id, sideA, sideB),
+    prices: await getVerifiedLiveTokenPrices(),
+    reserves: hasReserves ? { tokenA: sideA, tokenB: sideB } : undefined,
+  })
+}
+
+function thinPoolFailure(pool: PoolConfig): LpQuoteFailure {
+  return {
+    ok: false,
+    error: `<strong>Pool too small for a quote.</strong>\n\nThe <strong>${pool.name}</strong> pool holds less than $${MIN_POOL_SIDE_USD} of one token, so a small trade can move its price. No deposit was prepared. You can review this pool in the Pools tab.`,
+  }
 }
 
 /** Pure expected LP shares calculator matching StableSwapPoolV3 / ConstantProductPoolV3 invariants. */
@@ -220,6 +256,9 @@ export async function getCopilotLpQuote(input: LpQuoteInput): Promise<LpQuoteRes
     }
 
     const usdcUnits = parseUnits(amountADec, decA)
+    const priceCheck = await checkLpDepositPrice(pool, reserveA, reserveB, 0n, 0n)
+    if (priceCheck?.isThin) return thinPoolFailure(pool)
+
     const halfUsdc = usdcUnits / 2n
     const remainingUsdc = usdcUnits - halfUsdc
     if (halfUsdc <= 0n || remainingUsdc <= 0n) {
@@ -266,6 +305,7 @@ export async function getCopilotLpQuote(input: LpQuoteInput): Promise<LpQuoteRes
         slippageBps: rawSlipBps,
         estimatedFeeUsdc,
         feeEstimateSource,
+        priceCheck,
         reserveARaw: reserveA,
         reserveBRaw: reserveB,
         totalLpRaw: totalLp,
@@ -323,6 +363,9 @@ export async function getCopilotLpQuote(input: LpQuoteInput): Promise<LpQuoteRes
   const amountAUnits = parseUnits(finalDecA!, decA)
   const amountBUnits = parseUnits(finalDecB!, decB)
 
+  const priceCheck = await checkLpDepositPrice(pool, reserveA, reserveB, amountAUnits, amountBUnits)
+  if (priceCheck?.isThin) return thinPoolFailure(pool)
+
   // Donation / ratio imbalance guard matching PoolDepositTab & poolDepositService
   let donationPct = 0
   if (reserveA > 0n && reserveB > 0n && totalLp > 0n) {
@@ -355,9 +398,12 @@ export async function getCopilotLpQuote(input: LpQuoteInput): Promise<LpQuoteRes
     }
   }
 
-  const expectedLp = computeExpectedLpShares(pool, reserveA, reserveB, totalLp, amountAUnits, amountBUnits)
-  const minLpRaw = POOL_VERSION_V4 && totalLp > 0n ? poolMinLpShares(expectedLp, rawSlipBps) : 0n
-  if (POOL_VERSION_V4 && totalLp > 0n && minLpRaw <= 0n) {
+  const isFirstDeposit = totalLp <= 0n
+  const expectedLp = isFirstDeposit
+    ? firstDepositLpShares(pool.id, amountAUnits, amountBUnits)
+    : computeExpectedLpShares(pool, reserveA, reserveB, totalLp, amountAUnits, amountBUnits)
+  const minLpRaw = !POOL_VERSION_V4 ? 0n : isFirstDeposit ? expectedLp : poolMinLpShares(expectedLp, rawSlipBps)
+  if (POOL_VERSION_V4 && minLpRaw <= 0n) {
     return {
       ok: false,
       error: `<strong>Unable to compute slippage guard.</strong>\n\nCould not derive a safe minimum LP output for <strong>${pool.name}</strong> from live reserves. Please try a slightly larger amount.`,
@@ -381,6 +427,7 @@ export async function getCopilotLpQuote(input: LpQuoteInput): Promise<LpQuoteRes
       slippageBps: rawSlipBps,
       estimatedFeeUsdc,
       feeEstimateSource,
+      priceCheck,
       reserveARaw: reserveA,
       reserveBRaw: reserveB,
       totalLpRaw: totalLp,

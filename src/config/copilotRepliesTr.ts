@@ -273,6 +273,8 @@ export const TURKISH_REPLIES: ReadonlyArray<readonly [english: string, turkish: 
   ['The <strong>{0}</strong> pool is not deployed on Arc Testnet yet.', '<strong>{0}</strong> havuzu henüz Arc Testnet\'te yok.'],
   ['<strong>Pool quote unavailable.</strong>', '<strong>Havuz teklifi alınamadı.</strong>'],
   ['Could not read live reserves for <strong>{0}</strong> on Arc Testnet. Please try again in a moment.', 'Arc Testnet\'te <strong>{0}</strong> havuzunun rezervleri okunamadı. Birazdan yeniden deneyin.'],
+  ['<strong>Pool too small for a quote.</strong>', '<strong>Havuz teklif için çok küçük.</strong>'],
+  ['The <strong>{0}</strong> pool holds less than ${1} of one token, so a small trade can move its price. No deposit was prepared. You can review this pool in the Pools tab.', '<strong>{0}</strong> havuzunda tokenlardan birinin değeri {1} dolardan az; küçük bir işlem bile fiyatı oynatabilir. Yatırma hazırlanmadı. Bu havuzu Pools sekmesinde inceleyebilirsiniz.'],
   ['<strong>Pool paused.</strong>', '<strong>Havuz durdurulmuş.</strong>'],
   ['The <strong>{0}</strong> pool is currently paused on-chain and cannot accept new liquidity.', '<strong>{0}</strong> havuzu şu anda durdurulmuş; yeni likidite kabul etmiyor.'],
   ['The <strong>{0}</strong> pool is currently paused on-chain.', '<strong>{0}</strong> havuzu şu anda durdurulmuş.'],

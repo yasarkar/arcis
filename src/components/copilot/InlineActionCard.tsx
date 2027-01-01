@@ -70,6 +70,8 @@ import {
   type CopilotActionWarning,
   type CopilotAvailableBalances,
 } from '../../utils/copilotActionWarnings'
+import { PoolPriceNotice } from '../pools/PoolPriceNotice'
+import { blocksPoolAction, type AcceptedPoolPrice, type PoolPriceCheck } from '../../services/pools/poolPriceCheck'
 
 /** Scoped logger: skipped best-effort work must be traceable without raw console noise. */
 const log = logger.createScope('InlineActionCard')
@@ -288,6 +290,7 @@ export default function InlineActionCard({
   const [execProgress, setExecProgress] = useState<number>(15)
   // Fetched directly (not via a Query hook) so the card renders safely without a QueryClientProvider.
   const [tokenPrices, setTokenPrices] = useState<TokenPriceMap | null>(null)
+  const [acceptedPoolPrice, setAcceptedPoolPrice] = useState<AcceptedPoolPrice | null>(null)
   // Liquid balances for the "this moves X% of your balance" warning. Left null until the live
   // snapshot answers: an unknown balance must not fake a warning, and must not silence one either.
   const [availableBalances, setAvailableBalances] = useState<CopilotAvailableBalances | null>(null)
@@ -1142,7 +1145,9 @@ export default function InlineActionCard({
           donationPct: typeof data.donationPct === 'number' ? data.donationPct : undefined,
           balances: availableBalances,
         })
-        const canConfirm = hasValidA && hasValidB && hasValidMinLp && slippageBps !== undefined
+        const priceCheck = (data.priceCheck ?? null) as PoolPriceCheck | null
+        const isPriceBlocking = blocksPoolAction(priceCheck, acceptedPoolPrice)
+        const canConfirm = hasValidA && hasValidB && hasValidMinLp && slippageBps !== undefined && !isPriceBlocking
 
         return (
           <ActionCardShell
@@ -1151,6 +1156,15 @@ export default function InlineActionCard({
             accentColor="sky"
             dynamicWidth={lpMode === 'dual'}
             warnings={warnings}
+            notice={
+              <PoolPriceNotice
+                check={priceCheck}
+                symbolA={tokenA}
+                symbolB={tokenB}
+                accepted={acceptedPoolPrice}
+                onAccept={setAcceptedPoolPrice}
+              />
+            }
             header={{
               icon: <Layers className={`w-4 h-4 ${accentIcon}`} />,
               title: `${poolName} Pool`,
@@ -1274,11 +1288,13 @@ export default function InlineActionCard({
                 ? 'Amount Required'
                 : !hasValidMinLp
                   ? 'Quote Required'
+                  : isPriceBlocking
+                    ? 'Review the Price'
                   : lpMode === 'zap'
                     ? 'Confirm 1-Click Zap'
                     : 'Confirm LP Deposit',
               icon: <Layers className={`w-3.5 h-3.5 ${primaryBtnIcon}`} />,
-              onClick: () => onExecuteInline(message.id, actionPayload),
+              onClick: () => onExecuteInline(message.id, { ...actionPayload, data: { ...data, acceptedPoolPrice } }),
               disabled: !canConfirm,
               gradient: primaryBtnGradient,
               style: primaryBtnStyle,
@@ -3056,6 +3072,8 @@ interface ActionCardShellProps {
   details?: React.ReactNode
   /** Pre-confirmation risk notices rendered above the action buttons. */
   warnings?: CopilotActionWarning[]
+  /** A question the user must answer before the primary action. */
+  notice?: React.ReactNode
   primaryAction: {
     label: string
     icon?: React.ReactNode
@@ -3080,6 +3098,7 @@ function ActionCardShell({
   hero,
   details,
   warnings,
+  notice,
   primaryAction,
   secondaryAction,
 }: ActionCardShellProps) {
@@ -3160,6 +3179,8 @@ function ActionCardShell({
           ))}
         </div>
       )}
+
+      {notice}
 
       {/* Action Footer */}
       <div

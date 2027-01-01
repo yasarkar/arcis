@@ -2,12 +2,14 @@ import type { Address } from 'viem'
 import { POOL_CONTRACTS } from '../../config/poolsConfig.js'
 
 /**
- * V4 pools with audited MEV protection (EURC/cirBTC and cirBTC/WETH) only expose deadline-taking entry points:
+ * The four V4 pools with WETH or EURC/cirBTC take a deadline:
  *   swap(tokenIn, tokenOut, amountIn, minOut, deadline)
  *   addLiquidity(amountAIn, amountBIn, minLpShares, deadline)
- * (they revert DeadlineExpired when block.timestamp > deadline). Older pools keep the
- * legacy 4-arg swap / 3-arg addLiquidity, so the deadline shapes are selected per pool here and
- * call sites stay on a single code path.
+ * (they revert DeadlineExpired when block.timestamp > deadline; measured on the deployed pools on
+ * 2027-01-02). USDC/WETH and EURC/WETH also have the shapes without one, but those set their own
+ * deadline when the transaction runs, so they protect against nothing. USDC/EURC and USDC/cirBTC have
+ * only the shapes without a deadline. The shape is selected per pool here and call sites stay on a
+ * single code path.
  */
 
 const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000'
@@ -18,19 +20,18 @@ export const DEFAULT_DEADLINE_TTL_SECONDS = 20 * 60
 /** Upper bound on a TTL so a deadline can never degrade into a "far future" / max-uint value. */
 export const MAX_DEADLINE_TTL_SECONDS = 24 * 60 * 60
 
-/** True for deployed, non-zero V4 pools that require explicit deadlines (EURC/cirBTC and cirBTC/WETH). Case-insensitive. */
+/** True for the deployed pools that take a deadline. Case-insensitive; a zero address is never one. */
 export function poolRequiresExplicitDeadline(poolAddress?: string | null): boolean {
   if (!poolAddress) return false
   const target = poolAddress.toLowerCase()
   if (target === ZERO_ADDRESS) return false
 
-  const eurcCirBtc = String(POOL_CONTRACTS.EURC_CIRBTC_POOL || '').toLowerCase()
-  if (eurcCirBtc && eurcCirBtc !== ZERO_ADDRESS && target === eurcCirBtc) return true
-
-  const cirBtcWeth = String(POOL_CONTRACTS.CIRBTC_WETH_POOL || '').toLowerCase()
-  if (cirBtcWeth && cirBtcWeth !== ZERO_ADDRESS && target === cirBtcWeth) return true
-
-  return false
+  return [
+    POOL_CONTRACTS.WETH_POOL,
+    POOL_CONTRACTS.EURC_WETH_POOL,
+    POOL_CONTRACTS.EURC_CIRBTC_POOL,
+    POOL_CONTRACTS.CIRBTC_WETH_POOL,
+  ].some((address) => String(address || '').toLowerCase() === target)
 }
 
 /**

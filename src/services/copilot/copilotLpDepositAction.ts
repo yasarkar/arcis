@@ -29,6 +29,7 @@ import {
   calculateConstantProductExpectedOut,
   calculatePoolShare,
   calculateStableSwapExpectedOut,
+  firstDepositLpShares,
 } from '../../utils/poolMath'
 import { recordClientSwapVolume } from '../../utils/poolVolumeUtils'
 import {
@@ -37,8 +38,9 @@ import {
   buildPoolSwapCall,
   buildPoolSwapUcwCall,
 } from '../pools/poolDeadline'
+import { blocksPoolAction, poolPriceMessage } from '../pools/poolPriceCheck'
 import { estimateSafeGas, requireDeployed } from '../pools/poolUtils'
-import { computeExpectedLpShares } from './copilotLpQuote'
+import { checkLpDepositPrice, computeExpectedLpShares } from './copilotLpQuote'
 import { resolveArcActualFeeUsdc } from '../arcGasService'
 import { getResilientPublicClient } from '../rpc'
 import type { InlineExecutionReceipt } from '../../types/sessionKey'
@@ -228,12 +230,26 @@ export async function executeCopilotLpDepositAction(
     return failedActionReceipt('deposit', 'Zap Unavailable', `${pool.name} has zero reserves; 1-Click Zap requires active pool liquidity.`, startTime)
   }
 
+  // The pool price must be close to the live market, or the user accepted exactly this price on the card.
+  const priceCheck = await checkLpDepositPrice(pool, reserveA, reserveB, amountAUnits, amountBUnits)
+  if (priceCheck && blocksPoolAction(priceCheck, data.acceptedPoolPrice)) {
+    if (onProgress) onProgress('failed')
+    return failedActionReceipt(
+      'deposit',
+      'Pool Price Not Accepted',
+      `${poolPriceMessage(priceCheck, tokenA.symbol, tokenB.symbol)} No transaction was sent. Request a fresh quote and accept the price on the card, or use the Pools tab.`,
+      startTime
+    )
+  }
+
   // Helper to compute live minLpShares and enforce >= approvedMinLpRaw on Dual deposits
   const liveDualMinLp =
-    lpMode === 'dual' && POOL_VERSION_V4 && totalLp > 0n
-      ? poolMinLpShares(computeExpectedLpShares(pool, reserveA, reserveB, totalLp, amountAUnits, amountBUnits), slipBps)
+    lpMode === 'dual' && POOL_VERSION_V4
+      ? totalLp > 0n
+        ? poolMinLpShares(computeExpectedLpShares(pool, reserveA, reserveB, totalLp, amountAUnits, amountBUnits), slipBps)
+        : firstDepositLpShares(pool.id, amountAUnits, amountBUnits)
       : 0n
-  if (lpMode === 'dual' && POOL_VERSION_V4 && totalLp > 0n) {
+  if (lpMode === 'dual' && POOL_VERSION_V4) {
     if (liveDualMinLp <= 0n) {
       if (onProgress) onProgress('failed')
       return failedActionReceipt('deposit', 'Slippage Guard Unavailable', 'Could not compute a safe minimum LP-shares guard from live reserves; no transaction was sent.', startTime)

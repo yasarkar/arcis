@@ -25,6 +25,7 @@ import {
   analyzeDualDepositBalance,
   calculatePoolShare,
   DUAL_DEPOSIT_DONATION_BLOCK_PCT,
+  firstDepositLpShares,
 } from '../../utils/poolMath'
 import { recordClientSwapVolume } from '../../utils/poolVolumeUtils'
 import {
@@ -35,6 +36,43 @@ import {
 } from './poolDeadline'
 import { poolsLog, type PoolExecutionContext, type UserPoolPosition } from './poolTypes'
 import { approvedPoolMinOut, computeMinLpShares, estimateSafeGas, expectedPoolSwapOut, requireDeployed } from './poolUtils'
+
+/**
+ * Live reserves and LP supply of a pool. A failed read stops the deposit: as a zero it would look
+ * like an empty pool, and as an older value it would set the wrong minimum.
+ */
+async function readPoolState(
+  ctx: PoolExecutionContext,
+  poolAddress: Address,
+  tokenADecimals: number,
+  counterDecimals: number,
+  outcome: string
+) {
+  const read = (functionName: 'reserveA' | 'reserveB' | 'totalLp') =>
+    resilientReadContract(ctx.publicClient, { address: poolAddress, abi: STABLE_SWAP_ABI, functionName }) as Promise<bigint>
+  let values: [bigint, bigint, bigint]
+  try {
+    values = await Promise.all([read('reserveA'), read('reserveB'), read('totalLp')])
+  } catch (error) {
+    poolsLog.warn('Live pool state is unreadable before a deposit:', error)
+    throw new Error(`Could not read the live pool reserves. ${outcome} Please retry in a moment.`)
+  }
+  const [reserveARaw, reserveBRaw, totalLpRaw] = values
+  return {
+    reserveARaw,
+    reserveBRaw,
+    totalLpRaw,
+    state: {
+      ...(ctx.onchainPoolState || {}),
+      [poolAddress]: {
+        ...(ctx.onchainPoolState?.[poolAddress] || {}),
+        reserveA: formatUnits(reserveARaw, tokenADecimals),
+        reserveB: formatUnits(reserveBRaw, counterDecimals),
+        totalLp: formatUnits(totalLpRaw, 18),
+      },
+    },
+  }
+}
 
 /**
  * Standard deposit (Yield Vault & Gateway Settlement Pool)
@@ -276,22 +314,7 @@ export async function executeZapIn(
   const counterDecimals = counterToken?.decimals ?? (pool.id === 'usdc-cirbtc-pool' ? 8 : pool.id === 'usdc-weth-pool' ? 18 : 6)
   const tokenADecimals = pool.tokens[0]?.decimals ?? 6
 
-  const [resA, resB] = await Promise.all([
-    publicClient
-      .readContract({
-        address: poolAddress,
-        abi: STABLE_SWAP_ABI,
-        functionName: 'reserveA',
-      })
-      .catch(() => 0n),
-    publicClient
-      .readContract({
-        address: poolAddress,
-        abi: STABLE_SWAP_ABI,
-        functionName: 'reserveB',
-      })
-      .catch(() => 0n),
-  ])
+  const { reserveARaw: resA, reserveBRaw: resB } = await readPoolState(ctx, poolAddress, tokenADecimals, counterDecimals, 'Nothing was deposited into the pool.')
 
   if (resA === 0n || resB === 0n) {
     throw new Error(
@@ -360,27 +383,7 @@ export async function executeZapIn(
       throw new Error('Failed to receive counter token from AMM swap output.')
     }
 
-    let freshPoolState = onchainPoolState
-    try {
-      const [freshReserveA, freshReserveB, freshTotalLp] = await Promise.all([
-        resilientReadContract(publicClient, { address: poolAddress, abi: STABLE_SWAP_ABI, functionName: 'reserveA' }).catch(() => 0n),
-        resilientReadContract(publicClient, { address: poolAddress, abi: STABLE_SWAP_ABI, functionName: 'reserveB' }).catch(() => 0n),
-        resilientReadContract(publicClient, { address: poolAddress, abi: STABLE_SWAP_ABI, functionName: 'totalLp' }).catch(() => 0n),
-      ])
-      if ((freshTotalLp as bigint) > 0n) {
-        freshPoolState = {
-          ...(onchainPoolState || {}),
-          [poolAddress]: {
-            ...(onchainPoolState?.[poolAddress] || {}),
-            reserveA: formatUnits(freshReserveA as bigint, 6),
-            reserveB: formatUnits(freshReserveB as bigint, counterDecimals),
-            totalLp: formatUnits(freshTotalLp as bigint, 18),
-          },
-        }
-      }
-    } catch (freshErr) {
-      console.warn('[zapIn] Note: using cached reserves for minLpShares:', freshErr)
-    }
+    const { state: freshPoolState } = await readPoolState(ctx, poolAddress, tokenADecimals, counterDecimals, `Your ${counterToken?.symbol || 'counter token'} from the swap is in your wallet and no liquidity was added.`)
 
     const minLpShares = computeMinLpShares(
       pool,
@@ -528,27 +531,7 @@ export async function executeZapIn(
       throw new Error('Failed to receive counter token from AMM swap output.')
     }
 
-    let freshPoolState = onchainPoolState
-    try {
-      const [freshReserveA, freshReserveB, freshTotalLp] = await Promise.all([
-        resilientReadContract(publicClient, { address: poolAddress, abi: STABLE_SWAP_ABI, functionName: 'reserveA' }).catch(() => 0n),
-        resilientReadContract(publicClient, { address: poolAddress, abi: STABLE_SWAP_ABI, functionName: 'reserveB' }).catch(() => 0n),
-        resilientReadContract(publicClient, { address: poolAddress, abi: STABLE_SWAP_ABI, functionName: 'totalLp' }).catch(() => 0n),
-      ])
-      if ((freshTotalLp as bigint) > 0n) {
-        freshPoolState = {
-          ...(onchainPoolState || {}),
-          [poolAddress]: {
-            ...(onchainPoolState?.[poolAddress] || {}),
-            reserveA: formatUnits(freshReserveA as bigint, 6),
-            reserveB: formatUnits(freshReserveB as bigint, counterDecimals),
-            totalLp: formatUnits(freshTotalLp as bigint, 18),
-          },
-        }
-      }
-    } catch (freshErr) {
-      console.warn('[zapIn UCW] Note: using cached reserves for minLpShares:', freshErr)
-    }
+    const { state: freshPoolState } = await readPoolState(ctx, poolAddress, tokenADecimals, counterDecimals, `Your ${counterToken?.symbol || 'counter token'} from the swap is in your wallet and no liquidity was added.`)
 
     await approveToken(POOL_CONTRACTS.USDC, poolAddress, poolRemainingUsdc)
     await approveToken(counterTokenAddress, poolAddress, actualCounterAmount)
@@ -704,27 +687,7 @@ export async function executeZapIn(
     throw new Error('Failed to receive counter token from AMM swap output.')
   }
 
-  let freshPoolState = onchainPoolState
-  try {
-    const [freshReserveA, freshReserveB, freshTotalLp] = await Promise.all([
-      resilientReadContract(publicClient, { address: poolAddress, abi: STABLE_SWAP_ABI, functionName: 'reserveA' }).catch(() => 0n),
-      resilientReadContract(publicClient, { address: poolAddress, abi: STABLE_SWAP_ABI, functionName: 'reserveB' }).catch(() => 0n),
-      resilientReadContract(publicClient, { address: poolAddress, abi: STABLE_SWAP_ABI, functionName: 'totalLp' }).catch(() => 0n),
-    ])
-    if ((freshTotalLp as bigint) > 0n) {
-      freshPoolState = {
-        ...(onchainPoolState || {}),
-        [poolAddress]: {
-          ...(onchainPoolState?.[poolAddress] || {}),
-          reserveA: formatUnits(freshReserveA as bigint, tokenADecimals),
-          reserveB: formatUnits(freshReserveB as bigint, counterDecimals),
-          totalLp: formatUnits(freshTotalLp as bigint, 18),
-        },
-      }
-    }
-  } catch (freshErr) {
-    console.warn('[zapIn] Note: using cached reserves for minLpShares:', freshErr)
-  }
+  const { state: freshPoolState } = await readPoolState(ctx, poolAddress, tokenADecimals, counterDecimals, `Your ${counterToken?.symbol || 'counter token'} from the swap is in your wallet and no liquidity was added.`)
 
   await approveToken(POOL_CONTRACTS.USDC, poolAddress, poolRemainingUsdc)
   await approveToken(counterTokenAddress, poolAddress, actualCounterAmount)
@@ -895,32 +858,16 @@ export async function executeDepositDual(
   const amountB = parseUnits(amountBStr, counterDecimals)
   const counterTokenAddress = (counterToken?.address || (pool.id === 'usdc-weth-pool' || pool.id === 'eurc-weth-pool' || pool.id === 'cirbtc-weth-pool' ? POOL_CONTRACTS.WETH : (pool.id === 'usdc-cirbtc-pool' || pool.id === 'eurc-cirbtc-pool') ? POOL_CONTRACTS.cirBTC : POOL_CONTRACTS.EURC)) as `0x${string}`
 
-  let freshPoolState = onchainPoolState
-  try {
-    const [freshReserveA, freshReserveB, freshTotalLp] = await Promise.all([
-      resilientReadContract(publicClient, { address: poolAddress, abi: STABLE_SWAP_ABI, functionName: 'reserveA' }).catch(() => 0n),
-      resilientReadContract(publicClient, { address: poolAddress, abi: STABLE_SWAP_ABI, functionName: 'reserveB' }).catch(() => 0n),
-      resilientReadContract(publicClient, { address: poolAddress, abi: STABLE_SWAP_ABI, functionName: 'totalLp' }).catch(() => 0n),
-    ])
-    if ((freshTotalLp as bigint) > 0n) {
-      freshPoolState = {
-        ...(onchainPoolState || {}),
-        [poolAddress]: {
-          ...(onchainPoolState?.[poolAddress] || {}),
-          reserveA: formatUnits(freshReserveA as bigint, tokenADecimals),
-          reserveB: formatUnits(freshReserveB as bigint, counterDecimals),
-          totalLp: formatUnits(freshTotalLp as bigint, 18),
-        },
-      }
-    }
-  } catch (freshErr) {
-    console.warn('[depositDual] Note: using cached reserves for minLpShares:', freshErr)
-  }
-
-  const minLpShares = computeMinLpShares(pool, poolAddress, freshPoolState, amountA, amountB, counterDecimals, _slippage)
-  const previewTotalLpRaw = freshPoolState?.[poolAddress]?.totalLp ? parseUnits(freshPoolState[poolAddress].totalLp, 18) : 0n
-  if (minLpShares <= 0n && previewTotalLpRaw > 0n) {
-    throw new Error('Unable to compute a safe minimum LP-shares guard from live pool reserves. Please refresh and retry so liquidity is added with slippage protection.')
+  const { state: freshPoolState, totalLpRaw } = await readPoolState(ctx, poolAddress, tokenADecimals, counterDecimals, 'No transaction was sent.')
+  const minLpShares = !POOL_VERSION_V4
+    ? 0n
+    : totalLpRaw > 0n
+      ? computeMinLpShares(pool, poolAddress, freshPoolState, amountA, amountB, counterDecimals, _slippage)
+      : firstDepositLpShares(poolId, amountA, amountB)
+  if (POOL_VERSION_V4 && minLpShares <= 0n) {
+    throw new Error(totalLpRaw > 0n
+      ? 'Unable to compute a safe minimum LP-shares guard from live pool reserves. Please refresh and retry so liquidity is added with slippage protection.'
+      : 'These amounts are too small for the first deposit into this pool. Enter larger amounts and retry.')
   }
 
   {
