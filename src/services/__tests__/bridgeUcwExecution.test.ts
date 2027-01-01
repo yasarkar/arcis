@@ -22,7 +22,7 @@ import {
   canUcwBridgeTokenFrom,
 } from '../bridgeUcwService'
 import * as rpcModule from '../rpc'
-import { USDC_ADDRESSES, EURC_ADDRESSES, GATEWAY_DOMAINS } from '../../config/gatewayConfig'
+import { USDC_ADDRESSES, GATEWAY_DOMAINS } from '../../config/gatewayConfig'
 import { decodeEventLog, encodeAbiParameters, encodeEventTopics, parseUnits } from 'viem'
 
 function successfulReceipt(hash: string) {
@@ -44,13 +44,11 @@ describe('bridgeUcwService Multi-Chain CCTP V2 Tests', () => {
       }
     })
 
-    it('offers EURC only where the token is deployed on the source chain', () => {
-      expect(canUcwBridgeTokenFrom('Arc_Testnet', 'EURC')).toBe(true)
-      expect(canUcwBridgeTokenFrom('Ethereum_Sepolia', 'EURC')).toBe(true)
-      expect(canUcwBridgeTokenFrom('Base_Sepolia', 'EURC')).toBe(true)
-      // No EURC in the registry for these chains, so nothing could be approved.
-      expect(canUcwBridgeTokenFrom('Polygon_Amoy_Testnet', 'EURC')).toBe(false)
-      expect(canUcwBridgeTokenFrom('Sei_Testnet', 'EURC')).toBe(false)
+    it('never offers EURC, which the CCTP v2 minter refuses to burn', () => {
+      for (const chain of ['Arc_Testnet', 'Ethereum_Sepolia', 'Base_Sepolia', 'Optimism_Sepolia', 'Arc']) {
+        expect(getBridgeTokenAddress(chain, 'EURC')).toBeTruthy()
+        expect(canUcwBridgeTokenFrom(chain, 'EURC')).toBe(false)
+      }
     })
 
     it('offers the CCTP-X tokens where they are deployed', () => {
@@ -867,11 +865,8 @@ describe('bridgeUcwService Multi-Chain CCTP V2 Tests', () => {
     })
   })
 
-  // Circle carries USDC *and* EURC over standard CCTP v2, so the UCW path only
-  // had to stop hardcoding the USDC address and its 6-decimal assumption. These
-  // pin that: the same burn must move the selected token, and a token with no
-  // deployment on the source chain must fail before any challenge is raised.
-  describe('CCTP v2 token parameterisation (EURC)', () => {
+  // The CCTP v2 path burns USDC only; any other token must fail before a challenge is raised.
+  describe('CCTP v2 token guard', () => {
     const mockExecuteContract = vi.fn()
 
     const FORWARD_QUOTE = [{
@@ -897,118 +892,42 @@ describe('bridgeUcwService Multi-Chain CCTP V2 Tests', () => {
       vi.unstubAllGlobals()
     })
 
-    it('burns EURC through its own contract instead of the USDC address', async () => {
-      const eurcOnArc = getBridgeTokenAddress('Arc_Testnet', 'EURC')
-      expect(eurcOnArc).toBeTruthy()
-      expect(eurcOnArc).not.toBe(ARC_USDC_ADDRESS)
-
-      vi.spyOn(rpcModule, 'getResilientPublicClient').mockReturnValue({} as any)
-      vi.spyOn(rpcModule, 'resilientReadContract').mockResolvedValue(parseUnits('500', 6))
-      vi.spyOn(rpcModule, 'resilientWaitForReceipt').mockResolvedValue(successfulReceipt(`0x${'e'.repeat(64)}`) as any)
-      mockExecuteContract.mockResolvedValue({ success: true, txHash: `0x${'e'.repeat(64)}` })
-
-      await executeUcwBridgeTransfer({
-        amount: '25',
-        tokenSymbol: 'EURC',
-        sourceChain: 'Arc_Testnet',
-        destChain: 'Base_Sepolia',
-        recipientAddress: '0x9999999999999999999999999999999999999999',
-        connectedAddress: '0x1234567890123456789012345678901234567890',
-        executeUcwContract: mockExecuteContract,
-      })
-
-      expect(mockExecuteContract).toHaveBeenCalledTimes(1)
-      const call = mockExecuteContract.mock.calls[0][0]
-      expect(call.contractAddress).toBe(CCTP_TOKEN_MESSENGER_TESTNET)
-      // Index 3 is burnToken: it must be the EURC contract, never USDC.
-      expect(call.abiParameters[3]).toBe(eurcOnArc)
-      expect(call.abiParameters[3]).not.toBe(ARC_USDC_ADDRESS)
-      // EURC is 6 decimals, quoted as such rather than assumed.
-      expect(call.abiParameters[0]).toBe(parseUnits('25', 6).toString())
+    it('refuses EURC in both modes before any quote, approval or burn', async () => {
+      for (const [sourceChain, destChain, mode] of [
+        ['Arc_Testnet', 'Base_Sepolia', 'testnet'],
+        ['Base_Sepolia', 'Arc_Testnet', 'testnet'],
+        ['Arc', 'Base', 'mainnet'],
+      ] as const) {
+        await expect(
+          executeUcwBridgeTransfer({
+            amount: '25',
+            tokenSymbol: 'EURC',
+            sourceChain,
+            destChain,
+            recipientAddress: '0x9999999999999999999999999999999999999999',
+            connectedAddress: '0x1234567890123456789012345678901234567890',
+            mode,
+            executeUcwContract: mockExecuteContract,
+          })
+        ).rejects.toThrow(/EURC cannot be bridged with a Circle wallet/)
+      }
+      expect(fetch).not.toHaveBeenCalled()
+      expect(mockExecuteContract).not.toHaveBeenCalled()
     })
 
-    it('approves the EURC contract itself and names EURC in the approve copy', async () => {
-      const eurcOnBase = getBridgeTokenAddress('Base_Sepolia', 'EURC')
-      expect(eurcOnBase).toBeTruthy()
-
-      vi.spyOn(rpcModule, 'getResilientPublicClient').mockReturnValue({} as any)
-      vi.spyOn(rpcModule, 'resilientReadContract').mockResolvedValue(0n)
-      vi.spyOn(rpcModule, 'resilientWaitForReceipt')
-        .mockResolvedValueOnce(successfulReceipt(`0x${'f'.repeat(64)}`) as any)
-        .mockResolvedValueOnce(successfulReceipt(`0x${'1'.repeat(64)}`) as any)
-      mockExecuteContract
-        .mockResolvedValueOnce({ success: true, txHash: `0x${'f'.repeat(64)}` })
-        .mockResolvedValueOnce({ success: true, txHash: `0x${'1'.repeat(64)}` })
-
-      await executeUcwBridgeTransfer({
-        amount: '10',
-        tokenSymbol: 'EURC',
-        sourceChain: 'Base_Sepolia',
-        destChain: 'Arc_Testnet',
-        recipientAddress: '0x2222222222222222222222222222222222222222',
-        connectedAddress: '0x1234567890123456789012345678901234567890',
-        executeUcwContract: mockExecuteContract,
-      })
-
-      expect(mockExecuteContract).toHaveBeenCalledTimes(2)
-      expect(mockExecuteContract.mock.calls[0][0].contractAddress).toBe(eurcOnBase)
-      expect(mockExecuteContract.mock.calls[0][0].contractAddress).not.toBe(USDC_ADDRESSES['Base_Sepolia'])
-      expect(mockExecuteContract.mock.calls[0][0].abiFunctionSignature).toBe('approve(address,uint256)')
-      expect(mockExecuteContract.mock.calls[1][0].abiParameters[3]).toBe(eurcOnBase)
-    })
-
-    it('reports an EURC approval rejection as EURC, not USDC', async () => {
-      vi.spyOn(rpcModule, 'getResilientPublicClient').mockReturnValue({} as any)
-      vi.spyOn(rpcModule, 'resilientReadContract').mockResolvedValue(0n)
-      mockExecuteContract.mockResolvedValue({ success: false })
-
-      await expect(
-        executeUcwBridgeTransfer({
-          amount: '10',
-          tokenSymbol: 'EURC',
-          sourceChain: 'Base_Sepolia',
-          destChain: 'Arc_Testnet',
-          recipientAddress: '0x2222222222222222222222222222222222222222',
-          connectedAddress: '0x1234567890123456789012345678901234567890',
-          executeUcwContract: mockExecuteContract,
-        })
-      ).rejects.toThrow(/EURC spending approval was rejected/)
-    })
-
-    it('validates the amount against the selected token and its decimals', async () => {
+    it('validates the amount against the token decimals', async () => {
       await expect(
         executeUcwBridgeTransfer({
           amount: '1.1234567',
-          tokenSymbol: 'EURC',
+          tokenSymbol: 'USDC',
           sourceChain: 'Arc_Testnet',
           destChain: 'Base_Sepolia',
           recipientAddress: '0x9999999999999999999999999999999999999999',
           connectedAddress: '0x1234567890123456789012345678901234567890',
           executeUcwContract: mockExecuteContract,
         })
-      ).rejects.toThrow(/valid EURC amount \(up to 6 decimals\)/)
+      ).rejects.toThrow(/valid USDC amount \(up to 6 decimals\)/)
       expect(mockExecuteContract).not.toHaveBeenCalled()
-    })
-
-    it('refuses a token with no deployment on the source chain before any challenge', async () => {
-      const saved = EURC_ADDRESSES['Base_Sepolia']
-      delete EURC_ADDRESSES['Base_Sepolia']
-      try {
-        await expect(
-          executeUcwBridgeTransfer({
-            amount: '10',
-            tokenSymbol: 'EURC',
-            sourceChain: 'Base_Sepolia',
-            destChain: 'Arc_Testnet',
-            recipientAddress: '0x2222222222222222222222222222222222222222',
-            connectedAddress: '0x1234567890123456789012345678901234567890',
-            executeUcwContract: mockExecuteContract,
-          })
-        ).rejects.toThrow(/EURC is not deployed on Base_Sepolia/)
-        expect(mockExecuteContract).not.toHaveBeenCalled()
-      } finally {
-        if (saved) EURC_ADDRESSES['Base_Sepolia'] = saved
-      }
     })
 
     it('still defaults to USDC when no token is supplied', async () => {
@@ -1055,31 +974,13 @@ describe('bridgeUcwService Multi-Chain CCTP V2 Tests', () => {
       expect(mockExecuteContract).not.toHaveBeenCalled()
     })
 
-    it('blocks Mainnet UCW EURC from offering or quoting the USDC burn-fee endpoint', async () => {
+    it('never quotes the USDC burn-fee endpoint for Mainnet EURC', async () => {
       const fetchMock = vi.fn()
       vi.stubGlobal('fetch', fetchMock)
 
-      expect(canUcwBridgeTokenFrom('Arc', 'EURC')).toBe(false)
-      expect(canUcwBridgeTokenFrom('Arc', 'USDC')).toBe(true)
       expect(await fetchCctpForwardQuote('Arc', 'Base', 1000, { tokenSymbol: 'EURC' })).toBeNull()
       expect(await fetchCctpFastFeeBps('Arc', 'Base', { tokenSymbol: 'EURC' })).toBeNull()
       expect(fetchMock).not.toHaveBeenCalled()
-
-      await expect(
-        executeUcwBridgeTransfer({
-          amount: '25',
-          tokenSymbol: 'EURC',
-          sourceChain: 'Arc',
-          destChain: 'Base',
-          recipientAddress: '0x9999999999999999999999999999999999999999',
-          connectedAddress: '0x1234567890123456789012345678901234567890',
-          mode: 'mainnet',
-          executeUcwContract: mockExecuteContract,
-        })
-      ).rejects.toThrow(/Mainnet EURC bridging via Circle UCW is not supported/)
-
-      expect(fetchMock).not.toHaveBeenCalled()
-      expect(mockExecuteContract).not.toHaveBeenCalled()
     })
 
     it('attaches burnTxHash on non-reverted receipt timeout (and omits it on revert) to prevent UCW double-burns', async () => {

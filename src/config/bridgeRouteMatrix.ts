@@ -164,7 +164,9 @@ export interface NonUsdcTokenDeployments {
 }
 
 /**
- * Measured registry deployments (sandbox host, 2026-11-21).
+ * Measured registry deployments (sandbox host, 2027-01-01). EURC is also listed on
+ * Cronos (32) and Plasma (33) Testnet, but the SDK does not mark those chains
+ * CCTP-X eligible, so no route exists there.
  */
 export const NON_USDC_TOKEN_DEPLOYMENTS: Readonly<
   Record<NonUsdcBridgeToken, NonUsdcTokenDeployments>
@@ -172,7 +174,7 @@ export const NON_USDC_TOKEN_DEPLOYMENTS: Readonly<
   EURC: {
     tokenId: '0x2587821a0ee7daa174b95436b5dab1731cfa1844775b010217d3c0dd02a4eecd',
     decimals: 6,
-    domains: [0, 1, 6, 14, 21, 26],
+    domains: [0, 1, 2, 6, 14, 21, 26, 32, 33],
   },
   WETH: {
     tokenId: '0xaa3cf4df2d82ec4b91da19afe54d414f637d068fe9cd52ba5e0e7e0d94f9eac8',
@@ -298,19 +300,16 @@ export function isBridgeRouteSupported(token: string, fromChain: string, toChain
 /**
  * Which on-chain mechanism a Circle-UCW direct bridge must use for `token`.
  *
- * Circle splits non-USDC bridging across two contracts, and the split is not
- * optional (App Kit states it directly: "USDC and EURC bridging continues to use
- * CCTP v2 (`cctp.v2.*`) actions, not CCTPx"):
- *
- *   • `cctp-v2` — `TokenMessengerV2.depositForBurn(WithHook)` with the token's
- *     own ERC-20 address and decimals. Carries USDC and EURC.
+ *   • `cctp-v2` — `TokenMessengerV2.depositForBurn(WithHook)`. Carries USDC.
  *   • `cctpx` — `crossChainTransfer` on the chain's CrossChainTokenService
  *     (`cctpx.serviceAddress`), which needs the token's bytes32 registry id, a
  *     per-token manager approval, an IRIS-signed fee quote and the fee as
- *     `msg.value`. Carries the custom/ownerless tokens, wETH and cirBTC.
+ *     `msg.value`. Carries wETH and cirBTC.
  *
  * `null` means neither can carry it, so the token must not be offered on this
- * signer path at all.
+ * signer path at all. EURC is `null`: the Testnet `TokenMinterV2` has no burn
+ * limit for it, so a simulated `depositForBurn` reverts with `Burn token not
+ * supported` (2027-01-01), and on Mainnet Circle quotes that burn for USDC only.
  */
 export type UcwBridgeMechanism = 'cctp-v2' | 'cctpx'
 
@@ -320,9 +319,18 @@ export function getUcwBridgeMechanism(token: string): UcwBridgeMechanism | null 
   // challenges, so the auto-wrap tier is never available on that signer path.
   if ((token ?? '').trim().toUpperCase() === 'ETH') return null
   const normalized = normalizeMatrixToken(token)
-  if (normalized === 'USDC' || normalized === 'EURC') return 'cctp-v2'
+  if (normalized === 'USDC') return 'cctp-v2'
   if (normalized === 'WETH' || normalized === 'cirBTC') return 'cctpx'
   return null
+}
+
+/** The pair rule for a Circle-UCW direct bridge: the route exists and the wallet has a mechanism for the token. */
+export function isUcwBridgeRouteSupported(
+  token: string,
+  fromChain: string,
+  toChain: string
+): boolean {
+  return getUcwBridgeMechanism(token) !== null && isBridgeRouteSupported(token, fromChain, toChain)
 }
 
 /** Whether the Circle-UCW direct bridge path can carry `token` at all. */

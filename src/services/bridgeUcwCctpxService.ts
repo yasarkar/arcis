@@ -477,7 +477,7 @@ export async function planUcwCctpxTransfer(
   const token = normalizeMatrixToken(params.tokenSymbol)
   const mechanism = getUcwBridgeMechanism(token)
   if (mechanism === null) {
-    throw new Error(`${params.tokenSymbol} is not a Circle-supported bridge token.`)
+    throw new Error(`${params.tokenSymbol} cannot be bridged with a Circle wallet.`)
   }
   if (mechanism === 'cctp-v2') {
     throw new Error(

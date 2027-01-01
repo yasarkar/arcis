@@ -78,6 +78,7 @@ import {
 import {
   getUcwBridgeMechanism,
   isBridgeRouteSupported,
+  isUcwBridgeRouteSupported,
 } from '../config/bridgeRouteMatrix'
 import {
   getChainSupportedTokens,
@@ -369,7 +370,9 @@ export default function BridgeModal({
   const isUcwCctpxRoute =
     isUcwDirect && getUcwBridgeMechanism(selectedToken) === 'cctpx'
 
-  const isCurrentBridgeRouteSupported = isBridgeRouteSupported(selectedToken, sourceChain, destChain)
+  const isCurrentBridgeRouteSupported = isUcwDirect
+    ? isUcwBridgeRouteSupported(selectedToken, sourceChain, destChain)
+    : isBridgeRouteSupported(selectedToken, sourceChain, destChain)
 
   const {
     targetChain: bridgeTargetChain,

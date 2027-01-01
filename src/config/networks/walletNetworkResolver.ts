@@ -19,7 +19,7 @@ import {
   filterBridgeableTokens,
   filterReachableDestinations,
   filterReachableSources,
-  getUcwBridgeMechanism,
+  isUcwBridgeRouteSupported,
 } from '../bridgeRouteMatrix.js'
 import { isCircleUcwChain } from '../../utils/circleBlockchain.js'
 import { CHAIN_NATIVE_MAP, getCleanNativeTokenName } from '../../utils/tokenUtils.js'
@@ -193,6 +193,15 @@ export function getWalletSupportedChains(params: GetWalletSupportedChainsParams)
       side === 'source'
         ? filterReachableSources(token, pairedChain, walletFiltered)
         : filterReachableDestinations(token, pairedChain, walletFiltered)
+    if (authSource === 'ucw' && mode === 'direct') {
+      return prioritizeArcFirst(
+        routeFiltered.filter((key) =>
+          side === 'source'
+            ? isUcwBridgeRouteSupported(token, key, pairedChain)
+            : isUcwBridgeRouteSupported(token, pairedChain, key)
+        )
+      )
+    }
     return prioritizeArcFirst(routeFiltered)
   }
 
@@ -282,7 +291,7 @@ export function getChainSupportedTokens(
       : getBridgeSelectableChainsForMode(net.testnet ? 'testnet' : 'mainnet')
     const reachable = filterBridgeableTokens(bridgeCandidates, chainKey, universe).filter((sym) => {
       if (authSource === 'ucw') {
-        return getUcwBridgeMechanism(sym) !== null && (sym === 'ETH' ? false : Boolean(net.tokens[sym]))
+        return universe.some((candidate) => isUcwBridgeRouteSupported(sym, chainKey, candidate))
       }
       return true
     })

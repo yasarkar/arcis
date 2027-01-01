@@ -275,20 +275,20 @@ describe('planUcwCctpxTransfer', () => {
   })
 
   describe('rejections', () => {
-    it('refuses tokens that belong to the CCTP v2 mechanism', async () => {
+    it('refuses tokens that do not belong to the CCTP-X mechanism', async () => {
       const { deps } = stubDeps()
       await expect(planUcwCctpxTransfer(baseParams({ tokenSymbol: 'USDC' }), deps)).rejects.toThrow(
         /moves over CCTP v2/
       )
       await expect(planUcwCctpxTransfer(baseParams({ tokenSymbol: 'EURC' }), deps)).rejects.toThrow(
-        /moves over CCTP v2/
+        /cannot be bridged with a Circle wallet/
       )
     })
 
     it('refuses a token Circle does not carry', async () => {
       const { deps } = stubDeps()
       await expect(planUcwCctpxTransfer(baseParams({ tokenSymbol: 'WBTC' }), deps)).rejects.toThrow(
-        /not a Circle-supported bridge token/
+        /cannot be bridged with a Circle wallet/
       )
     })
 
