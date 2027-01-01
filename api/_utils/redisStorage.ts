@@ -41,8 +41,12 @@ function memoryStoreSet(key: string, entry: { value: string; expiresAt?: number 
 }
 
 let ioredisClient: any = null
-let ioredisAttempted = false
 let ioredisAvailable = false
+let ioredisConnecting: Promise<any> | null = null
+let ioredisRetryAt = 0
+
+/** After a failed or lost connection the next attempt waits this long; until then memory answers. */
+const IOREDIS_RETRY_MS = 30_000
 
 // ARC-016: a remote driver being unreachable is expected on a memory-only deployment, so failing
 // silently would hide a real outage — but warning on every probe would flood the log. Report the
@@ -97,34 +101,45 @@ async function execRest(command: any[]): Promise<any> {
   }
 }
 
+/** Connects on first use and again after a lost connection, so one error never ends shared storage. */
 async function getIoredisClient(): Promise<any> {
-  if (ioredisAttempted) {
-    return ioredisAvailable ? ioredisClient : null
-  }
-  ioredisAttempted = true
+  if (ioredisAvailable) return ioredisClient
+  if (ioredisConnecting) return ioredisConnecting
+  if (Date.now() < ioredisRetryAt) return null
+  ioredisConnecting = connectIoredis().finally(() => {
+    ioredisConnecting = null
+    if (!ioredisAvailable) ioredisRetryAt = Date.now() + IOREDIS_RETRY_MS
+  })
+  return ioredisConnecting
+}
 
-  const redisUrl = getEnv('REDIS_URL') || getEnv('KV_URL') || 'redis://127.0.0.1:6379'
+async function connectIoredis(): Promise<any> {
+  const configuredUrl = getEnv('REDIS_URL') || getEnv('KV_URL')
+  const redisUrl = configuredUrl || 'redis://127.0.0.1:6379'
   try {
     const { Redis } = await import('ioredis')
-    ioredisClient = new Redis(redisUrl, {
+    const client: any = new Redis(redisUrl, {
       maxRetriesPerRequest: 1,
       connectTimeout: 4000,
       lazyConnect: true,
       retryStrategy: () => null,
       tls: redisUrl.startsWith('rediss://') ? { rejectUnauthorized: true } : undefined,
     })
-
-    ioredisClient.on('error', () => {
+    const lost = (err?: unknown) => {
+      if (configuredUrl) noteDriverFailure('connection (ioredis)', err ?? 'connection closed')
+      if (ioredisClient !== client) return
       ioredisAvailable = false
-    })
-
-    await ioredisClient.connect().catch(() => {
-      ioredisAvailable = false
-    })
-
-    ioredisAvailable = ioredisClient.status === 'ready' || ioredisClient.status === 'connect'
-    return ioredisAvailable ? ioredisClient : null
-  } catch {
+      ioredisRetryAt = Date.now() + IOREDIS_RETRY_MS
+    }
+    ioredisClient?.disconnect?.()
+    client.on('error', lost)
+    client.on('end', () => lost())
+    ioredisClient = client
+    await client.connect()
+    ioredisAvailable = client.status === 'ready' || client.status === 'connect'
+    return ioredisAvailable ? client : null
+  } catch (err) {
+    if (configuredUrl) noteDriverFailure('connection (ioredis)', err)
     ioredisAvailable = false
     return null
   }

@@ -1,7 +1,8 @@
+import { poolImageUrl } from '../../src/utils/poolImageUrl.js'
 import { collectPages, morphoPages } from '../_utils/defiPages.js'
 import { BoundedMap, defiFetch, incomplete, forced } from '../_utils/defiRead.js'
 import { tokenPrice } from '../_utils/defiPrices.js'
-import { catalog, privateResponse } from '../_utils/defiCatalog.js'
+import { catalog, limitPoolRequest, privateResponse } from '../_utils/defiCatalog.js'
 // api/earn.ts
 // Server-side read proxy for Circle App Kit Earn vault discovery (Arc Mainnet).
 // Keeps both Circle API keys strictly server-side (App Kit rejects API keys passed from browsers)
@@ -19,8 +20,6 @@ const MORPHO_TOKEN_CACHE_TTL_MS = 24 * 60 * 60 * 1000 // Immutable token symbol 
 const MORPHO_PERF_CACHE_TTL_MS = 60 * 1000 // User position performance snapshot
 const MORPHO_REST_ORIGIN = 'https://api.morpho.org'
 const ALLOWED_CHAINS = new Set(['Arc', 'Arc_Testnet'])
-const ALLOWED_SORT_BY = new Set(['apy', 'tvl', 'name'])
-
 
 interface MorphoVaultMeta {
   creationTimestamp: number | null
@@ -191,18 +190,6 @@ async function resolveContractCreationMeta(
   return job
 }
 
-function safeHttpsUrl(raw: unknown): string | null {
-  if (typeof raw !== 'string') return null
-  const trimmed = raw.trim()
-  if (!trimmed.startsWith('https://')) return null
-  try {
-    const parsed = new URL(trimmed)
-    return parsed.protocol === 'https:' ? parsed.toString() : null
-  } catch {
-    return null
-  }
-}
-
 async function getMorphoVaultMetaMap(chain: string): Promise<Map<string, MorphoVaultMeta>> {
   const chainId = MORPHO_CHAIN_ID[chain]
   if (!chainId) return new Map()
@@ -275,7 +262,7 @@ async function getMorphoCuratorsMaps(chain: string): Promise<CachedCuratorsEntry
       if (!name) continue
       const info: MorphoCuratorInfo = {
         name,
-        imageUrl: safeHttpsUrl(row?.image_url),
+        imageUrl: poolImageUrl(row?.image_url),
         verified: Boolean(row?.verified),
       }
       byName.set(name.toLowerCase(), info)
@@ -403,7 +390,7 @@ async function getMorphoTokenInfo(chainId: number, address: string): Promise<Mor
     const symbol = String(json?.data?.symbol || '').trim()
     if (!symbol) return cached?.info ?? null
     const dec = typeof json?.data?.decimals === 'number' && Number.isInteger(json.data.decimals) ? json.data.decimals : null
-    const info: MorphoTokenInfo = { symbol, decimals: dec, logoUri: safeHttpsUrl(json?.data?.logo_uri) }
+    const info: MorphoTokenInfo = { symbol, decimals: dec, logoUri: poolImageUrl(json?.data?.logo_uri) }
     morphoTokenCache.set(key, { info, fetchedAt: now })
     return info
   } catch {
@@ -646,6 +633,8 @@ function getKit(): AppKit {
 export async function GET(req: Request): Promise<Response> {
   const params = new URL(req.url).searchParams
   const action = (params.get('action') || 'vaults').trim().toLowerCase()
+  const limited = await limitPoolRequest(req, 'earn', action)
+  if (limited) return limited
   if (action === 'vaults' && !params.has('wallet')) return handleGet(req)
   return privateResponse(req, handleGet)
 }
@@ -657,7 +646,6 @@ async function handleGet(req: Request): Promise<Response> {
     const chain = (url.searchParams.get('chain') || 'Arc').trim()
     const asset = (url.searchParams.get('asset') || '').trim().toUpperCase()
     const protocol = (url.searchParams.get('protocol') || '').trim().toUpperCase()
-    const sortByRaw = (url.searchParams.get('sortBy') || 'tvl').trim().toLowerCase()
     const forceRefresh = url.searchParams.get('refresh') === 'true'
 
     if (!ALLOWED_CHAINS.has(chain)) {
@@ -747,21 +735,17 @@ async function handleGet(req: Request): Promise<Response> {
       return apiSuccess({ chain, wallet, performances, attemptedAt: now })
     }
 
-    const sortBy = (ALLOWED_SORT_BY.has(sortByRaw) ? sortByRaw : 'tvl') as 'apy' | 'tvl' | 'name'
     if (![asset, protocol].every(value => /^[A-Z0-9_-]{0,24}$/.test(value))) {
       return apiError('Invalid filter.', 'INVALID_FILTER', 400)
     }
-    const providers: Record<string, (base: boolean) => Promise<unknown[]>> = {}
-    if (protocol !== 'AAVE') {
-      providers.Circle = async base => {
+    const providers: Record<string, (base: boolean) => Promise<unknown[]>> = {
+      Circle: async base => {
         const apiKey = getCircleApiKey(chain === 'Arc' ? 'mainnet' : 'testnet')
         const result = await collectPages('Circle', async (_, page) => {
           const batch = await getKit().earn.exploreVaults({
             page, pageSize: 100,
             chain: chain as any,
-            ...(asset ? { asset } : {}),
-            ...(protocol ? { protocol } : {}),
-            sortBy,
+            sortBy: 'tvl',
             ...(apiKey ? { config: { apiKey } } : {}),
           })
           if (batch.pagination.page !== page || !Number.isInteger(batch.pagination.totalPages) ||
@@ -783,15 +767,12 @@ async function handleGet(req: Request): Promise<Response> {
         if (base) return rawVaults
         const [meta, curators] = await Promise.all([getMorphoVaultMetaMap(chain), getMorphoCuratorsMaps(chain)])
         return enrichVaultsWithMorpho(chain, rawVaults, meta, curators)
-      }
+      },
     }
-    if ((!protocol || protocol === 'AAVE') && chain === 'Arc') {
-      providers.Aave = async base => {
-        const vaults = await fetchAaveEarnVaults(chain, forced(), base)
-        return asset ? vaults.filter(v => String((v as Record<string, unknown>).asset || '').toUpperCase() === asset) : vaults
-      }
-    }
-    return await catalog(req, chain, 'vaults', asset || protocol || sortBy !== 'tvl' ? [asset, protocol, sortBy].join(':') : '', providers)
+    if (chain === 'Arc') providers.Aave = base => fetchAaveEarnVaults(chain, forced(), base)
+    return await catalog(req, chain, 'vaults', providers, (row) =>
+      (!asset || String(row.asset ?? '').toUpperCase() === asset) &&
+      (!protocol || String(row.protocol ?? '').toUpperCase() === protocol))
   } catch (err: any) {
     return apiError(
       err?.message || 'Failed to fetch Circle Earn vaults.',
@@ -802,7 +783,7 @@ async function handleGet(req: Request): Promise<Response> {
 }
 
 export async function POST(req: Request): Promise<Response> {
-  return privateResponse(req, handlePost)
+  return (await limitPoolRequest(req, 'earn', 'plan')) ?? privateResponse(req, handlePost)
 }
 
 async function handlePost(req: Request): Promise<Response> {

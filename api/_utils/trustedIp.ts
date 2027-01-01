@@ -114,6 +114,14 @@ export function trustedProxyHops(): number {
   return Number.isFinite(parsed) && parsed >= 1 && parsed <= 10 ? parsed : 1
 }
 
+/**
+ * Express `trust proxy` value for the same two settings. A count, never `true`: with `true` Express
+ * takes the leftmost entry, which the caller writes. A server without a proxy trusts nothing.
+ */
+export function expressTrustProxy(): number | false {
+  return hasSanitizingEdge() ? trustedProxyHops() : false
+}
+
 /** Accepts only well-formed IP literals; returns null for caller-supplied text that is not an IP. */
 function normalizeIp(value: string | null | undefined): string | null {
   if (!value) return null
@@ -128,10 +136,29 @@ function normalizeIp(value: string | null | undefined): string | null {
     const withoutPort = candidate.split(':')[0]
     if (isIP(withoutPort) === 4) candidate = withoutPort
   }
-  if (isIP(candidate) === 0) return null
-  return candidate
+  const family = isIP(candidate)
+  if (family === 0) return null
+  return family === 4 ? candidate : ipv6LimitKey(candidate)
 }
 
+/**
+ * One subscriber normally holds a whole IPv6 /64 and can use a new address for every request, so the
+ * network is the client. An IPv4-mapped address is the IPv4 client it names.
+ */
+function ipv6LimitKey(address: string): string {
+  // The URL parser writes every spelling the same way: lowercase, compressed, no dotted quad.
+  const [head, tail] = new URL(`http://[${address.split('%')[0]}]`).hostname.slice(1, -1).split('::')
+  const left = head ? head.split(':') : []
+  const right = tail ? tail.split(':') : []
+  const groups = tail === undefined ? left : [...left, ...Array(8 - left.length - right.length).fill('0'), ...right]
+  if (groups.slice(0, 5).every((group) => group === '0') && groups[5] === 'ffff') {
+    const bits = (parseInt(groups[6], 16) * 65_536) + parseInt(groups[7], 16)
+    return [24, 16, 8, 0].map((shift) => (bits >>> shift) & 255).join('.')
+  }
+  return `${groups.slice(0, 4).join(':')}::/64`
+}
+
+/** The client as a rate-limit identity: an IPv4 address, an IPv6 /64 network, or `unresolved`. */
 export function extractTrustedClientIp(req: Request): string {
   const headers = req.headers
   const auth = headers.get('x-arcis-internal-auth')

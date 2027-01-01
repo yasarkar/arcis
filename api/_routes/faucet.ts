@@ -1,6 +1,6 @@
 import { getCircleApiKey } from '../_utils/circleCredentials.js'
 import { apiSuccess, apiError, safeJsonParse } from '../_utils/apiResponse.js'
-import { extractTrustedClientIp } from '../_utils/trustedIp.js'
+import { extractTrustedClientIp, UNRESOLVED_CLIENT_IP } from '../_utils/trustedIp.js'
 import { checkRateLimit } from '../_utils/rateLimiter.js'
 import {
   CIRCLE_ENDPOINTS,
@@ -15,6 +15,20 @@ export const ALLOWED_FAUCET_TESTNETS = new Set<string>([
   // Legacy Circle alias for Polygon Amoy
   'POLY-AMOY',
 ])
+
+/**
+ * All requests use one Circle key, so the daily numbers protect its allowance for everybody. Nine
+ * networks are offered: a client can ask for each of them several times a day.
+ */
+export const FAUCET_LIMITS = {
+  ipPerMinute: 5,
+  addressPerMinute: 3,
+  ipPerDay: 50,
+  addressPerDay: 30,
+  totalPerDay: 1_000,
+} as const
+const MINUTE_MS = 60_000
+const DAY_MS = 24 * 60 * MINUTE_MS
 
 const EVM_ADDRESS_REGEX = /^0x[0-9a-fA-F]{40}$/
 const SOLANA_ADDRESS_REGEX = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/
@@ -96,26 +110,29 @@ export async function POST(req: Request) {
     )
   }
 
-  // 5. Local sliding-window rate limit checks (by IP and by target address)
+  // 5. Limits, in order and stopping at the first refusal: a refused request must not use up the
+  // daily total that all clients share.
   const clientIp = extractTrustedClientIp(req)
-  const ipLimit = await checkRateLimit(`faucet:ip:${clientIp}`, 5, 60_000)
-  if (!ipLimit.allowed) {
-    return apiError(
-      `Rate limit exceeded for your IP address. Please retry after ${ipLimit.retryAfterSeconds} seconds.`,
-      'FAUCET_RATE_LIMITED',
-      429,
-      { retryAfterSeconds: ipLimit.retryAfterSeconds }
-    )
-  }
-
   const addrKey = cleanAddress.toLowerCase()
-  const addrLimit = await checkRateLimit(`faucet:addr:${addrKey}`, 3, 60_000)
-  if (!addrLimit.allowed) {
+  const limits: Array<[subject: string, key: string, max: number, windowMs: number]> = [
+    ['your IP address', `ip:${clientIp}`, FAUCET_LIMITS.ipPerMinute, MINUTE_MS],
+    ['this wallet address', `addr:${addrKey}`, FAUCET_LIMITS.addressPerMinute, MINUTE_MS],
+    ['this wallet address', `addr-day:${addrKey}`, FAUCET_LIMITS.addressPerDay, DAY_MS],
+    ['the faucet', 'total-day', FAUCET_LIMITS.totalPerDay, DAY_MS],
+  ]
+  // Without a trusted client IP everyone shares one bucket; a daily cap there would stop the faucet for all.
+  if (clientIp !== UNRESOLVED_CLIENT_IP) {
+    limits.splice(2, 0, ['your IP address', `ip-day:${clientIp}`, FAUCET_LIMITS.ipPerDay, DAY_MS])
+  }
+  for (const [subject, key, max, windowMs] of limits) {
+    const { allowed, retryAfterSeconds } = await checkRateLimit(`faucet:${key}`, max, windowMs)
+    if (allowed) continue
+    const wait = retryAfterSeconds > 5_400 ? `${Math.ceil(retryAfterSeconds / 3_600)} hours` : `${retryAfterSeconds} seconds`
     return apiError(
-      `Rate limit exceeded for this wallet address. Please retry after ${addrLimit.retryAfterSeconds} seconds.`,
+      `${windowMs === DAY_MS ? 'Daily' : 'Rate'} limit exceeded for ${subject}. Please retry after ${wait}.`,
       'FAUCET_RATE_LIMITED',
       429,
-      { retryAfterSeconds: addrLimit.retryAfterSeconds }
+      { retryAfterSeconds }
     )
   }
 
