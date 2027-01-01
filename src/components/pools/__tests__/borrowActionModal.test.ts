@@ -81,7 +81,7 @@ describe('BorrowActionModal minimal 2-column Morpho layout', () => {
     )
 
     expect(html).not.toContain('>USDC backed by cirBTC<')
-    expect(html).toContain('<powered-by-morpho theme="dark" placement="center"></powered-by-morpho>')
+    expect(html).toContain('<powered-by-morpho theme="light" placement="center"></powered-by-morpho>')
     expect(html.indexOf('Enter cirBTC Collateral')).toBeLessThan(html.indexOf('<powered-by-morpho'))
     expect(html).not.toContain('title="Liquidation LTV (LLTV)"')
     expect(html).toContain('0xc2db…815d')

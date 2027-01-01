@@ -111,7 +111,7 @@ describe('Mainnet DeFi Step 1: Circle App Kit Earn & PoolsTab Dual-Mode', () => 
       )
     )
 
-    expect(html).toContain('ARC · EARN &amp; BORROW')
+    expect(html).toContain('aria-label="Mainnet DeFi sections"')
     expect(html).toContain('Earn Vaults')
     const controls = [...html.matchAll(/aria-controls="([^"]+)"/g)]
     expect(controls.length).toBeGreaterThanOrEqual(2)

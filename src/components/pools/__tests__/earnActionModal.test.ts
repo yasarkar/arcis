@@ -239,10 +239,10 @@ describe('EarnActionModal minimal 2-column Morpho layout', () => {
     // Right column form, rewards strip, and Morpho badge below CTA
     expect(html).toContain('deposit')
     expect(html).toContain('withdraw')
-    expect(html).toContain('MAX')
+    expect(html).toContain('>Max</button>')
     expect(html).toContain('Claimable: 12.5 MORPHO')
     expect(html).toContain('Claim')
-    expect(html).toContain('<powered-by-morpho theme="dark" placement="center"></powered-by-morpho>')
+    expect(html).toContain('<powered-by-morpho theme="light" placement="center"></powered-by-morpho>')
     expect(html.indexOf('Deposit USDC')).toBeLessThan(html.indexOf('<powered-by-morpho'))
   })
 

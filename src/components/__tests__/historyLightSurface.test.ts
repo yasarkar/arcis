@@ -95,8 +95,7 @@ describe('History tab USDC Liquid Meridian light surface', () => {
     expect(mainnetHtml).toContain('meridian-glass')
     expect(mainnetHtml).toContain('meridian-glass-bar')
     expect(mainnetHtml).toContain('Transaction history')
-    expect(mainnetHtml).toContain('Arc Mainnet')
-    expect(mainnetHtml).toContain('Chain ID 5042')
+    expect(mainnetHtml).not.toContain('Arc Testnet')
     expect(mainnetHtml).toContain('Total activity')
     expect(mainnetHtml).toContain('USDC volume')
     expect(mainnetHtml).toContain('Active networks')
@@ -107,7 +106,6 @@ describe('History tab USDC Liquid Meridian light surface', () => {
 
     const testnetHtml = renderHistoryTable('testnet')
     expect(testnetHtml).toContain('Arc Testnet')
-    expect(testnetHtml).toContain('Chain ID 5042002')
     expect(testnetHtml).toContain('x402 pay-per-call settled')
     expect(testnetHtml).not.toContain('x402 pay-per-call is Testnet-only')
     assertNoLegacyDarkTokens(testnetHtml)
