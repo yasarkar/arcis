@@ -6,6 +6,14 @@
 import { afterEach, describe, it, expect, vi } from 'vitest'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
+// Pin the bridge fee settings so the result does not depend on the local .env (CI has none).
+vi.hoisted(() => {
+  process.env.VITE_TESTNET_BRIDGE_FEE_ENABLED = 'true'
+  process.env.VITE_TESTNET_BRIDGE_FEE_BPS = '5'
+  process.env.VITE_TESTNET_BRIDGE_FEE_MIN_USDC = '0.10'
+  process.env.VITE_TESTNET_BRIDGE_FEE_MAX_USDC = '1.00'
+  process.env.VITE_TESTNET_BRIDGE_FEE_RECIPIENT = '0x1111111111111111111111111111111111111111'
+})
 vi.mock('../../../services/soundService', () => ({ playSound: vi.fn() }))
 vi.mock('../../../services/tokenPriceService', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../services/tokenPriceService')>()

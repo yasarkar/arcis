@@ -10,6 +10,14 @@ vi.mock('react-dom', async (importOriginal) => {
     createPortal: (node: React.ReactNode) => node,
   }
 })
+vi.mock('wagmi', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('wagmi')>()
+  return {
+    ...actual,
+    useAccount: () => ({ isConnected: false, address: undefined, chainId: undefined, connector: undefined }),
+    useSwitchChain: () => ({ switchChainAsync: vi.fn() }),
+  }
+})
 
 import { NetworkModeProvider } from '../../context/NetworkModeContext'
 import { OFFICIAL_MANIFESTS } from '../../config/x402/manifests'

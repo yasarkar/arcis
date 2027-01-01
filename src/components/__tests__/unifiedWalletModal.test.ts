@@ -119,7 +119,6 @@ describe('UnifiedWalletModal (USDC Liquid Meridian light surface)', () => {
     expect(html).toContain('var(--v2-ink)')
     expect(html).toContain('modal-unzoom-100')
     expect(html).toContain('v2-focus-ring')
-    expect(html).toContain('v2-tabular')
     assertNoLegacyDarkSurface(html)
     expect(mocks.bodyScrollLocked).toBe(true)
 
@@ -519,27 +518,25 @@ describe('UnifiedWalletModal (USDC Liquid Meridian light surface)', () => {
   })
 
   describe('Network mode indicator & Solana status surfaces', () => {
-    it('shows distinct Mainnet and Testnet indicators in the modal header', () => {
+    it('shows the Solflare requirement for Solana on Mainnet only', () => {
       const mainnetHtml = renderToStaticMarkup(
         React.createElement(
           NetworkModeProvider,
           { initialMode: 'mainnet' },
-          React.createElement(UnifiedWalletModal, { onOpenCircleAuth: vi.fn() })
+          React.createElement(UnifiedWalletModal, { onOpenCircleAuth: vi.fn(), defaultTab: 'solana' })
         )
       )
-      expect(mainnetHtml).toContain('5042')
-      expect(mainnetHtml).toContain('var(--v2-mainnet-text)')
+      expect(mainnetHtml).toContain('currently supported by Solflare')
       assertNoLegacyDarkSurface(mainnetHtml)
 
       const testnetHtml = renderToStaticMarkup(
         React.createElement(
           NetworkModeProvider,
           { initialMode: 'testnet' },
-          React.createElement(UnifiedWalletModal, { onOpenCircleAuth: vi.fn() })
+          React.createElement(UnifiedWalletModal, { onOpenCircleAuth: vi.fn(), defaultTab: 'solana' })
         )
       )
-      expect(testnetHtml).toContain('5042002')
-      expect(testnetHtml).toContain('var(--v2-testnet)')
+      expect(testnetHtml).not.toContain('currently supported by Solflare')
       assertNoLegacyDarkSurface(testnetHtml)
     })
 
@@ -562,6 +559,7 @@ describe('UnifiedWalletModal (USDC Liquid Meridian light surface)', () => {
         expect(testnetConnected).toContain('role="status"')
         expect(testnetConnected).toContain('var(--v2-mainnet-soft)')
         expect(testnetConnected).toContain('So11...1112')
+        expect(testnetConnected).toContain('v2-tabular')
         assertNoLegacyDarkSurface(testnetConnected)
 
         const mainnetPaused = renderToStaticMarkup(
