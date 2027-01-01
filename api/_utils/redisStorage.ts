@@ -294,6 +294,98 @@ export async function kvSetIfAbsent(
   return 'acquired'
 }
 
+export type QuotaClaim =
+  | { status: 'exists' | 'claimed' | 'full'; count: number }
+  | { status: 'unavailable' }
+
+/**
+ * Counts a member once against a capped counter, in one atomic step: membership, the cap and the
+ * increment cannot interleave with another request. A `reservedKey` that was counted earlier for the
+ * same member is renamed instead of counted again. Without durable storage in production the answer is
+ * `unavailable`, never a process-local count.
+ */
+export async function kvClaimQuotaMember(
+  claim: { memberKey: string; countKey: string; reservedKey?: string; cap: number; ttlSeconds: number }
+): Promise<QuotaClaim> {
+  const { memberKey, countKey, cap, ttlSeconds } = claim
+  const reservedKey = claim.reservedKey || memberKey
+  const script = `
+    local count = tonumber(redis.call('GET', KEYS[2]) or '0') or 0
+    if redis.call('EXISTS', KEYS[1]) == 1 then return {'exists', count} end
+    if KEYS[3] ~= KEYS[1] and redis.call('DEL', KEYS[3]) == 1 then
+      redis.call('SET', KEYS[1], '1', 'EX', ARGV[2])
+      return {'claimed', count}
+    end
+    if count >= tonumber(ARGV[1]) then return {'full', count} end
+    redis.call('SET', KEYS[1], '1', 'EX', ARGV[2])
+    count = redis.call('INCR', KEYS[2])
+    if count == 1 then redis.call('EXPIRE', KEYS[2], ARGV[2]) end
+    return {'claimed', count}
+  `
+  const parse = (result: unknown): QuotaClaim | null => {
+    if (!Array.isArray(result)) return null
+    const [status, count] = result
+    return status === 'exists' || status === 'claimed' || status === 'full' ? { status, count: Number(count) || 0 } : null
+  }
+  if (getRestConfig()) {
+    try {
+      const parsed = parse(await execRest(['EVAL', script, 3, memberKey, countKey, reservedKey, cap, ttlSeconds]))
+      if (parsed) return parsed
+    } catch (err) { console.warn('[redisStorage] Upstash quota claim failed:', err) }
+  }
+  try {
+    const client = await getIoredisClient()
+    if (client && ioredisAvailable) {
+      const parsed = parse(await client.eval(script, 3, memberKey, countKey, reservedKey, cap, ttlSeconds))
+      if (parsed) return parsed
+    }
+  } catch (err) { console.warn('[redisStorage] ioredis quota claim failed:', err) }
+
+  if (getEnv('NODE_ENV') === 'production') return { status: 'unavailable' }
+  const live = (key: string) => {
+    const item = memoryStore.get(key)
+    return item && (!item.expiresAt || item.expiresAt > Date.now()) ? item.value : null
+  }
+  const expiresAt = Date.now() + ttlSeconds * 1000
+  const count = Number.parseInt(live(countKey) || '0', 10) || 0
+  if (live(memberKey)) return { status: 'exists', count }
+  if (reservedKey !== memberKey && live(reservedKey)) {
+    memoryStore.delete(reservedKey)
+    memoryStoreSet(memberKey, { value: '1', expiresAt })
+    return { status: 'claimed', count }
+  }
+  if (count >= cap) return { status: 'full', count }
+  memoryStoreSet(memberKey, { value: '1', expiresAt })
+  memoryStoreSet(countKey, { value: String(count + 1), expiresAt })
+  return { status: 'claimed', count: count + 1 }
+}
+
+/** Takes back a claim whose operation did not happen. */
+export async function kvReleaseQuotaMember(memberKey: string, countKey: string): Promise<void> {
+  const script = `
+    if redis.call('DEL', KEYS[1]) == 1 and (tonumber(redis.call('GET', KEYS[2]) or '0') or 0) > 0 then
+      redis.call('DECR', KEYS[2])
+    end
+    return 'ok'
+  `
+  if (getRestConfig()) {
+    try {
+      if (await execRest(['EVAL', script, 2, memberKey, countKey]) === 'ok') return
+    } catch (err) { console.warn('[redisStorage] Upstash quota release failed:', err) }
+  }
+  try {
+    const client = await getIoredisClient()
+    if (client && ioredisAvailable) {
+      await client.eval(script, 2, memberKey, countKey)
+      return
+    }
+  } catch (err) { console.warn('[redisStorage] ioredis quota release failed:', err) }
+  const counter = memoryStore.get(countKey)
+  if (memoryStore.delete(memberKey) && counter) {
+    memoryStoreSet(countKey, { ...counter, value: String(Math.max(0, (Number.parseInt(counter.value, 10) || 0) - 1)) })
+  }
+}
+
 export type ProviderServiceLedger = {
   callsServed: number
   /** Exact base-unit (6 decimals) amounts, so per-service money never drifts through floats. */

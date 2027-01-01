@@ -6,6 +6,19 @@ import { normalizeCircleBlockchain } from '../utils/circleBlockchain';
 import { isRealTxHash } from '../utils/ucwTxHash';
 import { prepareCircleTypedData } from '../services/ucwTypedData';
 import { setLastAuthMethod } from '../utils/lastAuthMethod';
+import {
+  clearUcwSession,
+  finishPendingUcwSignOut,
+  forgetUcwSession,
+  isStoredTokenValid,
+  persistUcwSession,
+  purgeLegacyUcwCredentials,
+  restoreUcwSession,
+  signOutOfUcw,
+  ucwMemorySessions,
+  ucwStorageKey,
+  watchUcwSignOut,
+} from '../services/ucwSessionClient';
 
 export interface UcwWalletInfo {
   id: string;
@@ -113,94 +126,8 @@ export function parseCircleAuthError(err: any): string {
   return msg || 'An error occurred during the operation.';
 }
 
-function ucwStorageKey(
-  baseKey: 'address' | 'encryption_key' | 'auth_method' | 'token_expires_at' | 'device_id' | 'oauth_dt' | 'oauth_dek',
-  mode: NetworkMode
-): string {
-  return mode === 'mainnet' ? `arc_ucw_mainnet_${baseKey}` : `arc_ucw_${baseKey}`;
-}
-
 function ucwApiUrl(action: string, mode: NetworkMode): string {
   return `/api/ucw?action=${encodeURIComponent(action)}&networkMode=${mode}`;
-}
-
-const ucwMemorySessions: Record<
-  NetworkMode,
-  { userToken: string; deviceToken: string; deviceEncryptionKey: string }
-> = {
-  testnet: { userToken: '', deviceToken: '', deviceEncryptionKey: '' },
-  mainnet: { userToken: '', deviceToken: '', deviceEncryptionKey: '' },
-};
-
-/** Mirrors the session into the API's mode-scoped httpOnly cookie. Never throws. */
-async function persistUcwSession(
-  payload: {
-    userToken?: string;
-    encryptionKey?: string;
-    walletId?: string;
-    address?: string;
-    deviceToken?: string;
-    deviceEncryptionKey?: string;
-  },
-  mode: NetworkMode = 'testnet'
-): Promise<boolean> {
-  // establishSession requires userToken; skip pre-auth device-token calls until login completes.
-  if (!payload.userToken) return false;
-  try {
-    const res = await fetch('/api/ucw?action=establishSession', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...payload, networkMode: mode }),
-    });
-    const data = await res.json().catch(() => ({}));
-    return Boolean(res.ok && data?.success)
-  } catch {
-    return false
-  }
-}
-
-/** Drops the server-side session cookie for the active mode (best effort). */
-async function clearUcwSession(mode: NetworkMode = 'testnet'): Promise<void> {
-  try {
-    await fetch('/api/ucw?action=clearSession', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ networkMode: mode }),
-    })
-  } catch {
-    // Ignore: the local state is cleared by the caller regardless.
-  }
-}
-
-/**
- * Removes the legacy credential keys an earlier build left in localStorage.
- */
-function purgeLegacyUcwCredentials(): void {
-  if (typeof window === 'undefined') return
-  localStorage.removeItem('arc_ucw_user_token')
-  localStorage.removeItem('arc_ucw_device_token')
-  localStorage.removeItem('arc_ucw_device_encryption_key')
-}
-
-/**
- * Whether this tab may restore a UCW identity on load for `mode`.
- */
-function isStoredTokenValid(mode: NetworkMode = 'testnet'): boolean {
-  if (typeof window === 'undefined') return false;
-  const addrKey = ucwStorageKey('address', mode);
-  const expKey = ucwStorageKey('token_expires_at', mode);
-  const address = localStorage.getItem(addrKey);
-  const expiresAt = Number(localStorage.getItem(expKey) || 0);
-  if (!address) return false;
-  if (Date.now() > expiresAt) {
-    localStorage.removeItem(addrKey);
-    localStorage.removeItem(ucwStorageKey('encryption_key', mode));
-    localStorage.removeItem(ucwStorageKey('auth_method', mode));
-    localStorage.removeItem(expKey);
-    if (mode === 'testnet') purgeLegacyUcwCredentials();
-    return false;
-  }
-  return true;
 }
 
 export function useUserControlledWallet() {
@@ -270,6 +197,38 @@ export function useUserControlledWallet() {
     setDeviceId(typeof window !== 'undefined' ? localStorage.getItem(ucwStorageKey('device_id', mode)) || '' : '');
   }, [mode]);
 
+  /** True while the server has not confirmed a sign-out, so its session cookie may still work. */
+  const [isSignOutUnconfirmed, setIsSignOutUnconfirmed] = useState(false);
+
+  // Clears what the hook shows; storage, memory and the cookie belong to ucwSessionClient.
+  const resetWalletState = useCallback(() => {
+    cleanupCircleIframe();
+    setUcwAddress('');
+    setUserToken('');
+    setEncryptionKey('');
+    setAuthMethod(null);
+    setOtpStep('input');
+    setAuthPhase('idle');
+    setPendingEmail('');
+  }, []);
+
+  // A sign-out in another tab ends the session in this one too.
+  useEffect(
+    () => watchUcwSignOut((signedOutMode) => {
+      if (signedOutMode === activeModeRef.current) resetWalletState();
+    }),
+    [resetWalletState]
+  );
+
+  const retrySignOut = useCallback(async () => {
+    setIsSignOutUnconfirmed(!(await finishPendingUcwSignOut()));
+  }, []);
+
+  // Finish a sign-out that an earlier page load could not confirm.
+  useEffect(() => {
+    void retrySignOut();
+  }, [retrySignOut]);
+
   /**
    * Restores this tab's UCW session on load and on mode switch.
    */
@@ -287,7 +246,6 @@ export function useUserControlledWallet() {
             {
               userToken: legacyToken,
               encryptionKey: localStorage.getItem('arc_ucw_encryption_key') || undefined,
-              address: localStorage.getItem('arc_ucw_address') || undefined,
             },
             'testnet'
           )
@@ -296,22 +254,17 @@ export function useUserControlledWallet() {
       }
 
       if (cancelled || ucwMemorySessions[mode].userToken) return
-      if (!isStoredTokenValid(mode)) return
 
       try {
-        const res = await fetch('/api/ucw?action=issueSessionToken', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ networkMode: mode }),
-        })
-        const data = await res.json().catch(() => ({}))
-        if (cancelled || !res.ok || !data?.success || typeof data.userToken !== 'string' || !data.userToken) {
+        const restored = await restoreUcwSession(mode)
+        if (cancelled || !restored) return
+        if (restored === 'mismatch') {
+          resetWalletState()
+          setError('Your Circle session did not match this wallet, so it was closed. Please sign in again.')
           return
         }
-        ucwMemorySessions[mode].userToken = data.userToken
-        setUserToken(data.userToken)
-        if (typeof data.encryptionKey === 'string' && data.encryptionKey) setEncryptionKey(data.encryptionKey)
-        if (typeof data.address === 'string' && data.address) setUcwAddress(data.address)
+        setUserToken(restored.userToken)
+        if (restored.encryptionKey) setEncryptionKey(restored.encryptionKey)
       } catch {
         // Offline: keep identity-only state; next authenticated action reports session expiration.
       }
@@ -321,7 +274,7 @@ export function useUserControlledWallet() {
     return () => {
       cancelled = true
     }
-  }, [mode])
+  }, [mode, resetWalletState])
 
   // Circle Official Authentication Completion Callback (for Social & Email OTP)
   const onLoginComplete = useCallback(async (err: unknown, result: unknown) => {
@@ -360,12 +313,20 @@ export function useUserControlledWallet() {
         setUserToken(uToken);
         setEncryptionKey(eKey);
         ucwMemorySessions[mode].userToken = uToken;
-        void persistUcwSession({ userToken: uToken, encryptionKey: eKey }, mode);
         localStorage.setItem(ucwStorageKey('encryption_key', mode), eKey);
         localStorage.setItem(ucwStorageKey('token_expires_at', mode), String(Date.now() + UCW_TOKEN_EXPIRY_MS));
 
         // Initialize User & Wallets
         try {
+          // The API prefers the cookie over the token in the request: drop the previous user's first.
+          if (!(await clearUcwSession(mode))) {
+            forgetUcwSession(mode);
+            resetWalletState();
+            setIsSignOutUnconfirmed(true);
+            throw new Error('The previous Circle session could not be closed. Check your connection and sign in again.');
+          }
+          setIsSignOutUnconfirmed(false);
+
           // Allow Circle's OTP verification iframe to cleanly unmount before next challenge
           await new Promise((r) => setTimeout(r, 600));
 
@@ -500,6 +461,7 @@ export function useUserControlledWallet() {
             setAuthPhase('success');
             localStorage.setItem(ucwStorageKey('address', mode), walletAddr);
             localStorage.setItem(ucwStorageKey('auth_method', mode), savedMethod);
+            void persistUcwSession({ userToken: uToken, encryptionKey: eKey }, mode);
             if (savedMethod === 'google' || savedMethod === 'apple' || savedMethod === 'facebook' || savedMethod === 'email') {
               setLastAuthMethod(savedMethod);
             }
@@ -520,7 +482,7 @@ export function useUserControlledWallet() {
         }
       }
     }
-  }, [sdkInstance, mode, defaultArcBlockchain, circleAppId]);
+  }, [sdkInstance, mode, defaultArcBlockchain, circleAppId, resetWalletState]);
 
   // Keep latest onLoginComplete callback reference
   useEffect(() => {
@@ -732,17 +694,6 @@ export function useUserControlledWallet() {
         },
       });
 
-      // Device tokens are credentials too: they go to the session cookie rather
-      // than to browser storage.
-      void persistUcwSession(
-        {
-          userToken: userToken || ucwMemorySessions[mode].userToken,
-          deviceToken: data.deviceToken,
-          deviceEncryptionKey: data.deviceEncryptionKey,
-        },
-        mode
-      );
-
       // Launch Circle's hosted OTP input UI modal
       activeSdk.verifyOtp();
 
@@ -879,7 +830,6 @@ export function useUserControlledWallet() {
       setUserToken(data.userToken);
       setEncryptionKey(data.encryptionKey);
       ucwMemorySessions[mode].userToken = data.userToken;
-      void persistUcwSession({ userToken: data.userToken, encryptionKey: data.encryptionKey }, mode);
       localStorage.setItem(ucwStorageKey('encryption_key', mode), data.encryptionKey);
       localStorage.setItem(ucwStorageKey('token_expires_at', mode), String(Date.now() + UCW_TOKEN_EXPIRY_MS));
 
@@ -927,6 +877,7 @@ export function useUserControlledWallet() {
             setAuthMethod('pin');
             localStorage.setItem(ucwStorageKey('address', mode), createdAddr);
             localStorage.setItem(ucwStorageKey('auth_method', mode), 'pin');
+            void persistUcwSession({ userToken: data.userToken, encryptionKey: data.encryptionKey }, mode);
             setIsLoading(false);
             resolve({ success: true, address: createdAddr });
           });
@@ -1017,15 +968,6 @@ export function useUserControlledWallet() {
 
       ucwMemorySessions[mode].deviceToken = data.deviceToken;
       ucwMemorySessions[mode].deviceEncryptionKey = data.deviceEncryptionKey;
-      void persistUcwSession(
-        {
-          userToken: userToken || ucwMemorySessions[mode].userToken,
-          deviceToken: data.deviceToken,
-          deviceEncryptionKey: data.deviceEncryptionKey,
-        },
-        mode
-      );
-
       activeSdk.updateConfigs({
         appSettings: { appId: circleAppId },
         loginConfigs: {
@@ -1531,40 +1473,19 @@ export function useUserControlledWallet() {
     [userToken, encryptionKey, sdkInstance, ensureSdk, normalizeCircleBlockchainParam, ensureWalletForChain, pollForTxHash, mode, defaultArcBlockchain]
   );
 
-  // Disconnect UCW (active network mode only)
+  /** Signs out of Circle in both network modes and in every tab. */
   const disconnectUcw = useCallback(() => {
-    cleanupCircleIframe();
-    setUcwAddress('');
-    setUserToken('');
-    setEncryptionKey('');
-    setAuthMethod(null);
-    setOtpStep('input');
-    setAuthPhase('idle');
-    setPendingEmail('');
-    localStorage.removeItem(ucwStorageKey('address', mode));
-    localStorage.removeItem(ucwStorageKey('encryption_key', mode));
-    localStorage.removeItem(ucwStorageKey('auth_method', mode));
-    localStorage.removeItem(ucwStorageKey('token_expires_at', mode));
-    if (typeof window !== 'undefined') {
-      try {
-        sessionStorage.removeItem(ucwStorageKey('oauth_dt', mode));
-        sessionStorage.removeItem(ucwStorageKey('oauth_dek', mode));
-        localStorage.removeItem(ucwStorageKey('oauth_dt', mode));
-        localStorage.removeItem(ucwStorageKey('oauth_dek', mode));
-        // Clear Circle SDK's OAuth markers so a failed social login cannot block future getDeviceId() calls.
-        localStorage.removeItem('socialLoginProvider');
-        localStorage.removeItem('state');
-        localStorage.removeItem('nonce');
-      } catch {
-        // Storage access fallback
-      }
+    resetWalletState();
+    try {
+      // Circle SDK's OAuth markers: a failed social login must not block future getDeviceId() calls.
+      localStorage.removeItem('socialLoginProvider');
+      localStorage.removeItem('state');
+      localStorage.removeItem('nonce');
+    } catch {
+      // Storage access fallback
     }
-    ucwMemorySessions[mode].userToken = '';
-    ucwMemorySessions[mode].deviceToken = '';
-    ucwMemorySessions[mode].deviceEncryptionKey = '';
-    void clearUcwSession(mode);
-    if (mode === 'testnet') purgeLegacyUcwCredentials();
-  }, [mode]);
+    void signOutOfUcw().then((confirmed) => setIsSignOutUnconfirmed(!confirmed));
+  }, [resetWalletState]);
 
   return {
     ucwAddress,
@@ -1589,6 +1510,8 @@ export function useUserControlledWallet() {
     executeTransfer,
     pollChallengeTx,
     disconnectUcw,
+    isSignOutUnconfirmed,
+    retrySignOut,
     setOtpStep,
     setAuthPhase,
   };
