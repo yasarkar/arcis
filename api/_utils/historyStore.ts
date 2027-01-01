@@ -183,7 +183,8 @@ export async function upsertServerHistoryItem(newItem: ServerHistoryItem): Promi
 
 /**
  * Updates an existing pending bridge record in history once the destination mint settles,
- * or inserts a settled record if no pending row existed yet.
+ * or inserts a settled record if no pending row existed yet. Call it only with parties that
+ * the chain proved (`partiesVerified`): it writes into the history of `userAddress`.
  */
 export async function settleServerBridgeHistory(params: {
   sourceTxHash?: string
@@ -194,9 +195,10 @@ export async function settleServerBridgeHistory(params: {
   destChain: string
   networkMode?: 'testnet' | 'mainnet'
   recipient: string
-  userAddress?: string
+  userAddress: string
+  isPrivate?: boolean
 }): Promise<void> {
-  const cleanUser = params.userAddress?.toLowerCase().trim()
+  const cleanUser = params.userAddress.toLowerCase().trim()
   const cleanRecipient = params.recipient.toLowerCase().trim()
   const primaryHash = params.sourceTxHash || params.destTxHash
   if (!primaryHash) return
@@ -216,12 +218,13 @@ export async function settleServerBridgeHistory(params: {
     userAddress: cleanUser,
     timestamp: Date.now(),
     status: 'success',
+    // Left out when public, so that the merge keeps a row that was private before.
+    ...(params.isPrivate ? { isPrivate: true } : {}),
   }
 
   let existing: ServerHistoryItem | undefined
-  const lookupAddr = cleanUser || cleanRecipient
-  if (lookupAddr) {
-    const { items } = await queryServerHistory(lookupAddr)
+  if (cleanUser) {
+    const { items } = await queryServerHistory(cleanUser)
     existing = items.find(
       (item) => item.type === 'bridge' && sameHistoryTransaction(item, identityCandidate)
     )

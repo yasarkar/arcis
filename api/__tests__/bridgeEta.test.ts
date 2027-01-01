@@ -24,6 +24,9 @@ describe('Layer 2 live bridge ETA store & /api/bridge?eta=1', () => {
     expect(isPlausibleBridgeDurationSec({ mode: 'direct', speed: 'SLOW', sourceChain: 'Base', durationSec: 3601 })).toBe(false)
     expect(isPlausibleBridgeDurationSec({ mode: 'direct', speed: 'SLOW', sourceChain: 'Linea', durationSec: 36000 })).toBe(true)
     expect(isPlausibleBridgeDurationSec({ mode: 'direct', speed: 'FAST', sourceChain: 'Base', durationSec: 22 })).toBe(true)
+    // Faster than the finality Circle waits for.
+    expect(isPlausibleBridgeDurationSec({ mode: 'direct', speed: 'SLOW', sourceChain: 'Base', durationSec: 60 })).toBe(false)
+    expect(isPlausibleBridgeDurationSec({ mode: 'direct', speed: 'FAST', sourceChain: 'Ethereum', durationSec: 2 })).toBe(false)
   })
 
   it('falls back to Layer 1 baseline until 3 fresh samples accumulate, then promotes to live_route and live_source', async () => {

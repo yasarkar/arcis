@@ -12,6 +12,7 @@ import { getExplorerTxUrl } from '../../config/sendConfig'
 import { isCircleUcwChain } from '../../utils/circleBlockchain'
 import { formatFeeDecimals } from '../../utils/tokenUtils'
 import { addTransaction } from '../../utils/history'
+import { completedBurnHash } from '../../utils/bridgeReceipt'
 import { formatCopilotError, isUserCanceled } from '../../utils/errorUtils'
 import { logger } from '../../utils/logger'
 import type { InlineExecutionReceipt } from '../../types/sessionKey'
@@ -161,6 +162,34 @@ export async function executeCopilotBridgeAction(
     }
   }
 
+  /** The source burn is sent: record it and report the bridge as pending, never as failed. */
+  const pendingBurn = (sourceHash: string, burnConfirmed = true): InlineExecutionReceipt => {
+    const message = burnConfirmed
+      ? 'The burn transaction has been confirmed on the source network, while the mint process on the destination network is currently in progress via Circle CCTP.'
+      : 'The source transaction was sent but is not confirmed yet. Do not repeat the bridge; check the transaction first.'
+    if (sourceHash) addTransaction({ type: 'bridge', txHash: sourceHash, amount: numberToExactDecimal(amount)!, tokenSymbol: 'USDC', sourceChain: sourceChainKey, destChain: destChainKey, recipient: bridgeRecipient, userAddress: activeWallet, status: 'pending', networkMode: effectiveMode })
+    if (onProgress) onProgress('pending')
+    return {
+      id: `rcpt_pending_${Date.now()}`,
+      actionType: 'bridge',
+      title: burnConfirmed ? 'Source Burn Confirmed but Destination Mint Pending.' : 'Bridge Submitted — Source Transaction Pending',
+      subtitle: message,
+      status: 'PENDING',
+      txHash: sourceHash,
+      sourceTxHash: sourceHash,
+      explorerUrl: sourceHash ? getExplorerTxUrl(sourceChainKey, sourceHash, effectiveMode) : undefined,
+      fromChain: fromDisplayName,
+      toChain: toDisplayName,
+      networkMode: effectiveMode,
+      amountIn: amount,
+      recipient: bridgeRecipient,
+      gasUsdc: 0,
+      settlementLatencyMs: Date.now() - startTime,
+      timestamp: Date.now(),
+      errorMessage: message,
+    }
+  }
+
   if (!sourceAdapter && ucwHandlers?.authSource === 'ucw') {
     if (!ucwHandlers.executeUcwContract || !isCircleUcwChain(sourceChainKey)) {
       if (onProgress) onProgress('failed')
@@ -214,6 +243,9 @@ export async function executeCopilotBridgeAction(
         errorMessage: 'The burn transaction has been confirmed on the source network, while the mint process on the destination network is currently in progress via Circle CCTP.',
       }
     } catch (error: any) {
+      // This service reports the hash only while the burn is unconfirmed.
+      const burned = completedBurnHash(error)
+      if (burned) return pendingBurn(burned, false)
       if (onProgress) onProgress('failed')
       const cleanError = formatCopilotError(error)
       return failedActionReceipt('bridge', cleanError.title || 'Bridge Failed', cleanError.message || error.message, startTime)
@@ -279,7 +311,7 @@ export async function executeCopilotBridgeAction(
     if (!result || result.state === 'error' || result.status === 'error' || result.status === 'failed') {
       const errorStep = result?.steps?.find((s: any) => s.state === 'error' || s.errorMessage || s.error)
       const errorMsg = errorStep?.errorMessage || errorStep?.error?.message || result?.errorMessage || result?.error?.message || 'CCTP Bridge transfer failed.'
-      throw new Error(typeof errorMsg === 'string' ? errorMsg : JSON.stringify(errorMsg))
+      throw Object.assign(new Error(typeof errorMsg === 'string' ? errorMsg : JSON.stringify(errorMsg)), { bridgeResult: result })
     }
 
     const mintTxHash =
@@ -298,29 +330,7 @@ export async function executeCopilotBridgeAction(
       throw new Error('Bridge result did not include a valid source or destination transaction hash.')
     }
     if (!destinationHash) {
-      if (sourceHash) {
-        addTransaction({ type: 'bridge', txHash: sourceHash, amount: numberToExactDecimal(amount)!, tokenSymbol: 'USDC', sourceChain: sourceChainKey, destChain: destChainKey, recipient: bridgeRecipient, userAddress: activeWallet, status: 'pending', networkMode: effectiveMode })
-      }
-      if (onProgress) onProgress('pending')
-      return {
-        id: `rcpt_pending_${Date.now()}`,
-        actionType: 'bridge',
-        title: 'Source Burn Confirmed but Destination Mint Pending.',
-        subtitle: 'The burn transaction has been confirmed on the source network, while the mint process on the destination network is currently in progress via Circle CCTP.',
-        status: 'PENDING',
-        txHash: sourceHash,
-        sourceTxHash: sourceHash,
-        explorerUrl: sourceHash ? getExplorerTxUrl(sourceChainKey, sourceHash, effectiveMode) : undefined,
-        fromChain: fromDisplayName,
-        toChain: toDisplayName,
-        networkMode: effectiveMode,
-        amountIn: amount,
-        recipient: bridgeRecipient,
-        gasUsdc: 0,
-        settlementLatencyMs: Date.now() - startTime,
-        timestamp: Date.now(),
-        errorMessage: 'The burn transaction has been confirmed on the source network, while the mint process on the destination network is currently in progress via Circle CCTP.',
-      }
+      return pendingBurn(sourceHash)
     }
     const destinationSettlement = await pollCctpDestinationTx({
       sourceChain: sourceChainKey,
@@ -335,27 +345,7 @@ export async function executeCopilotBridgeAction(
       destinationSettlement.status !== 'confirmed' ||
       destinationSettlement.destTxHash?.toLowerCase() !== destinationHash.toLowerCase()
     ) {
-      if (sourceHash) addTransaction({ type: 'bridge', txHash: sourceHash, amount: numberToExactDecimal(amount)!, tokenSymbol: 'USDC', sourceChain: sourceChainKey, destChain: destChainKey, recipient: bridgeRecipient, userAddress: activeWallet, status: 'pending', networkMode: effectiveMode })
-      if (onProgress) onProgress('pending')
-      return {
-        id: `rcpt_pending_${Date.now()}`,
-        actionType: 'bridge',
-        title: 'Source Burn Confirmed but Destination Mint Pending.',
-        subtitle: 'The burn transaction has been confirmed on the source network, while the mint process on the destination network is currently in progress via Circle CCTP.',
-        status: 'PENDING',
-        txHash: sourceHash,
-        sourceTxHash: sourceHash,
-        explorerUrl: sourceHash ? getExplorerTxUrl(sourceChainKey, sourceHash, effectiveMode) : undefined,
-        fromChain: fromDisplayName,
-        toChain: toDisplayName,
-        networkMode: effectiveMode,
-        amountIn: amount,
-        recipient: bridgeRecipient,
-        gasUsdc: 0,
-        settlementLatencyMs: Date.now() - startTime,
-        timestamp: Date.now(),
-        errorMessage: 'The burn transaction has been confirmed on the source network, while the mint process on the destination network is currently in progress via Circle CCTP.',
-      }
+      return pendingBurn(sourceHash)
     }
     const realTxHash = destinationHash
 
@@ -404,6 +394,8 @@ export async function executeCopilotBridgeAction(
     }
   } catch (err: any) {
     console.error('[copilotExecutionService] Bridge error:', err)
+    const burned = completedBurnHash(err)
+    if (burned) return pendingBurn(burned)
     if (onProgress) onProgress('failed')
     const cleanErr = formatCopilotError(err)
     const isCanceled = cleanErr.isCanceled || isUserCanceled(err) || err?.isCanceled === true

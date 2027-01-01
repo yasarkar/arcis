@@ -4,18 +4,7 @@
 // settlement on the destination chain (Circle Gateway + CCTP v2 + CCTP-X)
 // and persisting live stage transitions into Redis + history.
 
-import {
-  createPublicClient,
-  decodeEventLog,
-  erc20Abi,
-  fallback,
-  formatUnits,
-  http,
-  parseUnits,
-  zeroAddress,
-  type Address,
-  type Hex,
-} from 'viem'
+import { formatUnits, parseAbi, type Hex } from 'viem'
 import {
   getBridgeDelivery,
   isTerminalBridgeStatus,
@@ -28,14 +17,16 @@ import {
 import { settleServerBridgeHistory } from '../api/_utils/historyStore.js'
 import { recordBridgeDeliveryDuration } from '../api/_utils/bridgeEta.js'
 import {
-  getGatewayApiUrl,
-  getUsdcAddressesForMode,
-} from '../src/config/gatewayConfig.js'
-import {
-  getNonUsdcTokenDeploymentsForMode,
-  normalizeMatrixToken,
-  type NonUsdcBridgeToken,
-} from '../src/config/bridgeRouteMatrix.js'
+  TX_HASH_RE,
+  createServerPublicClient,
+  getBridgeTokenAddress,
+  getBridgeTokenDecimals,
+  parseBridgeMessage,
+  readCctpDelivery,
+  readGatewayDelivery,
+  readGatewayTransfer,
+  type BridgeMessage,
+} from '../api/_utils/bridgeProof.js'
 import {
   CIRCLE_ENDPOINTS,
   getCctpContractsForChain,
@@ -60,6 +51,9 @@ export interface BridgeDeliveryWorkflowInput {
   burnTxHash?: string
   gatewayTransferId?: string
   mintTxHash?: string
+  isPrivate?: boolean
+  partiesVerified?: boolean
+  sourceMessage?: string
 }
 
 export interface BridgeDeliveryProbeResult {
@@ -75,47 +69,9 @@ const INITIAL_LOOKBACK_BLOCKS = 2000n
 const MAX_LOGS_WINDOW_BLOCKS = 999n
 const NARROW_LOGS_WINDOW_BLOCKS = 99n
 
-const CCTP_MESSAGE_RECEIVED_ABI = [
-  {
-    type: 'event',
-    name: 'MessageReceived',
-    inputs: [
-      { type: 'address', indexed: true, name: 'caller' },
-      { type: 'uint32', indexed: false, name: 'sourceDomain' },
-      { type: 'bytes32', indexed: true, name: 'nonce' },
-      { type: 'bytes32', indexed: false, name: 'sender' },
-      { type: 'uint32', indexed: true, name: 'finalityThresholdExecuted' },
-      { type: 'bytes', indexed: false, name: 'messageBody' },
-    ],
-  },
-] as const
-
-const CCTP_BURN_RECEIVED_ABI = [
-  {
-    type: 'event',
-    name: 'MintAndWithdraw',
-    inputs: [
-      { type: 'address', indexed: true, name: 'mintRecipient' },
-      { type: 'uint256', indexed: false, name: 'amount' },
-      { type: 'address', indexed: true, name: 'mintToken' },
-      { type: 'uint256', indexed: false, name: 'feeCollected' },
-    ],
-  },
-] as const
-
-function normalizeAddressLike(val?: string | null): string | null {
-  if (!val) return null
-  const lower = val.toLowerCase().trim()
-  if (/^0x[0-9a-f]{40}$/.test(lower)) return lower
-  if (/^0x[0-9a-f]{64}$/.test(lower)) return `0x${lower.slice(-40)}`
-  return null
-}
-
-function isSameAddress(a?: string | null, b?: string | null): boolean {
-  const na = normalizeAddressLike(a)
-  const nb = normalizeAddressLike(b)
-  return Boolean(na && nb && na === nb)
-}
+const MESSAGE_RECEIVED_ABI = parseAbi([
+  'event MessageReceived(address indexed caller, uint32 sourceDomain, bytes32 indexed nonce, bytes32 sender, uint32 indexed finalityThresholdExecuted, bytes messageBody)',
+])
 
 function resolveDeliveryMode(sourceChain: string, destChain: string): NetworkMode {
   const srcNet = getNetwork(sourceChain)
@@ -123,54 +79,6 @@ function resolveDeliveryMode(sourceChain: string, destChain: string): NetworkMod
   const destNet = getNetwork(destChain)
   if (destNet) return destNet.testnet ? 'testnet' : 'mainnet'
   return IS_TESTNET ? 'testnet' : 'mainnet'
-}
-
-function getBridgeTokenAddress(chainKey: string, tokenSymbol?: string): Address | undefined {
-  const symbol = normalizeMatrixToken(tokenSymbol ?? 'USDC')
-  const tokenAddr = getNetwork(chainKey)?.tokens?.[symbol]
-  return tokenAddr && tokenAddr.startsWith('0x') ? (tokenAddr as Address) : undefined
-}
-
-function getBridgeTokenDecimals(
-  chainKey: string,
-  tokenSymbol: string | undefined,
-  mode: NetworkMode
-): number {
-  const symbol = normalizeMatrixToken(tokenSymbol ?? 'USDC')
-  if (symbol === 'USDC') return 6
-  const chainDecimals = getNetwork(chainKey)?.tokenDecimals?.[symbol]
-  if (typeof chainDecimals === 'number') return chainDecimals
-  const deployment = getNonUsdcTokenDeploymentsForMode(mode)[symbol as NonUsdcBridgeToken]
-  return deployment?.decimals ?? 6
-}
-
-function gatewayTransferFeeCeiling(amount: string): bigint {
-  try {
-    const units = parseUnits(amount, 6)
-    if (units <= 0n) return 0n
-    return (units * 5n + 99_999n) / 100_000n
-  } catch {
-    return 0n
-  }
-}
-
-function createServerPublicClient(chainKey: string) {
-  const net = getNetwork(chainKey)
-  if (!net?.viemChain) return null
-  const urls = Array.from(
-    new Set([
-      ...(net.rpcUrls.primary ? [net.rpcUrls.primary] : []),
-      ...net.rpcUrls.fallbacks,
-      ...(net.viemChain.rpcUrls?.default?.http ?? []),
-    ])
-  ).filter((u) => typeof u === 'string' && u.startsWith('http'))
-  if (urls.length === 0) return null
-
-  const transports = urls.slice(0, 4).map((url) => http(url, { timeout: 8000, retryCount: 1 }))
-  return createPublicClient({
-    chain: net.viemChain,
-    transport: transports.length > 1 ? fallback(transports) : transports[0],
-  })
 }
 
 async function fetchTxBlockTimestampSec(chainKey: string, txHash?: string): Promise<number | null> {
@@ -193,7 +101,6 @@ async function recordConfirmedDeliveryEta(
   effectiveMode: NetworkMode
 ): Promise<void> {
   try {
-    const now = Date.now()
     let durationSec: number | null = null
 
     if (record.mode === 'direct' && record.burnTxHash) {
@@ -211,10 +118,6 @@ async function recordConfirmedDeliveryEta(
       }
     }
 
-    if (durationSec === null && record.createdAt > 0 && now > record.createdAt) {
-      durationSec = Math.max(1, Math.round((now - record.createdAt) / 1000))
-    }
-
     if (durationSec !== null) {
       await recordBridgeDeliveryDuration({
         networkMode: effectiveMode,
@@ -223,7 +126,6 @@ async function recordConfirmedDeliveryEta(
         sourceChain: record.sourceChain,
         destChain: record.destChain,
         durationSec,
-        now,
       })
     }
   } catch {
@@ -248,176 +150,20 @@ async function resolveDestGasFee(
   return `${display} ${symbol}`
 }
 
-async function verifyGatewayReceipt(
-  destChain: string,
-  txHash: string,
-  recipient: string,
-  amount: string,
-  mode: NetworkMode
-): Promise<{ receivedAmount: string; destFee?: string } | null> {
-  const destNet = getNetwork(destChain)
-  const usdcAddress =
-    getUsdcAddressesForMode(mode)[destChain] ??
-    (destNet?.tokens?.USDC?.startsWith('0x') ? (destNet.tokens.USDC as Address) : undefined)
-  const client = createServerPublicClient(destChain)
-  if (!client || !usdcAddress || !/^0x[0-9a-fA-F]{64}$/.test(txHash)) return null
-
-  try {
-    const receipt = await client.getTransactionReceipt({ hash: txHash as Hex })
-    if (!receipt || receipt.status !== 'success') return null
-
-    let mintedUnits: bigint | null = null
-    for (const log of receipt.logs) {
-      if (log.address.toLowerCase() !== usdcAddress.toLowerCase()) continue
-      try {
-        const decoded = decodeEventLog({
-          abi: erc20Abi,
-          data: log.data,
-          topics: log.topics,
-        })
-        if (decoded.eventName !== 'Transfer') continue
-        const args = decoded.args as { from: Address; to: Address; value: bigint }
-        if (
-          args.from.toLowerCase() === zeroAddress &&
-          args.to.toLowerCase() === recipient.toLowerCase()
-        ) {
-          mintedUnits = args.value
-          break
-        }
-      } catch {
-        // Ignore non-Transfer logs.
-      }
-    }
-
-    if (mintedUnits === null) return null
-    const expectedUnits = parseUnits(amount, 6)
-    const ceiling = gatewayTransferFeeCeiling(amount)
-    const minReceived = expectedUnits > ceiling ? expectedUnits - ceiling : 0n
-    if (mintedUnits < minReceived) return null
-
-    const destFee = await resolveDestGasFee(destChain, receipt)
-    return {
-      receivedAmount: formatUnits(mintedUnits, 6),
-      destFee,
-    }
-  } catch {
-    return null
+/** Circle's copy of our burn message: same signed content, now with its nonce and attestation. */
+function findAttestedMessage(messages: unknown, source: BridgeMessage, sourceChain: string): { iris: any; message: BridgeMessage } | null {
+  for (const iris of Array.isArray(messages) ? messages : []) {
+    if (iris?.status !== 'complete') continue
+    const message = parseBridgeMessage(iris.message, sourceChain)
+    if (
+      message &&
+      message.kind === source.kind &&
+      message.sourceDomain === source.sourceDomain &&
+      message.destDomain === source.destDomain &&
+      message.signedBody === source.signedBody
+    ) return { iris, message }
   }
-}
-
-async function verifyCctpReceipt(
-  destChain: string,
-  txHash: string,
-  recipient: string,
-  destToken: Address,
-  decimals: number,
-  expectedAmountUnits: bigint | null
-): Promise<{ destTxHash: string; receivedAmount?: string; destFee?: string } | null> {
-  const client = createServerPublicClient(destChain)
-  if (!client || !/^0x[0-9a-fA-F]{64}$/.test(txHash)) return null
-
-  try {
-    const receipt = await client.getTransactionReceipt({ hash: txHash as Hex })
-    if (!receipt || receipt.status !== 'success') return null
-
-    const tokenMessenger = getCctpContractsForChain(destChain).tokenMessenger.toLowerCase()
-
-    // 1. Prefer TokenMessengerV2 MintAndWithdraw (standard CCTP v2 USDC/EURC)
-    for (const log of receipt.logs) {
-      if (log.address.toLowerCase() !== tokenMessenger) continue
-      try {
-        const decoded = decodeEventLog({
-          abi: CCTP_BURN_RECEIVED_ABI,
-          data: log.data,
-          topics: log.topics,
-        })
-        const args = decoded.args as {
-          mintRecipient: Address
-          amount: bigint
-          mintToken: Address
-          feeCollected: bigint
-        }
-        if (
-          isSameAddress(args.mintRecipient, recipient) &&
-          isSameAddress(args.mintToken, destToken)
-        ) {
-          const destFee = await resolveDestGasFee(destChain, receipt)
-          return {
-            destTxHash: receipt.transactionHash,
-            receivedAmount: formatUnits(args.amount, decimals),
-            destFee,
-          }
-        }
-      } catch {
-        // Ignore other TokenMessenger events.
-      }
-    }
-
-    // 2. Fallback: ERC-20 Transfer to recipient on destToken (covers CCTP-X wETH/cirBTC forwarder mints)
-    for (const log of receipt.logs) {
-      if (log.address.toLowerCase() !== destToken.toLowerCase()) continue
-      try {
-        const decoded = decodeEventLog({
-          abi: erc20Abi,
-          data: log.data,
-          topics: log.topics,
-        })
-        if (decoded.eventName !== 'Transfer') continue
-        const args = decoded.args as { from: Address; to: Address; value: bigint }
-        if (args.to.toLowerCase() === recipient.toLowerCase()) {
-          if (expectedAmountUnits !== null && args.value === 0n) continue
-          const destFee = await resolveDestGasFee(destChain, receipt)
-          return {
-            destTxHash: receipt.transactionHash,
-            receivedAmount: formatUnits(args.value, decimals),
-            destFee,
-          }
-        }
-      } catch {
-        // Ignore non-Transfer logs.
-      }
-    }
-
-    return null
-  } catch {
-    return null
-  }
-}
-
-function parseCctpNonce(rawNonce: unknown): bigint | null {
-  if (typeof rawNonce !== 'string' && typeof rawNonce !== 'number' && typeof rawNonce !== 'bigint') {
-    return null
-  }
-  try {
-    return BigInt(rawNonce)
-  } catch {
-    return null
-  }
-}
-
-function messageAmountMatches(
-  body: any,
-  expectedUnits: bigint | null,
-  expectedMaxFeeUnits?: string
-): boolean {
-  if (expectedUnits === null) return true
-  if (body?.amount === undefined || body?.amount === null) return true
-  try {
-    const msgAmount = BigInt(body.amount)
-    if (msgAmount === expectedUnits) return true
-    if (expectedMaxFeeUnits && /^\d+$/.test(expectedMaxFeeUnits)) {
-      const expectedMaxFee = BigInt(expectedMaxFeeUnits)
-      if (msgAmount === expectedUnits + expectedMaxFee) return true
-    }
-    // Forwarded transfers may include reserved maxFee on top of user's net amount.
-    if (msgAmount > expectedUnits) {
-      const maxFee = body?.maxFee !== undefined ? BigInt(body.maxFee) : expectedUnits / 10n + 1_000_000n
-      return msgAmount - expectedUnits <= maxFee
-    }
-    return false
-  } catch {
-    return false
-  }
+  return null
 }
 
 /**
@@ -446,6 +192,9 @@ export async function probeBridgeDeliveryStep(
     burnTxHash: input.burnTxHash,
     gatewayTransferId: input.gatewayTransferId,
     mintTxHash: input.mintTxHash,
+    ...(input.isPrivate ? { isPrivate: true } : {}),
+    ...(input.partiesVerified ? { partiesVerified: true } : {}),
+    ...(input.sourceMessage ? { sourceMessage: input.sourceMessage } : {}),
     stage: 'source_submitted',
     status: 'pending',
     attempts: 0,
@@ -472,75 +221,74 @@ export async function probeBridgeDeliveryStep(
 
   const effectiveMode = resolveDeliveryMode(record.sourceChain, record.destChain)
 
+  const settleConfirmed = async (
+    destTxHash: string,
+    receivedAmount: string,
+    destFee: string | undefined
+  ): Promise<BridgeDeliveryProbeResult> => {
+    record.status = 'confirmed'
+    record.stage = 'confirmed'
+    record.destTxHash = destTxHash
+    record.destExplorerUrl = getExplorerTxUrl(record.destChain, destTxHash, effectiveMode)
+    record.receivedAmount = receivedAmount
+    record.destFee = destFee
+    await saveBridgeDelivery(record)
+    await recordConfirmedDeliveryEta(record, destTxHash, effectiveMode)
+    if (record.partiesVerified && record.userAddress) {
+      await settleServerBridgeHistory({
+        sourceTxHash: record.burnTxHash,
+        destTxHash,
+        amount: record.amount,
+        tokenSymbol: record.tokenSymbol,
+        sourceChain: record.sourceChain,
+        destChain: record.destChain,
+        networkMode: effectiveMode,
+        recipient: record.recipientAddress,
+        userAddress: record.userAddress,
+        isPrivate: record.isPrivate,
+      })
+    }
+    return { done: true, status: 'confirmed', stage: 'confirmed', destTxHash, receivedAmount, destFee }
+  }
+
   // ── Path A: Circle Gateway Forwarding ────────────────────────────────────────
   if (record.mode === 'gateway' && record.gatewayTransferId) {
-    try {
-      const gatewayApiUrl = getGatewayApiUrl(effectiveMode)
-      const res = await fetch(`${gatewayApiUrl}/transfer/${record.gatewayTransferId}`, {
-        signal: AbortSignal.timeout(8000),
-      })
-      if (res.ok) {
-        const details: any = await res.json()
-        const gwStatus = String(details?.status || '')
-        if (gwStatus === 'confirmed' || gwStatus === 'finalized') {
-          record.stage = 'attestation_ready'
-          const fwd = details?.forwardingDetails || {}
-          const txHash =
-            fwd.transactionHash ||
-            fwd.txHash ||
-            fwd.mintTransactionHash ||
-            details?.transactionHash ||
-            details?.txHash
-          if (typeof txHash === 'string' && /^0x[0-9a-fA-F]{64}$/.test(txHash)) {
-            const verified = await verifyGatewayReceipt(
-              record.destChain,
-              txHash,
-              record.recipientAddress,
-              record.amount,
-              effectiveMode
-            )
-            if (verified) {
-              record.status = 'confirmed'
-              record.stage = 'confirmed'
-              record.destTxHash = txHash
-              record.destExplorerUrl = getExplorerTxUrl(record.destChain, txHash, effectiveMode)
-              record.receivedAmount = verified.receivedAmount
-              record.destFee = verified.destFee
-              await saveBridgeDelivery(record)
-              await recordConfirmedDeliveryEta(record, txHash, effectiveMode)
-              await settleServerBridgeHistory({
-                sourceTxHash: record.burnTxHash,
-                destTxHash: txHash,
-                amount: record.amount,
-                tokenSymbol: record.tokenSymbol,
-                sourceChain: record.sourceChain,
-                destChain: record.destChain,
-                networkMode: effectiveMode,
-                recipient: record.recipientAddress,
-                userAddress: record.userAddress,
-              })
-              return {
-                done: true,
-                status: 'confirmed',
-                stage: 'confirmed',
-                destTxHash: txHash,
-                receivedAmount: verified.receivedAmount,
-                destFee: verified.destFee,
+    const transfer = await readGatewayTransfer(record.gatewayTransferId, effectiveMode)
+    if (transfer.status === 'found') {
+      const details = transfer.details
+      const gwStatus = String(details.status || '')
+      if (gwStatus === 'confirmed' || gwStatus === 'finalized') {
+        record.stage = 'attestation_ready'
+        const fwd = details.forwardingDetails || {}
+        const txHash =
+          details.transactionHash || details.txHash || fwd.transactionHash || fwd.txHash || fwd.mintTransactionHash
+        const client = createServerPublicClient(record.destChain)
+        if (client && typeof txHash === 'string' && TX_HASH_RE.test(txHash)) {
+          try {
+            const receipt = await client.getTransactionReceipt({ hash: txHash as Hex })
+            const delivery = readGatewayDelivery(receipt, details, record, effectiveMode)
+            if (delivery) {
+              // The mint names the wallet that paid. Another claimed wallet gets no row in its history.
+              if (record.userAddress && delivery.owners.includes(record.userAddress.toLowerCase())) {
+                record.partiesVerified = true
+              } else {
+                record.userAddress = undefined
               }
+              return await settleConfirmed(txHash, formatUnits(delivery.units, 6), await resolveDestGasFee(record.destChain, receipt))
             }
+          } catch (err) {
+            console.warn('[bridgeDeliveryStep] Gateway receipt not readable yet:', err instanceof Error ? err.message : err)
           }
-        } else if (gwStatus === 'failed' || gwStatus === 'expired') {
-          record.status = gwStatus === 'expired' ? 'expired' : 'failed'
-          record.stage = record.status
-          record.error =
-            details?.forwardingDetails?.failureReason ||
-            (gwStatus === 'expired' ? 'Attestation expired before forwarding' : 'Forwarding service failure')
-          await saveBridgeDelivery(record)
-          return { done: true, status: record.status, stage: record.stage }
         }
+      } else if (gwStatus === 'failed' || gwStatus === 'expired') {
+        record.status = gwStatus
+        record.stage = gwStatus
+        record.error =
+          String(details.forwardingDetails?.failureReason || '').slice(0, 300) ||
+          (gwStatus === 'expired' ? 'Attestation expired before forwarding' : 'Forwarding service failure')
+        await saveBridgeDelivery(record)
+        return { done: true, status: record.status, stage: record.stage }
       }
-    } catch (err) {
-      console.warn('[bridgeDeliveryStep] Gateway probe error:', err instanceof Error ? err.message : err)
     }
 
     await saveBridgeDelivery(record)
@@ -548,200 +296,90 @@ export async function probeBridgeDeliveryStep(
   }
 
   // ── Path B: Direct CCTP v2 / CCTP-X ──────────────────────────────────────────
-  const sourceDomain = getNetwork(record.sourceChain)?.cctpDomain
-  const destDomain = getNetwork(record.destChain)?.cctpDomain
-  const sourceToken = getBridgeTokenAddress(record.sourceChain, record.tokenSymbol)
+  const source = parseBridgeMessage(record.sourceMessage, record.sourceChain)
   const destToken = getBridgeTokenAddress(record.destChain, record.tokenSymbol)
+  const destClient = createServerPublicClient(record.destChain)
+  if (!source || !destToken || !destClient || !record.burnTxHash || !TX_HASH_RE.test(record.burnTxHash)) {
+    // Without the message from the source receipt nothing could ever prove this delivery.
+    record.error = 'The source transaction was not verified; tracking stopped.'
+    await saveBridgeDelivery(record)
+    return { done: true, status: record.status, stage: record.stage }
+  }
   const decimals = getBridgeTokenDecimals(record.destChain, record.tokenSymbol, effectiveMode)
 
-  let expectedUnits: bigint | null = null
   try {
-    if (record.amount && /^\d+(?:\.\d+)?$/.test(record.amount)) {
-      expectedUnits = parseUnits(record.amount, decimals)
-    }
-  } catch {
-    expectedUnits = null
-  }
-
-  const settleConfirmed = async (hit: {
-    destTxHash: string
-    receivedAmount?: string
-    destFee?: string
-  }): Promise<BridgeDeliveryProbeResult> => {
-    record.status = 'confirmed'
-    record.stage = 'confirmed'
-    record.destTxHash = hit.destTxHash
-    record.destExplorerUrl = getExplorerTxUrl(record.destChain, hit.destTxHash, effectiveMode)
-    record.receivedAmount = hit.receivedAmount
-    record.destFee = hit.destFee
-    await saveBridgeDelivery(record)
-    await recordConfirmedDeliveryEta(record, hit.destTxHash, effectiveMode)
-    await settleServerBridgeHistory({
-      sourceTxHash: record.burnTxHash,
-      destTxHash: hit.destTxHash,
-      amount: record.amount,
-      tokenSymbol: record.tokenSymbol,
-      sourceChain: record.sourceChain,
-      destChain: record.destChain,
-      networkMode: effectiveMode,
-      recipient: record.recipientAddress,
-      userAddress: record.userAddress,
-    })
-    return {
-      done: true,
-      status: 'confirmed',
-      stage: 'confirmed',
-      destTxHash: hit.destTxHash,
-      receivedAmount: hit.receivedAmount,
-      destFee: hit.destFee,
-    }
-  }
-
-  // 1. Fast path: verify candidate mintTxHash if known
-  if (
-    destToken &&
-    record.mintTxHash &&
-    /^0x[0-9a-fA-F]{64}$/.test(record.mintTxHash)
-  ) {
-    const candidateHit = await verifyCctpReceipt(
-      record.destChain,
-      record.mintTxHash,
-      record.recipientAddress,
-      destToken,
-      decimals,
-      expectedUnits
+    const irisRes = await fetch(
+      `${CIRCLE_ENDPOINTS.iris[effectiveMode]}/v2/messages/${source.sourceDomain}?transactionHash=${record.burnTxHash}`,
+      { signal: AbortSignal.timeout(8000) }
     )
-    if (candidateHit) return settleConfirmed(candidateHit)
-  }
+    const attested = irisRes.ok
+      ? findAttestedMessage(((await irisRes.json()) as any)?.messages, source, record.sourceChain)
+      : null
 
-  // 2. Query Circle Iris v2 messages for burnTxHash
-  if (
-    sourceDomain !== undefined &&
-    destDomain !== undefined &&
-    destToken &&
-    record.burnTxHash &&
-    /^0x[0-9a-fA-F]{64}$/.test(record.burnTxHash)
-  ) {
-    const irisBase = `${CIRCLE_ENDPOINTS.iris[effectiveMode]}/v2/messages`
+    if (attested) {
+      record.stage = 'attestation_ready'
+      const settleIfDelivered = async (txHash: string) => {
+        const receipt = await destClient.getTransactionReceipt({ hash: txHash as Hex })
+        const units = readCctpDelivery(receipt, attested.message, record.destChain, destToken)
+        return units === null
+          ? null
+          : settleConfirmed(txHash, formatUnits(units, decimals), await resolveDestGasFee(record.destChain, receipt))
+      }
 
-    try {
-      const irisRes = await fetch(
-        `${irisBase}/${sourceDomain}?transactionHash=${record.burnTxHash}`,
-        { signal: AbortSignal.timeout(8000) }
+      // 1. Hashes named by Circle or by the browser: both are only candidates.
+      const candidates = new Set(
+        [attested.iris.forwardTxHash, attested.iris.destinationMintTxHash, record.mintTxHash]
+          .filter((hash): hash is string => typeof hash === 'string' && TX_HASH_RE.test(hash))
+          .map((hash) => hash.toLowerCase())
       )
-      if (irisRes.ok) {
-        const data: any = await irisRes.json()
-        const messages = Array.isArray(data?.messages) ? data.messages : []
-        const matched = messages.find((candidate: any) => {
-          const decoded = candidate?.decodedMessage
-          const body = decoded?.decodedMessageBody
-          const matchesDomain =
-            decoded?.sourceDomain === String(sourceDomain) &&
-            decoded?.destinationDomain === String(destDomain)
-          if (!matchesDomain) return false
-          if (candidate?.status !== 'complete') return false
-
-          const matchesRecipient =
-            !body?.mintRecipient || isSameAddress(body.mintRecipient, record.recipientAddress)
-          const matchesToken =
-            !sourceToken || !body?.burnToken || isSameAddress(body.burnToken, sourceToken)
-          return (
-            matchesRecipient &&
-            matchesToken &&
-            messageAmountMatches(body, expectedUnits, record.expectedMaxFeeUnits)
-          )
-        })
-
-        if (matched) {
-          record.stage = 'attestation_ready'
-          const forwardHash =
-            matched.forwardTxHash ||
-            matched.destinationTransactionHash ||
-            matched.destTxHash
-          if (typeof forwardHash === 'string' && /^0x[0-9a-fA-F]{64}$/.test(forwardHash)) {
-            const forwardHit = await verifyCctpReceipt(
-              record.destChain,
-              forwardHash,
-              record.recipientAddress,
-              destToken,
-              decimals,
-              expectedUnits
-            )
-            if (forwardHit) return settleConfirmed(forwardHit)
-          }
-
-          // 3. Sliding bounded destination MessageReceived log scan by message nonce
-          const nonce = parseCctpNonce(matched?.decodedMessage?.nonce)
-          const destClient = createServerPublicClient(record.destChain)
-          if (nonce !== null && destClient) {
-            const latestBlock = await destClient.getBlockNumber()
-            const fromBlock = record.lastScannedBlock
-              ? BigInt(record.lastScannedBlock) + 1n
-              : latestBlock > INITIAL_LOOKBACK_BLOCKS
-                ? latestBlock - INITIAL_LOOKBACK_BLOCKS
-                : 0n
-            if (fromBlock <= latestBlock) {
-              let toBlock =
-                fromBlock + MAX_LOGS_WINDOW_BLOCKS < latestBlock
-                  ? fromBlock + MAX_LOGS_WINDOW_BLOCKS
-                  : latestBlock
-
-              const transmitter = getCctpContractsForChain(record.destChain).messageTransmitter
-              const nonceTopic = `0x${nonce.toString(16).padStart(64, '0')}` as Hex
-
-              let logs
-              try {
-                logs = await destClient.getLogs({
-                  address: transmitter,
-                  event: CCTP_MESSAGE_RECEIVED_ABI[0],
-                  args: { nonce: nonceTopic },
-                  fromBlock,
-                  toBlock,
-                })
-              } catch (logsErr) {
-                // Public RPCs on chains like Edge and X Layer cap eth_getLogs to <= 100 blocks.
-                if (toBlock - fromBlock <= NARROW_LOGS_WINDOW_BLOCKS) throw logsErr
-                toBlock = fromBlock + NARROW_LOGS_WINDOW_BLOCKS < latestBlock
-                  ? fromBlock + NARROW_LOGS_WINDOW_BLOCKS
-                  : latestBlock
-                logs = await destClient.getLogs({
-                  address: transmitter,
-                  event: CCTP_MESSAGE_RECEIVED_ABI[0],
-                  args: { nonce: nonceTopic },
-                  fromBlock,
-                  toBlock,
-                })
-              }
-
-              record.lastScannedBlock = toBlock.toString()
-
-              for (const entry of logs) {
-                if (!entry.transactionHash) continue
-                const expectedBody = matched?.decodedMessage?.messageBody?.toLowerCase()
-                if (
-                  expectedBody &&
-                  entry.args?.messageBody &&
-                  entry.args.messageBody.toLowerCase() !== expectedBody
-                ) {
-                  continue
-                }
-                const logHit = await verifyCctpReceipt(
-                  record.destChain,
-                  entry.transactionHash,
-                  record.recipientAddress,
-                  destToken,
-                  decimals,
-                  expectedUnits
-                )
-                if (logHit) return settleConfirmed(logHit)
-              }
-            }
-          }
+      for (const hash of candidates) {
+        try {
+          const settled = await settleIfDelivered(hash)
+          if (settled) return settled
+        } catch (err) {
+          console.warn('[bridgeDeliveryStep] Candidate mint not readable yet:', err instanceof Error ? err.message : err)
         }
       }
-    } catch (err) {
-      console.warn('[bridgeDeliveryStep] CCTP probe error:', err instanceof Error ? err.message : err)
+
+      // 2. Sliding bounded destination MessageReceived log scan by message nonce
+      const latestBlock = await destClient.getBlockNumber()
+      const fromBlock = record.lastScannedBlock
+        ? BigInt(record.lastScannedBlock) + 1n
+        : latestBlock > INITIAL_LOOKBACK_BLOCKS
+          ? latestBlock - INITIAL_LOOKBACK_BLOCKS
+          : 0n
+      if (fromBlock <= latestBlock) {
+        const scan = (toBlock: bigint) =>
+          destClient.getLogs({
+            address: getCctpContractsForChain(record.destChain).messageTransmitter,
+            event: MESSAGE_RECEIVED_ABI[0],
+            args: { nonce: `0x${attested.message.nonce.toString(16).padStart(64, '0')}` as Hex },
+            fromBlock,
+            toBlock,
+          })
+        const windowEnd = (size: bigint) => (fromBlock + size < latestBlock ? fromBlock + size : latestBlock)
+
+        let toBlock = windowEnd(MAX_LOGS_WINDOW_BLOCKS)
+        let logs: Awaited<ReturnType<typeof scan>>
+        try {
+          logs = await scan(toBlock)
+        } catch (logsErr) {
+          // Public RPCs on chains like Edge and X Layer cap eth_getLogs to <= 100 blocks.
+          if (toBlock - fromBlock <= NARROW_LOGS_WINDOW_BLOCKS) throw logsErr
+          toBlock = windowEnd(NARROW_LOGS_WINDOW_BLOCKS)
+          logs = await scan(toBlock)
+        }
+
+        for (const entry of logs) {
+          const settled = entry.transactionHash ? await settleIfDelivered(entry.transactionHash) : null
+          if (settled) return settled
+        }
+        // Only now: a receipt that could not be read must be found again by the next probe.
+        record.lastScannedBlock = toBlock.toString()
+      }
     }
+  } catch (err) {
+    console.warn('[bridgeDeliveryStep] CCTP probe error:', err instanceof Error ? err.message : err)
   }
 
   await saveBridgeDelivery(record)
