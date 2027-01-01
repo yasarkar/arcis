@@ -27,6 +27,9 @@ describe('free Mainnet portfolio answer without the model', () => {
     const { mainnetEarnPositionCount: _earn, mainnetBorrowLoanCount: _loans, ...unread } = SNAPSHOT
     expect(describeMainnetPortfolio(unread)).toMatch(/Earn:<\/strong> could not be read[\s\S]*Borç:<\/strong> could not be read/)
     expect(describeMainnetPortfolio({ ...SNAPSHOT, walletAddress: '0xDemo...Wallet' })).toContain('Connect a wallet first')
+    const capped = describeMainnetPortfolio({ ...SNAPSHOT, mainnetEarnTotalUsd: undefined, mainnetLowestHealthFactor: 150 })
+    expect(capped).toContain('USD value unavailable / USD değeri okunamadı · 1')
+    expect(capped).toContain('Health Factor >99')
   })
 
   it('does not treat another address or an unrelated question as the own portfolio', () => {

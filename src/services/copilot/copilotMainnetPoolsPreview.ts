@@ -10,6 +10,11 @@ import { getLiveTokenPrices } from '../tokenPriceService'
 import { estimateNativeGasReserveWei } from '../gasReserve'
 import { formatFeeDecimals } from '../../utils/tokenUtils'
 import { sameToken, tokenLabel } from '../../utils/copilotLending'
+import {
+  formatAssetAmount,
+  formatCollateralFactorRange,
+  formatRatePct,
+} from '../../components/pools/mainnet/poolFormatting'
 
 const EARN_GAS_TIMEOUT_MS = 4_000
 
@@ -49,7 +54,7 @@ export interface EarnVaultOption {
   asset: string
   curatorName?: string
   curatorVerified?: boolean
-  apyPct: number
+  apyPct?: number
   nativeApyPct?: number
   rewardSharePct?: number
   totalDepositsUsd?: number
@@ -173,11 +178,22 @@ async function heldPositions(walletAddress: string, vaults: EarnVault[], protoco
     const { supplies } = await fetchAaveUserPositions(walletAddress)
     for (const supply of supplies) {
       if (!(supply.balance > 0) || (onlyCollateral && !supply.isCollateral)) continue
-      const vault = vaults.find((v) => v.aaveReserveId === supply.reserveId)
+      const hubLower = supply.hubAddress?.toLowerCase()
+      const assetLower = supply.assetAddress?.toLowerCase()
+      const vault =
+        vaults.find((v) => v.aaveReserveId === supply.reserveId) ??
+        (hubLower && assetLower
+          ? vaults.find(
+              (v) =>
+                v.protocol.toUpperCase() === 'AAVE' &&
+                v.vaultAddress.toLowerCase() === hubLower &&
+                v.assetAddress.toLowerCase() === assetLower
+            )
+          : undefined)
       held.push({
         targetId: supply.reserveId, name: `${supply.spokeName} ${supply.symbol}`, protocol: 'AAVE', asset: supply.symbol,
         formatted: supply.balanceFormatted,
-        ...(vault ? { apyPct: Number((vault.currentApy * 100).toFixed(2)) } : {}),
+        ...(vault && Number.isFinite(vault.currentApy) ? { apyPct: Number((vault.currentApy * 100).toFixed(2)) } : {}),
         ...(vault && (vault.circleGuarded || vault.circleSentinel) ? { circleGuarded: true } : {}),
       })
     }
@@ -272,13 +288,21 @@ async function collateralPreview(actionPayload: CopilotActionPayload, markets: B
   const market = (spokeOfLoan ? undefined : selectBestBorrowMarket(candidates, { collateral: named, asset: 'USDC' }))
     ?? selectBestBorrowMarket(candidates, { collateral: named })
   if (!market) {
-    const offered = candidates.flatMap((m) => m.collateralAssets ?? [m.collateralAsset]).map((option) => option.symbol)
+    const offered = candidates
+      .flatMap((m) => (m.collateralAssets?.length ? m.collateralAssets.filter((c) => c.canSupply !== false) : [m.collateralAsset]))
+      .map((option) => option.symbol)
     const accepted = offered.length ? `\n\nIt takes: ${symbolList(offered)}.` : ''
     if (!named) return ask('<strong>Aave V4 takes no more collateral for this right now.</strong>')
     return ask(spokeOfLoan
       ? `<strong>Aave V4 does not take ${named} on the ${spokeOfLoan} spoke, where your loan is.</strong>${accepted}`
       : `<strong>Aave V4 does not take ${named} as collateral right now.</strong>${accepted}`)
   }
+  const selectableCollaterals = market.collateralAssets?.length
+    ? market.collateralAssets.filter((c) => c.canSupply !== false)
+    : [market.collateralAsset]
+  const liquidityFormatted = Number.isFinite(market.liquidityAmount)
+    ? formatAssetAmount(market.liquidityAmount, market.loanAsset.symbol)
+    : market.liquidityFormatted
   return {
     ok: true,
     actionPayload: {
@@ -286,9 +310,9 @@ async function collateralPreview(actionPayload: CopilotActionPayload, markets: B
       title: named ? `Add Collateral: ${named}` : 'Add Collateral',
       data: {
         ...data, subTab: 'borrow', mode: 'borrow', targetId: market.marketId, protocol: market.protocol, asset: market.loanAsset.symbol, networkMode: 'mainnet',
-        ...(market.spokeName ? { spokeName: market.spokeName } : {}), liquidityFormatted: market.liquidityFormatted,
+        ...(market.spokeName ? { spokeName: market.spokeName } : {}), liquidityFormatted,
         ...(Number.isFinite(market.borrowApy) ? { borrowAprPct: Number((market.borrowApy * 100).toFixed(2)) } : {}),
-        acceptedCollateral: symbolList((market.collateralAssets ?? [market.collateralAsset]).map((option) => option.symbol)),
+        acceptedCollateral: symbolList(selectableCollaterals.map((option) => option.symbol)),
       },
     },
   }
@@ -358,7 +382,8 @@ export async function attachMainnetPoolsPreview(
         getLiveTokenPrices('Arc').catch(() => ({} as Record<string, number>)),
         candidates.length === 1 ? estimateEarnGasLabel('deposit') : Promise.resolve(undefined),
       ])
-      const priceFor = (item: EarnVault) => item.assetPriceUsd ?? prices[item.asset.toUpperCase()]
+      const priceFor = (item: EarnVault) =>
+        item.assetPriceUsd ?? prices[item.asset] ?? prices[item.asset.toUpperCase()]
       const toOption = (item: EarnVault): EarnVaultOption => {
         const itemPrice = priceFor(item)
         const itemNativeApy = item.protocol === 'AAVE' ? item.currentApy : item.nativeApy
@@ -369,7 +394,7 @@ export async function attachMainnetPoolsPreview(
           asset: item.asset,
           ...(item.curatorName ? { curatorName: item.curatorName } : {}),
           ...(item.curatorVerified ? { curatorVerified: true } : {}),
-          apyPct: Number(((item.currentApy || 0) * 100).toFixed(2)),
+          ...(Number.isFinite(item.currentApy) ? { apyPct: Number((item.currentApy * 100).toFixed(2)) } : {}),
           ...(itemNativeApy != null && Number.isFinite(itemNativeApy) ? { nativeApyPct: Number((itemNativeApy * 100).toFixed(2)) } : {}),
           ...(item.rewardShare != null && Number.isFinite(item.rewardShare) ? { rewardSharePct: Number((item.rewardShare * 100).toFixed(1)) } : {}),
           ...(itemPrice > 0 && Number.isFinite(item.totalDeposits) ? { totalDepositsUsd: item.totalDeposits * itemPrice } : {}),
@@ -381,7 +406,7 @@ export async function attachMainnetPoolsPreview(
       }
       const vaultOptions = candidates.length > 1 ? candidates.map(toOption) : undefined
       const price = priceFor(vault)
-      const apyPct = Number((vault.currentApy * 100).toFixed(2))
+      const apyPct = Number.isFinite(vault.currentApy) ? Number((vault.currentApy * 100).toFixed(2)) : undefined
       const nativeApy = vault.protocol === 'AAVE' ? vault.currentApy : vault.nativeApy
       const estYearly =
         amountNum > 0 && nativeApy != null && Number.isFinite(nativeApy)
@@ -400,11 +425,12 @@ export async function attachMainnetPoolsPreview(
             vaultName: vault.name,
             protocol: vault.protocol,
             asset: vault.asset,
-            apyPct,
-            totalDepositsUsd: price > 0 ? vault.totalDeposits * price : undefined,
-            availableLiquidityUsd: price > 0 ? vault.availableLiquidity * price : undefined,
-            nativeApyPct: nativeApy != null ? nativeApy * 100 : undefined,
-            rewardSharePct: vault.rewardShare != null ? vault.rewardShare * 100 : undefined,
+            ...(apyPct !== undefined ? { apyPct } : {}),
+            ...(price > 0 ? { assetPriceUsd: price } : {}),
+            totalDepositsUsd: price > 0 && Number.isFinite(vault.totalDeposits) ? vault.totalDeposits * price : undefined,
+            availableLiquidityUsd: price > 0 && Number.isFinite(vault.availableLiquidity) ? vault.availableLiquidity * price : undefined,
+            nativeApyPct: nativeApy != null && Number.isFinite(nativeApy) ? nativeApy * 100 : undefined,
+            rewardSharePct: vault.rewardShare != null && Number.isFinite(vault.rewardShare) ? vault.rewardShare * 100 : undefined,
             estimatedYieldYearly: undefined,
             ...(vaultOptions ? { vaultOptions } : {}),
             ...(vault.circleGuarded || vault.circleSentinel ? { circleGuarded: true } : {}),
@@ -437,11 +463,35 @@ export async function attachMainnetPoolsPreview(
         return { ok: false, error: 'No live Borrow markets are currently available on Arc Mainnet.' }
       }
       const borrowAprPct = Number.isFinite(market.borrowApy) ? Number((market.borrowApy * 100).toFixed(2)) : undefined
+      const isAaveMarket = normalizeProtocol(market.protocol) === 'AAVE'
+      const aaveCollaterals =
+        isAaveMarket && market.collateralAssets?.length
+          ? market.collateralAssets.filter((c) => c.canSupply !== false)
+          : []
       // The collateral the user named is shown, not the first one the market lists.
-      const option = data.collateral ? market.collateralAssets?.find((c) => sameToken(c.symbol, data.collateral)) : undefined
-      const collateral = option?.symbol ?? market.collateralAsset.symbol
+      const option = data.collateral
+        ? (aaveCollaterals.length ? aaveCollaterals : market.collateralAssets)?.find((c) =>
+            sameToken(c.symbol, data.collateral)
+          )
+        : undefined
+      const collateral = option?.symbol ?? aaveCollaterals[0]?.symbol ?? market.collateralAsset.symbol
       const isPrimary = sameToken(collateral, market.collateralAsset.symbol)
-      const lltvPct = isPrimary && market.lltv != null && Number.isFinite(market.lltv) ? Number((market.lltv * 100).toFixed(1)) : undefined
+      const cfRangeLabel = isAaveMarket
+        ? option?.collateralFactor != null && Number.isFinite(option.collateralFactor) && option.collateralFactor > 0
+          ? formatRatePct(option.collateralFactor, 2)
+          : aaveCollaterals.some(
+                (c) => typeof c.collateralFactor === 'number' && Number.isFinite(c.collateralFactor) && c.collateralFactor > 0
+              )
+            ? formatCollateralFactorRange(aaveCollaterals)
+            : undefined
+        : undefined
+      const lltvPct =
+        !cfRangeLabel && isPrimary && market.lltv != null && Number.isFinite(market.lltv)
+          ? Number((market.lltv * 100).toFixed(2))
+          : undefined
+      const liquidityFormatted = Number.isFinite(market.liquidityAmount)
+        ? formatAssetAmount(market.liquidityAmount, market.loanAsset.symbol)
+        : market.liquidityFormatted
       return {
         ok: true,
         actionPayload: {
@@ -457,8 +507,9 @@ export async function attachMainnetPoolsPreview(
             collateral,
             ...(data.collateral ? { namesCollateral: true } : {}),
             ...(borrowAprPct !== undefined ? { borrowAprPct } : {}),
+            ...(cfRangeLabel ? { cfRangeLabel } : {}),
             ...(lltvPct !== undefined ? { lltvPct } : {}),
-            liquidityFormatted: market.liquidityFormatted,
+            liquidityFormatted,
             ...(Number.isFinite(amountNum) && amountNum > 0 ? { amount: amountNum } : {}),
             ...(amountStr ? { amountDecimal: amountStr } : {}),
             networkMode: 'mainnet',
@@ -490,48 +541,121 @@ export async function enrichMainnetPortfolioSummary(
 
   const tokenPrices = await getLiveTokenPrices('Arc').catch(() => ({} as Record<string, number>))
   const priceForSymbol = (sym: string, fallbackUsd?: number | null) => {
-    const price = fallbackUsd ?? tokenPrices[sym.toUpperCase()]
+    const price = fallbackUsd ?? tokenPrices[sym] ?? tokenPrices[sym.toUpperCase()]
     return Number.isFinite(price) && price > 0 ? price : NaN
   }
 
-  const [earnSummary, borrowSummary] = await Promise.all([
+  const [shareEarn, morphoLoans, aavePositions] = await Promise.all([
     fetchEarnVaults('Arc')
       .then(async (vaults) => {
         const positions = await fetchEarnPositionsOnchain(addr, vaults)
-        let totalUsd = 0
-        let count = 0
-        if (positions.failedVaults?.length) return null
-        for (const v of vaults) {
-          const pos = positions[v.vaultAddress.toLowerCase()]
-          if (pos && pos.assetsNumber !== null && pos.assetsNumber > 0) {
-            count += 1
-            totalUsd += pos.assetsNumber * priceForSymbol(v.asset, v.assetPriceUsd)
-          }
-        }
-        return { totalUsd: Number.isFinite(totalUsd) ? Number(totalUsd.toFixed(2)) : undefined, count }
+        return { vaults, positions }
       })
       .catch(() => null),
-    fetchBorrowLoans(addr, 'Arc')
-      .then((loans) => {
-        let totalUsd = 0
-        let count = 0
-        let lowestHf: number | null = null
-        if (loans.partial) return null
-        for (const loan of loans) {
-          if (loan.status !== 'active') continue
-          count += 1
-          if (loan.borrowedNumber === null) totalUsd = NaN
-          if (loan.borrowedNumber !== null && loan.borrowedNumber > 0) {
-            totalUsd += loan.borrowedNumber * priceForSymbol(loan.borrowedSymbol, loan.loanPriceUsd)
-          }
-          if (typeof loan.healthFactor === 'number' && Number.isFinite(loan.healthFactor)) {
-            lowestHf = lowestHf === null ? loan.healthFactor : Math.min(lowestHf, loan.healthFactor)
-          }
-        }
-        return { totalUsd: Number.isFinite(totalUsd) ? Number(totalUsd.toFixed(2)) : undefined, count, lowestHf }
-      })
-      .catch(() => null),
+    fetchBorrowLoans(addr, 'Arc').catch(() => null),
+    fetchAaveUserPositions(addr).catch(() => null),
   ])
+
+  const earnSummary = (() => {
+    if (!shareEarn && !aavePositions) return null
+    let totalUsd = 0
+    let count = 0
+    let hasIncompleteUsd = !shareEarn || !aavePositions
+    let hasUnreadableVaultCheck = !shareEarn
+
+    if (shareEarn) {
+      const { vaults, positions } = shareEarn
+      const failedSet = new Set((positions.failedVaults ?? []).map((a) => a.toLowerCase()))
+      for (const v of vaults) {
+        if (normalizeProtocol(v.protocol) === 'AAVE') continue
+        const addrLower = v.vaultAddress.toLowerCase()
+        const pos = positions[addrLower]
+        const hasPositiveShares = typeof pos?.sharesRaw === 'bigint' && pos.sharesRaw > 0n
+        if (pos && (hasPositiveShares || (pos.assetsNumber !== null && pos.assetsNumber > 0))) {
+          count += 1
+          if (pos.assetsNumber !== null && pos.assetsNumber > 0) {
+            totalUsd += pos.assetsNumber * priceForSymbol(v.asset, v.assetPriceUsd)
+          } else {
+            // Preserve position count when a Veda share cannot be valued without a wallet provider.
+            hasIncompleteUsd = true
+          }
+        } else if (failedSet.has(addrLower)) {
+          hasIncompleteUsd = true
+          hasUnreadableVaultCheck = true
+        }
+      }
+    }
+
+    if (aavePositions) {
+      for (const s of aavePositions.supplies ?? []) {
+        if (!(s.balance > 0)) continue
+        count += 1
+        const usd =
+          s.balanceUsd !== null && Number.isFinite(s.balanceUsd)
+            ? s.balanceUsd
+            : s.balance * priceForSymbol(s.symbol, null)
+        totalUsd += usd
+      }
+    }
+
+    if (count === 0 && (hasUnreadableVaultCheck || !aavePositions)) return null
+    return {
+      totalUsd: !hasIncompleteUsd && Number.isFinite(totalUsd) ? Number(totalUsd.toFixed(2)) : undefined,
+      count,
+    }
+  })()
+
+  const borrowSummary = (() => {
+    if (!morphoLoans && !aavePositions) return null
+    let totalUsd = 0
+    let count = 0
+    let lowestHf: number | null = null
+    const morphoPartial = Boolean(!morphoLoans || morphoLoans.partial)
+    let hasIncompleteUsd = morphoPartial || !aavePositions
+
+    if (morphoLoans) {
+      for (const loan of morphoLoans) {
+        if (loan.status !== 'active') continue
+        count += 1
+        if (loan.borrowedNumber === null) {
+          hasIncompleteUsd = true
+        } else if (loan.borrowedNumber > 0) {
+          totalUsd += loan.borrowedNumber * priceForSymbol(loan.borrowedSymbol, loan.loanPriceUsd)
+        }
+        if (typeof loan.healthFactor === 'number' && Number.isFinite(loan.healthFactor)) {
+          lowestHf = lowestHf === null ? loan.healthFactor : Math.min(lowestHf, loan.healthFactor)
+        }
+      }
+    }
+
+    if (aavePositions) {
+      const activeSpokes = new Set<string>()
+      for (const b of aavePositions.borrows ?? []) {
+        if (!(b.debt > 0)) continue
+        count += 1
+        activeSpokes.add(b.spokeAddress.toLowerCase())
+        const usd =
+          b.debtUsd !== null && Number.isFinite(b.debtUsd)
+            ? b.debtUsd
+            : b.debt * priceForSymbol(b.symbol, null)
+        totalUsd += usd
+      }
+      for (const [spokeKey, spokePos] of Object.entries(aavePositions.spokePositions ?? {})) {
+        if (!activeSpokes.has(spokeKey.toLowerCase())) continue
+        const hf = spokePos?.healthFactor
+        if (typeof hf === 'number' && Number.isFinite(hf)) {
+          lowestHf = lowestHf === null ? hf : Math.min(lowestHf, hf)
+        }
+      }
+    }
+
+    if (count === 0 && (morphoPartial || !aavePositions)) return null
+    return {
+      totalUsd: !hasIncompleteUsd && Number.isFinite(totalUsd) ? Number(totalUsd.toFixed(2)) : undefined,
+      count,
+      lowestHf,
+    }
+  })()
 
   return {
     ...snapshot,

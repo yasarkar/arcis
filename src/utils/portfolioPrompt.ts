@@ -130,11 +130,11 @@ export function formatPortfolioForPrompt(portfolio?: PortfolioPromptInput | null
     const lowestHf = portfolio.mainnetLowestHealthFactor
     const earnLine =
       portfolio.mainnetEarnPositionCount !== undefined
-        ? `\n- Earn Positions (Morpho / Veda): ${portfolio.mainnetEarnTotalUsd == null ? "USD total unavailable" : `$${earnUsd.toFixed(2)}`} across ${earnCount} vault${earnCount === 1 ? '' : 's'}`
-        : `\n- Earn Positions (Morpho / Veda): ${missing}`
+        ? `\n- Earn Positions (Morpho / Aave / Veda): ${portfolio.mainnetEarnTotalUsd == null ? "USD total unavailable" : `$${earnUsd.toFixed(2)}`} across ${earnCount} vault${earnCount === 1 ? '' : 's'}`
+        : `\n- Earn Positions (Morpho / Aave / Veda): ${missing}`
     const hfSuffix =
       typeof lowestHf === 'number' && Number.isFinite(lowestHf)
-        ? ` (Lowest HF: ${lowestHf.toFixed(2)})`
+        ? ` (Lowest HF: ${lowestHf > 99 ? '>99' : lowestHf.toFixed(2)})`
         : ''
     const borrowLine =
       portfolio.mainnetBorrowLoanCount !== undefined
@@ -213,7 +213,9 @@ export function describeMainnetPortfolio(portfolio?: PortfolioPromptInput | null
     totalLine(portfolio),
     `<strong>Earn:</strong> ${earnCount === undefined ? missing : earnCount === 0 ? 'none / yok' : `${usd(portfolio.mainnetEarnTotalUsd)} · ${earnCount}`}`,
     `<strong>Borrow / Borç:</strong> ${loanCount === undefined ? missing : loanCount === 0 ? 'none / yok' : `${usd(portfolio.mainnetBorrowTotalUsd)} · ${loanCount}`}${
-      typeof health === 'number' && Number.isFinite(health) ? ` · Health Factor ${health.toFixed(2)}` : ''
+      typeof health === 'number' && Number.isFinite(health)
+        ? ` · Health Factor ${health > 99 ? '>99' : health.toFixed(2)}`
+        : ''
     }`,
   ]
   return `<strong>Your Arc Mainnet portfolio / Arc Mainnet portföyünüz</strong>\n\n${lines

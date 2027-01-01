@@ -52,6 +52,8 @@ import { ChainIcon } from '../common/ChainIcon'
 import { Tooltip } from '../common/Tooltip'
 import { ProtocolIcon } from '../pools/mainnet/ProtocolIcon'
 import { FilterPanel } from '../pools/mainnet/FilterPanel'
+import { resolveUsdValue } from '../pools/mainnet/earnTableConfig'
+import { formatCompactUsd, formatProtocolLabel } from '../pools/mainnet/poolFormatting'
 import CircleIcon from '../../assets/swap-routers/circle.svg'
 import { summarizeBridgeFees } from '../../utils/copilotBridgeFeeSummary'
 import type { EarnVaultOption } from '../../services/copilot/copilotMainnetPoolsPreview'
@@ -540,7 +542,7 @@ export default function InlineActionCard({
 
   useEffect(() => {
     let active = true
-    getLiveTokenPrices()
+    getLiveTokenPrices(effectiveMode === 'mainnet' ? 'Arc' : undefined)
       .then((p) => {
         if (active) setTokenPrices(p)
       })
@@ -552,7 +554,7 @@ export default function InlineActionCard({
     return () => {
       active = false
     }
-  }, [])
+  }, [effectiveMode])
 
   useEffect(() => {
     const isExecuting =
@@ -2096,11 +2098,27 @@ export default function InlineActionCard({
         const estYearly = Number(data.estimatedYieldYearly)
         const hasValidApy = data.apyPct != null && Number.isFinite(apyPct)
         const isCircleGuarded = Boolean(data.circleGuarded || data.circleSentinel)
+        const protocolLabel = formatProtocolLabel(protocol)
         const networkFeeLabel =
           typeof data.networkFeeLabel === 'string' && data.networkFeeLabel.trim()
             ? data.networkFeeLabel.trim()
             : null
-        const fiat = amountStr ? formatFiatEstimate(amountStr, asset, tokenPrices) : undefined
+        // Mainnet Earn cards price through verified Arc oracle / vault prices, never a flat $1 USDC assumption.
+        const earnUnitPrice =
+          typeof data.assetPriceUsd === 'number' && Number.isFinite(data.assetPriceUsd) && data.assetPriceUsd > 0
+            ? data.assetPriceUsd
+            : null
+        const earnAmountNum = amountStr ? Number(amountStr) : Number.NaN
+        const earnFiatUsd =
+          Number.isFinite(earnAmountNum) && earnAmountNum > 0
+            ? resolveUsdValue(earnAmountNum, asset, earnUnitPrice === null ? tokenPrices : null, earnUnitPrice)
+            : null
+        const fiat =
+          earnFiatUsd !== null
+            ? earnFiatUsd > 0 && earnFiatUsd < 0.01
+              ? '<$0.01 USD'
+              : `≈ ${formatCompactUsd(earnFiatUsd)} USD`
+            : undefined
         return (
           <ActionCardShell
             surface={surface}
@@ -2122,7 +2140,7 @@ export default function InlineActionCard({
                     ),
                   }
                 : {}),
-              subtitle: `${protocol} • Vault Preview`,
+              subtitle: `${protocolLabel} • Vault Preview`,
             }}
             hero={
               <div className="flex items-center justify-between gap-2 select-text">
@@ -2159,7 +2177,7 @@ export default function InlineActionCard({
                   value={
                     <span className="inline-flex items-center justify-end gap-1.5 select-text">
                       <ProtocolIcon protocol={protocol} size={12} className="shrink-0" />
-                      <span>{EARN_PROTOCOL_LABELS[protocol] ?? protocol}</span>
+                      <span>{protocolLabel}</span>
                     </span>
                   }
                 />
@@ -2172,7 +2190,7 @@ export default function InlineActionCard({
                   surface={surface}
                   label="APY"
                   value={hasValidApy ? `${apyPct.toFixed(2)}% variable` : 'Unavailable'}
-                  valueClassName={hasValidApy ? mainnetText : undefined}
+                  valueClassName={hasValidApy ? (apyPct < 0 ? 'text-[var(--v2-danger)]' : mainnetText) : undefined}
                 />
                 {data.positionFormatted && <DetailRow surface={surface} label="Your position" value={`${data.positionFormatted} ${asset}`} />}
                 {data.onlyCollateral && <DetailRow surface={surface} label="Loan safety" value="Health Factor checked in the window" />}
@@ -2222,6 +2240,7 @@ export default function InlineActionCard({
         const amountStr = data.amount != null ? String(data.amount) : undefined
         const heroToken = addsCollateral ? collateral ?? 'Collateral' : asset
         const heroAmount = addsCollateral ? collateralAmount : amountStr
+        const protocolLabel = formatProtocolLabel(protocol)
         return (
           <ActionCardShell
             surface={surface}
@@ -2230,7 +2249,7 @@ export default function InlineActionCard({
             header={{
               icon: <Layers className={`w-4 h-4 ${accentIcon}`} />,
               title: String(actionPayload.title || `${collateral ? `${collateral} / ` : ''}${asset} Borrow`),
-              subtitle: `${protocol} • Market Preview`,
+              subtitle: `${protocolLabel} • Market Preview`,
             }}
             hero={
               <div className="flex items-center justify-between gap-2 text-xs">
@@ -2248,7 +2267,16 @@ export default function InlineActionCard({
             }
             details={
               <>
-                <DetailRow surface={surface} label="Protocol" value={protocol} />
+                <DetailRow
+                  surface={surface}
+                  label="Protocol"
+                  value={
+                    <span className="inline-flex items-center justify-end gap-1.5 select-text">
+                      <ProtocolIcon protocol={protocol} size={12} className="shrink-0" />
+                      <span>{protocolLabel}</span>
+                    </span>
+                  }
+                />
                 {data.spokeName && <DetailRow surface={surface} label="Spoke" value={String(data.spokeName)} />}
                 {collateral && !addsCollateral && (
                   <DetailRow surface={surface} label="Collateral" value={collateralAmount ? `${collateralAmount} ${collateral}` : collateral} />
@@ -2259,9 +2287,15 @@ export default function InlineActionCard({
                 {!addsCollateral && mode === 'borrow' && amountStr && (
                   <DetailRow surface={surface} label="Loan size" value="Set by the collateral you enter" />
                 )}
-                {Number.isFinite(lltvPct) && lltvPct > 0 && (
-                  <DetailRow surface={surface} label="LLTV" value={`${lltvPct.toFixed(1)}%`} />
-                )}
+                {data.cfRangeLabel ? (
+                  <DetailRow surface={surface} label="Collateral Factor" value={String(data.cfRangeLabel)} />
+                ) : Number.isFinite(lltvPct) && lltvPct > 0 ? (
+                  <DetailRow
+                    surface={surface}
+                    label={protocol === 'AAVE' ? 'Collateral Factor' : 'LLTV'}
+                    value={`${lltvPct.toFixed(2)}%`}
+                  />
+                ) : null}
                 {data.liquidityFormatted && (
                   <DetailRow surface={surface} label="Available Liquidity" value={String(data.liquidityFormatted)} />
                 )}
@@ -2638,19 +2672,6 @@ export default function InlineActionCard({
 // 5. UNIFIED INSTITUTIONAL ACTION CARD SUB-COMPONENTS
 // ─────────────────────────────────────────────────────────────────────────────
 
-function formatCompactUsd(value?: number): string {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return '—'
-  if (value >= 1_000_000) return `$${(value / 1_000_000).toFixed(1)}M`
-  if (value >= 1_000) return `$${(value / 1_000).toFixed(1)}K`
-  return `$${value.toFixed(0)}`
-}
-
-const EARN_PROTOCOL_LABELS: Record<string, string> = {
-  AAVE: 'Aave V4',
-  MORPHO: 'Morpho',
-  VEDA: 'Veda',
-}
-
 const EARN_SORT_OPTIONS: Array<{ id: 'apy_desc' | 'apy_asc' | 'tvl_desc' | 'tvl_asc'; label: string }> = [
   { id: 'apy_desc', label: 'APY: High to Low' },
   { id: 'apy_asc', label: 'APY: Low to High' },
@@ -2705,7 +2726,6 @@ function EarnVaultPickerCard({
     .filter((opt) => selectedProtocols.length === 0 || selectedProtocols.includes(String(opt.protocol || '').toUpperCase()))
     .filter((opt) => !guardedOnly || Boolean(opt.circleGuarded))
     .sort((a, b) => {
-      if (sortBy === 'apy_asc') return (a.apyPct || 0) - (b.apyPct || 0)
       if (sortBy === 'tvl_desc' || sortBy === 'tvl_asc') {
         const aMissing = typeof a.totalDepositsUsd !== 'number' || !Number.isFinite(a.totalDepositsUsd)
         const bMissing = typeof b.totalDepositsUsd !== 'number' || !Number.isFinite(b.totalDepositsUsd)
@@ -2716,7 +2736,12 @@ function EarnVaultPickerCard({
           ? b.totalDepositsUsd! - a.totalDepositsUsd!
           : a.totalDepositsUsd! - b.totalDepositsUsd!
       }
-      return (b.apyPct || 0) - (a.apyPct || 0)
+      const aMissing = typeof a.apyPct !== 'number' || !Number.isFinite(a.apyPct)
+      const bMissing = typeof b.apyPct !== 'number' || !Number.isFinite(b.apyPct)
+      if (aMissing && bMissing) return 0
+      if (aMissing) return 1
+      if (bMissing) return -1
+      return sortBy === 'apy_asc' ? a.apyPct! - b.apyPct! : b.apyPct! - a.apyPct!
     })
 
   const pillStyle = (active: boolean): React.CSSProperties => ({
@@ -2773,7 +2798,7 @@ function EarnVaultPickerCard({
                         >
                           <span className="inline-flex items-center gap-1.5">
                             <ProtocolIcon protocol={proto} size={10} />
-                            <span>{EARN_PROTOCOL_LABELS[proto] ?? proto}</span>
+                            <span>{formatProtocolLabel(proto)}</span>
                             <span className="text-[10px] v2-tabular text-[var(--v2-ink-muted)]">{protocolCounts[proto]}</span>
                           </span>
                           <span
@@ -2911,7 +2936,7 @@ function EarnVaultPickerCard({
             </div>
           ) : visible.map((opt) => {
             const protoKey = String(opt.protocol || '').toUpperCase()
-            const protoLabel = EARN_PROTOCOL_LABELS[protoKey] ?? protoKey
+            const protoLabel = formatProtocolLabel(protoKey)
             const hasReward = typeof opt.rewardSharePct === 'number' && opt.rewardSharePct > 0
             const hasWarning = Boolean(opt.warnings?.length)
             return (
@@ -2952,8 +2977,16 @@ function EarnVaultPickerCard({
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
                   <div className="text-right">
-                    <div className="text-[11px] font-medium v2-tabular tabular-nums text-[var(--v2-mainnet-text)]">
-                      {Number.isFinite(opt.apyPct) ? `${opt.apyPct.toFixed(2)}%` : '—'}
+                    <div
+                      className={`text-[11px] font-medium v2-tabular tabular-nums ${
+                        typeof opt.apyPct === 'number' && Number.isFinite(opt.apyPct)
+                          ? opt.apyPct < 0
+                            ? 'text-[var(--v2-danger)]'
+                            : 'text-[var(--v2-mainnet-text)]'
+                          : 'text-[var(--v2-ink-muted)]'
+                      }`}
+                    >
+                      {typeof opt.apyPct === 'number' && Number.isFinite(opt.apyPct) ? `${opt.apyPct.toFixed(2)}%` : '—'}
                     </div>
                     {hasReward && opt.nativeApyPct !== undefined && (
                       <div className="text-[9px] v2-tabular tabular-nums text-[var(--v2-ink-muted)]">

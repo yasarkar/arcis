@@ -122,7 +122,7 @@ describe('InlineActionCard Institutional Templates', () => {
       'alt="Circle Sentinel Guarded"',
       '8.90%',
       'Native 6.20%',
-      'TVL $12.5M',
+      'TVL $12.50M',
       'Mainnet USDC',
       'Notice',
       'TVL —',
@@ -180,7 +180,7 @@ describe('InlineActionCard Institutional Templates', () => {
     expect(depositCard).toContain('Deposit Amount')
     expect(depositCard).toContain('alt="Morpho"')
     expect(depositCard).toMatch(/Steakhouse High Yield USDC<\/h4><span title="Circle Sentinel Guarded"[^>]*><img[^>]*alt="Circle Sentinel Guarded"/)
-    expect(depositCard).toMatch(/Protocol<\/span>.*?TVL<\/span><span[^>]*>\$12\.5M<\/span>.*?APY<\/span>/)
+    expect(depositCard).toMatch(/Protocol<\/span>.*?TVL<\/span><span[^>]*>\$12\.50M<\/span>.*?APY<\/span>/)
     expect(depositCard).toMatch(/APY<\/span><span[^>]*>8\.90% variable<\/span>/)
     expect(depositCard).not.toContain('variable APY')
     expect(depositCard).not.toContain('>Action<')
@@ -199,6 +199,83 @@ describe('InlineActionCard Institutional Templates', () => {
 
     const card = renderAction({ type: 'interactive_earn_preview', title: '', data: { asset: 'WETH', protocol: 'AAVE', mode: 'withdraw', positionFormatted: '0.25', onlyCollateral: true, vaultName: 'Main WETH' } })
     for (const text of ['Main WETH', '0.25 WETH', 'Health Factor checked in the window']) expect(card).toContain(text)
+  })
+
+  it('standardizes Mainnet Earn & Borrow preview protocol labels, Collateral Factor/LLTV precision, verified fiat pricing, and negative APY color', () => {
+    const aaveBorrow = renderAction({
+      type: 'interactive_borrow_preview',
+      title: 'Borrow Preview: WETH / USDC',
+      data: {
+        asset: 'USDC',
+        collateral: 'WETH',
+        protocol: 'AAVE',
+        mode: 'borrow',
+        amount: 500,
+        cfRangeLabel: '78.00% – 83.00%',
+        liquidityFormatted: '78.66M USDC',
+      },
+    })
+    expect(aaveBorrow).toContain('Aave V4 • Market Preview')
+    expect(aaveBorrow).toContain('alt="Aave V4"')
+    expect(aaveBorrow).toContain('Collateral Factor')
+    expect(aaveBorrow).toContain('78.00% – 83.00%')
+    expect(aaveBorrow).toContain('78.66M USDC')
+    expect(aaveBorrow).not.toContain('AAVE • Market Preview')
+
+    const morphoBorrow = renderAction({
+      type: 'interactive_borrow_preview',
+      title: 'Borrow Preview: cirBTC / USDC',
+      data: {
+        asset: 'USDC',
+        collateral: 'cirBTC',
+        protocol: 'MORPHO',
+        mode: 'borrow',
+        amount: 500,
+        lltvPct: 86,
+      },
+    })
+    expect(morphoBorrow).toContain('Morpho • Market Preview')
+    expect(morphoBorrow).toContain('LLTV')
+    expect(morphoBorrow).toContain('86.00%')
+
+    // Without verified assetPriceUsd (and before client live prices resolve), Earn preview must not fabricate $1.00 for USDC.
+    const unpricedEarn = renderAction({
+      type: 'interactive_earn_preview',
+      title: 'Earn Preview: Test Vault',
+      data: {
+        asset: 'USDC',
+        protocol: 'AAVE',
+        mode: 'deposit',
+        amount: 100,
+        amountDecimal: '100',
+        apyPct: -1.25,
+        totalDepositsUsd: 1_250_000_000,
+        vaultName: 'Core USDC',
+      },
+    })
+    expect(unpricedEarn).toContain('Aave V4 • Vault Preview')
+    expect(unpricedEarn).toContain('$1.25B')
+    expect(unpricedEarn).toContain('-1.25% variable')
+    expect(unpricedEarn).toContain('text-[var(--v2-danger)]')
+    expect(unpricedEarn).not.toContain('≈ $100')
+
+    const pricedEarn = renderAction({
+      type: 'interactive_earn_preview',
+      title: 'Earn Preview: Test Vault',
+      data: {
+        asset: 'USDC',
+        protocol: 'MORPHO',
+        mode: 'deposit',
+        amount: 100,
+        amountDecimal: '100',
+        assetPriceUsd: 0.999,
+        apyPct: 5.5,
+        totalDepositsUsd: 0.004,
+        vaultName: 'Core USDC',
+      },
+    })
+    expect(pricedEarn).toContain('≈ $99.90 USD')
+    expect(pricedEarn).toContain('&lt;$0.01')
   })
 
   it('opens a Gateway request in its tab, and not for a wallet that cannot carry it out', () => {

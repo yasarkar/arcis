@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
   fetchEarnPositionsOnchain: vi.fn(),
   fetchBorrowMarkets: vi.fn(),
   fetchBorrowLoans: vi.fn(),
+  fetchAaveUserPositions: vi.fn(),
   getLiveTokenPrices: vi.fn(),
 }))
 
@@ -16,6 +17,10 @@ vi.mock('../../earnService', () => ({
 vi.mock('../../borrowService', () => ({
   fetchBorrowMarkets: mocks.fetchBorrowMarkets,
   fetchBorrowLoans: mocks.fetchBorrowLoans,
+}))
+
+vi.mock('../../aaveV4Service', () => ({
+  fetchAaveUserPositions: mocks.fetchAaveUserPositions,
 }))
 
 vi.mock('../../tokenPriceService', () => ({
@@ -102,6 +107,12 @@ describe('Phase 4 Ask Arco Mainnet Earn & Borrow Preview (Option A)', () => {
     mocks.fetchEarnPositionsOnchain.mockResolvedValue({})
     mocks.fetchBorrowMarkets.mockResolvedValue(sampleMarkets)
     mocks.fetchBorrowLoans.mockResolvedValue([])
+    mocks.fetchAaveUserPositions.mockResolvedValue({
+      supplies: [],
+      borrows: [],
+      userReserveStates: {},
+      spokePositions: {},
+    })
     mocks.getLiveTokenPrices.mockResolvedValue({ USDC: 1, EURC: 1.08 })
   })
 
@@ -280,9 +291,182 @@ describe('Phase 4 Ask Arco Mainnet Earn & Borrow Preview (Option A)', () => {
 
     mocks.fetchEarnVaults.mockRejectedValueOnce(new Error('earn unavailable'))
     mocks.fetchBorrowLoans.mockRejectedValueOnce(new Error('borrow unavailable'))
+    mocks.fetchAaveUserPositions.mockRejectedValueOnce(new Error('aave unavailable'))
     const softFailed = await enrichMainnetPortfolioSummary(baseSnapshot)
     expect(softFailed.mainnetEarnPositionCount).toBeUndefined()
     expect(softFailed.mainnetBorrowLoanCount).toBeUndefined()
     expect(softFailed.totalNetWorthUsd).toBe(50)
+  })
+
+  it('includes Aave supplies/borrows, preserves Veda unreadable counts, and never fabricates zero on partial read failures', async () => {
+    const baseSnapshot: any = {
+      walletAddress: '0x1111111111111111111111111111111111111111',
+      networkMode: 'mainnet',
+      liquidUsdc: 50,
+      liquidEurc: 0,
+      liquidWeth: 0,
+      liquidCirBtc: 0,
+      vaultStakedUsdc: 0,
+      gatewayTotalUsdc: 0,
+      gatewayBreakdown: [],
+      totalNetWorthUsd: 50,
+      idleCapitalUsdc: 50,
+      healthScore: 65,
+      sessionBudgetLeftUsdc: 0,
+      hasActiveSession: false,
+      recommendedVaultDeposit: 0,
+      timestamp: Date.now(),
+    }
+
+    mocks.fetchEarnPositionsOnchain.mockResolvedValueOnce({
+      '0x1111111111111111111111111111111111111111': { sharesRaw: 250n, assetsNumber: 250 },
+      '0x2222222222222222222222222222222222222222': { sharesRaw: 100n, assetsNumber: null },
+    })
+    mocks.fetchBorrowLoans.mockResolvedValueOnce([
+      { status: 'active', borrowedSymbol: 'USDC', borrowedNumber: 100, loanPriceUsd: 1, healthFactor: 2.1 },
+    ])
+    mocks.fetchAaveUserPositions.mockResolvedValueOnce({
+      supplies: [
+        {
+          reserveId: 'r-aave-usdc',
+          spokeName: 'Main',
+          spokeAddress: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+          symbol: 'USDC',
+          balance: 400,
+          balanceUsd: 400,
+          balanceFormatted: '400',
+          isCollateral: true,
+        },
+      ],
+      borrows: [
+        {
+          reserveId: 'r-aave-usdc',
+          spokeName: 'Main',
+          spokeAddress: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+          symbol: 'USDC',
+          debt: 150,
+          debtUsd: 150,
+        },
+      ],
+      userReserveStates: {},
+      spokePositions: {
+        '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa': { healthFactor: 1.42 },
+      },
+    })
+
+    const combined = await enrichMainnetPortfolioSummary(baseSnapshot)
+    // Morpho (1) + Veda unreadable share (1) + Aave supply (1) = 3; USD withheld because Veda cannot be valued.
+    expect(combined.mainnetEarnPositionCount).toBe(3)
+    expect(combined.mainnetEarnTotalUsd).toBeUndefined()
+    // Morpho (100) + Aave (150) = 250 across 2 loans; lowest HF takes Aave spoke 1.42 over Morpho 2.10.
+    expect(combined.mainnetBorrowLoanCount).toBe(2)
+    expect(combined.mainnetBorrowTotalUsd).toBe(250)
+    expect(combined.mainnetLowestHealthFactor).toBe(1.42)
+
+    // When one provider fails and the other reports 0 positions, count must stay undefined (never fabricate 0).
+    mocks.fetchEarnPositionsOnchain.mockResolvedValueOnce({})
+    mocks.fetchBorrowLoans.mockResolvedValueOnce([])
+    mocks.fetchAaveUserPositions.mockRejectedValueOnce(new Error('aave rpc down'))
+    const partialZero = await enrichMainnetPortfolioSummary(baseSnapshot)
+    expect(partialZero.mainnetEarnPositionCount).toBeUndefined()
+    expect(partialZero.mainnetBorrowLoanCount).toBeUndefined()
+  })
+
+  it('populates Aave cfRangeLabel, formatted liquidityAmount, verified Earn assetPriceUsd, and hub-fallback withdraw APY', async () => {
+    mocks.fetchBorrowMarkets.mockResolvedValueOnce([
+      {
+        marketId: 'mkt-aave-main',
+        protocol: 'AAVE',
+        spokeName: 'Main',
+        collateralAsset: { symbol: 'WETH', collateralFactor: 0.78, canSupply: true },
+        collateralAssets: [
+          { symbol: 'WETH', collateralFactor: 0.78, canSupply: true },
+          { symbol: 'cirBTC', collateralFactor: 0.83, canSupply: true },
+          { symbol: 'PAUSED', collateralFactor: 0.9, canSupply: false },
+        ],
+        loanAsset: { symbol: 'USDC' },
+        borrowApy: 0.041,
+        lltv: 0.78,
+        liquidityAmount: 78_660_000,
+        liquidityFormatted: '78660000.123456 USDC',
+        canBorrow: true,
+      },
+    ])
+
+    const rangePreview = await attachMainnetPoolsPreview({
+      type: 'interactive_borrow_preview',
+      title: 'Borrow Preview',
+      data: { asset: 'USDC', amount: 500, mode: 'borrow' },
+    })
+    expect(rangePreview.ok).toBe(true)
+    if (rangePreview.ok) {
+      expect(rangePreview.actionPayload.data?.cfRangeLabel).toBe('78.00% – 83.00%')
+      expect(rangePreview.actionPayload.data?.liquidityFormatted).toBe('78.66M USDC')
+    }
+
+    mocks.fetchEarnVaults.mockResolvedValueOnce([
+      {
+        ...sampleVaults[0],
+        id: 'aave-hub-usdc',
+        protocol: 'AAVE',
+        aaveReserveId: 'r-main-usdc',
+        vaultAddress: '0x9999999999999999999999999999999999999999',
+        assetAddress: '0x3600000000000000000000000000000000000000',
+        assetPriceUsd: 0.9994,
+        currentApy: 0.0425,
+      },
+    ])
+    const earnDeposit = await attachMainnetPoolsPreview({
+      type: 'interactive_earn_preview',
+      title: 'Earn Preview',
+      data: { asset: 'USDC', protocol: 'AAVE', amount: 100, mode: 'deposit' },
+    })
+    expect(earnDeposit.ok).toBe(true)
+    if (earnDeposit.ok) {
+      expect(earnDeposit.actionPayload.data?.assetPriceUsd).toBe(0.9994)
+    }
+
+    // Secondary Aave spoke withdraws inherit hub APY when reserveId differs from catalog primary spoke.
+    mocks.fetchEarnVaults.mockResolvedValueOnce([
+      {
+        ...sampleVaults[0],
+        id: 'aave-hub-usdc',
+        protocol: 'AAVE',
+        aaveReserveId: 'r-main-usdc',
+        vaultAddress: '0x9999999999999999999999999999999999999999',
+        assetAddress: '0x3600000000000000000000000000000000000000',
+        currentApy: 0.0425,
+      },
+    ])
+    mocks.fetchAaveUserPositions.mockResolvedValueOnce({
+      supplies: [
+        {
+          reserveId: 'r-secondary-usdc',
+          spokeName: 'Forex',
+          hubAddress: '0x9999999999999999999999999999999999999999',
+          assetAddress: '0x3600000000000000000000000000000000000000',
+          symbol: 'USDC',
+          balance: 100,
+          balanceUsd: 100,
+          balanceFormatted: '100',
+          isCollateral: false,
+        },
+      ],
+      borrows: [],
+      userReserveStates: {},
+      spokePositions: {},
+    })
+    const withdrawRes = await attachMainnetPoolsPreview(
+      {
+        type: 'interactive_earn_preview',
+        title: 'Withdraw Preview',
+        data: { asset: 'USDC', protocol: 'AAVE', amount: 50, mode: 'withdraw' },
+      },
+      '0x1111111111111111111111111111111111111111'
+    )
+    expect(withdrawRes.ok).toBe(true)
+    if (withdrawRes.ok) {
+      expect(withdrawRes.actionPayload.data?.apyPct).toBe(4.25)
+    }
   })
 })

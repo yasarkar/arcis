@@ -210,7 +210,18 @@ describe('getLivePortfolioSnapshot chain reads', () => {
       mainnetBorrowLoanCount: 1,
       mainnetLowestHealthFactor: 1.85,
     })
-    expect(prompt).toContain('$250.50 across 1 vault')
+    expect(prompt).toContain('Earn Positions (Morpho / Aave / Veda): $250.50 across 1 vault')
     expect(prompt).toContain('$100.00 debt across 1 loan (Lowest HF: 1.85)')
+
+    const cappedPrompt = formatPortfolioForPrompt({
+      ...mainnetSnap,
+      mainnetEarnPositionCount: 2,
+      mainnetEarnTotalUsd: undefined,
+      mainnetBorrowLoanCount: 1,
+      mainnetBorrowTotalUsd: 50,
+      mainnetLowestHealthFactor: 145.6,
+    })
+    expect(cappedPrompt).toContain('Earn Positions (Morpho / Aave / Veda): USD total unavailable across 2 vaults')
+    expect(cappedPrompt).toContain('(Lowest HF: >99)')
   })
 })
