@@ -21,12 +21,13 @@ import CircleIcon from '../../../assets/swap-routers/circle.svg'
 import aaveIcon from '../../../assets/protocols/aave.svg'
 import vedaIcon from '../../../assets/protocols/veda.svg'
 import { getExplorerAddressUrl } from '../../../config/networks/networkRegistry'
-import { getTokenIcon } from '../../../config/tokenIcons'
 import type { EarnVault } from '../../../services/earnService'
 import type { TokenPriceMap } from '../../../services/tokenPriceService'
 import { Tooltip } from '../../common/Tooltip'
-import { EXPOSURE_RING_COLORS, MiniDonutRing, resolveEarnAssetIcon } from './EarnVaultsTable'
+import { EXPOSURE_RING_COLORS, MiniDonutRing } from './EarnVaultsTable'
 import { ProtocolIcon } from './ProtocolIcon'
+import { TokenIcon, UnverifiedTokenNote } from './TokenIcon'
+import { isIdleAllocation } from '../../../config/tokenIdentity'
 import {
   formatApyPct,
   formatAssetAmount,
@@ -36,6 +37,8 @@ import {
   formatTrimmedPct,
   formatUsdValue,
   resolveUsdValue,
+  vaultToken,
+  collateralToken,
   sortEarnPositionRows,
   type EarnPositionRow,
   type EarnPositionSortField,
@@ -173,7 +176,7 @@ export default function EarnPositionsTable({
     >()
     for (const v of allVaults) {
       const key = v.curatorName
-      const usd = resolveUsdValue(v.totalDeposits, v.asset, tokenPrices, v.assetPriceUsd)
+      const usd = resolveUsdValue(v.totalDeposits, v.assetAddress, tokenPrices, v.assetPriceUsd)
       const existing = map.get(key) ?? { totalUsd: 0, pricedCount: 0, hasUnpriced: false, vaults: [] }
       if (usd !== null) {
         existing.totalUsd += usd
@@ -402,8 +405,7 @@ export default function EarnPositionsTable({
                 const isRowIndexing = pendingVaultSet.has(vault.vaultAddress.toLowerCase())
                 const rowSourceState: EarnSourceStatus = status ? (isAave ? status.aave : status.vaults) : 'ready'
                 const actionsBlocked = rowSourceState !== 'ready'
-                const assetIcon = resolveEarnAssetIcon(vault.asset, vault.assetLogoUri)
-                const exposureAssets = vault.collateral.filter((c) => c.asset.toLowerCase() !== 'idle')
+                const exposureAssets = vault.collateral.filter((c) => !isIdleAllocation(c))
                 const curatorInitial = (vault.curatorName.trim()[0] || '?').toUpperCase()
                 const curatorImgSrc =
                   vault.curatorImage ??
@@ -436,11 +438,11 @@ export default function EarnPositionsTable({
                         : 'var(--v2-ink)'
                 const hasWarnings = vault.warnings.length > 0
 
-                const circleIdle = vault.collateral.find((c) => c.asset.toLowerCase() === 'idle')
+                const circleIdle = vault.collateral.find(isIdleAllocation)
                 const idleAmt = vault.idleAssets !== null && vault.idleAssets > 0 ? vault.idleAssets : null
                 const idleUsd =
                   idleAmt !== null
-                    ? resolveUsdValue(idleAmt, vault.asset, tokenPrices, vault.assetPriceUsd)
+                    ? resolveUsdValue(idleAmt, vault.assetAddress, tokenPrices, vault.assetPriceUsd)
                     : circleIdle && circleIdle.supplyUsd > 0
                       ? circleIdle.supplyUsd
                       : null
@@ -461,9 +463,8 @@ export default function EarnPositionsTable({
                     {hasIdle && (
                       <div className="flex items-center justify-between gap-4">
                         <div className="flex items-center gap-2 min-w-0">
-                          <img
-                            src={assetIcon}
-                            alt={vault.asset}
+                          <TokenIcon
+                            token={vaultToken(vault)}
                             className="w-5 h-5 rounded-full bg-[var(--v2-surface-subtle)] shrink-0 object-contain"
                           />
                           <span className="font-medium text-[var(--v2-ink)]">{vault.asset}</span>
@@ -494,10 +495,9 @@ export default function EarnPositionsTable({
                       </div>
                     )}
                     {exposureAssets.map((c, i) => {
-                      const icon = c.logoUri ?? getTokenIcon(c.asset)
                       const cUsd =
                         c.allocatedAmount != null && c.allocatedAmount > 0
-                          ? resolveUsdValue(c.allocatedAmount, vault.asset, tokenPrices, vault.assetPriceUsd)
+                          ? resolveUsdValue(c.allocatedAmount, vault.assetAddress, tokenPrices, vault.assetPriceUsd)
                           : c.supplyUsd > 0
                             ? c.supplyUsd
                             : null
@@ -515,21 +515,12 @@ export default function EarnPositionsTable({
                           className="flex items-center justify-between gap-4"
                         >
                           <div className="flex items-center gap-2 min-w-0">
-                            {icon ? (
-                              <img
-                                src={icon}
-                                alt={c.asset}
-                                className="w-5 h-5 rounded-full bg-[var(--v2-surface-subtle)] shrink-0 object-contain"
-                              />
-                            ) : (
-                              <span
-                                className="inline-flex items-center justify-center w-5 h-5 rounded-full text-[8px] font-semibold shrink-0 bg-[var(--v2-accent-soft)] text-[var(--v2-accent-hover)]"
-                                style={{ fontFamily: 'var(--v2-font-mono)' }}
-                              >
-                                {c.asset.slice(0, 2).toUpperCase()}
-                              </span>
-                            )}
+                            <TokenIcon
+                              token={collateralToken(c)}
+                              className="w-5 h-5 rounded-full bg-[var(--v2-surface-subtle)] shrink-0 object-contain"
+                            />
                             <span className="font-medium text-[var(--v2-ink)] truncate">{c.asset}</span>
+                            <UnverifiedTokenNote token={collateralToken(c)} />
                           </div>
                           <div className="flex items-center gap-2 shrink-0">
                             <span className="v2-tabular font-medium text-[var(--v2-ink)]">
@@ -581,7 +572,6 @@ export default function EarnPositionsTable({
                     </div>
                     <div className="max-h-52 overflow-y-auto space-y-2 pr-0.5">
                       {cSummary.vaults.map(({ vault: cv, usd }) => {
-                        const cvIcon = resolveEarnAssetIcon(cv.asset, cv.assetLogoUri)
                         const cvAmount =
                           usd !== null
                             ? formatUsdValue(usd)
@@ -593,9 +583,8 @@ export default function EarnPositionsTable({
                           >
                             <div className="flex items-center gap-2 min-w-0">
                               <div className="relative inline-flex shrink-0">
-                                <img
-                                  src={cvIcon}
-                                  alt={cv.asset}
+                                <TokenIcon
+                                  token={vaultToken(cv)}
                                   className="w-5 h-5 rounded-full bg-[var(--v2-surface-subtle)] object-contain"
                                 />
                                 <img
@@ -698,9 +687,8 @@ export default function EarnPositionsTable({
                       <div className="flex items-center gap-3.5 min-w-0">
                         <div className="relative inline-flex shrink-0">
                           <ProtocolIcon protocol={vault.protocol} size={24} />
-                          <img
-                            src={assetIcon}
-                            alt={vault.asset}
+                          <TokenIcon
+                            token={vaultToken(vault)}
                             className="absolute -bottom-1 -right-1 w-[17px] h-[17px] rounded-full bg-[var(--v2-surface-solid)] ring-2 ring-[var(--v2-surface-solid)] object-contain"
                           />
                         </div>
@@ -817,29 +805,19 @@ export default function EarnPositionsTable({
                         <Tooltip surface="light" portal content={exposureTooltip} position="top" maxWidth={300}>
                           <div className="inline-flex items-center -space-x-1.5">
                             {(exposureAssets.length > 0 ? exposureAssets.slice(0, 4) : []).map((c, i) => {
-                              const icon = c.logoUri ?? getTokenIcon(c.asset)
                               const iconKey = `${row.rowKey}-${c.assetAddress || c.asset}-${c.lltv}-${i}`
-                              return icon ? (
-                                <img
+                              return (
+                                <TokenIcon
                                   key={iconKey}
-                                  src={icon}
-                                  alt={c.asset}
+                                  token={collateralToken(c)}
                                   className="w-6 h-6 rounded-full bg-[var(--v2-surface-solid)] ring-2 ring-[var(--v2-surface-solid)] object-contain"
                                 />
-                              ) : (
-                                <span
-                                  key={iconKey}
-                                  className="inline-flex items-center justify-center w-6 h-6 rounded-full text-[9px] font-semibold ring-2 ring-[var(--v2-surface-solid)] bg-[var(--v2-accent-soft)] text-[var(--v2-accent-hover)]"
-                                  style={{ fontFamily: 'var(--v2-font-mono)' }}
-                                >
-                                  {c.asset.slice(0, 2).toUpperCase()}
-                                </span>
                               )
                             })}
                             {exposureAssets.length === 0 && hasIdle && (
-                              <img
-                                src={assetIcon}
-                                alt={`${vault.asset} Idle`}
+                              <TokenIcon
+                                token={vaultToken(vault)}
+                                label={`${vault.asset} Idle`}
                                 className="w-6 h-6 rounded-full bg-[var(--v2-surface-solid)] ring-2 ring-[var(--v2-surface-solid)] object-contain"
                               />
                             )}
@@ -894,9 +872,8 @@ export default function EarnPositionsTable({
                           {row.earnedAmount !== null ? (
                             <div>
                               <div className="inline-flex items-center gap-2 whitespace-nowrap">
-                                <img
-                                  src={assetIcon}
-                                  alt={vault.asset}
+                                <TokenIcon
+                                  token={vaultToken(vault)}
                                   className="w-4 h-4 rounded-full bg-[var(--v2-surface-subtle)] shrink-0 object-contain"
                                 />
                                 <span className="text-sm font-medium">

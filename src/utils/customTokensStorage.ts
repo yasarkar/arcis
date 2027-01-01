@@ -1,3 +1,5 @@
+import { cleanTokenSymbol } from './tokenSymbol'
+
 /**
  * Utility for persisting and managing imported custom ERC-20 tokens per blockchain network.
  */
@@ -44,6 +46,9 @@ function writeRawStore(store: StoredCustomTokensMap): void {
   }
 }
 
+// Entries saved before symbols were checked may hide characters: they are not offered again.
+const hasCleanSymbol = (token: StoredCustomToken) => cleanTokenSymbol(token?.symbol) !== null
+
 /**
  * Retrieves all stored custom tokens for a specific chain, or all chains if chainKey is omitted.
  */
@@ -51,9 +56,9 @@ export function getStoredCustomTokens(chainKey?: string): StoredCustomToken[] {
   const store = getRawStore()
   if (chainKey) {
     const list = store[chainKey]
-    return Array.isArray(list) ? list : []
+    return Array.isArray(list) ? list.filter(hasCleanSymbol) : []
   }
-  return Object.values(store).flat()
+  return Object.values(store).flat().filter(hasCleanSymbol)
 }
 
 /**
@@ -69,7 +74,8 @@ export function saveCustomToken(token: {
   name?: string
 }): StoredCustomToken[] {
   const cleanAddress = token.address.trim()
-  if (!cleanAddress || !cleanAddress.startsWith('0x') || cleanAddress.length !== 42) {
+  const cleanSymbol = cleanTokenSymbol(token.symbol)?.toUpperCase()
+  if (!cleanSymbol || !cleanAddress.startsWith('0x') || cleanAddress.length !== 42) {
     return getStoredCustomTokens(token.chainKey)
   }
 
@@ -79,10 +85,10 @@ export function saveCustomToken(token: {
 
   const newEntry: StoredCustomToken = {
     address: cleanAddress,
-    symbol: token.symbol.trim().toUpperCase(),
+    symbol: cleanSymbol,
     decimals: token.decimals,
     chainKey,
-    name: token.name?.trim() || token.symbol.trim().toUpperCase(),
+    name: token.name?.trim() || cleanSymbol,
     addedAt: Date.now(),
   }
 

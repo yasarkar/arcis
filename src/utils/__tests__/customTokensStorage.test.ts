@@ -35,6 +35,14 @@ describe('customTokensStorage', () => {
     vi.unstubAllGlobals()
   })
 
+  it('neither saves nor returns a symbol with hidden characters', () => {
+    const fake = { address: '0x1111111111111111111111111111111111111111', symbol: 'US\u200BDC', decimals: 6, chainKey: 'Arc' }
+    expect(saveCustomToken(fake)).toEqual([])
+    localStorage.setItem('arcis_custom_tokens', JSON.stringify({ Arc: [{ ...fake, addedAt: 1 }, { ...fake, symbol: 'DAI', addedAt: 1 }] }))
+    expect(getStoredCustomTokens('Arc').map((token) => token.symbol)).toEqual(['DAI'])
+    expect(getStoredCustomTokens()).toHaveLength(1)
+  })
+
   it('returns empty array when nothing is stored', () => {
     expect(getStoredCustomTokens('Arc_Testnet')).toEqual([])
     expect(getStoredCustomTokens()).toEqual([])

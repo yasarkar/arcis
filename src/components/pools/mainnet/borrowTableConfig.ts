@@ -2,6 +2,7 @@ import type { BorrowCollateralOption } from '../../../services/borrowService'
 import type { AaveUserBorrow } from '../../../services/aaveV4Service'
 import type { BorrowLoan, BorrowMarket } from '../../../services/borrowService'
 import { resolveUsdValue, withinUsdRange } from './earnTableConfig'
+import { registeredSymbol } from '../../../config/tokenIdentity'
 import type { TokenPriceMap } from '../../../services/tokenPriceService'
 
 export type BorrowTableColumnId =
@@ -140,16 +141,16 @@ function parseFiniteFilter(raw: string): number | null {
 
 export function resolveLoanAssetUsdValue(
   amount: number | null | undefined,
-  symbol: string,
+  tokenAddress: string | null | undefined,
   marketPriceUsd?: number | null,
   prices?: TokenPriceMap | null
 ): number | null {
-  return amount == null ? null : resolveUsdValue(amount, symbol, prices, marketPriceUsd)
+  return amount == null ? null : resolveUsdValue(amount, tokenAddress, prices, marketPriceUsd)
 }
 
 export function marketUsd(market: BorrowMarket, prices?: TokenPriceMap | null) {
   const loan = (amount?: number | null) =>
-    resolveLoanAssetUsdValue(amount, market.loanAsset.symbol, market.loanAsset.priceUsd, prices)
+    resolveLoanAssetUsdValue(amount, market.loanAsset.address, market.loanAsset.priceUsd, prices)
   return {
     outstandingLoans: loan(market.totalBorrowedAmount),
     totalLiquidity: loan(market.totalLiquidityAmount),
@@ -157,7 +158,7 @@ export function marketUsd(market: BorrowMarket, prices?: TokenPriceMap | null) {
     totalCollateral: market.protocol === 'AAVE'
       ? market.reserveSupplyUsd ?? loan(market.reserveSupplyAmount)
       : market.totalCollateralUsd ?? resolveLoanAssetUsdValue(market.totalCollateralAmount,
-        market.collateralAsset.symbol, market.collateralAsset.priceUsd, prices),
+        market.collateralAsset.address, market.collateralAsset.priceUsd, prices),
   }
 }
 
@@ -167,7 +168,7 @@ export function stableLiquidity(markets: readonly BorrowMarket[], prices?: Token
   let missing = 0
   let priced = 0
   for (const market of markets) {
-    if (!['USDC', 'EURC'].includes(market.loanAsset.symbol.toUpperCase())) continue
+    if (!['USDC', 'EURC'].includes(registeredSymbol(market.loanAsset.address) ?? '')) continue
     const shared = market.protocol === 'AAVE'
     if (shared && !market.hubAddress) { missing++; continue }
     if (shared) {
@@ -485,13 +486,15 @@ export interface BorrowPositionRow {
   market?: BorrowMarket
   loan?: BorrowLoan
   aaveBorrow?: AaveUserBorrow
-  spokeCollateralItems?: Array<{ reserveId?: string; symbol: string; logoUri?: string | null; amount: number; usd: number | null }>
+  spokeCollateralItems?: Array<{ reserveId?: string; symbol: string; address?: string | null; logoUri?: string | null; amount: number; usd: number | null }>
   loanSymbol: string
+  loanAddress?: string | null
   loanLogoUri?: string | null
   loanAmount: number | null
   loanFormatted: string
   loanUsd: number | null
   collateralSymbol: string | null
+  collateralAddress?: string | null
   collateralLogoUri?: string | null
   collateralAmount: number | null
   collateralFormatted: string | null

@@ -20,17 +20,16 @@ import {
   X,
 } from 'lucide-react'
 import NetworkArc from '@web3icons/react/icons/networks/NetworkArc'
-import UsdcIcon from '../../../assets/Token-Icon/USDC Token.svg'
-import EurcIcon from '../../../assets/Token-Icon/EURC Token.svg'
 import ArcIcon from '../../../assets/Arc-Icon.svg'
 import CircleIcon from '../../../assets/swap-routers/circle.svg'
 import aaveIcon from '../../../assets/protocols/aave.svg'
 import vedaIcon from '../../../assets/protocols/veda.svg'
-import { getTokenIcon } from '../../../config/tokenIcons'
 import type { EarnVault, EarnVaultPosition } from '../../../services/earnService'
 import type { TokenPriceMap } from '../../../services/tokenPriceService'
 import { Tooltip } from '../../common/Tooltip'
 import { ProtocolIcon } from './ProtocolIcon'
+import { TokenIcon, UnverifiedTokenNote } from './TokenIcon'
+import { isIdleAllocation, preferVerifiedToken, type TokenRef } from '../../../config/tokenIdentity'
 import {
   DEFAULT_COLUMN_ORDER,
   DEFAULT_VISIBLE_COLUMNS,
@@ -50,6 +49,8 @@ import {
   loadEarnColumnOrder,
   loadEarnVisibleColumns,
   resolveUsdValue,
+  vaultToken,
+  collateralToken,
   saveEarnColumnOrder,
   saveEarnVisibleColumns,
   type EarnSortDirection,
@@ -68,14 +69,6 @@ export interface EarnVaultsTableProps extends CatalogNoticeProps {
   tokenPrices?: TokenPriceMap | null
   isLoading: boolean
   onSelectVault: (vault: EarnVault) => void
-}
-
-export function resolveEarnAssetIcon(asset: string, logoUri?: string | null): string {
-  if (logoUri) return logoUri
-  const upper = asset.trim().toUpperCase()
-  if (upper === 'EURC') return EurcIcon
-  if (upper === 'USDC') return UsdcIcon
-  return getTokenIcon(asset) ?? UsdcIcon
 }
 
 export const EXPOSURE_RING_COLORS = [
@@ -162,18 +155,16 @@ export default function EarnVaultsTable({
     const assetSet = new Set<string>()
     const curatorSet = new Set<string>()
     const collateralSet = new Set<string>()
-    const assetLogoBySymbol = new Map<string, string | null>()
+    const assetTokenBySymbol = new Map<string, TokenRef>()
 
     for (const v of vaults) {
       protocolSet.add(v.protocol.toUpperCase())
       const assetKey = v.asset.toUpperCase()
       assetSet.add(assetKey)
-      if (!assetLogoBySymbol.get(assetKey) && v.assetLogoUri) {
-        assetLogoBySymbol.set(assetKey, v.assetLogoUri)
-      }
+      assetTokenBySymbol.set(assetKey, preferVerifiedToken(assetTokenBySymbol.get(assetKey), vaultToken(v)))
       if (v.curatorName) curatorSet.add(v.curatorName)
       for (const c of v.collateral) {
-        if (c.asset && c.asset.toLowerCase() !== 'idle') {
+        if (c.asset && !isIdleAllocation(c)) {
           collateralSet.add(c.asset)
         }
       }
@@ -184,18 +175,18 @@ export default function EarnVaultsTable({
       assets: [...assetSet].sort(),
       curators: [...curatorSet].sort((a, b) => a.localeCompare(b)),
       collaterals: [...collateralSet].sort((a, b) => a.localeCompare(b)),
-      assetLogoBySymbol,
+      assetTokenBySymbol,
     }
   }, [vaults])
 
   const collateralMeta = useMemo(() => {
-    const map = new Map<string, { count: number; logoUri: string | null }>()
+    const map = new Map<string, { count: number; token: TokenRef }>()
     for (const v of vaults) {
       const seen = new Set<string>()
       for (const c of v.collateral) {
-        if (!c.asset || c.asset.toLowerCase() === 'idle') continue
-        const existing = map.get(c.asset) ?? { count: 0, logoUri: null }
-        if (!existing.logoUri && c.logoUri) existing.logoUri = c.logoUri
+        if (!c.asset || isIdleAllocation(c)) continue
+        const existing = map.get(c.asset) ?? { count: 0, token: collateralToken(c) }
+        existing.token = preferVerifiedToken(existing.token, collateralToken(c))
         if (!seen.has(c.asset)) {
           existing.count += 1
           seen.add(c.asset)
@@ -213,7 +204,7 @@ export default function EarnVaultsTable({
     >()
     for (const v of vaults) {
       const key = v.curatorName
-      const usd = resolveUsdValue(v.totalDeposits, v.asset, tokenPrices, v.assetPriceUsd)
+      const usd = resolveUsdValue(v.totalDeposits, v.assetAddress, tokenPrices, v.assetPriceUsd)
       const existing = map.get(key) ?? { totalUsd: 0, pricedCount: 0, hasUnpriced: false, vaults: [] }
       if (usd !== null) {
         existing.totalUsd += usd
@@ -438,9 +429,6 @@ export default function EarnVaultsTable({
                       ) : (
                         visibleAssets.map((asset) => {
                           const checked = filters.assets.includes(asset)
-                          const icon =
-                            facets.assetLogoBySymbol.get(asset) ??
-                            (asset === 'EURC' ? EurcIcon : asset === 'USDC' ? UsdcIcon : getTokenIcon(asset))
                           const count = countByAsset.get(asset.toUpperCase()) ?? 0
                           return (
                             <button
@@ -468,20 +456,10 @@ export default function EarnVaultsTable({
                                   {checked ? '✓' : ''}
                                 </span>
                                 <span className="relative inline-flex shrink-0">
-                                  {icon ? (
-                                    <img
-                                      src={icon}
-                                      alt={asset}
-                                      className="w-5 h-5 rounded-full bg-[var(--v2-surface-subtle)] object-contain"
-                                    />
-                                  ) : (
-                                    <span
-                                      className="inline-flex items-center justify-center w-5 h-5 rounded-full text-[8px] font-semibold bg-[var(--v2-accent-soft)] text-[var(--v2-accent-hover)]"
-                                      style={{ fontFamily: 'var(--v2-font-mono)' }}
-                                    >
-                                      {asset.slice(0, 2)}
-                                    </span>
-                                  )}
+                                  <TokenIcon
+                                    token={facets.assetTokenBySymbol.get(asset) ?? { symbol: asset }}
+                                    className="w-5 h-5 rounded-full bg-[var(--v2-surface-subtle)] object-contain"
+                                  />
                                   <img
                                     src={ArcIcon}
                                     alt="Arc"
@@ -969,7 +947,6 @@ export default function EarnVaultsTable({
                               visibleCollaterals.map((sym) => {
                                 const checked = selectedList.includes(sym)
                                 const meta = collateralMeta.get(sym)
-                                const icon = meta?.logoUri ?? getTokenIcon(sym)
                                 return (
                                   <button
                                     key={`${advancedSubSection}-${sym}`}
@@ -997,20 +974,10 @@ export default function EarnVaultsTable({
                                         {checked ? '✓' : ''}
                                       </span>
                                       <span className="relative inline-flex shrink-0">
-                                        {icon ? (
-                                          <img
-                                            src={icon}
-                                            alt={sym}
-                                            className="w-5 h-5 rounded-full bg-[var(--v2-surface-subtle)] object-contain"
-                                          />
-                                        ) : (
-                                          <span
-                                            className="inline-flex items-center justify-center w-5 h-5 rounded-full text-[8px] font-semibold bg-[var(--v2-accent-soft)] text-[var(--v2-accent-hover)]"
-                                            style={{ fontFamily: 'var(--v2-font-mono)' }}
-                                          >
-                                            {sym.slice(0, 2).toUpperCase()}
-                                          </span>
-                                        )}
+                                        <TokenIcon
+                                          token={meta?.token ?? { symbol: sym }}
+                                          className="w-5 h-5 rounded-full bg-[var(--v2-surface-subtle)] object-contain"
+                                        />
                                         <img
                                           src={ArcIcon}
                                           alt="Arc"
@@ -1338,14 +1305,13 @@ export default function EarnVaultsTable({
                   const isAave = vault.protocol.toUpperCase() === 'AAVE'
                   const pos = isAave ? undefined : positions[vault.vaultAddress.toLowerCase()]
                   const userDeposited = pos?.assetsNumber ?? 0
-                  const assetIcon = resolveEarnAssetIcon(vault.asset, vault.assetLogoUri)
-                  const exposureAssets = vault.collateral.filter((c) => c.asset.toLowerCase() !== 'idle')
+                  const exposureAssets = vault.collateral.filter((c) => !isIdleAllocation(c))
                   const curatorInitial = (vault.curatorName.trim()[0] || '?').toUpperCase()
                   const depositsUsd = formatCompactUsdBadge(
-                    resolveUsdValue(vault.totalDeposits, vault.asset, tokenPrices, vault.assetPriceUsd)
+                    resolveUsdValue(vault.totalDeposits, vault.assetAddress, tokenPrices, vault.assetPriceUsd)
                   )
                   const liquidityUsd = formatCompactUsdBadge(
-                    resolveUsdValue(vault.availableLiquidity, vault.asset, tokenPrices, vault.assetPriceUsd)
+                    resolveUsdValue(vault.availableLiquidity, vault.assetAddress, tokenPrices, vault.assetPriceUsd)
                   )
                   const apy7dColor =
                     vault.apy7d === null
@@ -1398,9 +1364,8 @@ export default function EarnVaultsTable({
                               <div className="flex items-center gap-3.5 min-w-0">
                                 <div className="relative inline-flex shrink-0">
                                   <ProtocolIcon protocol={vault.protocol} size={24} />
-                                  <img
-                                    src={assetIcon}
-                                    alt={vault.asset}
+                                  <TokenIcon
+                                    token={vaultToken(vault)}
                                     className="absolute -bottom-1 -right-1 w-[17px] h-[17px] rounded-full bg-[var(--v2-surface-solid)] ring-2 ring-[var(--v2-surface-solid)] object-contain"
                                   />
                                 </div>
@@ -1408,6 +1373,7 @@ export default function EarnVaultsTable({
                                   <span className="text-sm font-semibold text-[var(--v2-ink)] truncate max-w-[200px]">
                                     {vault.name}
                                   </span>
+                                  <UnverifiedTokenNote token={vaultToken(vault)} />
                                   {(vault.circleGuarded || vault.circleSentinel) && (
                                     <span title="Circle Sentinel Guarded" className="inline-flex shrink-0">
                                       <img
@@ -1460,14 +1426,14 @@ export default function EarnVaultsTable({
                         }
 
                         if (col.id === 'exposure') {
-                          const circleIdle = vault.collateral.find((c) => c.asset.toLowerCase() === 'idle')
+                          const circleIdle = vault.collateral.find(isIdleAllocation)
                           const idleAmt =
                             vault.idleAssets !== null && vault.idleAssets > 0
                               ? vault.idleAssets
                               : null
                           const idleUsd =
                             idleAmt !== null
-                              ? resolveUsdValue(idleAmt, vault.asset, tokenPrices, vault.assetPriceUsd)
+                              ? resolveUsdValue(idleAmt, vault.assetAddress, tokenPrices, vault.assetPriceUsd)
                               : circleIdle && circleIdle.supplyUsd > 0
                                 ? circleIdle.supplyUsd
                                 : null
@@ -1488,9 +1454,8 @@ export default function EarnVaultsTable({
                               {hasIdle && (
                                 <div className="flex items-center justify-between gap-4">
                                   <div className="flex items-center gap-2 min-w-0">
-                                    <img
-                                      src={assetIcon}
-                                      alt={vault.asset}
+                                    <TokenIcon
+                                      token={vaultToken(vault)}
                                       className="w-5 h-5 rounded-full bg-[var(--v2-surface-subtle)] shrink-0 object-contain"
                                     />
                                     <span className="font-medium text-[var(--v2-ink)]">{vault.asset}</span>
@@ -1521,10 +1486,9 @@ export default function EarnVaultsTable({
                                 </div>
                               )}
                               {exposureAssets.map((c, i) => {
-                                const icon = c.logoUri ?? getTokenIcon(c.asset)
                                 const cUsd =
                                   c.allocatedAmount != null && c.allocatedAmount > 0
-                                    ? resolveUsdValue(c.allocatedAmount, vault.asset, tokenPrices, vault.assetPriceUsd)
+                                    ? resolveUsdValue(c.allocatedAmount, vault.assetAddress, tokenPrices, vault.assetPriceUsd)
                                     : c.supplyUsd > 0
                                       ? c.supplyUsd
                                       : null
@@ -1542,21 +1506,12 @@ export default function EarnVaultsTable({
                                     className="flex items-center justify-between gap-4"
                                   >
                                     <div className="flex items-center gap-2 min-w-0">
-                                      {icon ? (
-                                        <img
-                                          src={icon}
-                                          alt={c.asset}
-                                          className="w-5 h-5 rounded-full bg-[var(--v2-surface-subtle)] shrink-0 object-contain"
-                                        />
-                                      ) : (
-                                        <span
-                                          className="inline-flex items-center justify-center w-5 h-5 rounded-full text-[8px] font-semibold shrink-0 bg-[var(--v2-accent-soft)] text-[var(--v2-accent-hover)]"
-                                          style={{ fontFamily: 'var(--v2-font-mono)' }}
-                                        >
-                                          {c.asset.slice(0, 2).toUpperCase()}
-                                        </span>
-                                      )}
+                                      <TokenIcon
+                                        token={collateralToken(c)}
+                                        className="w-5 h-5 rounded-full bg-[var(--v2-surface-subtle)] shrink-0 object-contain"
+                                      />
                                       <span className="font-medium text-[var(--v2-ink)] truncate">{c.asset}</span>
+                                      <UnverifiedTokenNote token={collateralToken(c)} />
                                     </div>
                                     <div className="flex items-center gap-2 shrink-0">
                                       <span className="v2-tabular font-medium text-[var(--v2-ink)]">
@@ -1602,29 +1557,19 @@ export default function EarnVaultsTable({
                                 <Tooltip surface="light" portal content={exposureTooltip} position="top" maxWidth={300}>
                                   <div className="inline-flex items-center -space-x-1.5">
                                     {(exposureAssets.length > 0 ? exposureAssets.slice(0, 4) : []).map((c, i) => {
-                                      const icon = c.logoUri ?? getTokenIcon(c.asset)
                                       const iconKey = `${vault.vaultAddress}-${c.assetAddress || c.asset}-${c.lltv}-${i}`
-                                      return icon ? (
-                                        <img
+                                      return (
+                                        <TokenIcon
                                           key={iconKey}
-                                          src={icon}
-                                          alt={c.asset}
+                                          token={collateralToken(c)}
                                           className="w-6 h-6 rounded-full bg-[var(--v2-surface-solid)] ring-2 ring-[var(--v2-surface-solid)] object-contain"
                                         />
-                                      ) : (
-                                        <span
-                                          key={iconKey}
-                                          className="inline-flex items-center justify-center w-6 h-6 rounded-full text-[9px] font-semibold ring-2 ring-[var(--v2-surface-solid)] bg-[var(--v2-accent-soft)] text-[var(--v2-accent-hover)]"
-                                          style={{ fontFamily: 'var(--v2-font-mono)' }}
-                                        >
-                                          {c.asset.slice(0, 2).toUpperCase()}
-                                        </span>
                                       )
                                     })}
                                     {exposureAssets.length === 0 && hasIdle && (
-                                      <img
-                                        src={assetIcon}
-                                        alt={`${vault.asset} Idle`}
+                                      <TokenIcon
+                                        token={vaultToken(vault)}
+                                        label={`${vault.asset} Idle`}
                                         className="w-6 h-6 rounded-full bg-[var(--v2-surface-solid)] ring-2 ring-[var(--v2-surface-solid)] object-contain"
                                       />
                                     )}
@@ -1686,7 +1631,6 @@ export default function EarnVaultsTable({
 
                               <div className="max-h-52 overflow-y-auto space-y-2 pr-0.5">
                                 {cSummary.vaults.map(({ vault: cv, usd }) => {
-                                  const cvIcon = resolveEarnAssetIcon(cv.asset, cv.assetLogoUri)
                                   const cvAmount =
                                     usd !== null
                                       ? formatUsdValue(usd)
@@ -1698,9 +1642,8 @@ export default function EarnVaultsTable({
                                     >
                                       <div className="flex items-center gap-2 min-w-0">
                                         <div className="relative inline-flex shrink-0">
-                                          <img
-                                            src={cvIcon}
-                                            alt={cv.asset}
+                                          <TokenIcon
+                                            token={vaultToken(cv)}
                                             className="w-5 h-5 rounded-full bg-[var(--v2-surface-subtle)] object-contain"
                                           />
                                           <img

@@ -1,3 +1,4 @@
+import { cleanTokenSymbol } from '../utils/tokenSymbol'
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -1077,10 +1078,12 @@ export default function SendModal({
             : BigInt(0),
         ])
 
+        const cleanSymbol = cleanTokenSymbol(symbol)
+        if (!cleanSymbol) throw new Error('The token symbol has hidden or look-alike characters.')
         if (isMounted) {
           setCustomTokenResult({
             address: trimmedAddress,
-            symbol: String(symbol),
+            symbol: cleanSymbol,
             decimals: Number(decimals),
             balance: truncateDecimalString(formatUnits(balance, Number(decimals)), Math.min(Number(decimals), 8)),
           })

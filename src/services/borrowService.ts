@@ -69,6 +69,8 @@ export interface BorrowMarket {
   lendRate7d?: number | null
   lendRate30d?: number | null
   trustedBy?: BorrowTrustedCurator[]
+  /** Whether Morpho lists the market. Null or absent: the list could not be read completely. */
+  listed?: boolean | null
   oracleAddress?: string | null
   creationTimestamp?: number | null
 }
@@ -96,6 +98,8 @@ export interface BorrowLoan {
   borrowedNumber: number | null
   netBorrowCost?: string | null
   lastIndexedBlock?: string | null
+  loanAssetAddress?: string | null
+  collateralAssetAddress?: string | null
   loanPriceUsd?: number | null
   collateralPriceUsd?: number | null
   lltv?: number | null
@@ -261,6 +265,7 @@ export function normalizeBorrowMarkets(rawList: unknown[]): BorrowMarket[] {
       lendRate7d: toNullableFinite(m.lendRate7d),
       lendRate30d: toNullableFinite(m.lendRate30d),
       trustedBy,
+      listed: typeof m.listed === 'boolean' ? m.listed : null,
       oracleAddress: typeof m.oracleAddress === 'string' && m.oracleAddress.trim() ? m.oracleAddress.trim() : null,
       creationTimestamp: (() => {
         const ts = toNullableFinite(m.creationTimestamp)
@@ -301,6 +306,9 @@ export function normalizeBorrowLoans(rawList: unknown[]): BorrowLoan[] {
       borrowedNumber: toNullableFinite(borrowedAmount),
       netBorrowCost: l.netBorrowCost?.amount != null ? String(l.netBorrowCost.amount) : null,
       lastIndexedBlock: l.lastIndexedBlock != null ? String(l.lastIndexedBlock) : null,
+      loanAssetAddress: typeof l.loanAssetAddress === 'string' && l.loanAssetAddress ? l.loanAssetAddress : null,
+      collateralAssetAddress:
+        typeof l.collateralAssetAddress === 'string' && l.collateralAssetAddress ? l.collateralAssetAddress : null,
       loanPriceUsd: currentUsd(toNullableFinite(l.loanPriceUsd), l.loanPriceExpiresAt),
       collateralPriceUsd: currentUsd(toNullableFinite(l.collateralPriceUsd), l.collateralPriceExpiresAt),
       lltv: toNullableFinite(l.lltv),

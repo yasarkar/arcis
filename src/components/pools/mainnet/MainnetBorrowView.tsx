@@ -231,26 +231,27 @@ export default function MainnetBorrowView({
         .map((s) => ({
           reserveId: s.reserveId,
           symbol: s.symbol,
+          address: s.assetAddress,
           logoUri:
             linkedMarket?.collateralAssets?.find(
-              (c) => c.reserveId === s.reserveId || c.symbol.toLowerCase() === s.symbol.toLowerCase()
+              (c) => c.reserveId === s.reserveId || c.address.toLowerCase() === s.assetAddress.toLowerCase()
             )?.logoUri ?? null,
           amount: s.balance,
           usd:
             s.balanceUsd !== null && Number.isFinite(s.balanceUsd)
               ? s.balanceUsd
-              : resolveLoanAssetUsdValue(s.balance, s.symbol, null, tokenPrices),
+              : resolveLoanAssetUsdValue(s.balance, s.assetAddress, null, tokenPrices),
         }))
       const loanUsd =
         b.debtUsd !== null && Number.isFinite(b.debtUsd)
           ? b.debtUsd
-          : resolveLoanAssetUsdValue(b.debt, b.symbol, linkedMarket?.loanAsset.priceUsd, tokenPrices)
+          : resolveLoanAssetUsdValue(b.debt, b.assetAddress, linkedMarket?.loanAsset.priceUsd, tokenPrices)
       const accruedInterestAmount = b.interest !== null && Number.isFinite(b.interest) ? b.interest : null
       const accruedInterestUsd =
         accruedInterestAmount !== null
           ? accruedInterestAmount === 0
             ? 0
-            : resolveLoanAssetUsdValue(accruedInterestAmount, b.symbol, linkedMarket?.loanAsset.priceUsd, tokenPrices)
+            : resolveLoanAssetUsdValue(accruedInterestAmount, b.assetAddress, linkedMarket?.loanAsset.priceUsd, tokenPrices)
           : null
       const collateralUsd =
         spokePos && Number.isFinite(spokePos.totalCollateralUsd) ? spokePos.totalCollateralUsd : null
@@ -268,6 +269,7 @@ export default function MainnetBorrowView({
         aaveBorrow: b,
         spokeCollateralItems,
         loanSymbol: b.symbol,
+        loanAddress: b.assetAddress,
         loanLogoUri: linkedMarket?.loanAsset.logoUri,
         loanAmount: b.debt,
         loanFormatted: b.debtFormatted,
@@ -293,12 +295,14 @@ export default function MainnetBorrowView({
 
     for (const loan of activeLoans) {
       const linkedMarket = marketById.get(loan.marketId)
+      const loanAddress = loan.loanAssetAddress ?? linkedMarket?.loanAsset.address
+      const collateralAddress = loan.collateralAssetAddress ?? linkedMarket?.collateralAsset.address
       const loanPriceUsd = loan.loanPriceUsd ?? linkedMarket?.loanAsset.priceUsd
       const collateralPriceUsd = loan.collateralPriceUsd ?? linkedMarket?.collateralAsset.priceUsd
-      const loanUsd = resolveLoanAssetUsdValue(loan.borrowedNumber, loan.borrowedSymbol, loanPriceUsd, tokenPrices)
+      const loanUsd = resolveLoanAssetUsdValue(loan.borrowedNumber, loanAddress, loanPriceUsd, tokenPrices)
       const collateralUsd = resolveLoanAssetUsdValue(
         loan.collateralNumber,
-        loan.collateralSymbol,
+        collateralAddress,
         collateralPriceUsd,
         tokenPrices
       )
@@ -309,7 +313,7 @@ export default function MainnetBorrowView({
         accruedInterestAmount !== null
           ? accruedInterestAmount === 0
             ? 0
-            : resolveLoanAssetUsdValue(accruedInterestAmount, loan.borrowedSymbol, loanPriceUsd, tokenPrices)
+            : resolveLoanAssetUsdValue(accruedInterestAmount, loanAddress, loanPriceUsd, tokenPrices)
           : null
 
       out.push({
@@ -320,11 +324,13 @@ export default function MainnetBorrowView({
         market: linkedMarket,
         loan,
         loanSymbol: loan.borrowedSymbol,
+        loanAddress,
         loanLogoUri: linkedMarket?.loanAsset.logoUri,
         loanAmount: loan.borrowedNumber,
         loanFormatted: loan.borrowedAmount,
         loanUsd,
         collateralSymbol: loan.collateralSymbol,
+        collateralAddress,
         collateralLogoUri: linkedMarket?.collateralAsset.logoUri,
         collateralAmount: loan.collateralNumber,
         collateralFormatted: loan.collateralAmount,

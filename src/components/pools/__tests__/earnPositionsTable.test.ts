@@ -81,11 +81,11 @@ describe('EarnPositionsTable helpers', () => {
   })
 
   it('resolves USD for USDC and EURC without turning missing prices into zero', () => {
-    expect(resolveUsdValue(10, 'USDC', null)).toBeNull()
-    expect(resolveUsdValue(10, 'USDC', { USDC: 1 })).toBe(10)
-    expect(resolveUsdValue(10, 'EURC', { EURC: 1.08 })).toBeCloseTo(10.8)
-    expect(resolveUsdValue(10, 'EURC', null)).toBeNull()
-    expect(resolveUsdValue(0, 'EURC', null)).toBe(0)
+    expect(resolveUsdValue(10, '0x3600000000000000000000000000000000000000', null)).toBeNull()
+    expect(resolveUsdValue(10, '0x3600000000000000000000000000000000000000', { USDC: 1 })).toBe(10)
+    expect(resolveUsdValue(10, '0xbEf5f6d51CB62b58e6A8f77868681825C6fe21c1', { EURC: 1.08 })).toBeCloseTo(10.8)
+    expect(resolveUsdValue(10, '0xbEf5f6d51CB62b58e6A8f77868681825C6fe21c1', null)).toBeNull()
+    expect(resolveUsdValue(0, '0xbEf5f6d51CB62b58e6A8f77868681825C6fe21c1', null)).toBe(0)
   })
 
   it('always sorts null metrics to the bottom in both asc and desc directions', () => {

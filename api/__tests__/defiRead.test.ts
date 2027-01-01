@@ -287,5 +287,50 @@ describe('Public pool data', () => {
     expect(enrichedMarket.totalLiquidityAmount).toBe(80)
     expect(enrichedMarket.totalCollateralAmount).toBe(1)
     expect(enrichedMarket.totalCollateralUsd).toBe(80_000)
+    // The list answered empty, which proves nothing about this market.
+    expect(enrichedMarket.listed).toBeNull()
+  })
+
+  it.each([
+    ['complete', null, [true, false]],
+    ['cut off', 'same-cursor', [true, null]],
+  ])('calls a market unlisted only when the Morpho list is %s', async (_, cursor, expected) => {
+    const listedId = '0x' + '1'.repeat(64)
+    const otherId = '0x' + '2'.repeat(64)
+    vi.stubGlobal('fetch', vi.fn(async (url: string) =>
+      url.includes('/v0/blue/markets?')
+        ? Response.json({ data: [{ market_id: listedId }], cursor })
+        : Response.json({ data: [] })
+    ))
+    const { enrichMarketsWithMorpho } = await import('../_routes/borrow')
+    const rows = (await enrichMarketsWithMorpho('Arc', [{ marketId: listedId }, { marketId: otherId }])) as Array<{ listed: unknown }>
+    expect(rows.map((row) => row.listed)).toEqual(expected)
+  })
+
+  it('keeps vault collateral it cannot name, and a real collateral that calls itself idle', async () => {
+    const unknown = '0x' + 'e'.repeat(40)
+    const idleNamed = '0x' + 'f'.repeat(40)
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url.includes('/allocations')) return Response.json({ data: {
+        unscoped_caps: [unknown, idleNamed].map((collateral_address) => ({ cap_type: 'collateral', collateral_address, allocated_assets: '500000' })),
+        allocations: [],
+      } })
+      if (url.includes('/state')) return Response.json({ data: { total_assets: '2000000', idle_assets: '1000000' } })
+      if (url.includes('/v0/tokens/')) return new Response('', { status: 404 })
+      return Response.json({ data: [] })
+    }))
+    const { enrichVaultsWithMorpho } = await import('../_routes/earn')
+    const { withinBudget } = await import('../_utils/defiRead')
+    const { data, missing } = await withinBudget(() => enrichVaultsWithMorpho('Arc', [{
+      vaultAddress: '0x' + 'a'.repeat(40), protocol: 'MORPHO', asset: 'USDC', assetDecimals: 6, assetAddress: '0x3600000000000000000000000000000000000000',
+      collateral: [
+        { asset: 'idle', assetAddress: '', allocationPct: 0.5 },
+        { asset: 'idle', assetAddress: idleNamed, lltv: 0.86, allocationPct: 0.25 },
+      ],
+    }], new Map(), { byAddress: new Map(), byName: new Map(), fetchedAt: 0 }), 10_000)
+    const collateral = (data as Array<{ collateral: Array<Record<string, unknown>> }>)[0].collateral
+    expect(collateral).toHaveLength(3)
+    expect(collateral.find((c) => c.assetAddress === unknown)).toMatchObject({ asset: 'Unknown', allocationPct: 0.25, allocatedAmount: 0.5 })
+    expect(missing).toContain('Morpho token')
   })
 })

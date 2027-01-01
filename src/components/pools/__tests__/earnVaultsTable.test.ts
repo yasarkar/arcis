@@ -3,7 +3,8 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import type { EarnVault } from '../../../services/earnService'
 import { isHiddenEarnVault } from '../../../config/earnVaultBlacklist'
-import EarnVaultsTable, { resolveEarnAssetIcon } from '../mainnet/EarnVaultsTable'
+import { resolveTokenIcon } from '../../../config/tokenIdentity'
+import EarnVaultsTable from '../mainnet/EarnVaultsTable'
 import {
   EMPTY_EARN_FILTERS,
   filterAndSortEarnVaults,
@@ -266,9 +267,9 @@ describe('earnVaultBlacklist', () => {
   })
 
   it('resolves non-USDC/EURC curator tooltip icons using logoUri or token icon registry', () => {
-    const usdcIcon = resolveEarnAssetIcon('USDC')
-    const cirBtcIcon = resolveEarnAssetIcon('cirBTC')
+    const usdcIcon = resolveTokenIcon({ symbol: 'USDC', address: '0x3600000000000000000000000000000000000000' })
+    const cirBtcIcon = resolveTokenIcon({ symbol: 'cirBTC', address: '0x171A4217b86A807A64eB94757Db6849fb4bDbAA0' })
     expect(cirBtcIcon).not.toBe(usdcIcon)
-    expect(resolveEarnAssetIcon('cirBTC', 'https://cdn.example.com/cirbtc.svg')).toBe('https://cdn.example.com/cirbtc.svg')
+    expect(resolveTokenIcon({ symbol: 'cirBTC', address: '0x171A4217b86A807A64eB94757Db6849fb4bDbAA0', logoUri: 'https://cdn.example.com/cirbtc.svg' })).toBe('https://cdn.example.com/cirbtc.svg')
   })
 })

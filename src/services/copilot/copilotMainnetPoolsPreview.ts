@@ -10,6 +10,8 @@ import { getLiveTokenPrices } from '../tokenPriceService'
 import { estimateNativeGasReserveWei } from '../gasReserve'
 import { formatFeeDecimals } from '../../utils/tokenUtils'
 import { sameToken, tokenLabel } from '../../utils/copilotLending'
+import { impersonatesToken, registeredTokenPrice } from '../../config/tokenIdentity'
+import { marketTrust } from '../marketTrust'
 import {
   formatAssetAmount,
   formatCollateralFactorRange,
@@ -125,8 +127,9 @@ export function selectEligibleEarnVaults(
   vaults: EarnVault[],
   options: { asset?: string; protocol?: string; targetId?: string; userPrompt?: string }
 ): EarnVault[] {
-  const eligible = vaults.filter(v => v.canSupply !== false && ['active', 'low_liquidity'].includes(v.status.toLowerCase()))
-  const pool = eligible.length > 0 ? eligible : vaults
+  const genuine = vaults.filter(v => !impersonatesToken({ symbol: v.asset, address: v.assetAddress }))
+  const eligible = genuine.filter(v => v.canSupply !== false && ['active', 'low_liquidity'].includes(v.status.toLowerCase()))
+  const pool = eligible.length > 0 ? eligible : genuine
   if (pool.length === 0) return []
 
   const targetLower = options.targetId?.trim().toLowerCase()
@@ -169,7 +172,7 @@ type PreviewResult = { ok: true; actionPayload: CopilotActionPayload } | { ok: f
 /** Not a failure: the user has to choose, so the reply is shown as it is. */
 const ask = (message: string): PreviewResult => ({ ok: false, error: message, message })
 
-interface HeldPosition { targetId: string; name: string; protocol: string; asset: string; formatted?: string; apyPct?: number; circleGuarded?: boolean }
+interface HeldPosition { targetId: string; name: string; protocol: string; asset: string; assetAddress: string; formatted?: string; apyPct?: number; circleGuarded?: boolean }
 
 /** What the wallet can take out. Throws when a balance could not be read: unknown is not "nothing". */
 async function heldPositions(walletAddress: string, vaults: EarnVault[], protocol: string, onlyCollateral: boolean): Promise<HeldPosition[]> {
@@ -191,7 +194,7 @@ async function heldPositions(walletAddress: string, vaults: EarnVault[], protoco
             )
           : undefined)
       held.push({
-        targetId: supply.reserveId, name: `${supply.spokeName} ${supply.symbol}`, protocol: 'AAVE', asset: supply.symbol,
+        targetId: supply.reserveId, name: `${supply.spokeName} ${supply.symbol}`, protocol: 'AAVE', asset: supply.symbol, assetAddress: supply.assetAddress,
         formatted: supply.balanceFormatted,
         ...(vault && Number.isFinite(vault.currentApy) ? { apyPct: Number((vault.currentApy * 100).toFixed(2)) } : {}),
         ...(vault && (vault.circleGuarded || vault.circleSentinel) ? { circleGuarded: true } : {}),
@@ -206,7 +209,7 @@ async function heldPositions(walletAddress: string, vaults: EarnVault[], protoco
       const position = positions[vault.vaultAddress.toLowerCase()]
       if (!position || position.sharesRaw === 0n || position.assetsNumber === 0) continue
       held.push({
-        targetId: vault.id ?? vault.vaultAddress, name: vault.name, protocol: vault.protocol, asset: vault.asset,
+        targetId: vault.id ?? vault.vaultAddress, name: vault.name, protocol: vault.protocol, asset: vault.asset, assetAddress: vault.assetAddress,
         apyPct: Number((vault.currentApy * 100).toFixed(2)),
         ...(vault.circleGuarded || vault.circleSentinel ? { circleGuarded: true } : {}),
         // Veda shares cannot be converted here, so its size stays unknown.
@@ -249,7 +252,7 @@ async function withdrawPreview(actionPayload: CopilotActionPayload, vaults: Earn
       ...actionPayload,
       title: `Earn Preview: ${position.name}`,
       data: {
-        ...data, subTab: 'earn', mode: 'withdraw', targetId: position.targetId, vaultName: position.name, protocol: position.protocol, asset: position.asset,
+        ...data, subTab: 'earn', mode: 'withdraw', targetId: position.targetId, vaultName: position.name, protocol: position.protocol, asset: position.asset, assetAddress: position.assetAddress,
         networkMode: 'mainnet',
         ...(position.formatted ? { positionFormatted: position.formatted } : {}),
         ...(position.apyPct !== undefined ? { apyPct: position.apyPct } : {}),
@@ -320,10 +323,12 @@ async function collateralPreview(actionPayload: CopilotActionPayload, markets: B
 
 export function selectBestBorrowMarket(
   markets: BorrowMarket[],
-  options: { asset?: string; collateral?: string; protocol?: string; targetId?: string }
+  options: { asset?: string; collateral?: string; protocol?: string; targetId?: string; repay?: boolean }
 ): BorrowMarket | undefined {
-  const eligible = markets.filter((m) => m.canBorrow !== false)
-  const pool = eligible.length > 0 ? eligible : markets
+  // A debt can be repaid in any market, but a new loan is only offered where the Borrow window allows one.
+  const open = options.repay ? markets : markets.filter((m) => !marketTrust(m).blocked)
+  const eligible = open.filter((m) => m.canBorrow !== false)
+  const pool = eligible.length > 0 ? eligible : open
   if (pool.length === 0) return undefined
 
   const targetLower = options.targetId?.trim().toLowerCase()
@@ -383,7 +388,7 @@ export async function attachMainnetPoolsPreview(
         candidates.length === 1 ? estimateEarnGasLabel('deposit') : Promise.resolve(undefined),
       ])
       const priceFor = (item: EarnVault) =>
-        item.assetPriceUsd ?? prices[item.asset] ?? prices[item.asset.toUpperCase()]
+        item.assetPriceUsd ?? registeredTokenPrice(item.assetAddress, prices) ?? Number.NaN
       const toOption = (item: EarnVault): EarnVaultOption => {
         const itemPrice = priceFor(item)
         const itemNativeApy = item.protocol === 'AAVE' ? item.currentApy : item.nativeApy
@@ -425,6 +430,7 @@ export async function attachMainnetPoolsPreview(
             vaultName: vault.name,
             protocol: vault.protocol,
             asset: vault.asset,
+            assetAddress: vault.assetAddress,
             ...(apyPct !== undefined ? { apyPct } : {}),
             ...(price > 0 ? { assetPriceUsd: price } : {}),
             totalDepositsUsd: price > 0 && Number.isFinite(vault.totalDeposits) ? vault.totalDeposits * price : undefined,
@@ -452,6 +458,7 @@ export async function attachMainnetPoolsPreview(
         collateral: data.collateral,
         protocol: data.protocol,
         targetId: data.targetId,
+        repay: data.mode === 'repay',
       })
       if (!market && markets.length > 0) {
         const offered = markets.filter((m) => !data.protocol || normalizeProtocol(m.protocol) === normalizeProtocol(data.protocol))
@@ -540,9 +547,9 @@ export async function enrichMainnetPortfolioSummary(
   if (!addr || !/^0x[a-fA-F0-9]{40}$/.test(addr)) return snapshot
 
   const tokenPrices = await getLiveTokenPrices('Arc').catch(() => ({} as Record<string, number>))
-  const priceForSymbol = (sym: string, fallbackUsd?: number | null) => {
-    const price = fallbackUsd ?? tokenPrices[sym] ?? tokenPrices[sym.toUpperCase()]
-    return Number.isFinite(price) && price > 0 ? price : NaN
+  const priceForToken = (address?: string | null, knownUsd?: number | null) => {
+    const price = knownUsd ?? registeredTokenPrice(address, tokenPrices)
+    return price !== null && Number.isFinite(price) && price > 0 ? price : NaN
   }
 
   const [shareEarn, morphoLoans, aavePositions] = await Promise.all([
@@ -574,7 +581,7 @@ export async function enrichMainnetPortfolioSummary(
         if (pos && (hasPositiveShares || (pos.assetsNumber !== null && pos.assetsNumber > 0))) {
           count += 1
           if (pos.assetsNumber !== null && pos.assetsNumber > 0) {
-            totalUsd += pos.assetsNumber * priceForSymbol(v.asset, v.assetPriceUsd)
+            totalUsd += pos.assetsNumber * priceForToken(v.assetAddress, v.assetPriceUsd)
           } else {
             // Preserve position count when a Veda share cannot be valued without a wallet provider.
             hasIncompleteUsd = true
@@ -593,7 +600,7 @@ export async function enrichMainnetPortfolioSummary(
         const usd =
           s.balanceUsd !== null && Number.isFinite(s.balanceUsd)
             ? s.balanceUsd
-            : s.balance * priceForSymbol(s.symbol, null)
+            : s.balance * priceForToken(s.assetAddress, null)
         totalUsd += usd
       }
     }
@@ -620,7 +627,7 @@ export async function enrichMainnetPortfolioSummary(
         if (loan.borrowedNumber === null) {
           hasIncompleteUsd = true
         } else if (loan.borrowedNumber > 0) {
-          totalUsd += loan.borrowedNumber * priceForSymbol(loan.borrowedSymbol, loan.loanPriceUsd)
+          totalUsd += loan.borrowedNumber * priceForToken(loan.loanAssetAddress, loan.loanPriceUsd)
         }
         if (typeof loan.healthFactor === 'number' && Number.isFinite(loan.healthFactor)) {
           lowestHf = lowestHf === null ? loan.healthFactor : Math.min(lowestHf, loan.healthFactor)
@@ -637,7 +644,7 @@ export async function enrichMainnetPortfolioSummary(
         const usd =
           b.debtUsd !== null && Number.isFinite(b.debtUsd)
             ? b.debtUsd
-            : b.debt * priceForSymbol(b.symbol, null)
+            : b.debt * priceForToken(b.assetAddress, null)
         totalUsd += usd
       }
       for (const [spokeKey, spokePos] of Object.entries(aavePositions.spokePositions ?? {})) {

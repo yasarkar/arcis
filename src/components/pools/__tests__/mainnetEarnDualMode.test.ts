@@ -139,7 +139,7 @@ describe('Mainnet DeFi Step 1: Circle App Kit Earn & PoolsTab Dual-Mode', () => 
 
   it('renders Earn vault deposits and withdrawals as pool notifications instead of Circle Gateway', () => {
     const txHash = '0x' + 'a'.repeat(64)
-    const vault = { name: 'Galaxy USDC', protocol: 'MORPHO' as const, asset: 'USDC', currentApy: 0.042 }
+    const vault = { name: 'Galaxy USDC', protocol: 'MORPHO' as const, asset: 'USDC', assetAddress: '0x3600000000000000000000000000000000000000', currentApy: 0.042 }
 
     const depositHtml = renderToStaticMarkup(
       React.createElement(BroadcastCard, {

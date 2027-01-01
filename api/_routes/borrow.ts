@@ -159,14 +159,17 @@ async function mapWithConcurrency<T, R>(
   return results
 }
 
-async function getMorphoMarketMetaMap(chain: string): Promise<Map<string, MorphoMarketMeta>> {
+/** `complete`: every listed market was read, so a market missing from the map is not listed. */
+async function getMorphoMarketMetaMap(
+  chain: string
+): Promise<{ byMarketId: Map<string, MorphoMarketMeta>; complete: boolean }> {
   const chainId = MORPHO_CHAIN_ID[chain]
-  if (!chainId) return new Map()
+  if (!chainId) return { byMarketId: new Map(), complete: false }
 
   const now = Date.now()
   const cached = morphoMarketMetaCache.get(chain)
   if (!forced() && cached && now - cached.fetchedAt < MORPHO_META_CACHE_TTL_MS) {
-    return cached.byMarketId
+    return { byMarketId: cached.byMarketId, complete: true }
   }
 
   const byMarketId = new Map<string, MorphoMarketMeta>()
@@ -179,7 +182,7 @@ async function getMorphoMarketMetaMap(chain: string): Promise<Map<string, Morpho
     }>('/v0/blue/markets', {
       chain_id: String(chainId), listed: 'true', limit: '50',
     })
-    if (!result.complete && cached) return cached.byMarketId
+    if (!result.complete && cached) return { byMarketId: cached.byMarketId, complete: false }
     for (const row of result.rows) {
       const id = String(row?.market_id || '').trim().toLowerCase()
       if (!/^0x[a-f0-9]{64}$/.test(id)) continue
@@ -193,12 +196,15 @@ async function getMorphoMarketMetaMap(chain: string): Promise<Map<string, Morpho
       })
     }
     if (!byMarketId.size) throw new Error('Empty Morpho market metadata.')
-    if (result.complete) morphoMarketMetaCache.set(chain, { byMarketId, fetchedAt: now })
+    if (result.complete) {
+      morphoMarketMetaCache.set(chain, { byMarketId, fetchedAt: now })
+      return { byMarketId, complete: true }
+    }
   } catch {
     incomplete('Morpho')
-    if (cached) return cached.byMarketId
+    if (cached) return { byMarketId: cached.byMarketId, complete: false }
   }
-  return byMarketId
+  return { byMarketId, complete: false }
 }
 
 async function getMorphoCuratorsByAddress(chain: string): Promise<Map<string, MorphoCuratorInfo>> {
@@ -579,7 +585,7 @@ export async function enrichMarketsWithMorpho(chain: string, rawMarkets: unknown
   const chainId = MORPHO_CHAIN_ID[chain]
   if (!chainId || rawMarkets.length === 0) return rawMarkets
 
-  const [metaMap, curatorsByAddr] = await Promise.all([
+  const [{ byMarketId: metaMap, complete: listComplete }, curatorsByAddr] = await Promise.all([
     getMorphoMarketMetaMap(chain),
     getMorphoCuratorsByAddress(chain),
   ])
@@ -687,6 +693,7 @@ export async function enrichMarketsWithMorpho(chain: string, rawMarkets: unknown
       lendRate7d: dyn?.lendRate7d ?? null,
       lendRate30d: dyn?.lendRate30d ?? null,
       trustedBy,
+      listed: meta ? true : listComplete ? false : null,
       oracleAddress: meta?.oracleAddress ?? null,
       creationTimestamp: meta?.creationTimestamp ?? null,
     }
@@ -794,6 +801,8 @@ async function fetchMorphoBlueUserLoans(
       walletAddress: normalizedWallet,
       dataStatus: complete ? 'LIVE' : 'PARTIAL',
       lastIndexedBlock: detail?.last_indexed_block ?? perf?.last_indexed_block ?? null,
+      loanAssetAddress: loanAddr || null,
+      collateralAssetAddress: colAddr || null,
       loanPriceUsd: loanPrice,
       loanPriceExpiresAt: loanQuote ? loanQuote.timestamp + 300000 : 0,
       collateralPriceExpiresAt: colQuote ? colQuote.timestamp + 300000 : 0,

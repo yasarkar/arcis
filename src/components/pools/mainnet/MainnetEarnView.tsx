@@ -285,7 +285,7 @@ export default function MainnetEarnView({
       out.push({
         rowKey: `${v.id}:${aavePos.spokeAddress.toLowerCase()}`, vault: v,
         depositedAmount: aavePos.balance, depositedFormatted: aavePos.balanceFormatted,
-        depositedUsd: aavePos.balanceUsd ?? resolveUsdValue(aavePos.balance, v.asset, tokenPrices, v.assetPriceUsd),
+        depositedUsd: aavePos.balanceUsd ?? resolveUsdValue(aavePos.balance, v.assetAddress, tokenPrices, v.assetPriceUsd),
         earnedAmount: null, earnedFormatted: null, earnedUsd: null, earnedSource: 'unavailable',
         earnedLastIndexedBlock: null, accruedRewards: [],
       })
@@ -296,7 +296,7 @@ export default function MainnetEarnView({
       const pos = positions[v.vaultAddress.toLowerCase()]
       if (!pos || pos.assetsNumber === null || pos.assetsNumber <= 0) continue
 
-      const depositedUsd = resolveUsdValue(pos.assetsNumber, v.asset, tokenPrices, v.assetPriceUsd)
+      const depositedUsd = resolveUsdValue(pos.assetsNumber, v.assetAddress, tokenPrices, v.assetPriceUsd)
       const perf = protocolUpper === 'MORPHO' ? perfMap[v.vaultAddress.toLowerCase()] : null
       let earnedAmount: number | null = null
       let earnedFormatted: string | null = null
@@ -310,7 +310,7 @@ export default function MainnetEarnView({
         if (Number.isFinite(parsed)) {
           earnedAmount = parsed
           earnedFormatted = formatted
-          earnedUsd = resolveUsdValue(parsed, v.asset, tokenPrices, v.assetPriceUsd)
+          earnedUsd = resolveUsdValue(parsed, v.assetAddress, tokenPrices, v.assetPriceUsd)
           earnedSource = 'morpho-rest'
           earnedLastIndexedBlock = perf.lastIndexedBlock
         }
@@ -357,7 +357,7 @@ export default function MainnetEarnView({
     let totalTvl = 0
     let missingTvl = 0
     for (const v of vaults) {
-      const depositUsd = resolveUsdValue(v.totalDeposits, v.asset, tokenPrices, v.assetPriceUsd)
+      const depositUsd = resolveUsdValue(v.totalDeposits, v.assetAddress, tokenPrices, v.assetPriceUsd)
       if (depositUsd !== null) totalTvl += depositUsd
       else missingTvl++
     }

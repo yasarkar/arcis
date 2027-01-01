@@ -526,6 +526,11 @@ describe('Mainnet DeFi Step 3: Non-Custodial Mainnet Swap', () => {
     expect(validateCustomErc20Metadata('USDC', 6)).toEqual({ symbol: 'USDC', decimals: 6 })
     expect(validateCustomErc20Metadata('  DAI ', 18)).toEqual({ symbol: 'DAI', decimals: 18 })
     expect(validateCustomErc20Metadata('NFT', 0)).toEqual({ symbol: 'NFT', decimals: 0 })
+    expect(validateCustomErc20Metadata('USD₮0', 6)).toEqual({ symbol: 'USD₮0', decimals: 6 })
+    // Zero-width, bidirectional, Cyrillic, full-width and no-break-space twins of USDC.
+    for (const twin of ['US\u200BDC', '\u202ECDSU', 'U\u0405DC', '\uFF35\uFF33\uFF24\uFF23', 'US\u00A0DC']) {
+      expect(validateCustomErc20Metadata(twin, 6)).toBeNull()
+    }
     expect(validateCustomErc20Metadata('', 18)).toBeNull()
     expect(validateCustomErc20Metadata('   ', 6)).toBeNull()
     expect(validateCustomErc20Metadata('BAD', 19)).toBeNull()
