@@ -30,9 +30,9 @@ import {
 import { __resetPlatformStatsForTests, readPlatformStats } from '../../../../api/_utils/x402Stats'
 import { generateLiveServiceData } from '../../aiServicesDataProvider'
 
-const circleMock = vi.hoisted(() => ({ settle: vi.fn() }))
+const circleMock = vi.hoisted(() => ({ settle: vi.fn(), verify: vi.fn() }))
 vi.mock('@circle-fin/x402-batching/server', () => ({
-  BatchFacilitatorClient: vi.fn(function () { return { settle: circleMock.settle } }),
+  BatchFacilitatorClient: vi.fn(function () { return { settle: circleMock.settle, verify: circleMock.verify } }),
 }))
 // The treasury payout signs and broadcasts a real Arc Testnet transfer; these tests only assert
 // how the withdraw endpoint uses its result, so the broadcaster is stubbed (the signer gate is not).
@@ -59,6 +59,9 @@ describe('F2 Tollgate API & Dispatcher (/api/x402)', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     __resetPlatformStatsForTests()
+    // The payer is verified and funded; x402PaidCallChecks.test.ts covers the refusals.
+    circleMock.verify.mockResolvedValue({ isValid: true, payer: payerAccount.address })
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ balances: [{ domain: 26, depositor: payerAccount.address, balance: '1.000000' }] })))
     vi.stubEnv('GATEWAY_TESTNET_SETTLE_ENABLED', 'false')
     vi.stubEnv('X402_TESTNET_TREASURY_ADDRESS', treasuryAddress)
     vi.stubEnv('X402_TESTNET_TREASURY_PRIVATE_KEY', treasuryPrivateKey)
@@ -445,7 +448,7 @@ describe('F2 Tollgate API & Dispatcher (/api/x402)', () => {
       recipientNetwork: 'eip155:5042002',
       fromAddress: payerAccount.address,
       toAddress: treasuryAddress,
-      amount: '0.005',
+      amount: '5000',
       nonce,
       txHash: `0x${'a'.repeat(64)}`,
     }
@@ -493,7 +496,7 @@ describe('F2 Tollgate API & Dispatcher (/api/x402)', () => {
     expect(await kvCreateProviderSettlementIntent(providerKey, pendingKey, nonceKey, intent)).toBe('created')
     expect(await kvMarkProviderSettlementAccepted(providerKey, pendingKey, 'settlement-ref')).toBe('pending')
     const transfers = [
-      { id: '00000000-0000-4000-8000-000000000002', status: 'batched', token: 'USDC', sendingNetwork: 'eip155:5042002', recipientNetwork: 'eip155:5042002', fromAddress: payer, toAddress: provider, amount: '0.005', nonce, txHash: null },
+      { id: '00000000-0000-4000-8000-000000000002', status: 'batched', token: 'USDC', sendingNetwork: 'eip155:5042002', recipientNetwork: 'eip155:5042002', fromAddress: payer, toAddress: provider, amount: '5000', nonce, txHash: null },
     ]
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({ transfers }), { status: 200 }))
     vi.stubGlobal('fetch', fetchMock)

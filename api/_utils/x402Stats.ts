@@ -31,7 +31,10 @@ export const PLATFORM_STATS_VERSION = 'v1'
 /** Claim keys outlive the 30-day settlement records they deduplicate. */
 const CLAIM_TTL_SECONDS = 30 * 24 * 60 * 60
 
-/** At most one server health sample per service per minute, preventing probe-flood skew. */
+/**
+ * At most one sample per service, outcome and minute. Each outcome has its own slot, so a good probe
+ * cannot keep a failed call out of the uptime figure.
+ */
 export const HEALTH_PROBE_THROTTLE_SECONDS = 60
 
 /** Rolling execution-duration window kept per service for live p95 computation. */
@@ -128,8 +131,8 @@ function claimKey(kind: PlatformCallKind, providerAddress: string, nonce: string
   return `${platformStatsKey()}:claim:${kind}:${providerAddress.toLowerCase()}:${nonce.toLowerCase()}`
 }
 
-function healthThrottleKey(serviceId: string): string {
-  return `${platformStatsKey()}:health:${serviceId}`
+function healthThrottleKey(serviceId: string, healthy: boolean): string {
+  return `${platformStatsKey()}:health:${serviceId}:${healthy ? 'ok' : 'fail'}`
 }
 
 function isProduction(): boolean {
@@ -265,7 +268,7 @@ export async function recordPlatformCall(
 }
 
 /**
- * Records a throttled server readiness sample (max 1 per minute per service) so `uptimePct`
+ * Records a throttled server readiness sample (max 1 per minute per service and outcome) so `uptimePct`
  * reflects real server availability over time rather than a hardcoded SLA claim.
  */
 export async function recordServiceHealthSample(
@@ -276,7 +279,7 @@ export async function recordServiceHealthSample(
   try {
     if (!SERVICE_ID_SHAPE.test(String(serviceId || ''))) return 'unavailable'
     const key = platformStatsKey()
-    const throttle = healthThrottleKey(serviceId)
+    const throttle = healthThrottleKey(serviceId, healthy)
     const field = `${healthy ? SERVICE_UP_OK_PREFIX : SERVICE_UP_FAIL_PREFIX}${serviceId}`
 
     const result = await kvEval(HEALTH_SCRIPT, [key, throttle], [field, UPDATED_AT_FIELD, now])

@@ -956,6 +956,7 @@ export async function analyzeTradeExecution(input: {
     return {
       data: {
         status: 'UNAVAILABLE',
+        inputRejected: true,
         inputAmount: `${amount} ${fromCanonical}`,
         unavailable: ['distinct source and destination tokens with positive amount'],
         reason:

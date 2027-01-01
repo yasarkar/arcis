@@ -31,10 +31,14 @@ function safeChecksumAddress(addr: string): Address {
   }
 }
 
+/**
+ * Circle reports a transfer amount in USDC base units: "391" is 0.000391 USDC (measured on the
+ * Testnet Gateway, 2027-01-02). Only a value with a decimal point is an amount in whole USDC.
+ */
 function parseGatewayUsdcMicros(value: unknown): number | null {
   if (typeof value !== 'string' || !/^(0|[1-9][0-9]*)(\.[0-9]{1,6})?$/.test(value)) return null
-  const [whole, fraction = ''] = value.split('.')
-  const micros = BigInt(whole) * 1_000_000n + BigInt((fraction + '000000').slice(0, 6))
+  const [whole, fraction] = value.split('.')
+  const micros = fraction === undefined ? BigInt(whole) : BigInt(whole) * 1_000_000n + BigInt(fraction.padEnd(6, '0'))
   return micros <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(micros) : null
 }
 
@@ -80,7 +84,13 @@ export async function reconcileSettlementByNonce(
   try {
     // Testnet-only by design: this app never reconciles against the mainnet Gateway.
     const gatewayApi = CIRCLE_ENDPOINTS.gateway.testnet
-    const query = new URLSearchParams({ nonce, network: X402_NETWORKS.CAIP2_ARC_TESTNET, token: 'USDC' })
+    // A nonce belongs to its payer: anyone can send a transfer with the same nonce from another wallet.
+    const query = new URLSearchParams({
+      nonce,
+      from: pending.payerAddress,
+      network: X402_NETWORKS.CAIP2_ARC_TESTNET,
+      token: 'USDC',
+    })
     const transferResponse = await fetch(`${gatewayApi}/v1/x402/transfers?${query}`, {
       headers: { Accept: 'application/json' },
       signal: AbortSignal.timeout(8_000),
@@ -93,13 +103,24 @@ export async function reconcileSettlementByNonce(
     }
     const transferBody = await transferResponse.json()
     const transfers = Array.isArray(transferBody?.transfers) ? transferBody.transfers : []
-    const matching = transfers.filter(
+    const recipient = pending.recipientAddress ?? pending.providerAddress
+    const ownTransfers = transfers.filter(
       (transfer: any) =>
         transfer &&
         typeof transfer === 'object' &&
         typeof transfer.nonce === 'string' &&
-        transfer.nonce.toLowerCase() === nonce
+        transfer.nonce.toLowerCase() === nonce &&
+        typeof transfer.fromAddress === 'string' &&
+        transfer.fromAddress.toLowerCase() === pending!.payerAddress
     )
+    const sameTerms = ownTransfers.filter(
+      (transfer: any) =>
+        typeof transfer.toAddress === 'string' &&
+        transfer.toAddress.toLowerCase() === recipient &&
+        parseGatewayUsdcMicros(transfer.amount) === pending!.amountMicros
+    )
+    // Without a transfer on the recorded terms, the one that Circle has is reported as a mismatch.
+    const matching = sameTerms.length > 0 ? sameTerms : ownTransfers
     if (matching.length !== 1) {
       return { status: 200, body: { success: true, status: 'pending', pendingUsdc: pending.amountUsdc, transferFound: false } }
     }
@@ -117,7 +138,7 @@ export async function reconcileSettlementByNonce(
       transfer.fromAddress?.toLowerCase() === pending.payerAddress &&
       // Fee-bearing calls land in the protocol treasury, so the payee is the recorded recipient
       // (older records predate escrow and named the provider directly).
-      transfer.toAddress?.toLowerCase() === (pending.recipientAddress ?? pending.providerAddress) &&
+      transfer.toAddress?.toLowerCase() === recipient &&
       transferAmountMicros === pending.amountMicros &&
       typeof transfer.id === 'string' &&
       /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(transfer.id) &&
@@ -161,6 +182,12 @@ export async function reconcileSettlementByNonce(
         return {
           status: 503,
           body: { success: false, error: 'Shared atomic ledger storage is unavailable; reconciliation was not confirmed.' },
+        }
+      }
+      if (result === 'transfer_used') {
+        return {
+          status: 409,
+          body: { success: false, error: 'This Circle transfer already credited another settlement; no ledger credit was applied.' },
         }
       }
       // Circle reported the matching transfer as confirmed/completed: this call is finally settled.

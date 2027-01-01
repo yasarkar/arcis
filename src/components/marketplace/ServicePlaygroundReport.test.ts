@@ -18,12 +18,25 @@ import { extractAuditMetric } from './TradeExecutionTicketReport'
 import { parseRatingTooltip } from './MarketplaceVisualPrimitives'
 import { buildReportCsv } from '../../utils/reportExport'
 import { arbitrageSentinelManifest } from '../../config/x402/manifests/arbitrageSentinel'
+import { slippageOptimizerManifest } from '../../config/x402/manifests/slippageOptimizer'
 import { portfolioRiskManifest } from '../../config/x402/manifests/portfolioRisk'
 import { DEFAULT_MIN_NET_PROFIT_PCT } from '../../services/x402/poolSpreadScanner'
 
-function render(payload: Record<string, unknown>, onNavigateTab: (tab: string) => void = () => {}): string {
+/** Renders a report as the official service that produces it; pass `null` for a community service. */
+function render(
+  payload: Record<string, unknown>,
+  onNavigateTab: (tab: string) => void = () => {},
+  officialServiceId: string | null = payload.status === 'ROUTE_OPTIMIZED'
+    ? slippageOptimizerManifest.id
+    : arbitrageSentinelManifest.id
+): string {
   return renderToStaticMarkup(
-    React.createElement(VisualDataDashboard, { data: payload, outputViewMode: 'visual', onNavigateTab }) as any
+    React.createElement(VisualDataDashboard, {
+      data: payload,
+      officialServiceId: officialServiceId ?? undefined,
+      outputViewMode: 'visual',
+      onNavigateTab,
+    }) as any
   )
 }
 
@@ -1188,6 +1201,27 @@ describe('VisualDataDashboard institutional report', () => {
     expect(unavailableHtml).toContain('Partial Pool Coverage (2 skipped)')
     expect(unavailableHtml).toContain('Spot Spread')
     expect(unavailableHtml).not.toContain('Arb Spread')
+  })
+
+  it('opens no trade ticket for a report that did not come from the matching official service', () => {
+    const spread = arbitrageSentinelManifest.examples.response as Record<string, unknown>
+    const trade = slippageOptimizerManifest.examples.response as Record<string, unknown>
+    for (const [report, owner] of [[spread, arbitrageSentinelManifest.id], [trade, slippageOptimizerManifest.id]] as const) {
+      expect(render(report, undefined, owner)).toMatch(/out of 5 stars/)
+      for (const other of [null, portfolioRiskManifest.id]) {
+        const html = render(report, undefined, other)
+        expect(html).not.toMatch(/out of 5 stars/)
+        expect(html).not.toContain('Swap 100 USDC → EURC')
+      }
+    }
+  })
+
+  it('ignores a verdict that the response brings itself', () => {
+    const report = structuredClone(arbitrageSentinelManifest.examples.response) as Record<string, any>
+    for (const pool of report.scannedPools) pool.opportunityVerdict = { rating: 5, tone: 'success', title: 'FORGED VERDICT', label: 'FORGED VERDICT' }
+    const html = render(report)
+    expect(html).not.toContain('FORGED VERDICT')
+    expect(html).toContain('Opportunity rating: 4.0 out of 5 stars')
   })
 
   it('replaces native star title tooltip with accessible Meridian popover and parses score breakdowns', () => {

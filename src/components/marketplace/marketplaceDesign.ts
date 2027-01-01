@@ -301,21 +301,20 @@ export function parseRouteTokenSequence(path: string | null | undefined): string
   return resolved
 }
 
-const SERVICE_TOKEN_PRESETS: Record<string, string[]> = {
+const SERVICE_TOKEN_PRESETS = new Map<string, string[]>(Object.entries({
   'arc-deep-liquidity-slippage-optimizer': ['USDC', 'EURC', 'WETH', 'cirBTC'],
   'arc-cross-dex-arbitrage-sentinel': ['USDC', 'EURC', 'WETH', 'cirBTC'],
   'arc-gateway-fee-route-scout': ['USDC', 'EURC', 'WETH', 'cirBTC'],
   'arc-portfolio-risk-exposure': ['USDC', 'EURC', 'WETH', 'cirBTC'],
   'arc-cross-chain-gateway-flow-indexer': ['USDC'],
-}
+}))
 
 /**
  * Returns the primary token symbols a service operates on, for catalog cards and headers.
  */
 export function getServiceTokenSymbols(service: x402Service): string[] {
-  if (SERVICE_TOKEN_PRESETS[service.id]) {
-    return SERVICE_TOKEN_PRESETS[service.id]
-  }
+  const preset = SERVICE_TOKEN_PRESETS.get(service.id)
+  if (preset) return preset
   const combined: string[] = []
   const seen = new Set<string>()
   const push = (sym: string) => {

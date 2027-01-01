@@ -103,6 +103,8 @@ export interface RouteScoutResult {
   cctp: CctpRailQuote
   unavailable: string[]
   reason?: string
+  /** The request itself cannot be quoted, so the missing quote is not a service fault. */
+  inputRejected?: true
   readAt: number
   notes: string[]
 }
@@ -207,6 +209,7 @@ export async function scoutGatewayRoutes(input: {
       cctp: emptyCctp('not quoted'),
       unavailable: ['both rails'],
       reason,
+      inputRejected: true,
       readAt,
       notes,
     }
@@ -235,6 +238,7 @@ export async function scoutGatewayRoutes(input: {
       cctp: emptyCctp(`Route not supported for ${token} in bridgeRouteMatrix`),
       unavailable: [`${token} bridge route to ${destinationChain}`],
       reason,
+      inputRejected: true,
       readAt,
       notes,
     }

@@ -86,6 +86,10 @@ const EXPLORER_LOG_PAGE_LIMIT = 1_000
 /** Max binary-split depth for explorer range subdivision before flagging truncation. */
 const EXPLORER_MAX_SPLIT_DEPTH = 14
 
+/** Limits of one window scan. A scan that reaches them reports a truncated window, not an error. */
+const EXPLORER_MAX_REQUESTS = 200
+const EXPLORER_MAX_SCAN_MS = 30_000
+
 /** Overlap blocks between explorer index and live RPC tail so boundary logs are never missed. */
 const HYBRID_TAIL_OVERLAP_BLOCKS = 50n
 
@@ -179,9 +183,14 @@ interface RawGatewayFlow {
 
 const staleCache = new Map<GatewayFlowWindow, { snapshot: RawGatewayFlow; readAt: number }>()
 
+/** One window scan can take hundreds of requests, so callers within this time share its result. */
+const SHARED_READ_MS = 30_000
+const sharedReads = new Map<GatewayFlowWindow, { read: Promise<GatewayFlowRead>; finishedAt: number | null }>()
+
 /** Clears the replay cache (used by tests and by callers that need a hard refresh). */
 export function invalidateGatewayFlowCache(): void {
   staleCache.clear()
+  sharedReads.clear()
 }
 
 function microsToUsdc(raw: bigint): number {
@@ -455,6 +464,21 @@ function createConcurrencyLimiter(maxConcurrent: number) {
   }
 }
 
+/** Shared by every scan in this process, so parallel callers do not multiply the explorer load. */
+const explorerLimiter = createConcurrencyLimiter(EXPLORER_LOG_CONCURRENCY)
+
+interface ExplorerBudget {
+  requestsLeft: number
+  deadline: number
+}
+
+/** Reserves the two requests of a split, or answers `false` when the scan has used its budget. */
+function reserveSplit(budget: ExplorerBudget): boolean {
+  if (budget.requestsLeft < 2 || Date.now() > budget.deadline) return false
+  budget.requestsLeft -= 2
+  return true
+}
+
 async function fetchJsonWithTimeout(
   url: string,
   fetchFn: typeof fetch,
@@ -497,7 +521,7 @@ async function fetchExplorerLogsRecursive(
     fromBlock: bigint
     toBlock: bigint
   },
-  limiter: <T>(task: () => Promise<T>) => Promise<T>,
+  budget: ExplorerBudget,
   depth = 0
 ): Promise<ExplorerLogsFetchResult> {
   if (params.fromBlock > params.toBlock) {
@@ -522,7 +546,7 @@ async function fetchExplorerLogsRecursive(
     topic1,
   })
 
-  const json = await limiter(() => fetchJsonWithTimeout(`${base}/api?${query.toString()}`, fetchFn))
+  const json = await explorerLimiter(() => fetchJsonWithTimeout(`${base}/api?${query.toString()}`, fetchFn))
   const message = typeof json?.message === 'string' ? json.message : ''
   const result = json?.result
 
@@ -540,11 +564,11 @@ async function fetchExplorerLogsRecursive(
   // Blockscout/Etherscan caps `getLogs` at 1,000 entries per call; split with bounded concurrency.
   let truncated = false
   if (result.length >= EXPLORER_LOG_PAGE_LIMIT) {
-    if (params.fromBlock < params.toBlock && depth < EXPLORER_MAX_SPLIT_DEPTH) {
+    if (params.fromBlock < params.toBlock && depth < EXPLORER_MAX_SPLIT_DEPTH && reserveSplit(budget)) {
       const mid = params.fromBlock + (params.toBlock - params.fromBlock) / 2n
       const [left, right] = await Promise.all([
-        fetchExplorerLogsRecursive(explorerBaseUrl, fetchFn, { ...params, toBlock: mid }, limiter, depth + 1),
-        fetchExplorerLogsRecursive(explorerBaseUrl, fetchFn, { ...params, fromBlock: mid + 1n }, limiter, depth + 1),
+        fetchExplorerLogsRecursive(explorerBaseUrl, fetchFn, { ...params, toBlock: mid }, budget, depth + 1),
+        fetchExplorerLogsRecursive(explorerBaseUrl, fetchFn, { ...params, fromBlock: mid + 1n }, budget, depth + 1),
       ])
       return {
         logs: [...left.logs, ...right.logs],
@@ -552,7 +576,7 @@ async function fetchExplorerLogsRecursive(
         decodeFailures: left.decodeFailures + right.decodeFailures,
       }
     }
-    // Reached max depth or single block with >= 1,000 logs: surface truncation honestly.
+    // Max depth, a single block with >= 1,000 logs or a used budget: surface truncation honestly.
     truncated = true
   }
 
@@ -657,7 +681,10 @@ async function readFreshGatewayFlow(
       try {
         const explorerHead = await fetchExplorerIndexedBlock(explorerBaseUrl, fetchFn)
         const explorerTo = explorerHead < resolved.toBlock ? explorerHead : resolved.toBlock
-        const explorerLimiter = createConcurrencyLimiter(EXPLORER_LOG_CONCURRENCY)
+        const budget: ExplorerBudget = {
+          requestsLeft: EXPLORER_MAX_REQUESTS - 2,
+          deadline: Date.now() + EXPLORER_MAX_SCAN_MS,
+        }
 
         const uncappedTailFrom =
           explorerTo >= resolved.fromBlock
@@ -685,7 +712,7 @@ async function readFreshGatewayFlow(
                   fromBlock: resolved.fromBlock,
                   toBlock: explorerTo,
                 },
-                explorerLimiter
+                budget
               )
             : Promise.resolve<ExplorerLogsFetchResult>({ logs: [], truncated: false, decodeFailures: 0 }),
           tailFrom <= resolved.toBlock
@@ -708,7 +735,7 @@ async function readFreshGatewayFlow(
                   fromBlock: resolved.fromBlock,
                   toBlock: explorerTo,
                 },
-                explorerLimiter
+                budget
               ).catch(() => null)
             : Promise.resolve<ExplorerLogsFetchResult>({ logs: [], truncated: false, decodeFailures: 0 }),
           tailFrom <= resolved.toBlock
@@ -914,6 +941,26 @@ function inferUnavailableMeasurements(message: string): string[] {
     return ['timeWindow parameter']
   }
   return ['GatewayMinter.AttestationUsed logs', 'GatewayWallet.GatewayBurned logs']
+}
+
+/**
+ * `readGatewayFlow` for request handlers: callers that ask for the same window at the same time, or
+ * within `SHARED_READ_MS`, get one read. Only a complete read is kept; a failed one is tried again.
+ */
+export async function readSharedGatewayFlow(timeWindow: GatewayFlowWindow): Promise<GatewayFlowRead> {
+  const shared = sharedReads.get(timeWindow)
+  if (shared && (shared.finishedAt === null || Date.now() - shared.finishedAt < SHARED_READ_MS)) {
+    const read = await shared.read
+    return read.status === 'LIVE'
+      ? { ...read, ageSeconds: Math.max(0, Math.round((Date.now() - Date.parse(read.readAt)) / 1000)) }
+      : read
+  }
+  const entry = { read: readGatewayFlow(timeWindow), finishedAt: null as number | null }
+  sharedReads.set(timeWindow, entry)
+  const read = await entry.read
+  if (read.status === 'LIVE') entry.finishedAt = Date.now()
+  else if (sharedReads.get(timeWindow) === entry) sharedReads.delete(timeWindow)
+  return read
 }
 
 /**

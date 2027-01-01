@@ -179,24 +179,9 @@ export default function SpreadScannerTicketReport({
       ? data.minNetProfitPct
       : DEFAULT_MIN_NET_PROFIT_PCT
 
-  const getPoolVerdict = (pool: ScannedPoolSpread): SpreadOpportunityVerdict => {
-    const computed = resolveSpreadOpportunityVerdict(pool, minNetProfitPct)
-    const raw = pool.opportunityVerdict
-    if (
-      raw &&
-      typeof raw === 'object' &&
-      typeof raw.rating === 'number' &&
-      Number.isFinite(raw.rating) &&
-      typeof raw.tone === 'string'
-    ) {
-      return {
-        ...computed,
-        ...raw,
-        maxRating: 5 as const,
-      }
-    }
-    return computed
-  }
+  // Always computed here from the measured figures, never taken from the response.
+  const getPoolVerdict = (pool: ScannedPoolSpread): SpreadOpportunityVerdict =>
+    resolveSpreadOpportunityVerdict(pool, minNetProfitPct)
 
   const activeVerdict = getPoolVerdict(activePool)
   const statusTone = getStatusToneStyle(activeVerdict.tone)

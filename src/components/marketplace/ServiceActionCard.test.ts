@@ -6,6 +6,7 @@ vi.mock('../../services/soundService', () => ({ soundService: { play: vi.fn() } 
 vi.mock('../../services/copilotExecutionService', () => ({ executeDirectCopilotAction: vi.fn() }))
 
 import ServiceActionCard, {
+  resolveSignedMinimum,
   formatConfirmedOutput,
   formatVerifiedGasFee,
   getExplicitTradeAmount,
@@ -55,6 +56,14 @@ describe('ServiceActionCard transaction truthfulness', () => {
     const payload = { ...basePayload, type: 'swap' as const, details: { ...basePayload.details, tradeSizeUsdc: 250 } }
     expect(buildServiceActionPayload(payload)?.data?.amount).toBe(250)
     expect(buildServiceActionPayload({ ...payload, details: { ...payload.details, amountIn: 0, tradeSizeUsdc: undefined } })).toBeUndefined()
+  })
+
+  it('signs the higher of the reported and the quoted minimum', () => {
+    expect(resolveSignedMinimum('3.267', '3.1', 'USDC')).toBe('3.267')
+    expect(resolveSignedMinimum('0.000001', '3.1', 'USDC')).toBe('3.1')
+    expect(resolveSignedMinimum(undefined, '0.03629', 'WETH')).toBe('0.03629')
+    expect(resolveSignedMinimum('0.0000001', '0.00001', 'cirBTC')).toBe('0.00001')
+    expect(() => resolveSignedMinimum('1', '1', 'MYSTERY')).toThrow()
   })
 
   it('never creates an executable arbitrage card payload', () => {

@@ -44,6 +44,7 @@ import type {
   X402ExecutionReceipt,
   X402PaymentRequirements,
 } from '../../src/types/x402.js'
+import { readGatewayAvailableMicros } from '../_utils/gatewayBalance.js'
 import { createBoundedTtlMap, createBoundedTtlSet } from '../_utils/boundedStore.js'
 import { checkRateLimit } from '../_utils/rateLimiter.js'
 import { extractTrustedClientIp } from '../_utils/trustedIp.js'
@@ -53,6 +54,7 @@ import {
   kvDelIfValue,
   kvGet,
   kvGetPendingProviderSettlement,
+  kvGetStrict,
   kvMarkProviderSettlementAccepted,
   kvRejectProviderSettlementIntent,
   kvSet,
@@ -117,6 +119,47 @@ function parseAuthorizationInteger(value: unknown): bigint {
   const text = String(value)
   if (!/^(0|[1-9][0-9]{0,77})$/.test(text)) throw new Error('Invalid authorization integer')
   return BigInt(text)
+}
+
+const CUSTOM_MANIFESTS_KEY = 'arcis:x402:custom_manifests'
+
+/** Registry limits. The whole list is one stored value, so its size is bounded too. */
+const REGISTRATIONS_PER_HOUR = 20
+const MAX_SERVICES_PER_OWNER = 10
+const MAX_COMMUNITY_SERVICES = 200
+const MAX_REGISTRY_BYTES = 800_000
+
+/** Paid-call attempts per minute, counted before any service or Circle work starts. */
+const PAID_CALLS_PER_IP = 60
+const PAID_CALLS_PER_PAYER = 30
+
+/** A payment stays reserved as long as its settlement record, and may not be valid for longer. */
+const RESERVATION_SECONDS = 30 * 24 * 60 * 60
+
+/** Path segments this API uses itself, so no service can take one as its id. */
+const RESERVED_SERVICE_IDS = new Set([
+  'config', 'health', 'latency', 'manifests', 'provider', 'reconcile', 'register', 'services', 'stats', 'withdraw',
+])
+
+function jsonResponse(status: number, body: Record<string, unknown>, headers: Record<string, string> = {}): Response {
+  return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', ...headers } })
+}
+
+/** Counts one request and answers 429 above the limit, otherwise `null`. */
+async function limitRequests(key: string, max: number, windowMs: number): Promise<Response | null> {
+  const rate = await checkRateLimit(`x402:${key}`, max, windowMs)
+  if (rate.allowed) return null
+  return jsonResponse(
+    429,
+    { success: false, statusCode: 429, error: `Too many requests. Retry in ${rate.retryAfterSeconds}s. Nothing was charged.` },
+    { 'Retry-After': String(rate.retryAfterSeconds) }
+  )
+}
+
+/** The provider's own endpoint is not public: anyone who knows it could call it without paying. */
+function withoutUpstream<T extends { upstream?: unknown }>(manifest: T): Omit<T, 'upstream'> {
+  const { upstream: _upstream, ...rest } = manifest
+  return rest
 }
 
 function isGatewayPaymentOption(option: unknown, expectedPayTo: string, amount: string): option is Record<string, any> {
@@ -213,6 +256,8 @@ function validateCommunityManifest(value: unknown): value is ServiceManifest {
     if (Object.keys(manifest.examples.request).length > 50 || Object.keys(manifest.examples.response).length > 50) return false
     if (!hasOnlyKeys(manifest.ui.form[0] || {}, ['name', 'label', 'type', 'defaultValue', 'options', 'description', 'required']) && manifest.ui.form.length > 0) return false
     if (typeof manifest.id !== 'string' || !/^[a-z0-9][a-z0-9-]{2,63}$/.test(manifest.id)) return false
+    // An id such as "constructor" is a property of every object and breaks lookups by id.
+    if (manifest.id in Object.prototype || RESERVED_SERVICE_IDS.has(manifest.id)) return false
     if (typeof manifest.version !== 'string' || !/^\d+\.\d+\.\d+$/.test(manifest.version)) return false
     if (typeof manifest.name !== 'string' || manifest.name.trim().length < 2 || manifest.name.length > 100 || manifest.name.includes('<')) return false
     if (typeof manifest.tagline !== 'string' || manifest.tagline.length > 160 || manifest.tagline.includes('<')) return false
@@ -463,7 +508,7 @@ async function findManifest(serviceId: string): Promise<ServiceManifest | null> 
   const official = OFFICIAL_MANIFESTS.find((manifest) => manifest.id === serviceId)
   if (official) return official
   try {
-    const customListJson = await kvGet('arcis:x402:custom_manifests')
+    const customListJson = await kvGet(CUSTOM_MANIFESTS_KEY)
     if (customListJson) {
       const customList: unknown = JSON.parse(customListJson)
       const parsed = parseStoredCommunityManifests(customList)
@@ -695,7 +740,7 @@ export async function GET(req: Request): Promise<Response> {
   if (pathname.endsWith('/services') || pathname.endsWith('/manifests')) {
     let allManifests = [...OFFICIAL_MANIFESTS]
     try {
-      const customListJson = await kvGet('arcis:x402:custom_manifests')
+      const customListJson = await kvGet(CUSTOM_MANIFESTS_KEY)
       if (customListJson) {
         const customList: unknown = JSON.parse(customListJson)
         if (Array.isArray(customList)) allManifests = [...allManifests, ...parseStoredCommunityManifests(customList)]
@@ -706,7 +751,7 @@ export async function GET(req: Request): Promise<Response> {
       console.warn('[x402-tollgate] Community manifest list could not be read; serving official services only:', err)
     }
     const stats = await readPlatformStats()
-    const enrichedServices = allManifests.map((manifest) => enrichManifestWithLiveStats(manifest, stats))
+    const enrichedServices = allManifests.map((manifest) => withoutUpstream(enrichManifestWithLiveStats(manifest, stats)))
     return new Response(JSON.stringify({ success: true, protocol: 'x402-Gateway-V1', chainId: arcTestnet.id, gasToken: arcTestnet.nativeCurrency.symbol, count: enrichedServices.length, services: enrichedServices }), { status: 200, headers: { 'Content-Type': 'application/json' } })
   }
   if (pathname.endsWith('/health')) {
@@ -738,7 +783,8 @@ export async function GET(req: Request): Promise<Response> {
         : []),
     ]
     const ready = checks.every((check) => check.ok)
-    await recordServiceHealthSample(manifest.id, ready)
+    // These checks never reach a provider's own endpoint, so they say nothing about its uptime.
+    if (manifest.engine !== 'proxy') await recordServiceHealthSample(manifest.id, ready)
     return new Response(
       JSON.stringify({
         success: true,
@@ -820,6 +866,8 @@ export async function POST(req: Request): Promise<Response> {
 
   if (pathname.endsWith('/services') || pathname.endsWith('/register')) {
     try {
+      const limited = await limitRequests(`register:${extractTrustedClientIp(req)}`, REGISTRATIONS_PER_HOUR, 60 * 60_000)
+      if (limited) return limited
       const body: any = await req.json()
       if (!isRecord(body) || Object.keys(body).some((key) => !['manifest', 'owner', 'nonce', 'deadline', 'signature'].includes(key))) return new Response(JSON.stringify({ success: false, error: 'Unexpected registration fields are not allowed' }), { status: 400, headers: { 'Content-Type': 'application/json' } })
       const { manifest, owner: rawOwner, nonce: registrationNonce, deadline: rawDeadline, signature: registrationSignature } = body
@@ -845,24 +893,40 @@ export async function POST(req: Request): Promise<Response> {
       const nonceKey = `arcis:x402:registration-nonce:${owner.toLowerCase()}:${registrationNonce.toLowerCase()}`
       try {
         if (OFFICIAL_MANIFESTS.some((item) => item.id === manifest.id)) return new Response(JSON.stringify({ success: false, error: 'Official service IDs cannot be registered as community services' }), { status: 409, headers: { 'Content-Type': 'application/json' } })
-        let existing: ServiceManifest[] = []
-        const savedJson = await kvGet('arcis:x402:custom_manifests')
-        if (savedJson) {
-          const parsed: unknown = JSON.parse(savedJson)
-          if (!Array.isArray(parsed)) return new Response(JSON.stringify({ success: false, error: 'Stored service registry is invalid' }), { status: 503, headers: { 'Content-Type': 'application/json' } })
-          existing = parseStoredCommunityManifests(parsed)
+        // The stored list is written back whole, so it must be read for certain. Entries that are not
+        // valid today (a host taken off the allowlist, for example) keep their place and their owner.
+        let existing: unknown[] = []
+        try {
+          const savedJson = await kvGetStrict(CUSTOM_MANIFESTS_KEY)
+          const parsed: unknown = savedJson ? JSON.parse(savedJson) : []
+          if (!Array.isArray(parsed)) throw new Error('The stored registry is not a list')
+          existing = parsed
+        } catch (err) {
+          console.error('[x402-tollgate] Service registry could not be read; registration refused:', err)
+          return jsonResponse(503, { success: false, error: 'The service registry could not be read; nothing was registered. Retry shortly.' })
         }
-        if (existing.some((item) => item.id === manifest.id && item.listing.ownerAddress.toLowerCase() !== owner.toLowerCase())) return new Response(JSON.stringify({ success: false, error: 'This service ID belongs to another provider' }), { status: 409, headers: { 'Content-Type': 'application/json' } })
+        const ownerOf = (item: unknown) =>
+          isRecord(item) && isRecord(item.listing) && typeof item.listing.ownerAddress === 'string' ? item.listing.ownerAddress.toLowerCase() : null
+        const sameId = existing.filter((item) => isRecord(item) && item.id === manifest.id)
+        if (sameId.some((item) => ownerOf(item) !== owner.toLowerCase())) return new Response(JSON.stringify({ success: false, error: 'This service ID belongs to another provider' }), { status: 409, headers: { 'Content-Type': 'application/json' } })
+        const others = existing.filter((item) => !sameId.includes(item))
+        const next = [manifest, ...others]
+        const serialized = JSON.stringify(next)
+        if (others.filter((item) => ownerOf(item) === owner.toLowerCase()).length >= MAX_SERVICES_PER_OWNER) {
+          return jsonResponse(409, { success: false, error: `One provider can list at most ${MAX_SERVICES_PER_OWNER} services` })
+        }
+        if (next.length > MAX_COMMUNITY_SERVICES || Buffer.byteLength(serialized) > MAX_REGISTRY_BYTES) {
+          return jsonResponse(409, { success: false, error: 'The service registry is full' })
+        }
         const reserved = await kvSetIfAbsent(nonceKey, '1', Math.max(1, deadline - Math.floor(Date.now() / 1000)))
         if (reserved !== 'acquired') return new Response(JSON.stringify({ success: false, error: reserved === 'exists' ? 'Registration nonce was already used' : 'Shared nonce-protection storage is unavailable' }), { status: reserved === 'exists' ? 409 : 503, headers: { 'Content-Type': 'application/json' } })
-        const next = [manifest, ...existing.filter((item) => item.id !== manifest.id)]
         const driver = getStorageDriver()
-        const persisted = await kvSet('arcis:x402:custom_manifests', JSON.stringify(next))
+        const persisted = await kvSet(CUSTOM_MANIFESTS_KEY, serialized)
         if (!persisted && driver !== 'memory') {
           await kvDelIfValue(nonceKey, '1')
           return new Response(JSON.stringify({ success: false, error: 'Shared manifest storage is unavailable; registration was not confirmed' }), { status: 503, headers: { 'Content-Type': 'application/json' } })
         }
-        return new Response(JSON.stringify({ success: true, manifest, persisted, storageMode: persisted ? 'shared' : 'process-local-development' }), { status: 201, headers: { 'Content-Type': 'application/json' } })
+        return new Response(JSON.stringify({ success: true, manifest: withoutUpstream(manifest), persisted, storageMode: persisted ? 'shared' : 'process-local-development' }), { status: 201, headers: { 'Content-Type': 'application/json' } })
       } finally {
         await kvDelIfValue(lockKey, lockToken)
       }
@@ -886,10 +950,16 @@ export async function POST(req: Request): Promise<Response> {
       const nonceKey = `arcis:x402:withdrawal-nonce:${lower}:${nonce.toLowerCase()}`
       const reservation = await kvSetIfAbsent(nonceKey, '1', Math.max(1, resolvedDeadline - Math.floor(Date.now() / 1000)))
       if (reservation !== 'acquired') return new Response(JSON.stringify({ success: false, error: reservation === 'exists' ? 'Withdrawal nonce was already used' : 'Shared nonce-protection storage is unavailable' }), { status: reservation === 'exists' ? 409 : 503, headers: { 'Content-Type': 'application/json' } })
-      const update = await kvUpdateProviderLedger(providerLedgerKey(lower), { withdrawMicros: Math.round(amountUsdc * 1_000_000) })
+      // One id per attempt: the same authorization may be tried again after a refund.
+      const operationId = crypto.randomUUID()
+      const update = await kvUpdateProviderLedger(providerLedgerKey(lower), {
+        withdrawMicros: Math.round(amountUsdc * 1_000_000),
+        idempotencyKey: `arcis:x402:ledger-op:{${lower}}:withdraw:${operationId}`,
+      })
       if (update.status === 'unavailable') {
         // The ledger update may have committed even if its response was lost; retain the nonce
-        // reservation so a retry cannot withdraw twice. The provider can retry with a fresh signature.
+        // reservation so a retry cannot withdraw twice. The id below finds the operation in storage.
+        console.error('[x402-tollgate] Withdrawal reservation has no confirmed result; check the ledger', { provider: lower, amountUsdc, operationId })
         return new Response(JSON.stringify({ success: false, error: 'Shared atomic ledger storage is unavailable; authorization nonce remains reserved to prevent replay' }), { status: 503, headers: { 'Content-Type': 'application/json' } })
       }
       if (update.status === 'insufficient') return new Response(JSON.stringify({ success: false, error: 'Insufficient unclaimed earnings' }), { status: 400, headers: { 'Content-Type': 'application/json' } })
@@ -921,21 +991,24 @@ export async function POST(req: Request): Promise<Response> {
 
       // Nothing left the treasury: give the reserved earnings back and free the nonce so the
       // provider can retry once payouts are configured (or after a definitive on-chain failure).
-      const refund = await kvUpdateProviderLedger(providerLedgerKey(lower), { refundWithdrawMicros: amountMicros })
-      const refundedLedger = refund.status === 'updated' && refund.ledger ? refund.ledger : update.ledger
+      const refund = await kvUpdateProviderLedger(providerLedgerKey(lower), {
+        refundWithdrawMicros: amountMicros,
+        idempotencyKey: `arcis:x402:ledger-op:{${lower}}:refund:${operationId}`,
+      })
+      const refunded = refund.status === 'updated'
+      const refundedLedger = refunded ? refund.ledger : update.ledger
       serverProviderStore.set(lower, refundedLedger)
-      await kvDelIfValue(nonceKey, '1')
-      if (refund.status !== 'updated') {
-        console.error('[x402-tollgate] Withdrawal refund after a failed treasury payout could not be written; ledger holds a stale reservation', { provider: lower, amountMicros, payoutStatus: payout.status })
-      }
+      // Without a confirmed refund the balance may still be reserved, so the nonce stays used.
+      if (refunded) await kvDelIfValue(nonceKey, '1')
+      else console.error('[x402-tollgate] Withdrawal refund after a failed treasury payout has no confirmed result; check the ledger', { provider: lower, amountMicros, operationId, payoutStatus: payout.status })
       const reason = payout.status === 'unconfigured' ? payout.reason : payout.error
       return new Response(JSON.stringify({
         success: false,
         statusCode: 503,
         settlementStatus: payout.status === 'unconfigured' ? 'treasury_payout_unconfigured' : 'treasury_payout_failed',
-        error: `No USDC left the treasury, so nothing was withdrawn. ${reason}`.trim(),
+        error: `No USDC left the treasury, so nothing was withdrawn. ${refunded ? '' : 'The reserved balance could not be confirmed as returned and needs an operator check. '}${reason}`.trim(),
         remainingBalanceUsdc: refundedLedger.unclaimedEarningsUsdc,
-        refunded: true,
+        refunded,
       }), { status: payout.status === 'unconfigured' ? 503 : 502, headers: { 'Content-Type': 'application/json' } })
     } catch (err: any) {
       return new Response(JSON.stringify({ success: false, error: err.message || 'Provider ledger operation failed' }), { status: 500, headers: { 'Content-Type': 'application/json' } })
@@ -992,6 +1065,10 @@ export async function POST(req: Request): Promise<Response> {
     }
   }
   const rawAuthHeader = req.headers.get('payment-signature') || req.headers.get('authorization')
+  if (rawAuthHeader) {
+    const limited = await limitRequests(`pay:ip:${extractTrustedClientIp(req)}`, PAID_CALLS_PER_IP, 60_000)
+    if (limited) return limited
+  }
   let signature: Hex | null = null
   let payerAddress: Address | null = null
   let nonce: Hex | null = null
@@ -1028,7 +1105,7 @@ export async function POST(req: Request): Promise<Response> {
   }
   if (explicitValidBefore !== null) validBefore = explicitValidBefore
   const now = BigInt(Math.floor(Date.now() / 1000))
-  if (authFieldsMalformed || !signature || !/^0x[0-9a-fA-F]{130}$/.test(signature) || !payerAddress || !nonce || !/^0x[0-9a-fA-F]{64}$/.test(nonce) || validAfter === null || explicitValidBefore === null || validAfter < 0n || validAfter > now || explicitValidBefore <= now || explicitValidBefore <= validAfter || explicitValidBefore < now + BigInt(CIRCLE_BATCHING_METADATA.MIN_AUTH_VALIDITY_SECONDS)) return create402ChallengeResponse(manifest, 'A complete x402 v2 Gateway authorization with sufficient validity is required.')
+  if (authFieldsMalformed || !signature || !/^0x[0-9a-fA-F]{130}$/.test(signature) || !payerAddress || !nonce || !/^0x[0-9a-fA-F]{64}$/.test(nonce) || validAfter === null || explicitValidBefore === null || validAfter < 0n || validAfter > now || explicitValidBefore <= now || explicitValidBefore <= validAfter || explicitValidBefore < now + BigInt(CIRCLE_BATCHING_METADATA.MIN_AUTH_VALIDITY_SECONDS) || explicitValidBefore > now + BigInt(RESERVATION_SECONDS)) return create402ChallengeResponse(manifest, 'A complete x402 v2 Gateway authorization with sufficient validity is required.')
 
   const resolvedNonce = nonce
   const candidateDomains = [
@@ -1051,12 +1128,16 @@ export async function POST(req: Request): Promise<Response> {
   const nonceIdentity = `${payerAddress.toLowerCase()}:${resolvedNonce.toLowerCase()}`
   const pendingKey = pendingSettlementKey(providerChecksum, resolvedNonce)
   const scopedNonceKey = `arcis:x402:nonce:{${providerChecksum.toLowerCase()}}:${resolvedNonce.toLowerCase()}`
-  const scopedReservationKey = `arcis:x402:reservation:{${providerChecksum.toLowerCase()}}:${resolvedNonce.toLowerCase()}`
+  // One reservation per payer and nonce, for every provider: one authorization pays for one call.
+  const reservationKey = `arcis:x402:auth:{${payerAddress.toLowerCase()}}:${resolvedNonce.toLowerCase()}`
+  const reservationValue = `${manifest.id}:${providerChecksum.toLowerCase()}`
   const unsettledParams = { manifest, payerAddress, signature, nonce: resolvedNonce, requirements, payTo: settlementRecipient }
   if (!acceptedPaymentOption || !paymentResource) return create402ChallengeResponse(manifest, 'A complete Circle Gateway x402 payment payload is required.')
   if (serverNonceStore.has(nonceIdentity) || serverUsedAuthorizationNonces.has(nonceIdentity)) return new Response(JSON.stringify({ error: 'Nonce replay detected. Authorization signature has already been consumed.', statusCode: 409 }), { status: 409, headers: { 'Content-Type': 'application/json' } })
   if (getEnv('GATEWAY_TESTNET_SETTLE_ENABLED').toLowerCase() !== 'true') return createUnsettledPaymentResponse({ ...unsettledParams, latencyMs: Math.round(performance.now() - startTime), reason: 'gateway settlement is disabled on this server' })
-  const reservation = await kvSetIfAbsent(scopedReservationKey, `${manifest.id}:${providerChecksum.toLowerCase()}`, CIRCLE_BATCHING_METADATA.FULL_VALIDITY_SECONDS)
+  const limited = await limitRequests(`pay:payer:${payerAddress.toLowerCase()}`, PAID_CALLS_PER_PAYER, 60_000)
+  if (limited) return limited
+  const reservation = await kvSetIfAbsent(reservationKey, reservationValue, RESERVATION_SECONDS)
   if (reservation !== 'acquired') {
     if (reservation === 'exists') {
       let pending: Awaited<ReturnType<typeof kvGetPendingProviderSettlement>>
@@ -1069,6 +1150,38 @@ export async function POST(req: Request): Promise<Response> {
       }
     }
     return new Response(JSON.stringify({ error: reservation === 'exists' ? 'Nonce is already being processed, pending reconciliation, or consumed.' : 'Shared replay-protection storage is unavailable.', statusCode: reservation === 'exists' ? 409 : 503 }), { status: reservation === 'exists' ? 409 : 503, headers: { 'Content-Type': 'application/json' } })
+  }
+
+  const paymentPayload = {
+    x402Version: 2,
+    payload: { signature, authorization: { from: payerAddress, to: settlementRecipient, value: requiredBaseUnits, validAfter: validAfter!.toString(), validBefore: validBefore.toString(), nonce: resolvedNonce } },
+    accepted: facilitatorRequirements,
+    resource: paymentResource,
+  }
+  // Nothing runs for a payment that cannot settle. Circle's verify checks the authorization but not
+  // the payer's balance (an unfunded wallet passed it, measured 2027-01-02), so that is read as well.
+  let facilitator: { settle: (payload: any, requirements: any) => Promise<any> }
+  try {
+    const { BatchFacilitatorClient } = await import('@circle-fin/x402-batching/server')
+    const client = new BatchFacilitatorClient({ url: getEnv('GATEWAY_TESTNET_FACILITATOR_URL') || CIRCLE_ENDPOINTS.gateway.testnet })
+    facilitator = client
+    const [verification, availableMicros] = await Promise.all([
+      client.verify(paymentPayload as any, facilitatorRequirements as any),
+      readGatewayAvailableMicros(payerAddress),
+    ])
+    const refusal = verification?.isValid !== true
+      ? verification?.invalidReason || 'the authorization was not verified'
+      : availableMicros < BigInt(requiredBaseUnits)
+        ? 'insufficient_balance'
+        : null
+    if (refusal) {
+      await kvDelIfValue(reservationKey, reservationValue)
+      return createUnsettledPaymentResponse({ ...unsettledParams, latencyMs: Math.round(performance.now() - startTime), reason: String(refusal) })
+    }
+  } catch (error) {
+    console.warn('[x402-tollgate] The payment could not be checked with Circle Gateway:', error)
+    await kvDelIfValue(reservationKey, reservationValue)
+    return createUnsettledPaymentResponse({ ...unsettledParams, latencyMs: Math.round(performance.now() - startTime), reason: 'the payment could not be checked, try again shortly' })
   }
 
   let serviceData: any = null
@@ -1084,7 +1197,7 @@ export async function POST(req: Request): Promise<Response> {
       actionablePayload = computed.actionablePayload
     }
   } catch (error: any) {
-    await kvDelIfValue(scopedReservationKey, `${manifest.id}:${providerChecksum.toLowerCase()}`)
+    await kvDelIfValue(reservationKey, reservationValue)
     await recordServiceHealthSample(manifest.id, false)
     await recordPlatformCall('failed', {
       providerAddress: providerChecksum,
@@ -1096,14 +1209,18 @@ export async function POST(req: Request): Promise<Response> {
   }
 
   if (!isX402ServiceResultAvailable(serviceData)) {
-    await kvDelIfValue(scopedReservationKey, `${manifest.id}:${providerChecksum.toLowerCase()}`)
-    await recordServiceHealthSample(manifest.id, false)
-    await recordPlatformCall('failed', {
-      providerAddress: providerChecksum,
-      nonce: resolvedNonce,
-      serviceId: manifest.id,
-      latencyMs: Math.round(performance.now() - startTime),
-    })
+    await kvDelIfValue(reservationKey, reservationValue)
+    // A request the service cannot answer (no such pair, same token twice) is not a service fault.
+    // Only this app's own services may say so; a community service cannot excuse its own failures.
+    if (manifest.listing.kind !== 'official' || serviceData?.inputRejected !== true) {
+      await recordServiceHealthSample(manifest.id, false)
+      await recordPlatformCall('failed', {
+        providerAddress: providerChecksum,
+        nonce: resolvedNonce,
+        serviceId: manifest.id,
+        latencyMs: Math.round(performance.now() - startTime),
+      })
+    }
     return new Response(JSON.stringify({
       statusCode: 503,
       success: false,
@@ -1133,7 +1250,7 @@ export async function POST(req: Request): Promise<Response> {
   }
   const intentSaved = await kvCreateProviderSettlementIntent(providerLedgerKey(providerChecksum), pendingKey, scopedNonceKey, settlementIntent)
   if (intentSaved !== 'created') {
-    if (intentSaved === 'unavailable') await kvDelIfValue(scopedReservationKey, `${manifest.id}:${providerChecksum.toLowerCase()}`)
+    if (intentSaved === 'unavailable') await kvDelIfValue(reservationKey, reservationValue)
     return new Response(JSON.stringify({ statusCode: intentSaved === 'duplicate' ? 409 : 503, success: false, error: intentSaved === 'duplicate' ? 'A durable settlement intent already exists for this nonce; do not retry.' : 'Durable settlement storage is unavailable; payment was not submitted to Circle.' }), { status: intentSaved === 'duplicate' ? 409 : 503, headers: { 'Content-Type': 'application/json' } })
   }
 
@@ -1141,15 +1258,7 @@ export async function POST(req: Request): Promise<Response> {
   let facilitatorAccepted = false
   let facilitatorResponse: any
   try {
-    const { BatchFacilitatorClient } = await import('@circle-fin/x402-batching/server')
-    const facilitator = new BatchFacilitatorClient({ url: getEnv('GATEWAY_TESTNET_FACILITATOR_URL') || CIRCLE_ENDPOINTS.gateway.testnet })
-    const paymentPayload = {
-      x402Version: 2,
-      payload: { signature, authorization: { from: payerAddress, to: settlementRecipient, value: requiredBaseUnits, validAfter: validAfter!.toString(), validBefore: validBefore.toString(), nonce: resolvedNonce } },
-      accepted: facilitatorRequirements,
-      resource: paymentResource,
-    }
-    const settleResult = await facilitator.settle(paymentPayload as any, facilitatorRequirements as any)
+    const settleResult = await facilitator.settle(paymentPayload, facilitatorRequirements)
     facilitatorResponse = settleResult
     settlementRef = typeof settleResult?.transaction === 'string' && settleResult.transaction.length > 0 && settleResult.transaction.length <= 256
       ? settleResult.transaction
@@ -1164,7 +1273,7 @@ export async function POST(req: Request): Promise<Response> {
   }
   if (facilitatorResponse?.success === false) {
     await kvRejectProviderSettlementIntent(pendingKey)
-    await kvSet(scopedReservationKey, 'settlement_failed', CIRCLE_BATCHING_METADATA.FULL_VALIDITY_SECONDS)
+    await kvSet(reservationKey, 'settlement_failed', RESERVATION_SECONDS)
     const gatewayReason =
       typeof facilitatorResponse?.errorReason === 'string' && facilitatorResponse.errorReason.trim()
         ? facilitatorResponse.errorReason.trim()
@@ -1178,7 +1287,7 @@ export async function POST(req: Request): Promise<Response> {
   if (!facilitatorAccepted || !settlementRef) {
     // Keep the durable nonce intent reserved: Circle may have accepted the transfer despite a
     // network/response failure. Reconciliation can recover it by nonce without a second settle.
-    await kvSet(scopedReservationKey, 'settlement_unknown', CIRCLE_BATCHING_METADATA.FULL_VALIDITY_SECONDS)
+    await kvSet(reservationKey, 'settlement_unknown', RESERVATION_SECONDS)
     await recordPlatformCall('failed', {
       providerAddress: providerChecksum,
       nonce: resolvedNonce,
@@ -1191,7 +1300,7 @@ export async function POST(req: Request): Promise<Response> {
 
   const pendingSaved = await kvMarkProviderSettlementAccepted(providerLedgerKey(providerChecksum), pendingKey, settlementRef)
   if (pendingSaved === 'unavailable') {
-    await kvSet(scopedReservationKey, `settlement_unknown:${settlementRef}`, CIRCLE_BATCHING_METADATA.FULL_VALIDITY_SECONDS)
+    await kvSet(reservationKey, `settlement_unknown:${settlementRef}`, RESERVATION_SECONDS)
     await recordPlatformCall('failed', {
       providerAddress: providerChecksum,
       nonce: resolvedNonce,
@@ -1213,7 +1322,7 @@ export async function POST(req: Request): Promise<Response> {
   })
   serverNonceStore.add(nonceIdentity)
   serverUsedAuthorizationNonces.add(nonceIdentity)
-  await kvSet(scopedReservationKey, `settlement_pending:${settlementRef}`, 30 * 24 * 60 * 60)
+  await kvSet(reservationKey, `settlement_pending:${settlementRef}`, RESERVATION_SECONDS)
   const paymentReceipt: PaymentReceipt = { id: `rcpt_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`, idempotencyKey: `${manifest.id}:${payerAddress.toLowerCase()}:${resolvedNonce}`, payer: payerAddress, payTo: settlementRecipient, payerAddress, providerAddress: providerChecksum, serviceId: manifest.id, serviceVersion: manifest.version, amountUsdc: manifest.pricing.priceUsdc, authorizedMaxUsdc: manifest.pricing.priceUsdc, scheme: 'exact', network: X402_NETWORKS.CAIP2_ARC_TESTNET, authorizationSignature: signature, settlementRef, protocolFeeUsdc, providerEarnedUsdc, latencyMs: Math.round(performance.now() - startTime), status: 'settlement_pending', engineMode: 'gateway_batched', gasSponsored: false, createdAt: Date.now() }
   try {
     await upsertServerHistoryItem({
