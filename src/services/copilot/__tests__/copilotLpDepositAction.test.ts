@@ -20,6 +20,13 @@ vi.mock('../../rpc/index.js', () => ({
   }),
 }))
 
+// Live market prices; each test may move them away from its pool.
+const mockPrices = vi.fn(async (): Promise<Record<string, number>> => ({ USDC: 1, EURC: 1, WETH: 2_500, CIRBTC: 60_000 }))
+vi.mock('../../tokenPriceService', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../tokenPriceService')>(),
+  getVerifiedLiveTokenPrices: () => mockPrices(),
+}))
+
 vi.mock('../../arcGasService', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../arcGasService')>()
   return {
@@ -91,6 +98,7 @@ function buildLiquidityAddedLog(poolAddress: string, provider: string, amountA: 
 
 beforeEach(() => {
   vi.clearAllMocks()
+  mockPrices.mockResolvedValue({ USDC: 1, EURC: 1, WETH: 2_500, CIRBTC: 60_000 })
 })
 
 describe('Zap keeps the approved LP minimum', () => {
@@ -139,6 +147,71 @@ describe('Zap keeps the approved LP minimum', () => {
     const receipt = await confirmZap((await expectedLp() * 999n) / 1000n, ucw)
     expect(receipt.status).toBe('FAILED')
     expect(ucw.mock.calls.filter(([call]) => String(call.abiFunctionSignature ?? '').startsWith('addLiquidity'))).toHaveLength(0)
+  })
+})
+
+describe('pool price against the live market', () => {
+  const pool = getCopilotLpPoolById('usdc-weth-pool')!
+  const dual = { poolId: pool.id, lpMode: 'dual' as const, tokenA: 'USDC', tokenB: 'WETH', amountA: 100, amountB: 0.04, slippageBps: 50 }
+  let state = { a: 0n, b: 0n, lp: 0n }
+  const confirm = (data: Record<string, unknown>) => executeCopilotLpDepositAction({
+    actionPayload: { type: 'interactive_lp_deposit', title: 'Add', data: { ...dual, ...data } },
+    activeWallet: WALLET, provider: { request: vi.fn() }, startTime: Date.now(),
+  }, { isActive: true, autoExecute: true, sessionPublicKey: '0x3333333333333333333333333333333333333333' })
+  const quote = (extra: Record<string, unknown> = {}) => getCopilotLpQuote({ pool, mode: 'dual', amountA: 100, autoMatchCounter: true, slippageBps: 50, ...extra })
+
+  beforeEach(() => {
+    state = { a: parseUnits('25000', 6), b: parseUnits('10', 18), lp: parseUnits('500', 18) }
+    mockReadContract.mockImplementation(async ({ functionName }: any) => {
+      if (functionName === 'reserveA') return state.a
+      if (functionName === 'reserveB') return state.b
+      if (functionName === 'totalLp') return state.lp
+      if (functionName === 'paused') return false
+      return 2n ** 100n
+    })
+  })
+
+  it('needs no question at the market price', async () => {
+    const res = await quote()
+    expect(res.ok && res.quote.priceCheck?.level).toBe('ok')
+  })
+
+  it('sends nothing at a price the user did not accept, and goes on when they did', async () => {
+    mockPrices.mockResolvedValue({ USDC: 1, WETH: 1_600 })
+    const res = await quote()
+    if (!res.ok) throw new Error(res.error)
+    expect(res.quote.priceCheck).toMatchObject({ level: 'consent', reason: 'deviation' })
+    const minLpSharesRaw = res.quote.minLpSharesRaw
+    expect(await confirm({ minLpSharesRaw })).toMatchObject({ status: 'FAILED', title: 'Pool Price Not Accepted' })
+    expect(mockWriteContract).not.toHaveBeenCalled()
+
+    mockWriteContract.mockResolvedValue(TX_HASH)
+    const { reason, poolPrice, marketPrice } = res.quote.priceCheck!
+    await confirm({ minLpSharesRaw, acceptedPoolPrice: { reason, poolPrice, marketPrice } })
+    expect(mockWriteContract).toHaveBeenCalled()
+  })
+
+  it('asks when no live price exists and never uses a built-in one', async () => {
+    mockPrices.mockResolvedValue({})
+    const res = await quote()
+    expect(res.ok && res.quote.priceCheck).toMatchObject({ level: 'consent', reason: 'no-market-price', marketPrice: null })
+  })
+
+  it('gives no quote for a very small pool', async () => {
+    state = { a: parseUnits('50', 6), b: parseUnits('0.02', 18), lp: parseUnits('1', 18) }
+    for (const WETH of [2_500, 1_000]) {
+      mockPrices.mockResolvedValue({ USDC: 1, WETH })
+      const res = await quote({ amountA: 10 })
+      expect(!res.ok && res.error).toContain('Pool too small')
+    }
+  })
+
+  it('gives the first deposit its exact LP minimum', async () => {
+    state = { a: 0n, b: 0n, lp: 0n }
+    const res = await quote({ amountB: 0.04, autoMatchCounter: false })
+    // sqrt(100e6 * 0.04e18) * 1e6 - 1000
+    expect(res.ok && res.quote.minLpSharesRaw).toBe((2_000_000_000_000n * 1_000_000n - 1_000n).toString())
+    expect(res.ok && res.quote.priceCheck?.level).toBe('ok')
   })
 })
 

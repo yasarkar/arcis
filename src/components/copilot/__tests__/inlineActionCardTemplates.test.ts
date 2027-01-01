@@ -825,6 +825,19 @@ describe('InlineActionCard Institutional Templates', () => {
     expect(zapHtml).toContain('max-w-[390px]')
     expect(zapHtml).not.toContain('disabled=""')
 
+    const farFromMarket = renderAction({
+      type: 'interactive_lp_deposit',
+      title: 'Zap',
+      data: {
+        poolId: 'usdc-weth-pool', poolName: 'USDC / WETH', lpMode: 'zap', tokenA: 'USDC', tokenB: 'WETH', amountA: 100,
+        minLpSharesRaw: '1', slippageBps: 50,
+        priceCheck: { level: 'consent', reason: 'deviation', poolPrice: 3_250, marketPrice: 2_500, deviationPct: 30 },
+      },
+    })
+    expect(farFromMarket).toContain('30% above the live market price')
+    expect(farFromMarket).toContain('Review the Price')
+    expect(farFromMarket).toContain('disabled=""')
+
     const unguardedDualHtml = renderAction({
       type: 'interactive_lp_deposit',
       title: 'Add Liquidity: EURC / WETH',

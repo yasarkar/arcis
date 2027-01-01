@@ -39,7 +39,9 @@ import { useClearOnWalletDisconnect } from '../../hooks/useClearOnWalletDisconne
 import { useGatewayBalance } from '../../hooks/useGatewayBalance'
 import { useLiveTokenPrices } from '../../hooks/useLiveTokenPrices'
 import type { UserPoolPosition } from '../../hooks/usePoolsData'
+import { useVerifiedTokenPrices } from '../../hooks/useVerifiedTokenPrices'
 import { useWalletSettings } from '../../hooks/useWalletSettings'
+import { blocksPoolAction, checkPoolPrice, poolSpotPrice, type AcceptedPoolPrice } from '../../services/pools/poolPriceCheck'
 import {
   GAS_RESERVE_POLICIES,
   applyReserveMargin,
@@ -68,6 +70,7 @@ import {
   PoolSwapTab,
   PoolWithdrawTab,
 } from './actions'
+import { PoolPriceNotice } from './PoolPriceNotice'
 
 export interface PoolActionModalProps {
   isOpen: boolean
@@ -129,6 +132,8 @@ export default function PoolActionModal({
 
   // Live Token Prices
   const { data: tokenPrices } = useLiveTokenPrices()
+  const verifiedPrices = useVerifiedTokenPrices(isOpen)
+  const [acceptedPoolPrice, setAcceptedPoolPrice] = useState<AcceptedPoolPrice | null>(null)
 
   // Circle Gateway balances & Wallet multi-chain balances for Cross-Chain Gateway Zap
   const { totalBalance: gatewayTotalBalance, balances: gatewayBalances } = useGatewayBalance(walletAddress)
@@ -730,7 +735,7 @@ export default function PoolActionModal({
     setErrorMsg(null)
     const num = parseFloat(val)
     if (!isNaN(num) && num > 0 && exchangeRate > 0) {
-      const requiredA = (num * exchangeRate).toFixed(2)
+      const requiredA = (num * exchangeRate).toFixed(isTokenACirBtc ? 8 : isTokenAWeth ? 6 : 2)
       setAmountA(requiredA)
     } else {
       setAmountA('')
@@ -1001,17 +1006,39 @@ export default function PoolActionModal({
     inputAmountNum > (userStaked + 0.01)
   )
 
+  // A swap is judged by what its quote really pays, a deposit by the price of the pool. The first
+  // deposit sets that price itself, so there its own two amounts count. Withdrawals are never judged.
+  const isSwapPrice = activeMode === 'swap'
+  const sellsTokenA = swapTokenIn === tokenASymbol
+  const swapOutNum = parseFloat(calculatedSwapOut) || 0
+  const judgedPoolPrice = !isLp || activeMode === 'withdraw'
+    ? 0
+    : isSwapPrice
+      ? (sellsTokenA ? swapAmountInNum / swapOutNum : swapOutNum / swapAmountInNum)
+      : livePoolRate > 0 && pool.reserves
+        ? poolSpotPrice(pool.id, pool.reserves.tokenA, pool.reserves.tokenB)
+        : isDualMode ? poolSpotPrice(pool.id, aNum, bNum) : 0
+  const poolPriceCheck = checkPoolPrice({
+    symbolA: tokenASymbol,
+    symbolB: counterTokenSymbol,
+    poolPrice: judgedPoolPrice,
+    prices: verifiedPrices,
+    reserves: !isSwapPrice && livePoolRate > 0 ? pool.reserves : undefined,
+    worse: isSwapPrice ? (sellsTokenA ? 'higher' : 'lower') : 'both',
+  })
+  const isPoolPriceBlocking = blocksPoolAction(poolPriceCheck, acceptedPoolPrice)
+
   const isSubmitDisabled = Boolean(
     isProcessing ||
     isSwitchingNetwork ||
     (!isWrongChainForAction && (
       activeMode === 'swap'
-        ? isSwapUnavailable || swapAmountInNum <= 0 || swapAmountInNum > swapWalletBalTokenIn
+        ? isSwapUnavailable || swapAmountInNum <= 0 || swapAmountInNum > swapWalletBalTokenIn || isPoolPriceBlocking
         : activeMode === 'withdraw'
           ? inputAmountNum <= 0 || isWithdrawExceeds
           : isDualMode
-            ? isDualIncomplete || isDualInsuffA || isDualInsuffB || isDualDonationBlock
-            : isZapUnavailable || inputAmountNum <= 0 || isSingleDepositInsuff
+            ? isDualIncomplete || isDualInsuffA || isDualInsuffB || isDualDonationBlock || isPoolPriceBlocking
+            : isZapUnavailable || inputAmountNum <= 0 || isSingleDepositInsuff || isPoolPriceBlocking
     ))
   )
 
@@ -1021,6 +1048,11 @@ export default function PoolActionModal({
 
     if (isWrongChainForAction) {
       await handleSwitchToTargetChain()
+      return
+    }
+
+    if (isPoolPriceBlocking) {
+      setErrorMsg('Review the pool price below and accept it before you continue.')
       return
     }
 
@@ -1531,6 +1563,16 @@ export default function PoolActionModal({
               </div>
             )}
 
+            <PoolPriceNotice
+              check={poolPriceCheck}
+              symbolA={tokenASymbol}
+              symbolB={counterTokenSymbol}
+              subject={isSwapPrice ? 'quote' : 'pool'}
+              accepted={acceptedPoolPrice}
+              onAccept={setAcceptedPoolPrice}
+              disabled={isProcessing}
+            />
+
             <button
               type="submit"
               disabled={isSubmitDisabled}
@@ -1586,6 +1628,8 @@ export default function PoolActionModal({
                   <span>ENTER SWAP AMOUNT</span>
                 ) : swapAmountInNum > swapWalletBalTokenIn ? (
                   <span>INSUFFICIENT BALANCE</span>
+                ) : isPoolPriceBlocking ? (
+                  <span>REVIEW THE PRICE</span>
                 ) : (
                   <>
                     <ArrowRightLeft size={16} />
@@ -1607,6 +1651,8 @@ export default function PoolActionModal({
                     <span>INSUFFICIENT BALANCE</span>
                   ) : isDualDonationBlock ? (
                     <span>UNBALANCED — EXCESS IS DONATED</span>
+                  ) : isPoolPriceBlocking ? (
+                    <span>REVIEW THE PRICE</span>
                   ) : (
                     <>
                       <Plus size={16} />
@@ -1617,6 +1663,8 @@ export default function PoolActionModal({
                   <span>{depositSource === 'crosschain' ? 'INSUFFICIENT GATEWAY BALANCE' : 'INSUFFICIENT BALANCE'}</span>
                 ) : inputAmountNum <= 0 ? (
                   <span>ENTER DEPOSIT AMOUNT</span>
+                ) : isPoolPriceBlocking ? (
+                  <span>REVIEW THE PRICE</span>
                 ) : isPool ? (
                   <>
                     <Plus size={16} />

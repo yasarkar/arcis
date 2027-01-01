@@ -204,6 +204,7 @@ export async function syncDraftWithExecutionSettings(
           nextData.minLpSharesRaw = lpRes.quote.minLpSharesRaw
           nextData.poolSharePct = lpRes.quote.poolSharePct
           nextData.donationPct = lpRes.quote.donationPct
+          nextData.priceCheck = lpRes.quote.priceCheck
           if (lpRes.quote.estimatedFeeUsdc) nextData.estimatedFeeUsdc = lpRes.quote.estimatedFeeUsdc
           if (lpRes.quote.feeEstimateSource) nextData.feeEstimateSource = lpRes.quote.feeEstimateSource
           return { ...draft, title: nextTitle, data: nextData }

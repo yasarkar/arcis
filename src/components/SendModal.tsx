@@ -57,7 +57,7 @@ import { ensureNetwork } from '../services/chainSwitchService'
 import { transferFromGateway, quoteGatewayBridgeFee, type GatewayFeeQuote } from '../services/gatewayService'
 import { sendUsdcWithMemo } from '../services/memoService'
 import { getResilientPublicClient, resilientGetBalance, resilientReadContract } from '../services/rpc'
-import { estimateGas, resolveNativeActualFee, sendToken } from '../services/sendService'
+import { estimateGas, readSendOutcome, resolveNativeActualFee, sendToken } from '../services/sendService'
 import {
   GAS_RESERVE_POLICIES,
   computeGasReserveBarrier,
@@ -1357,6 +1357,31 @@ export default function SendModal({
       },
     })
 
+    // A transfer that was submitted but not proven: no receipt, no history entry and no success.
+    const showUnconfirmedSend = (txHash: string) => {
+      const pendingText =
+        'The transfer was submitted, but its result is not confirmed yet. Check your wallet history before retrying: it may still settle.'
+      setError(pendingText)
+      setIsCanceledError(false)
+      setIsSending(false)
+      updateBroadcast(broadcastId, {
+        type: 'send',
+        title: 'Transfer Submitted — Confirmation Pending',
+        status: 'pending',
+        badgeText: 'Pending',
+        message: pendingText,
+        details: {
+          amount,
+          tokenSymbol: effectiveToken,
+          tokenIcon: effectiveTokenIcon,
+          recipient,
+          network: selectedChain,
+          networkMode,
+          ...(txHash && { txHash, explorerUrl: getExplorerTxUrl(selectedChain, txHash, networkMode) }),
+        },
+      })
+    }
+
     // ── 1. Circle User-Controlled Wallet (UCW) Direct Pathway ─
     if (authSource === 'ucw' && sendMode === 'direct') {
       if (!executeUcwTransfer) {
@@ -1752,6 +1777,11 @@ export default function SendModal({
             throw new Error('Connect an EVM wallet or Solflare to spend from Circle Gateway.')
           }
 
+          if (!txHash) {
+            showUnconfirmedSend('')
+            return
+          }
+
           const isSameDomain =
             gatewayDomains[effectiveSourceChain] === gatewayDomains[selectedChain]
           setSuccessReceipt({
@@ -1876,7 +1906,16 @@ export default function SendModal({
               speedTier,
               networkMode,
             })
-            const txHash = result.txHash || ''
+            const { state, txHash } = readSendOutcome(result)
+            if (state === 'reverted') {
+              throw new Error(
+                `The transfer failed on-chain. No ${displayToken} was sent; only the network fee was charged.${txHash ? ` Transaction: ${txHash}` : ''}`
+              )
+            }
+            if (state === 'pending') {
+              showUnconfirmedSend(txHash)
+              return
+            }
 
             const explorerUrl = txHash ? getExplorerTxUrl(selectedChain, txHash, networkMode) : undefined
             const gasFeeText = await buildActualFeeDisplay({

@@ -14,7 +14,7 @@ import {
 } from '../poolDeadline'
 
 const DEADLINE_POOL = '0xabcdef0123456789abcdef0123456789abcdef01' as Address
-const OTHER_POOL = '0x4fB42dBbA5AD26723106bd56cA647dEb4a75Cd90' as Address
+const OTHER_POOL = POOL_CONTRACTS.CONSTANT_PRODUCT_POOL as Address
 const TOKEN_IN = '0x1111111111111111111111111111111111111111' as Address
 const TOKEN_OUT = '0x2222222222222222222222222222222222222222' as Address
 const TREASURY = '0x3333333333333333333333333333333333333333' as Address
@@ -36,7 +36,13 @@ afterEach(() => {
 })
 
 describe('poolRequiresExplicitDeadline', () => {
-  it('is true only for the configured EURC/cirBTC and cirBTC/WETH pools, case-insensitively', () => {
+  it('covers both pools that also have a shape without a deadline', () => {
+    expect(poolRequiresExplicitDeadline(POOL_CONTRACTS.WETH_POOL)).toBe(true)
+    expect(poolRequiresExplicitDeadline(POOL_CONTRACTS.EURC_WETH_POOL.toLowerCase())).toBe(true)
+    expect(buildPoolSwapCall(POOL_CONTRACTS.WETH_POOL, TOKEN_IN, TOKEN_OUT, 100n, 90n, NOW_MS).args[4]).toBe(BigInt(NOW_S + DEFAULT_DEADLINE_TTL_SECONDS))
+  })
+
+  it('is true only for the configured deadline pools, case-insensitively', () => {
     expect(poolRequiresExplicitDeadline(DEADLINE_POOL)).toBe(true)
     expect(poolRequiresExplicitDeadline(DEADLINE_POOL.toLowerCase())).toBe(true)
     expect(poolRequiresExplicitDeadline(`0x${DEADLINE_POOL.slice(2).toUpperCase()}`)).toBe(true)

@@ -564,6 +564,18 @@ export function wrapProviderWithMainnetPriority(
   })
 }
 
+export type SendOutcome = { state: 'confirmed' | 'reverted' | 'pending'; txHash: string }
+
+/**
+ * What a send result proves. App Kit answers with `state: 'error'` for a mined transaction that
+ * failed, so a returned hash alone is no proof that the recipient was paid.
+ */
+export function readSendOutcome(result: { state?: string; txHash?: string } | null | undefined): SendOutcome {
+  const txHash = /^0x[0-9a-fA-F]{64}$/.test(result?.txHash ?? '') ? result!.txHash! : ''
+  if (result?.state === 'error') return { state: 'reverted', txHash }
+  return { state: result?.state === 'success' && txHash ? 'confirmed' : 'pending', txHash }
+}
+
 /**
  * Executes a token send operation on a specific chain using the App Kit SDK.
  */

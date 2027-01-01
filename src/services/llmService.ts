@@ -943,6 +943,8 @@ export async function attachLiveQuote<T extends { message: string; actionPayload
         slippageBps: q.slippageBps,
         estimatedFeeUsdc: q.estimatedFeeUsdc,
         feeEstimateSource: q.feeEstimateSource,
+        priceCheck: q.priceCheck,
+        acceptedPoolPrice: undefined,
       },
     }
     return { ...result, actionPayload: nextLpPayload }
