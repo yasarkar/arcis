@@ -6,7 +6,8 @@ import { createPublicClient, formatUnits, parseAbi } from 'viem'
 import { arcTestnet, createNetworkTransport } from '../../src/config/networks/networkRegistry.js'
 import { POOL_CONTRACTS } from '../../src/config/poolsConfig.js'
 import { apiSuccess, apiError } from '../_utils/apiResponse.js'
-import { executeYieldDistribution, getKeeperStatus } from '../_utils/vaultKeeper.js'
+import { hasOperatorToken } from '../_utils/operatorToken.js'
+import { DistributionRefusedError, executeYieldDistribution, getKeeperStatus } from '../_utils/vaultKeeper.js'
 import { getServerSignerAccount } from '../_utils/serverSigner.js'
 
 const ARC_USDC = POOL_CONTRACTS.USDC
@@ -40,22 +41,33 @@ function getRelayerAccount() {
 
 /**
  * GET /api/vault
- * Returns current vault on-chain stats, relayer distributor readiness, and keeper status.
+ * Returns the public vault metrics. The server signer, its balance and the keeper status are added
+ * only for a caller that presents HEALTH_CHECK_TOKEN as `x-health-token`, as in /api/health.
  */
-export async function GET(_req: Request) {
+export async function GET(req: Request) {
   try {
     const client = getPublicClient()
-    const relayer = getRelayerAccount()
+    const isOperator = hasOperatorToken(req, 'x-health-token', 'HEALTH_CHECK_TOKEN')
+    const relayer = isOperator ? getRelayerAccount() : null
 
-    const [vaultOwner, totalAssets, totalDistributed, feeBps, shareDecimals] = await Promise.all([
-      client.readContract({ address: YIELD_VAULT, abi: YIELD_VAULT_ABI, functionName: 'owner' }),
+    const [totalAssets, totalDistributed, feeBps, shareDecimals] = await Promise.all([
       client.readContract({ address: YIELD_VAULT, abi: YIELD_VAULT_ABI, functionName: 'totalAssets' }),
       client.readContract({ address: YIELD_VAULT, abi: YIELD_VAULT_ABI, functionName: 'totalYieldDistributed' }),
       client.readContract({ address: YIELD_VAULT, abi: YIELD_VAULT_ABI, functionName: 'performanceFeeBps' }),
       client.readContract({ address: YIELD_VAULT, abi: YIELD_VAULT_ABI, functionName: 'decimals' }),
     ])
 
-    let relayerUsdcBal = '0'
+    const metrics = {
+      vaultAddress: YIELD_VAULT,
+      totalAssetsUsdc: formatUnits(totalAssets, 6),
+      totalYieldDistributedUsdc: formatUnits(totalDistributed, 6),
+      performanceFeePct: Number(feeBps) / 100,
+      shareDecimals,
+    }
+    if (!isOperator) return apiSuccess(metrics)
+
+    const vaultOwner = await client.readContract({ address: YIELD_VAULT, abi: YIELD_VAULT_ABI, functionName: 'owner' })
+    let relayerUsdcBal: string | null = null
     let isRelayerOwner = false
 
     if (relayer) {
@@ -74,44 +86,47 @@ export async function GET(_req: Request) {
     }
 
     return apiSuccess({
-      vaultAddress: YIELD_VAULT,
+      ...metrics,
       vaultOwner,
-      totalAssetsUsdc: formatUnits(totalAssets, 6),
-      totalYieldDistributedUsdc: formatUnits(totalDistributed, 6),
-      performanceFeePct: Number(feeBps) / 100,
-      shareDecimals,
       relayerAddress: relayer ? relayer.address : null,
       isRelayerOwner,
       relayerUsdcBalance: relayerUsdcBal,
       keeper: getKeeperStatus(),
-    })
+    }, 200, { 'Cache-Control': 'no-store' })
   } catch (err: any) {
-    return apiError(err.message || 'Failed to inspect Yield Vault', 'VAULT_QUERY_FAILED', 500)
+    // The full provider message can quote the RPC URL, which may carry an access key.
+    console.error('[api/vault] Vault query failed:', err?.shortMessage || err?.name || 'unknown error')
+    return apiError('Failed to inspect Yield Vault', 'VAULT_QUERY_FAILED', 500)
   }
 }
 
 /**
  * POST /api/vault
- * Triggers yield injection into YieldVault via relayer.
- * Body: { amount?: number | string } (default: 5 USDC)
+ * Distributes yield from the server signer. It spends the signer's USDC, so only an operator that
+ * presents VAULT_OPERATOR_TOKEN as `x-vault-operator-token` may call it; without that secret in the
+ * server environment nobody can, and the scheduled keeper is the only way.
+ * Body: { amount?: number | string } (default: the keeper's amount)
  */
 export async function POST(req: Request) {
+  // Before the body is read or any key is loaded.
+  if (!hasOperatorToken(req, 'x-vault-operator-token', 'VAULT_OPERATOR_TOKEN')) {
+    return apiError('Operator token required.', 'UNAUTHORIZED', 401)
+  }
   try {
-    let body: any = {}
+    const text = await req.text()
+    let body: any
     try {
-      body = await req.json()
+      body = text.trim() ? JSON.parse(text) : {}
     } catch {
-      // Empty body is okay, use default
+      return apiError('Invalid JSON body.', 'INVALID_JSON', 400)
     }
 
-    const amountNum = body.amount !== undefined ? parseFloat(String(body.amount)) : 5
-    if (isNaN(amountNum) || amountNum <= 0) {
-      return apiError('Invalid amount. Must be a positive number of USDC.', 'INVALID_AMOUNT', 400)
-    }
-
-    const result = await executeYieldDistribution(amountNum)
+    const result = await executeYieldDistribution(body?.amount)
     return apiSuccess(result)
   } catch (err: any) {
-    return apiError(err.shortMessage || err.message || 'Yield distribution failed', 'DISTRIBUTION_FAILED', 500)
+    if (err instanceof DistributionRefusedError) return apiError(err.message, err.code, err.status)
+    // viem errors keep the RPC URL in `message`, so only the short form is logged for them.
+    console.error('[api/vault] Distribution failed:', err?.shortMessage || (err?.details ? err.name : err?.message))
+    return apiError(err.shortMessage || 'Yield distribution failed', 'DISTRIBUTION_FAILED', 500)
   }
 }
