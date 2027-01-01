@@ -26,7 +26,7 @@ import { useBroadcast } from '../../BroadcastNotification'
 import EarnActionModal from './EarnActionModal'
 import EarnPositionsTable from './EarnPositionsTable'
 import EarnVaultsTable from './EarnVaultsTable'
-import { formatApyPct, resolveUsdValue, type EarnPositionRow } from './earnTableConfig'
+import { formatApyPct, formatCompactUsd, resolveUsdValue, type EarnPositionRow } from './earnTableConfig'
 
 export interface MainnetEarnViewProps {
   initialReserve?: string
@@ -35,14 +35,6 @@ export interface MainnetEarnViewProps {
   walletConnected: boolean
   provider?: unknown
   authSource?: 'passkey' | 'ucw' | 'evm' | null
-}
-
-function formatCompactUsd(value: number): string {
-  if (!Number.isFinite(value) || value <= 0) return '$0.00'
-  if (value >= 1_000_000_000) return `$${(value / 1_000_000_000).toFixed(2)}B`
-  if (value >= 1_000_000) return `$${(value / 1_000_000).toFixed(2)}M`
-  if (value >= 1_000) return `$${(value / 1_000).toFixed(1)}K`
-  return `$${value.toFixed(2)}`
 }
 
 function vaultKey(vault: EarnVault) {

@@ -1,5 +1,14 @@
 import { usePoolDialog, usePoolTabs } from './poolAccessibility'
 import { resolveUsdValue as resolveUsdAmount } from './earnTableConfig'
+import {
+  formatAssetAmount,
+  formatCompactAmount,
+  formatCompactUsd,
+  formatHealthFactor,
+  formatProtocolLabel,
+  formatRatePct as formatPct,
+  formatTrimmedPct as formatSmartPct,
+} from './poolFormatting'
 import { poolWallet } from '../../../services/poolWallet'
 // src/components/pools/mainnet/EarnActionModal.tsx
 // Minimal 2-column Morpho-inspired Deposit / Withdraw / Claim Rewards modal for all Arc Mainnet Earn vaults (Morpho, Veda, Aave V4).
@@ -228,38 +237,6 @@ function TokenCircle({
   )
 }
 
-function formatCompactAmount(value: number | null | undefined): string {
-  if (value === null || value === undefined || !Number.isFinite(value)) return '—'
-  if (value === 0) return '0'
-  if (value < 0) return `-${formatCompactAmount(-value)}`
-  if (value >= 1_000_000_000) return `${(value / 1_000_000_000).toFixed(2)}B`
-  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(2)}M`
-  if (value >= 1_000) return `${(value / 1_000).toFixed(2)}K`
-  if (value >= 1) return value.toLocaleString('en-US', { maximumFractionDigits: 2 })
-  if (value >= 0.0001) return value.toLocaleString("en-US", { maximumSignificantDigits: 6 })
-  return '< 0.0001'
-}
-
-function formatCompactUsd(value: number | null | undefined): string {
-  if (value === null || value === undefined || !Number.isFinite(value)) return '—'
-  if (value <= 0) return '$0.00'
-  if (value < 0.01) return '<$0.01'
-  if (value >= 1_000_000_000) return `$${(value / 1_000_000_000).toFixed(2)}B`
-  if (value >= 1_000_000) return `$${(value / 1_000_000).toFixed(2)}M`
-  if (value >= 1_000) return `$${(value / 1_000).toFixed(2)}K`
-  return `$${value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-}
-
-function formatPct(decimalRatio: number | null | undefined, digits = 2): string {
-  if (decimalRatio === null || decimalRatio === undefined || !Number.isFinite(decimalRatio)) return '—'
-  return `${(decimalRatio * 100).toFixed(digits)}%`
-}
-
-function formatSmartPct(decimalRatio: number | null | undefined): string {
-  if (decimalRatio === null || decimalRatio === undefined || !Number.isFinite(decimalRatio)) return '—'
-  return `${Number((decimalRatio * 100).toFixed(2))}%`
-}
-
 function formatUtcDate(unixSeconds: number | null | undefined): string {
   if (unixSeconds === null || unixSeconds === undefined || !Number.isFinite(unixSeconds) || unixSeconds <= 0) return '—'
   return new Date(unixSeconds * 1000).toLocaleDateString('en-US', {
@@ -296,7 +273,7 @@ export function buildEarnBroadcastDetails(
     tokenIcon: resolveAssetIcon(vault.asset, vault.assetLogoUri) ?? UsdcIcon,
     network: 'Arc',
     networkMode: 'mainnet' as const,
-    poolName: `${vault.name} (${vault.protocol})`,
+    poolName: `${vault.name} (${formatProtocolLabel(vault.protocol)})`,
     poolAction: action,
     ...(vault.currentApy > 0 ? { poolApy: (vault.currentApy * 100).toFixed(2) } : {}),
     ...extra,
@@ -416,7 +393,7 @@ export default function EarnActionModal({
   const isMorpho = protocolUpper === 'MORPHO'
   const isVeda = protocolUpper === 'VEDA'
   const isAave = protocolUpper === 'AAVE'
-  const protocolLabel = isMorpho ? 'Morpho' : isVeda ? 'Veda' : isAave ? 'Aave V4' : vault.protocol
+  const protocolLabel = formatProtocolLabel(vault.protocol)
   const feeLabel = isAave ? 'Liquidity Fee' : 'Performance Fee'
   const hasReserveId = !isAave || Boolean(vault.aaveReserveId)
   const networkName = vault.chain || 'Arc'
@@ -812,7 +789,7 @@ export default function EarnActionModal({
                     {totalDepositsUsd !== null ? formatCompactUsd(totalDepositsUsd) : formatCompactAmount(vault.totalDeposits)}
                   </div>
                   <div className="text-[11px] v2-tabular mt-0.5 text-[var(--v2-ink-muted)]">
-                    {formatCompactAmount(vault.totalDeposits)} {vault.asset}
+                    {formatAssetAmount(vault.totalDeposits, vault.asset)}
                   </div>
                 </div>
 
@@ -824,7 +801,7 @@ export default function EarnActionModal({
                     {availableLiquidityUsd !== null ? formatCompactUsd(availableLiquidityUsd) : formatCompactAmount(vault.availableLiquidity)}
                   </div>
                   <div className="text-[11px] v2-tabular mt-0.5 text-[var(--v2-ink-muted)]">
-                    {formatCompactAmount(vault.availableLiquidity)} {vault.asset}
+                    {formatAssetAmount(vault.availableLiquidity, vault.asset)}
                   </div>
                 </div>
 
@@ -995,7 +972,7 @@ export default function EarnActionModal({
                                     className="px-1.5 py-0.5 rounded-full text-[9px] font-semibold v2-tabular shrink-0 bg-[var(--v2-accent-soft)] text-[var(--v2-accent-hover)]"
                                     style={{ fontFamily: 'var(--v2-font-mono)' }}
                                   >
-                                    {formatSmartPct(c.lltv)}
+                                    {formatPct(c.lltv)}
                                   </span>
                                 )}
                               </div>
@@ -1233,7 +1210,7 @@ export default function EarnActionModal({
                   <div className="flex items-center justify-between gap-2">
                     <span>Supply limit</span>
                     <span className="v2-tabular font-semibold text-right text-[var(--v2-ink)]">
-                      {aaveReserveState?.suppliable ?? '—'} {vault.asset}
+                      {formatAssetAmount(aaveReserveState?.suppliable, vault.asset)}
                     </span>
                   </div>
                 )}
@@ -1243,7 +1220,7 @@ export default function EarnActionModal({
                       <div className="flex items-center justify-between gap-2">
                         <span>Health factor</span>
                         <span className="font-semibold text-right text-[var(--v2-ink)]">
-                          {withdrawal.before ?? '—'} → {withdrawal.after ?? '—'}
+                          {formatHealthFactor(withdrawal.before)} → {formatHealthFactor(withdrawal.after)}
                         </span>
                       </div>
                       <div className="flex items-center justify-between gap-2">
@@ -1261,7 +1238,7 @@ export default function EarnActionModal({
                   <div className="flex items-center justify-between gap-2">
                     <span>Withdrawable</span>
                     <span className="v2-tabular font-semibold text-right text-[var(--v2-ink)]">
-                      {formatCompactAmount(withdrawableBalance)} {vault.asset}
+                      {formatAssetAmount(withdrawableBalance, vault.asset)}
                     </span>
                   </div>
                 )}

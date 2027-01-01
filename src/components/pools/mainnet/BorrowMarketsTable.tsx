@@ -44,6 +44,13 @@ import {
   type BorrowTableColumnId,
   type BorrowTableFilters,
 } from './borrowTableConfig'
+import {
+  formatAssetAmount,
+  formatCompactAmount,
+  formatCompactUsdBadge,
+  formatProtocolLabel,
+  formatRatePct as formatPct,
+} from './poolFormatting'
 
 type OpenPopover = 'protocol' | 'loan' | 'collateral' | 'advanced' | 'columns' | null
 
@@ -55,31 +62,6 @@ export interface BorrowMarketsTableProps extends CatalogNoticeProps {
   tokenPrices?: TokenPriceMap | null
   isLoading: boolean
   onSelectMarket: (market: BorrowMarket) => void
-}
-
-function formatCompactAmount(value: number | null | undefined): string {
-  if (value === null || value === undefined || !Number.isFinite(value)) return '—'
-  if (value <= 0) return '0'
-  if (value >= 1_000_000_000) return `${(value / 1_000_000_000).toFixed(2)}B`
-  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(2)}M`
-  if (value >= 1_000) return `${(value / 1_000).toFixed(2)}K`
-  if (value >= 1) return value.toFixed(2)
-  if (value >= 0.0001) return value.toFixed(4)
-  return '< 0.0001'
-}
-
-function formatCompactUsdBadge(value: number | null | undefined): string | null {
-  if (value === null || value === undefined || !Number.isFinite(value) || value <= 0) return null
-  if (value < 0.01) return '<$0.01'
-  if (value >= 1_000_000_000) return `$${(value / 1_000_000_000).toFixed(2)}B`
-  if (value >= 1_000_000) return `$${(value / 1_000_000).toFixed(2)}M`
-  if (value >= 1_000) return `$${(value / 1_000).toFixed(2)}K`
-  return `$${value.toFixed(2)}`
-}
-
-function formatPct(decimalRatio: number | null | undefined, digits = 2): string {
-  if (decimalRatio === null || decimalRatio === undefined || !Number.isFinite(decimalRatio)) return '—'
-  return `${(decimalRatio * 100).toFixed(digits)}%`
 }
 
 function resolveTokenIcon(symbol: string, logoUri?: string | null): string | undefined {
@@ -218,7 +200,7 @@ function AmountWithUsdCell({
   return (
     <div>
       <div className="text-sm font-medium text-[var(--v2-ink)] whitespace-nowrap v2-tabular">
-        {formatCompactAmount(amount)} {symbol}
+        {formatAssetAmount(amount, symbol)}
       </div>
       {usd && (
         <span
@@ -421,7 +403,7 @@ export default function BorrowMarketsTable({
                         >
                           <span className="inline-flex items-center gap-2">
                             <ProtocolIcon protocol={proto} size={12} />
-                            <span>{proto === 'MORPHO' ? 'Morpho' : proto}</span>
+                            <span>{formatProtocolLabel(proto)}</span>
                           </span>
                           <span
                             className="w-3.5 h-3.5 rounded border flex items-center justify-center text-[10px]"
@@ -1393,7 +1375,7 @@ export default function BorrowMarketsTable({
                                     <span>{c.symbol}</span>
                                   </span>
                                   <span className="v2-tabular text-[var(--v2-accent-hover)] font-medium">
-                                    {c.collateralFactor != null ? `${formatPct(c.collateralFactor, 0)} CF` : '—'}
+                                    {c.collateralFactor != null ? `${formatPct(c.collateralFactor, 2)} CF` : '—'}
                                   </span>
                                 </div>
                               ))}
@@ -1440,7 +1422,7 @@ export default function BorrowMarketsTable({
                               <div className="flex justify-between gap-4 pt-1 border-t border-[var(--v2-border)]">
                                 <span className="text-[var(--v2-ink-muted)]">In Wallet</span>
                                 <span className="v2-tabular text-[var(--v2-ink)]">
-                                  {walletCollBal == null ? 'Unavailable' : walletCollBal > 0 ? `${walletCollBal.toFixed(4)} ${market.collateralAsset.symbol}` : '0'}
+                                  {walletCollBal == null ? 'Unavailable' : walletCollBal > 0 ? formatAssetAmount(walletCollBal, market.collateralAsset.symbol) : '0'}
                                 </span>
                               </div>
                             )}

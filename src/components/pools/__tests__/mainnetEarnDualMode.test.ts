@@ -153,7 +153,7 @@ describe('Mainnet DeFi Step 1: Circle App Kit Earn & PoolsTab Dual-Mode', () => 
         onRemove: vi.fn(),
       })
     )
-    expect(depositHtml).toContain('Galaxy USDC (MORPHO)')
+    expect(depositHtml).toContain('Galaxy USDC (Morpho)')
     expect(depositHtml).toContain('4.20% APY')
     expect(depositHtml).toContain('USDC')
     expect(depositHtml).not.toContain('Circle Gateway')
@@ -172,7 +172,7 @@ describe('Mainnet DeFi Step 1: Circle App Kit Earn & PoolsTab Dual-Mode', () => 
         onRemove: vi.fn(),
       })
     )
-    expect(withdrawHtml).toContain('Galaxy USDC (MORPHO)')
+    expect(withdrawHtml).toContain('Galaxy USDC (Morpho)')
     expect(withdrawHtml).toContain('50')
     expect(withdrawHtml).toContain('USDC')
     expect(withdrawHtml).not.toContain('af-USDC')

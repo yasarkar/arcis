@@ -40,9 +40,13 @@ import {
   countActiveEarnFilters,
   filterAndSortEarnVaults,
   formatApyPct,
-  formatCompactAmount,
+  formatAssetAmount,
   formatCompactUsdBadge,
   formatCreationDate,
+  formatProtocolLabel,
+  formatRatePct,
+  formatTrimmedPct,
+  formatUsdValue,
   loadEarnColumnOrder,
   loadEarnVisibleColumns,
   resolveUsdValue,
@@ -94,12 +98,6 @@ export function MiniDonutRing({ pct, color }: { pct: number; color: string }) {
       )}
     </svg>
   )
-}
-
-function formatFeePct(decimalFee: number | null): string {
-  if (decimalFee === null || !Number.isFinite(decimalFee)) return '—'
-  const pct = decimalFee * 100
-  return Number.isInteger(pct) ? `${pct}%` : `${Number(pct.toFixed(2))}%`
 }
 
 function toggleStringItem(list: string[], value: string): string[] {
@@ -330,7 +328,7 @@ export default function EarnVaultsTable({
                           >
                             <span className="inline-flex items-center gap-2">
                               <ProtocolIcon protocol={proto} size={12} />
-                              <span>{proto === 'MORPHO' ? 'Morpho' : proto === 'VEDA' ? 'Veda' : proto}</span>
+                              <span>{formatProtocolLabel(proto)}</span>
                             </span>
                             <span
                               className="w-3.5 h-3.5 rounded border flex items-center justify-center text-[10px]"
@@ -1407,7 +1405,7 @@ export default function EarnVaultsTable({
                           return (
                             <td key={col.id} className={`py-3.5 ${padClass} v2-tabular`}>
                               <div className="text-sm font-medium text-[var(--v2-ink)] whitespace-nowrap">
-                                {formatCompactAmount(vault.totalDeposits)} {vault.asset}
+                                {formatAssetAmount(vault.totalDeposits, vault.asset)}
                               </div>
                               {depositsUsd && (
                                 <span
@@ -1425,7 +1423,7 @@ export default function EarnVaultsTable({
                           return (
                             <td key={col.id} className={`py-3.5 ${padClass} v2-tabular`}>
                               <div className="text-sm font-medium text-[var(--v2-ink)] whitespace-nowrap">
-                                {formatCompactAmount(vault.availableLiquidity)} {vault.asset}
+                                {formatAssetAmount(vault.availableLiquidity, vault.asset)}
                               </div>
                               {liquidityUsd && (
                                 <span
@@ -1481,8 +1479,8 @@ export default function EarnVaultsTable({
                                   <div className="flex items-center gap-2 shrink-0">
                                     <span className="v2-tabular font-medium text-[var(--v2-ink)]">
                                       {idleUsd !== null
-                                        ? formatCompactUsdBadge(idleUsd)
-                                        : `${formatCompactAmount(idleAmt ?? 0)} ${vault.asset}`}
+                                        ? formatUsdValue(idleUsd)
+                                        : formatAssetAmount(idleAmt ?? 0, vault.asset)}
                                     </span>
                                     {idlePct !== null && (
                                       <MiniDonutRing pct={idlePct} color="var(--v2-accent-mid)" />
@@ -1500,11 +1498,11 @@ export default function EarnVaultsTable({
                                       : null
                                 const amountLabel =
                                   cUsd !== null
-                                    ? formatCompactUsdBadge(cUsd)
+                                    ? formatUsdValue(cUsd)
                                     : c.allocatedAmount != null && c.allocatedAmount > 0
-                                      ? `${formatCompactAmount(c.allocatedAmount)} ${vault.asset}`
+                                      ? formatAssetAmount(c.allocatedAmount, vault.asset)
                                       : c.lltv > 0
-                                        ? `${Math.round(c.lltv * 100)}% LLTV`
+                                        ? `${formatRatePct(c.lltv)} LLTV`
                                         : '—'
                                 return (
                                   <div
@@ -1615,8 +1613,8 @@ export default function EarnVaultsTable({
                                 ? vedaIcon
                                 : null)
                           const totalLabel =
-                            cSummary && cSummary.totalUsd > 0
-                              ? `${cSummary.hasUnpriced ? '≥ ' : ''}${formatCompactUsdBadge(cSummary.totalUsd)}`
+                            cSummary && (cSummary.totalUsd > 0 || (cSummary.vaults.length > 0 && !cSummary.hasUnpriced))
+                              ? `${cSummary.hasUnpriced ? '≥ ' : ''}${formatUsdValue(cSummary.totalUsd)}`
                               : '—'
 
                           const curatorTooltip = cSummary ? (
@@ -1651,8 +1649,8 @@ export default function EarnVaultsTable({
                                   const cvIcon = cv.asset === 'EURC' ? EurcIcon : UsdcIcon
                                   const cvAmount =
                                     usd !== null
-                                      ? formatCompactUsdBadge(usd)
-                                      : `${formatCompactAmount(cv.totalDeposits)} ${cv.asset}`
+                                      ? formatUsdValue(usd)
+                                      : formatAssetAmount(cv.totalDeposits, cv.asset)
                                   return (
                                     <div
                                       key={cv.id ?? cv.vaultAddress}
@@ -1763,7 +1761,7 @@ export default function EarnVaultsTable({
                         }
 
                         if (col.id === 'performanceFee') {
-                          const feeCell = formatFeePct(vault.performanceFee)
+                          const feeCell = formatTrimmedPct(vault.performanceFee)
                           return (
                             <td
                               key={col.id}
@@ -1787,7 +1785,7 @@ export default function EarnVaultsTable({
                         }
 
                         if (col.id === 'managementFee') {
-                          const feeCell = formatFeePct(vault.managementFee)
+                          const feeCell = formatTrimmedPct(vault.managementFee)
                           return (
                             <td
                               key={col.id}

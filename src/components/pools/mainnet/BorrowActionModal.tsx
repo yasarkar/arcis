@@ -1,5 +1,14 @@
 import { usePoolDialog, usePoolTabs } from './poolAccessibility'
 import { resolveLoanAssetUsdValue as resolveUsdAmount } from './borrowTableConfig'
+import {
+  formatAssetAmount,
+  formatCollateralFactorRange,
+  formatCompactAmount,
+  formatCompactUsd,
+  formatHealthFactor,
+  formatProtocolLabel,
+  formatRatePct as formatPct,
+} from './poolFormatting'
 import { poolWallet } from '../../../services/poolWallet'
 // src/components/pools/mainnet/BorrowActionModal.tsx
 // Minimal 2-column Morpho-inspired Borrow / Repay / Add Collateral / Close Loan modal for Arc Mainnet.
@@ -205,59 +214,8 @@ function TokenCircle({
   )
 }
 
-function formatHealthFactor(hf: number | null | undefined): string {
-  if (hf === null || hf === undefined || !Number.isFinite(hf)) return '—'
-  if (hf > 99) return '>99'
-  return hf.toFixed(2)
-}
-
-function formatCompactAmount(value: number | null | undefined): string {
-  if (value === null || value === undefined || !Number.isFinite(value)) return '—'
-  if (value === 0) return '0'
-  if (value < 0) return `-${formatCompactAmount(-value)}`
-  if (value >= 1_000_000_000) return `${(value / 1_000_000_000).toFixed(2)}B`
-  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(2)}M`
-  if (value >= 1_000) return `${(value / 1_000).toFixed(2)}K`
-  if (value >= 1) return value.toLocaleString('en-US', { maximumFractionDigits: 2 })
-  if (value >= 0.0001) return value.toLocaleString("en-US", { maximumSignificantDigits: 6 })
-  return '< 0.0001'
-}
-
-function formatCompactUsd(value: number | null | undefined): string {
-  if (value === null || value === undefined || !Number.isFinite(value)) return '—'
-  if (value <= 0) return '$0.00'
-  if (value < 0.01) return '<$0.01'
-  if (value >= 1_000_000_000) return `$${(value / 1_000_000_000).toFixed(2)}B`
-  if (value >= 1_000_000) return `$${(value / 1_000_000).toFixed(2)}M`
-  if (value >= 1_000) return `$${(value / 1_000).toFixed(2)}K`
-  return `$${value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-}
-
 function finiteOrNull(value: number | null | undefined): number | null {
   return value != null && Number.isFinite(value) ? value : null
-}
-
-function formatPct(decimalRatio: number | null | undefined, digits = 2): string {
-  if (decimalRatio === null || decimalRatio === undefined || !Number.isFinite(decimalRatio)) return '—'
-  return `${(decimalRatio * 100).toFixed(digits)}%`
-}
-
-function formatLltv(decimalRatio: number | null | undefined): string {
-  if (decimalRatio === null || decimalRatio === undefined || !Number.isFinite(decimalRatio)) return '—'
-  return `${Number((decimalRatio * 100).toFixed(2))}%`
-}
-
-function formatCollateralFactorRange(
-  collaterals: readonly { collateralFactor?: number | null }[]
-): string {
-  const values = collaterals
-    .map((c) => c.collateralFactor)
-    .filter((cf): cf is number => cf !== null && cf !== undefined && Number.isFinite(cf) && cf > 0)
-  if (values.length === 0) return '—'
-  const min = Math.min(...values)
-  const max = Math.max(...values)
-  if (Math.abs(max - min) < 1e-6) return formatPct(min, 2)
-  return `${Number((min * 100).toFixed(2))}% – ${Number((max * 100).toFixed(2))}%`
 }
 
 function formatUtcDate(unixSeconds: number | null | undefined): string {
@@ -284,8 +242,7 @@ export function buildBorrowBroadcastDetails(params: {
   txHash?: string
   explorerUrl?: string
 }) {
-  const protocolUpper = (params.protocol || 'Morpho').toUpperCase()
-  const protocolLabel = protocolUpper === 'MORPHO' ? 'Morpho' : protocolUpper === 'AAVE' ? 'Aave V4' : params.protocol
+  const protocolLabel = formatProtocolLabel(params.protocol || 'Morpho')
   return {
     amount: params.amount,
     tokenSymbol: params.tokenSymbol,
@@ -1326,12 +1283,12 @@ export default function BorrowActionModal({
                       ? outstandingUsd !== null
                         ? formatCompactUsd(outstandingUsd)
                         : formatCompactAmount(activeMarket?.totalBorrowedAmount)
-                      : `${formatCompactAmount(activeLoan?.borrowedNumber)} ${loanSymbol}`}
+                      : formatAssetAmount(activeLoan?.borrowedNumber, loanSymbol)}
                   </div>
                   <div className="text-[11px] v2-tabular mt-0.5 text-[var(--v2-ink-muted)]">
                     {isMarketMode
-                      ? `${formatCompactAmount(activeMarket?.totalBorrowedAmount)} ${loanSymbol}`
-                      : `Col: ${formatCompactAmount(activeLoan?.collateralNumber)} ${collateralSymbol}`}
+                      ? formatAssetAmount(activeMarket?.totalBorrowedAmount, loanSymbol)
+                      : `Col: ${formatAssetAmount(activeLoan?.collateralNumber, collateralSymbol)}`}
                   </div>
                 </div>
 
@@ -1345,9 +1302,7 @@ export default function BorrowActionModal({
                       : formatCompactAmount(activeMarket?.totalLiquidityAmount)}
                   </div>
                   <div className="text-[11px] v2-tabular mt-0.5 text-[var(--v2-ink-muted)]">
-                    {activeMarket?.totalLiquidityAmount != null
-                      ? `${formatCompactAmount(activeMarket.totalLiquidityAmount)} ${loanSymbol}`
-                      : '—'}
+                    {formatAssetAmount(activeMarket?.totalLiquidityAmount, loanSymbol)}
                   </div>
                 </div>
 
@@ -1420,7 +1375,7 @@ export default function BorrowActionModal({
                         {isAave ? (hasAaveWeightedCf ? 'Weighted CF' : 'Collateral Factor') : 'LLTV'}
                       </span>
                       <span className="v2-tabular font-semibold text-[var(--v2-accent-hover)]">
-                        {isAave ? aaveCfDisplay : formatLltv(activeMarket?.lltv)}
+                        {isAave ? aaveCfDisplay : formatPct(activeMarket?.lltv, 2)}
                       </span>
                     </div>
                     <div className="flex items-center justify-between gap-2">
@@ -1433,7 +1388,7 @@ export default function BorrowActionModal({
                       <span className="text-[var(--v2-ink-muted)]">{isAave ? 'Reserve borrowable' : 'Market Liquidity'}</span>
                       <span className="v2-tabular font-semibold text-[var(--v2-ink)]">
                         {activeMarket
-                          ? `${formatCompactAmount(activeMarket.liquidityAmount)} ${loanSymbol}${marketLiquidityUsd !== null ? ` (${formatCompactUsd(marketLiquidityUsd)})` : ''}`
+                          ? `${formatAssetAmount(activeMarket.liquidityAmount, loanSymbol)}${marketLiquidityUsd !== null && Number.isFinite(activeMarket.liquidityAmount) ? ` (${formatCompactUsd(marketLiquidityUsd)})` : ''}`
                           : '—'}
                       </span>
                     </div>
@@ -1742,7 +1697,7 @@ export default function BorrowActionModal({
                         border: `1px solid ${hfColor}`,
                       }}
                     >
-                      HF: {formatHealthFactor(activeLoan?.healthFactor)}x
+                      HF: {formatHealthFactor(activeLoan?.healthFactor)}
                     </span>
                   </div>
                   <div className="grid grid-cols-3 p-1 rounded-full bg-[var(--v2-surface-subtle)] border border-[var(--v2-border)]">
@@ -1915,13 +1870,13 @@ export default function BorrowActionModal({
                   <div className="flex items-center justify-between">
                     <span className="text-[var(--v2-ink-muted)]">Full Debt to Repay</span>
                     <span className="font-mono font-semibold text-[var(--v2-ink)] v2-tabular">
-                      {activeLoan?.borrowedAmount || '—'} {loanSymbol}
+                      {activeLoan?.borrowedAmount ? `${activeLoan.borrowedAmount} ${loanSymbol}` : '—'}
                     </span>
                   </div>
                   <div className="flex items-center justify-between">
                     <span className="text-[var(--v2-ink-muted)]">Collateral Returned</span>
                     <span className="font-mono font-semibold text-[var(--v2-mainnet-text)] v2-tabular">
-                      {activeLoan?.collateralAmount || '—'} {collateralSymbol}
+                      {activeLoan?.collateralAmount ? `${activeLoan.collateralAmount} ${collateralSymbol}` : '—'}
                     </span>
                   </div>
                   <p className="text-[11px] pt-2 border-t border-[var(--v2-border)] text-[var(--v2-ink-muted)]">
@@ -2038,7 +1993,7 @@ export default function BorrowActionModal({
                         <div className="flex items-center justify-between gap-2">
                           <span>Current Spoke HF</span>
                           <span className="v2-tabular font-semibold text-[var(--v2-ink)]">
-                            {formatHealthFactor(aaveSpokePosition.healthFactor)}x
+                            {formatHealthFactor(aaveSpokePosition.healthFactor)}
                           </span>
                         </div>
                       )}
@@ -2136,7 +2091,7 @@ export default function BorrowActionModal({
                 <div className="rounded-xl p-3 text-xs v2-tabular bg-[var(--v2-surface-subtle)] border border-[var(--v2-border)] text-[var(--v2-ink)] space-y-1" role="status">
                   <p>Collateral limit {amount} {collateralSymbol} · Quoted {current.data.collateral} · Slippage 0%</p>
                   <p>Gross {current.data.gross} · Fees {current.data.fee} · Receive {current.data.net} {loanSymbol}</p>
-                  <p>Quoted health factor {current.data.health ?? 'Unavailable'}</p>
+                  <p>Quoted health factor {formatHealthFactor(current.data.health)}</p>
                   <p className="text-[var(--v2-ink-muted)]">Circle sizes the collateral. Your target is a minimum for accepting this quote.</p>
                   {!current.data.allowed && <p className="text-[var(--v2-danger)] font-medium">Quote exceeds collateral or falls below your health target.</p>}
                 </div>

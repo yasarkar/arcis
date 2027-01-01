@@ -165,7 +165,9 @@ export const AssetInputPanel: React.FC<AssetInputPanelProps> = ({
         disabled={disabled || readOnly}
         className="font-semibold text-[var(--v2-ink)] hover:text-[var(--v2-accent)] transition-colors cursor-pointer v2-tabular disabled:cursor-default v2-focus-ring rounded-sm"
       >
-        {balanceDisplay?.text ?? balance} {tokenSymbol}
+        {(balanceDisplay?.text ?? balance) === '—'
+          ? '—'
+          : `${balanceDisplay?.text ?? balance} ${tokenSymbol}`}
       </button>
     </div>
   )

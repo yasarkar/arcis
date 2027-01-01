@@ -73,7 +73,7 @@ function makeRow(overrides: Partial<EarnPositionRow> = {}): EarnPositionRow {
 describe('EarnPositionsTable helpers', () => {
   it('never rounds nonzero small balances down to 0.00', () => {
     expect(formatPositionAmount(0.000412)).toBe('0.000412')
-    expect(formatPositionAmount(0.99)).toBe('0.990')
+    expect(formatPositionAmount(0.99)).toBe('0.99')
     expect(formatPositionAmount(0)).toBe('0.00')
     expect(formatSignedUsdBadge(0.002)).toBe('<$0.01')
     expect(formatSignedUsdBadge(-0.002)).toBe('-<$0.01')

@@ -29,9 +29,12 @@ import { Tooltip } from '../../common/Tooltip'
 import { ProtocolIcon } from './ProtocolIcon'
 import {
   formatApyPct,
-  formatCompactUsdBadge,
+  formatAssetAmount,
+  formatHealthFactor,
   formatPositionAmount,
+  formatRatePct,
   formatSignedUsdBadge,
+  formatUsdValue,
   type EarnSortDirection,
 } from './earnTableConfig'
 import {
@@ -105,13 +108,6 @@ function formatSourceIssue(label: string, state: BorrowSourceStatus): string | n
   if (state === 'stale') return `${label} positions stale (cached)`
   if (state === 'partial') return `${label} positions incomplete`
   return null
-}
-
-function formatInterestAmount(value: number): string {
-  if (Number.isFinite(value) && value !== 0 && Math.abs(value) < 0.000001) {
-    return `${value < 0 ? '-' : ''}<0.000001`
-  }
-  return formatPositionAmount(value)
 }
 
 export interface BorrowPositionsTableProps {
@@ -286,8 +282,8 @@ export default function BorrowPositionsTable({
   const isIndexing = pendingMarketSet.size > 0
   const lowestHfTier = classifyHealthFactor(summary.lowestHealthFactor)
   const lowestHfStyle = HF_TIER_STYLES[lowestHfTier]
-  const totalDebtLabel = formatCompactUsdBadge(summary.totalDebtUsd)
-  const totalCollateralLabel = formatCompactUsdBadge(summary.totalCollateralUsd)
+  const totalDebtLabel = formatUsdValue(summary.totalDebtUsd)
+  const totalCollateralLabel = formatUsdValue(summary.totalCollateralUsd)
 
   const statusIssues = useMemo(() => {
     if (!status) return []
@@ -443,7 +439,7 @@ export default function BorrowPositionsTable({
               <span className="opacity-85">Min HF</span>
               <span className="font-semibold">
                 {summary.lowestHealthFactor !== null
-                  ? `${summary.lowestHealthFactor.toFixed(2)} ${lowestHfStyle.label}`
+                  ? `${formatHealthFactor(summary.lowestHealthFactor)} ${lowestHfStyle.label}`
                   : '—'}
               </span>
             </span>
@@ -527,8 +523,8 @@ export default function BorrowPositionsTable({
                 const collateralIcon = row.collateralSymbol
                   ? resolveBorrowTokenIcon(row.collateralSymbol, row.collateralLogoUri)
                   : null
-                const loanUsdLabel = formatCompactUsdBadge(row.loanUsd)
-                const collateralUsdLabel = formatCompactUsdBadge(row.collateralUsd)
+                const loanUsdLabel = formatUsdValue(row.loanUsd)
+                const collateralUsdLabel = formatUsdValue(row.collateralUsd)
                 const accruedUsdLabel = formatSignedUsdBadge(row.accruedInterestUsd)
 
                 const hfTier = classifyHealthFactor(row.healthFactor)
@@ -536,7 +532,7 @@ export default function BorrowPositionsTable({
                 const mobileRiskMeta = row.liquidationPrice
                   ? `Liq. ${row.liquidationPrice}${row.liquidationPriceSymbol ? ` ${row.liquidationPriceSymbol}` : ''}`
                   : row.ltv !== null && Number.isFinite(row.ltv)
-                    ? `LTV ${(row.ltv * 100).toFixed(1)}%`
+                    ? `LTV ${formatRatePct(row.ltv)}`
                     : null
 
                 const rateTooltip = (
@@ -606,7 +602,7 @@ export default function BorrowPositionsTable({
                             {formatPositionAmount(item.amount)} {item.symbol}
                           </span>
                           <span className="v2-tabular text-[var(--v2-ink)]">
-                            {formatCompactUsdBadge(item.usd) ?? '—'}
+                            {formatUsdValue(item.usd) ?? '—'}
                           </span>
                         </div>
                       ))
@@ -677,7 +673,7 @@ export default function BorrowPositionsTable({
                           </div>
                           <div className="flex flex-col min-w-0">
                             <span className="text-sm font-semibold text-[var(--v2-ink)] whitespace-nowrap">
-                              {row.loanAmount === null ? '—' : formatPositionAmount(row.loanAmount)} {row.loanSymbol}
+                              {formatAssetAmount(row.loanAmount, row.loanSymbol, { mode: 'position' })}
                             </span>
                             <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
                               {loanUsdLabel ? (
@@ -815,7 +811,7 @@ export default function BorrowPositionsTable({
                                   className="text-sm font-semibold"
                                   style={{ color: hfStyle.color }}
                                 >
-                                  {row.healthFactor.toFixed(3)}
+                                  {formatHealthFactor(row.healthFactor)}
                                 </span>
                                 <span
                                   className="px-1.5 py-px rounded-full text-[10px] font-semibold"
@@ -874,7 +870,7 @@ export default function BorrowPositionsTable({
                                 className="w-4 h-4 rounded-full bg-[var(--v2-surface-subtle)] shrink-0 object-contain"
                               />
                               <span className="text-sm font-medium text-[var(--v2-ink)]">
-                                {formatInterestAmount(row.accruedInterestAmount)} {row.loanSymbol}
+                                {formatPositionAmount(row.accruedInterestAmount)} {row.loanSymbol}
                               </span>
                             </div>
                             {accruedUsdLabel ? (

@@ -30,10 +30,11 @@ import { EXPOSURE_RING_COLORS, MiniDonutRing } from './EarnVaultsTable'
 import { ProtocolIcon } from './ProtocolIcon'
 import {
   formatApyPct,
-  formatCompactAmount,
-  formatCompactUsdBadge,
+  formatAssetAmount,
   formatPositionAmount,
+  formatRatePct,
   formatSignedUsdBadge,
+  formatUsdValue,
   resolveUsdValue,
   sortEarnPositionRows,
   type EarnPositionRow,
@@ -328,11 +329,11 @@ export default function EarnPositionsTable({
                       : null)
                 const cSummary = curatorSummaryByName.get(vault.curatorName)
                 const curatorTotalLabel =
-                  cSummary && cSummary.totalUsd > 0
-                    ? `${cSummary.hasUnpriced ? '≥ ' : ''}${formatCompactUsdBadge(cSummary.totalUsd)}`
+                  cSummary && (cSummary.totalUsd > 0 || (cSummary.vaults.length > 0 && !cSummary.hasUnpriced))
+                    ? `${cSummary.hasUnpriced ? '≥ ' : ''}${formatUsdValue(cSummary.totalUsd)}`
                     : '—'
 
-                const depositUsdLabel = formatCompactUsdBadge(row.depositedUsd)
+                const depositUsdLabel = formatUsdValue(row.depositedUsd)
                 const earnedUsdLabel = formatSignedUsdBadge(row.earnedUsd)
                 const apy7dColor =
                   vault.apy7d === null
@@ -388,8 +389,8 @@ export default function EarnPositionsTable({
                         <div className="flex items-center gap-2 shrink-0">
                           <span className="v2-tabular font-medium text-[var(--v2-ink)]">
                             {idleUsd !== null
-                              ? formatCompactUsdBadge(idleUsd)
-                              : `${formatCompactAmount(idleAmt ?? 0)} ${vault.asset}`}
+                              ? formatUsdValue(idleUsd)
+                              : formatAssetAmount(idleAmt ?? 0, vault.asset)}
                           </span>
                           {idlePct !== null && <MiniDonutRing pct={idlePct} color="var(--v2-accent-mid)" />}
                         </div>
@@ -405,11 +406,11 @@ export default function EarnPositionsTable({
                             : null
                       const amountLabel =
                         cUsd !== null
-                          ? formatCompactUsdBadge(cUsd)
+                          ? formatUsdValue(cUsd)
                           : c.allocatedAmount != null && c.allocatedAmount > 0
-                            ? `${formatCompactAmount(c.allocatedAmount)} ${vault.asset}`
+                            ? formatAssetAmount(c.allocatedAmount, vault.asset)
                             : c.lltv > 0
-                              ? `${Math.round(c.lltv * 100)}% LLTV`
+                              ? `${formatRatePct(c.lltv)} LLTV`
                               : '—'
                       return (
                         <div key={`${row.rowKey}-tt-${c.asset}`} className="flex items-center justify-between gap-4">
@@ -476,8 +477,8 @@ export default function EarnPositionsTable({
                         const cvIcon = cv.asset === 'EURC' ? EurcIcon : UsdcIcon
                         const cvAmount =
                           usd !== null
-                            ? formatCompactUsdBadge(usd)
-                            : `${formatCompactAmount(cv.totalDeposits)} ${cv.asset}`
+                            ? formatUsdValue(usd)
+                            : formatAssetAmount(cv.totalDeposits, cv.asset)
                         return (
                           <div
                             key={cv.id ?? cv.vaultAddress}

@@ -20,6 +20,7 @@ import BorrowActionModal, { type BorrowModalTarget } from './BorrowActionModal'
 import BorrowMarketsTable from './BorrowMarketsTable'
 import BorrowPositionsTable, { type BorrowRowAction } from './BorrowPositionsTable'
 import { stableLiquidity, resolveLoanAssetUsdValue, type BorrowPositionRow } from './borrowTableConfig'
+import { formatApyPct, formatCompactUsd } from './poolFormatting'
 
 export interface MainnetBorrowViewProps {
   onManageCollateral?: (id: string) => void
@@ -28,19 +29,6 @@ export interface MainnetBorrowViewProps {
   walletConnected: boolean
   provider?: unknown
   authSource?: 'passkey' | 'ucw' | 'evm' | null
-}
-
-function formatCompactUsd(value: number): string {
-  if (!Number.isFinite(value) || value <= 0) return '$0.00'
-  if (value >= 1_000_000_000) return `$${(value / 1_000_000_000).toFixed(2)}B`
-  if (value >= 1_000_000) return `$${(value / 1_000_000).toFixed(2)}M`
-  if (value >= 1_000) return `$${(value / 1_000).toFixed(1)}K`
-  return `$${value.toFixed(2)}`
-}
-
-function formatApyPct(decimalApy: number | null): string {
-  if (decimalApy === null || !Number.isFinite(decimalApy)) return '—'
-  return `${(decimalApy * 100).toFixed(2)}%`
 }
 
 function BorrowIndexWatcher({

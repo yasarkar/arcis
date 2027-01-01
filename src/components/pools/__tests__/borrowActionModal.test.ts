@@ -90,7 +90,7 @@ describe('BorrowActionModal minimal 2-column Morpho layout', () => {
     expect(html).not.toContain('>Market ID<')
     expect(html).not.toContain('>Network<')
     expect(html).toContain('>LLTV<')
-    expect(html).toContain('86%')
+    expect(html).toContain('86.00%')
     expect(html.indexOf('Overview')).toBeLessThan(html.indexOf('>LLTV<'))
     expect(html.indexOf('>LLTV<')).toBeLessThan(html.indexOf('>Utilization<'))
     expect(html.indexOf('>Utilization<')).toBeLessThan(html.indexOf('>Market Liquidity<'))
@@ -167,7 +167,8 @@ describe('BorrowActionModal minimal 2-column Morpho layout', () => {
       })
     )
 
-    expect(html).toContain('HF: 2.45x')
+    expect(html).toContain('HF: 2.45')
+    expect(html).not.toContain('HF: 2.45x')
     expect(html).toContain('Repay')
     expect(html).toContain('Add Collateral')
     expect(html).toContain('Close Loan')
@@ -236,7 +237,7 @@ describe('BorrowActionModal minimal 2-column Morpho layout', () => {
     expect(html).toContain('Rates')
     expect(html).toContain('Risk')
     expect(html).toContain('Collateral Factor')
-    expect(html).toContain('78% – 83%')
+    expect(html).toContain('78.00% – 83.00%')
     expect(html).not.toContain('Weighted CF')
     expect(html).toContain('Spoke Contract')
     expect(html).toContain('Jun 12, 2026')
@@ -278,7 +279,7 @@ describe('BorrowActionModal minimal 2-column Morpho layout', () => {
       })
     )
     expect(repayHtml).toContain('Your Debt')
-    expect(repayHtml).toContain('500 USDC')
+    expect(repayHtml).toContain('500.00 USDC')
     expect(repayHtml).not.toContain('<span>Weighted Collateral Factor</span>')
   })
 
@@ -377,7 +378,7 @@ describe('BorrowActionModal minimal 2-column Morpho layout', () => {
       { symbol: 'WETH', address: '0x128cc466b61f542da60c70e3aa11c10e19b84edb', decimals: 18, collateralFactor: 0.83 },
       { symbol: 'USDC', address: '0x3600000000000000000000000000000000000000', decimals: 6, collateralFactor: 0 },
     ])
-    expect(mixedWithZero).toContain('78% – 83%')
+    expect(mixedWithZero).toContain('78.00% – 83.00%')
 
     const none = render([
       { symbol: 'USDC', address: '0x3600000000000000000000000000000000000000', decimals: 6, collateralFactor: 0 },

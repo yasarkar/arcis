@@ -1,5 +1,20 @@
 import type { EarnVault } from '../../../services/earnService'
 import type { TokenPriceMap } from '../../../services/tokenPriceService'
+export {
+  formatApyPct,
+  formatAssetAmount,
+  formatCompactAmount,
+  formatCompactUsd,
+  formatCompactUsdBadge,
+  formatHealthFactor,
+  formatPositionAmount,
+  formatProtocolLabel,
+  formatRatePct,
+  formatSignedUsdBadge,
+  formatTokenAmount,
+  formatTrimmedPct,
+  formatUsdValue,
+} from './poolFormatting'
 
 export type EarnTableColumnId =
   | 'network'
@@ -308,51 +323,6 @@ export function formatCreationDate(unixSeconds: number | null): string {
   })
 }
 
-export function formatCompactAmount(value: number): string {
-  if (!Number.isFinite(value)) return '—'
-  if (value <= 0) return '0'
-  if (value < 0.01) return value.toLocaleString("en-US", { maximumSignificantDigits: 6 })
-  if (value >= 1_000_000_000) return `${(value / 1_000_000_000).toFixed(2)}B`
-  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(2)}M`
-  if (value >= 1_000) return `${(value / 1_000).toFixed(2)}K`
-  return value.toFixed(2)
-}
-
-/** Keeps small nonzero balances visible instead of rounding them down to 0.00. */
-export function formatPositionAmount(value: number): string {
-  if (!Number.isFinite(value)) return '—'
-  if (value === 0) return '0.00'
-  const sign = value < 0 ? '-' : ''
-  const abs = Math.abs(value)
-  if (abs >= 1_000_000_000) return `${sign}${(abs / 1_000_000_000).toFixed(2)}B`
-  if (abs >= 1_000_000) return `${sign}${(abs / 1_000_000).toFixed(2)}M`
-  if (abs >= 1_000) return `${sign}${(abs / 1_000).toFixed(2)}K`
-  if (abs < 0.01) return `${sign}${abs.toFixed(6).replace(/0+$/, '').replace(/\.$/, '')}`
-  return `${sign}${abs.toFixed(abs < 1 ? 3 : 2)}`
-}
-
-export function formatCompactUsdBadge(value: number | null): string | null {
-  if (value === null || !Number.isFinite(value)) return null
-  if (value <= 0) return null
-  if (value >= 1_000_000_000) return `$${(value / 1_000_000_000).toFixed(2)}B`
-  if (value >= 1_000_000) return `$${(value / 1_000_000).toFixed(2)}M`
-  if (value >= 1_000) return `$${(value / 1_000).toFixed(2)}K`
-  if (value < 0.01) return '<$0.01'
-  return `$${value.toFixed(2)}`
-}
-
-export function formatSignedUsdBadge(value: number | null): string | null {
-  if (value === null || !Number.isFinite(value)) return null
-  if (value === 0) return '$0.00'
-  const sign = value < 0 ? '-' : ''
-  const abs = Math.abs(value)
-  if (abs >= 1_000_000_000) return `${sign}$${(abs / 1_000_000_000).toFixed(2)}B`
-  if (abs >= 1_000_000) return `${sign}$${(abs / 1_000_000).toFixed(2)}M`
-  if (abs >= 1_000) return `${sign}$${(abs / 1_000).toFixed(2)}K`
-  if (abs < 0.01) return `${sign}<$0.01`
-  return `${sign}$${abs.toFixed(2)}`
-}
-
 export function withinUsdRange(value: string | number | null, min: number | null, max: number | null) {
   if (min === null && max === null) return true
   return typeof value === 'number' && (min === null || value >= min) && (max === null || value <= max)
@@ -372,11 +342,6 @@ export function resolveUsdValue(
       : prices?.[asset] ?? prices?.[upper] ?? (upper === 'EURC' ? prices?.EUR : undefined)
   if (typeof unit !== 'number' || !Number.isFinite(unit) || unit <= 0) return null
   return amount * unit
-}
-
-export function formatApyPct(decimalApy: number | null): string {
-  if (decimalApy === null || !Number.isFinite(decimalApy)) return '—'
-  return `${(decimalApy * 100).toFixed(2)}%`
 }
 
 export type EarnPositionSortField =
