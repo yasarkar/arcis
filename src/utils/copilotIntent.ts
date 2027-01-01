@@ -337,12 +337,15 @@ export function copilotActionIntent(action?: CopilotActionPayload): TransactionI
   }
 }
 
+/** The intent rules take quadratic time on a long run of digits, so an older message is read up to this length. */
+const MAX_READ_CHARS = 1_200
+
 /** Only the latest unresolved assistant draft is editable; never search past a cancellation/receipt. */
 export function latestEditableCopilotDraft(history: CopilotMessage[] = []): CopilotActionPayload | undefined {
   for (let i = history.length - 1; i >= 0; i--) {
     const message = history[i]
     if (message.role === 'user') {
-      const intent = classifyCopilotIntent(message.content)
+      const intent = classifyCopilotIntent((message.content || '').slice(0, MAX_READ_CHARS))
       if (intent.kind === 'cancel' || intent.kind === 'command') return undefined
       continue
     }

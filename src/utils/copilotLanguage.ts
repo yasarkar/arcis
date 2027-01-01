@@ -41,6 +41,9 @@ export function detectCopilotLanguage(message: string): CopilotLanguage | undefi
   return english > 0 && !isSlashCommand ? 'en' : undefined
 }
 
+/** The first words of an older message show its language; the rules are too slow for a text of any length. */
+const LANGUAGE_SAMPLE_CHARS = 400
+
 /** The language of the newest message that shows one: this message first, then the user's earlier ones. */
 export function conversationLanguage(
   message: string,
@@ -51,7 +54,7 @@ export function conversationLanguage(
   for (let i = history.length - 1; i >= 0; i--) {
     const entry = history[i]
     if (entry?.role !== 'user' || typeof entry.content !== 'string') continue
-    const earlier = detectCopilotLanguage(entry.content)
+    const earlier = detectCopilotLanguage(entry.content.slice(0, LANGUAGE_SAMPLE_CHARS))
     if (earlier) return earlier
   }
   return undefined

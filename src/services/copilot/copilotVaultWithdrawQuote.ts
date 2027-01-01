@@ -13,6 +13,7 @@ import {
   poolSlippageBps,
 } from '../../config/poolsConfig.js'
 import { ARC_GAS_LIMITS, type SpeedTier } from '../../config/feeTiers.js'
+import { isDraftDecimal } from '../../utils/copilotAmount.js'
 import { getResilientPublicClient } from '../rpc/index.js'
 import { calculateArcGasCostFromFee, getDynamicArcGasOptions } from '../arcGasService.js'
 
@@ -93,6 +94,9 @@ export async function getCopilotVaultWithdrawQuote(input: VaultWithdrawQuoteInpu
       }
       shares = percent === 100 ? balance : (balance * BigInt(Math.round(percent * 100))) / 10_000n
     } else {
+      if (!isDraftDecimal(withdrawValue)) {
+        return refuse('Invalid amount / Geçersiz tutar.', 'Write a plain number, e.g. 12.5.')
+      }
       const requested = parseUnits(withdrawValue, withdrawMode === 'usdc' ? USDC_DECIMALS : VAULT_SHARE_DECIMALS)
       const available = withdrawMode === 'usdc' ? position : balance
       if (requested > available) {

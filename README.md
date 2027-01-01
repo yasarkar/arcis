@@ -352,7 +352,7 @@ Key environment variables (see [`.env.example`](./.env.example) for the complete
 - **Circle Testnet**: `CIRCLE_TESTNET_API_KEY` *(server-only — never prefix with `VITE_`)*, `VITE_CIRCLE_TESTNET_APP_ID`, `VITE_CIRCLE_TESTNET_CLIENT_KEY`, `VITE_CIRCLE_TESTNET_CLIENT_URL`, `CIRCLE_TESTNET_KIT_KEY`
 - **Circle Mainnet**: `CIRCLE_MAINNET_API_KEY` (server only), `VITE_CIRCLE_MAINNET_APP_ID`
 - **Arc Mainnet RPC & Swap**: `VITE_ARC_MAINNET_RPC_URL` (optional; public RPCs are the default), `LIFI_MAINNET_API_KEY` and `UNISWAP_MAINNET_SWAP_API_KEY` (optional, server only), `VITE_CIRCLE_MAINNET_SWAP_ENABLED`
-- **AI Copilot (server-only)**: `OPENROUTER_API_KEY`, `OPENROUTER_MODEL`
+- **AI Copilot (server-only)**: `OPENROUTER_API_KEY`, `OPENROUTER_MODEL`; optional daily limits for the server key: `COPILOT_DAILY_LIMIT_PER_CLIENT` (default 200) and `COPILOT_DAILY_LIMIT_TOTAL` (default 2000)
 - **x402 Settlement & Treasury**: `GATEWAY_TESTNET_SETTLE_ENABLED=false`, `X402_TESTNET_TREASURY_ADDRESS`, `X402_TESTNET_TREASURY_PRIVATE_KEY`, `X402_TESTNET_RECONCILIATION_SECRET`
 - **Vault Signer & Storage**: `RELAYER_TESTNET_PRIVATE_KEY` (signs vault keeper transactions), `REDIS_URL` / `KV_REST_API_*`
 - **Foundry Deployer Key**: Keep `PRIVATE_KEY` in `contracts/.env` (or pass via Foundry CLI) — the Node server never reads it.

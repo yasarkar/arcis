@@ -5,6 +5,7 @@
 interface RateLimitMemoryEntry {
   count: number
   firstRequestTime: number
+  windowMs: number
 }
 
 interface QuotaMemoryEntry {
@@ -118,14 +119,15 @@ export async function checkRateLimit(
   // Periodic cleanup if store grows large
   if (memoryRateLimitStore.size > 2000) {
     for (const [k, v] of memoryRateLimitStore.entries()) {
-      if (now - v.firstRequestTime > windowMs * 2) {
+      // Each entry has its own window: a check per minute must not erase a counter per day.
+      if (now - v.firstRequestTime > v.windowMs) {
         memoryRateLimitStore.delete(k)
       }
     }
   }
 
   if (!entry || now - entry.firstRequestTime > windowMs) {
-    memoryRateLimitStore.set(key, { count: 1, firstRequestTime: now })
+    memoryRateLimitStore.set(key, { count: 1, firstRequestTime: now, windowMs })
     return { allowed: true, remaining: maxRequests - 1, retryAfterSeconds: 0 }
   }
 

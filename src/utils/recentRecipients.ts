@@ -140,6 +140,27 @@ export function getSavedRecipients(
   }
 }
 
+/** The names of every list in this browser, whichever wallet owns it. Only for keeping them out of a request. */
+export function getAllSavedLabels(): string[] {
+  if (typeof window === 'undefined' || !window.localStorage) return [];
+  const labels = new Set<string>();
+  try {
+    const keys = new Set([storageKey(), RECENT_RECIPIENTS_STORAGE_KEY]);
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key?.startsWith(`${RECENT_RECIPIENTS_STORAGE_KEY}:`)) keys.add(key);
+    }
+    for (const key of keys) {
+      const entries: unknown = JSON.parse(localStorage.getItem(key) || '[]');
+      if (!Array.isArray(entries)) continue;
+      for (const entry of entries) if (typeof entry?.label === 'string' && entry.label.trim()) labels.add(entry.label.trim());
+    }
+  } catch (err) {
+    console.error('[recentRecipients] Error reading the saved names:', err);
+  }
+  return [...labels];
+}
+
 /**
  * Saves or updates a recipient in localStorage.
  * Updates lastUsedAt, increments useCount, deduplicates, and keeps the latest MAX_RECENT_RECIPIENTS unnamed ones.
