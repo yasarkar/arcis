@@ -30,6 +30,11 @@ export function numberToExactDecimal(value: number): string | null {
   return canonicalDecimal(expanded)
 }
 
+/** An amount text that a draft may carry: a plain decimal of at most 80 characters, as parseCopilotAmount accepts. */
+export function isDraftDecimal(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= 80 && /^(?:\d+\.?\d*|\.\d+)$/.test(value)
+}
+
 const INVALID_AMOUNT_MESSAGE =
   'Invalid amount / Geçersiz tutar. Use a positive amount with an explicit decimal separator, e.g. 1.5 or 1,5; do not use scientific notation or malformed grouping.'
 const SPACED_AMOUNT_MESSAGE =

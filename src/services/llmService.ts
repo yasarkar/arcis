@@ -60,7 +60,8 @@ import {
 } from '../utils/copilotIntent.js'
 import { lendingTokens, loanTokens, namedLender, readLendingRequest } from '../utils/copilotLending.js'
 import { withoutFalseCard } from '../utils/copilotUnreadCommand.js'
-import { foldName, isKnownWord, mayNameContact } from '../utils/copilotContacts.js'
+import { foldName, isKnownWord, mayNameContact, withoutContactNames } from '../utils/copilotContacts.js'
+import { getAllSavedLabels } from '../utils/recentRecipients.js'
 import { isMemoRemoval } from '../utils/copilotMemo.js'
 import { recipientAddressProblem } from '../utils/copilotRecipientCheck.js'
 import { readRecipientList, readRecipientNames, type NameReading } from '../utils/copilotRecipients.js'
@@ -358,7 +359,7 @@ async function readCopilotMessage(
     return { ...prepared, source: 'local-nlp', executionTimeMs: Date.now() - startTime }
   }
 
-  const sharedHistory = withoutContactMessages(chatHistory)
+  const sharedHistory = historyForServer(chatHistory)
   try {
     const headers: Record<string, string> = { 'Content-Type': 'application/json' }
     if (customApiKey) headers.Authorization = `Bearer ${customApiKey}`
@@ -444,6 +445,20 @@ async function readCopilotMessage(
 function withoutContactMessages(history?: CopilotMessage[]): CopilotMessage[] | undefined {
   const isContactCommand = (message?: CopilotMessage) => message?.role === 'user' && mayNameContact(message.content)
   return history?.filter((message, index) => !isContactCommand(message) && !(message.role === 'assistant' && isContactCommand(history[index - 1])))
+}
+
+/** Turns the server reads; older ones would be thrown away there. */
+const SHARED_HISTORY_TURNS = 40
+
+/**
+ * What the server and the model get of the chat: who spoke and what was said, without contact names. Cards and
+ * receipts stay here: they hold the full address of a recipient, and every correction was answered above.
+ */
+function historyForServer(history?: CopilotMessage[]): Array<Pick<CopilotMessage, 'role' | 'content'>> | undefined {
+  const names = getAllSavedLabels()
+  return withoutContactMessages(history)
+    ?.slice(-SHARED_HISTORY_TURNS)
+    .map(({ role, content }) => ({ role, content: withoutContactNames(content || '', names) }))
 }
 
 /** A bare number never edits a draft (it may answer something else); say how to edit it instead. */

@@ -6,6 +6,7 @@ import { findChainNames, foldChainText } from './copilotChainNames.js'
 import { isTypo } from './copilotUnreadCommand.js'
 import {
   areAddressesEqual,
+  getAllSavedLabels,
   getSavedRecipients,
   isZeroOrDeadAddress,
   removeSavedRecipient,
@@ -64,6 +65,38 @@ export function getContacts(owner?: string): Contact[] {
 
 export function contactNameFor(address: string | undefined, contacts: Contact[] = getContacts()): string | undefined {
   return address ? contacts.find((contact) => areAddressesEqual(contact.address, address))?.name : undefined
+}
+
+/** The ending of a Turkish noun: "Ahmete", "Ahmetin", "Ayşeye", "Ahmetten", "Ayşeyle". */
+const NOUN_ENDING = /^(?:[yn]?[aeiu]|n?[iu]n|[dt][ae]n?|y?l[ae])$/
+
+/**
+ * The text with every saved name replaced, for requests that leave the browser: the address next to it would
+ * otherwise tell whose it is. Names of all wallets count, because the chat outlives a change of wallet.
+ */
+export function withoutContactNames(text: string, names: string[] = getAllSavedLabels()): string {
+  if (names.length === 0) return text
+  const toWords = (source: string) => [...source.matchAll(/[\p{L}\d][\p{L}\p{M}\d]*/gu)]
+    .map((match) => ({ folded: foldName(match[0]), start: match.index, end: match.index + match[0].length }))
+  const words = toWords(text)
+  // The longest name first, so "Ahmet Yilmaz" is not left with its surname.
+  const saved = names.map((name) => toWords(name).map((word) => word.folded)).filter((name) => name.length > 0).sort((a, b) => b.length - a.length)
+  let result = ''
+  let copied = 0
+  for (let at = 0; at < words.length; at++) {
+    const name = saved.find((parts) => parts.every((part, i) => {
+      const word = words[at + i]?.folded
+      return word === part || (i === parts.length - 1 && word?.startsWith(part) && NOUN_ENDING.test(word.slice(part.length)))
+    }))
+    // "can you send" is no message about a contact called Can.
+    const isQuestionWord = words[at].folded === 'can' && /^(?:you|i|we|it)$/.test(words[at + 1]?.folded ?? '')
+    if (!name || isQuestionWord) continue
+    const last = words[at + name.length - 1]
+    result += `${text.slice(copied, words[at].start)}[contact]`
+    copied = last.end
+    at += name.length - 1
+  }
+  return result + text.slice(copied)
 }
 
 /** `REMEMBER` words are also said about other things, so they need "as" / "olarak". */

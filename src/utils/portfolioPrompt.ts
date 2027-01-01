@@ -63,6 +63,12 @@ function toNumber(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : 0
 }
 
+const MAX_BREAKDOWN_ENTRIES = 24
+/** A network name as plain words: the server receives it from the client and writes it into the system prompt. */
+function chainText(name: unknown): string {
+  return (typeof name === 'string' ? name.slice(0, 40).replace(/[^\p{L}\d ()._-]+/gu, ' ').trim() : '') || 'Unknown network'
+}
+
 /** A balance, or `missing` when it could not be read: unknown is not zero. */
 function balanceText(
   portfolio: PortfolioPromptInput,
@@ -101,7 +107,8 @@ export function formatPortfolioForPrompt(portfolio?: PortfolioPromptInput | null
     ? missing
     : gatewayTotalUsdc > 0 && breakdown.length > 0
       ? `${gatewayTotalUsdc.toFixed(2)} USDC (${breakdown
-          .map((chain) => `${chain.chainName}: ${toNumber(chain.balanceUsdc)}`)
+          .slice(0, MAX_BREAKDOWN_ENTRIES)
+          .map((chain) => `${chainText(chain?.chainName)}: ${toNumber(chain?.balanceUsdc)}`)
           .join(', ')})`
       : `${gatewayTotalUsdc.toFixed(2)} USDC`
 
@@ -109,7 +116,7 @@ export function formatPortfolioForPrompt(portfolio?: PortfolioPromptInput | null
   const networkLabel = isMainnet ? 'Arc Mainnet' : 'Arc Testnet'
 
   const baseLines = `LIVE USER ON-CHAIN PORTFOLIO SNAPSHOT (${networkLabel}):
-- Connected Address: ${portfolio.walletAddress || 'unknown'}
+- Connected Address: ${hasWallet(portfolio) ? portfolio.walletAddress : 'unknown'}
 - Liquid USDC (${networkLabel}): ${liquidUsdc}${isMainnet ? '' : ' (0% idle yield)'}
 - Liquid EURC (${networkLabel}): ${liquidEurc}
 - Liquid WETH (${networkLabel}): ${liquidWeth}

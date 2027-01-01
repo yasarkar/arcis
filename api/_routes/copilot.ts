@@ -11,9 +11,18 @@ import { copilotSlippageBps } from '../../src/utils/swapSlippage.js'
 import { apiSuccess, apiError, safeJsonParse } from '../_utils/apiResponse.js'
 import { checkRateLimit } from '../_utils/rateLimiter.js'
 import { extractTrustedClientIp } from '../_utils/trustedIp.js'
+import { claimCopilotCall } from '../_utils/copilotBudget.js'
+import {
+  MAX_HISTORY_TURNS,
+  sanitizeChatHistory,
+  sanitizeLivePrices,
+  sanitizePortfolio,
+  sanitizeWalletAddress,
+} from '../_utils/copilotInput.js'
 import { parseCopilotPromptAmount } from '../../src/utils/copilotAmount.js'
 import { classifyCopilotIntent, copilotActionIntent, isCopilotQuestion } from '../../src/utils/copilotIntent.js'
 import { parseLocalIntentFallback, attachLiveQuote, isTokenBridgeCommand, sendRecipientGuidance } from '../../src/services/llmService.js'
+import type { PortfolioSnapshot } from '../../src/services/portfolioContextService.js'
 // Single owner of the portfolio → prompt contract, shared with the browser so field names cannot drift.
 import { formatPortfolioForPrompt, availableTokenBalance, VAULT_RATE_POLICY } from '../../src/utils/portfolioPrompt.js'
 import { COPILOT_EXECUTION_POLICY, NO_CARD_POLICY, STRATEGY_CARD_POLICY } from '../../src/utils/copilotExecutionPolicy.js'
@@ -34,8 +43,6 @@ import {
 // upstream as the provider key. Keys are never logged.
 const BYOK_KEY_PATTERN = /^sk-or-[A-Za-z0-9_-]{16,}$/
 const MAX_USER_PROMPT_CHARS = 2_000
-const MAX_HISTORY_TURNS = 6
-const MAX_HISTORY_ITEM_CHARS = 1_200
 const UPSTREAM_TIMEOUT_MS = 25_000
 const DEFAULT_COPILOT_MAX_TOKENS = 1_200
 
@@ -67,7 +74,8 @@ export async function POST(req: Request) {
     const clientKey = authHeader ? authHeader.replace(/^Bearer\s+/i, '').trim() : ''
     const serverKey = globalEnv.OPENROUTER_API_KEY || ''
     // Server key is the default; a client key is used only when it is a well-formed BYOK key.
-    const apiKey = BYOK_KEY_PATTERN.test(clientKey) ? clientKey : serverKey
+    const isClientKey = BYOK_KEY_PATTERN.test(clientKey)
+    const apiKey = isClientKey ? clientKey : serverKey
 
     if (!apiKey) {
       return apiError(
@@ -91,14 +99,12 @@ export async function POST(req: Request) {
     }
 
     const body = jsonResult.data || {}
-    const {
-      userPrompt,
-      walletAddress,
-      livePrices = {},
-      chatHistory = [],
-      portfolio = null,
-      networkMode: rawNetworkMode = 'testnet',
-    } = body
+    const { userPrompt, networkMode: rawNetworkMode = 'testnet' } = body
+    const walletAddress = sanitizeWalletAddress(body.walletAddress)
+    const livePrices = sanitizeLivePrices(body.livePrices)
+    const portfolio = sanitizePortfolio<PortfolioSnapshot>(body.portfolio) ?? undefined
+    const conversation = sanitizeChatHistory(body.chatHistory)
+    const chatHistory = conversation.slice(-MAX_HISTORY_TURNS)
     const networkMode = rawNetworkMode === 'mainnet' ? 'mainnet' : 'testnet'
     const isMainnetMode = networkMode === 'mainnet'
 
@@ -155,7 +161,7 @@ export async function POST(req: Request) {
         : portfolio
     )
 
-    const languagePolicy = replyLanguagePolicy(conversationLanguage(userPrompt, Array.isArray(chatHistory) ? chatHistory : []))
+    const languagePolicy = replyLanguagePolicy(conversationLanguage(userPrompt, conversation))
     const systemPrompt = isMainnetMode
       ? `You are Arco, the AI DeFi Strategist & Mainnet Advisory Copilot of Arcis Protocol on Arc Mainnet (Chain ID: 5042) and connected EVM Mainnet chains.
 Arcis Mainnet capabilities:
@@ -453,15 +459,9 @@ ${languagePolicy}`
     headers['HTTP-Referer'] = 'https://arcis.finance'
     headers['X-Title'] = 'Arcis Protocol'
 
-    const cleanHistory = (Array.isArray(chatHistory) ? chatHistory : [])
-      .slice(-MAX_HISTORY_TURNS)
-      .filter((m: any) => typeof m?.content === 'string' && m.content.trim() !== '')
-      .map((m: any) => ({
-        // CopilotMessage carries `role`, not `sender`. Client-supplied history may only be a user
-        // or assistant turn — never `system`, which would hand it instruction-level authority.
-        role: m.role === 'user' ? 'user' : 'assistant',
-        content: m.content.slice(0, MAX_HISTORY_ITEM_CHARS),
-      }))
+    const cleanHistory = chatHistory
+      .filter((turn) => turn.content.trim() !== '')
+      .map(({ role, content }) => ({ role, content }))
 
     const messages = [
       { role: 'system', content: systemPrompt },
@@ -474,6 +474,20 @@ ${languagePolicy}`
       typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
         ? AbortSignal.timeout(UPSTREAM_TIMEOUT_MS)
         : undefined
+
+    // A client that brings its own key pays for its own calls.
+    if (!isClientKey) {
+      const budget = await claimCopilotCall(clientIp)
+      if (!budget.allowed) {
+        return apiError(
+          'The daily limit for AI replies is reached. Falling back to local Copilot engine.',
+          'DAILY_LIMIT_EXCEEDED',
+          429,
+          null,
+          { retryAfter: budget.retryAfterSeconds, fallbackToLocal: true }
+        )
+      }
+    }
 
     let response: Response
     try {

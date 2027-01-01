@@ -22,7 +22,7 @@ import {
   DUAL_DEPOSIT_DONATION_BLOCK_PCT,
   getStableSwapD,
 } from '../../utils/poolMath.js'
-import { numberToExactDecimal } from '../../utils/copilotAmount.js'
+import { isDraftDecimal, numberToExactDecimal } from '../../utils/copilotAmount.js'
 import { getResilientPublicClient } from '../rpc/index.js'
 import { calculateArcGasCostFromFee, getDynamicArcGasOptions } from '../arcGasService.js'
 
@@ -214,7 +214,7 @@ export async function getCopilotLpQuote(input: LpQuoteInput): Promise<LpQuoteRes
       }
     }
 
-    const amountADec = input.amountADecimal || (input.amountA ? numberToExactDecimal(input.amountA) : null)
+    const amountADec = (isDraftDecimal(input.amountADecimal) && input.amountADecimal) || (input.amountA ? numberToExactDecimal(input.amountA) : null)
     if (!amountADec || !input.amountA || input.amountA <= 0) {
       return { ok: false, error: '<strong>Valid USDC amount required.</strong>\n\nPlease provide a positive USDC amount for 1-Click Zap.' }
     }
@@ -276,8 +276,9 @@ export async function getCopilotLpQuote(input: LpQuoteInput): Promise<LpQuoteRes
   // Dual-Asset LP mode
   let finalAmountA = input.amountA
   let finalAmountB = input.amountB
-  let finalDecA = input.amountADecimal || (finalAmountA ? numberToExactDecimal(finalAmountA) ?? undefined : undefined)
-  let finalDecB = input.amountBDecimal || (finalAmountB ? numberToExactDecimal(finalAmountB) ?? undefined : undefined)
+  // A draft text that is no plain decimal is left out; the number beside it is used.
+  let finalDecA = (isDraftDecimal(input.amountADecimal) && input.amountADecimal) || (finalAmountA ? numberToExactDecimal(finalAmountA) ?? undefined : undefined)
+  let finalDecB = (isDraftDecimal(input.amountBDecimal) && input.amountBDecimal) || (finalAmountB ? numberToExactDecimal(finalAmountB) ?? undefined : undefined)
 
   if (input.autoMatchCounter || !finalDecA || !finalDecB) {
     if (reserveA <= 0n || reserveB <= 0n) {

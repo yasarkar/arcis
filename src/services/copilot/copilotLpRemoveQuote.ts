@@ -14,6 +14,7 @@ import {
   type PoolConfig,
 } from '../../config/poolsConfig.js'
 import { ARC_GAS_LIMITS, type SpeedTier } from '../../config/feeTiers.js'
+import { isDraftDecimal } from '../../utils/copilotAmount.js'
 import { COPILOT_LP_POOLS } from '../../utils/copilotPoolParser.js'
 import { getResilientPublicClient } from '../rpc/index.js'
 import { calculateArcGasCostFromFee, getDynamicArcGasOptions } from '../arcGasService.js'
@@ -289,11 +290,10 @@ export async function getCopilotLpRemoveQuote(
     if (!decStr) {
       return { ok: false, error: '<strong>Valid LP amount required.</strong>\n\nPlease specify how many LP tokens to remove.' }
     }
-    try {
-      lpToRemoveRaw = parseUnits(decStr, 18)
-    } catch {
+    if (!isDraftDecimal(decStr)) {
       return { ok: false, error: '<strong>Invalid LP token amount.</strong>\n\nPlease enter a valid positive LP token amount.' }
     }
+    lpToRemoveRaw = parseUnits(decStr, 18)
     if (lpToRemoveRaw > userLpRaw) {
       return {
         ok: false,
